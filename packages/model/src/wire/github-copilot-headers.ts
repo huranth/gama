@@ -1,9 +1,15 @@
+// GITHUB COPILOT --------------------------------------------------------------
+
 import type { Message } from "../types.ts";
+
+// copilot initiator
 
 export function inferCopilotInitiator(messages: Message[]): "user" | "agent" {
 	const last = messages[messages.length - 1];
 	return last && last.role !== "user" ? "agent" : "user";
 }
+
+// vision input
 
 export function hasCopilotVisionInput(messages: Message[]): boolean {
 	return messages.some(
@@ -13,6 +19,8 @@ export function hasCopilotVisionInput(messages: Message[]): boolean {
 			msg.content.some((content) => content.type === "image"),
 	);
 }
+
+// dynamic headers
 
 export function buildCopilotDynamicHeaders(params: {
 	messages: Message[];

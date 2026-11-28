@@ -1,3 +1,5 @@
+// LAZY ------------------------------------------------------------------------
+
 import type {
 	Api,
 	AssistantMessage,
@@ -5,18 +7,28 @@ import type {
 	Model,
 	ProviderStreams,
 } from "../types.ts";
+import { createEmptyAssistantMessage } from "../types.ts";
+import { thrownMessage } from "../utils/diagnostics.ts";
 import { ReplyStream } from "../utils/event-stream.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 export interface LazyApiCapabilities {
 	fetchDeferred?: boolean;
 	cancelDeferred?: boolean;
 }
 
+// GUARDS ----------------------------------------------------------------------
+
 function hasResult(
 	source: AsyncIterable<AssistantMessageEvent>,
-): source is AsyncIterable<AssistantMessageEvent> & { result(): Promise<AssistantMessage> } {
+): source is AsyncIterable<AssistantMessageEvent> & {
+	result(): Promise<AssistantMessage>;
+} {
 	return typeof (source as { result?: unknown }).result === "function";
 }
+
+// forward stream
 
 async function forwardStream(
 	target: ReplyStream,
@@ -31,26 +43,20 @@ async function forwardStream(
 	target.end(result);
 }
 
-function createSetupErrorMessage(model: Model<Api>, error: unknown): AssistantMessage {
+// API -------------------------------------------------------------------------
+
+function createSetupErrorMessage(
+	model: Model<Api>,
+	error: unknown,
+): AssistantMessage {
 	return {
-		role: "assistant",
-		content: [],
-		api: model.api,
-		provider: model.provider,
-		model: model.id,
-		usage: {
-			input: 0,
-			output: 0,
-			cacheRead: 0,
-			cacheWrite: 0,
-			totalTokens: 0,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-		},
+		...createEmptyAssistantMessage(model),
 		stopReason: "error",
-		errorMessage: error instanceof Error ? error.message : String(error),
-		timestamp: Date.now(),
+		errorMessage: thrownMessage(error),
 	};
 }
+
+// PARTS -----------------------------------------------------------------------
 
 export function lazyStream(
 	model: Model<Api>,
@@ -69,15 +75,21 @@ export function lazyStream(
 	return outer;
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 export function lazyApi(
 	load: () => Promise<ProviderStreams>,
 	capabilities?: LazyApiCapabilities,
 ): ProviderStreams {
 	const api: ProviderStreams = {
 		stream: (model, context, options) =>
-			lazyStream(model, async () => (await load()).stream(model, context, options)),
+			lazyStream(model, async () =>
+				(await load()).stream(model, context, options),
+			),
 		streamSimple: (model, context, options) =>
-			lazyStream(model, async () => (await load()).streamSimple(model, context, options)),
+			lazyStream(model, async () =>
+				(await load()).streamSimple(model, context, options),
+			),
 	};
 
 	if (capabilities?.fetchDeferred) {

@@ -1,7 +1,11 @@
+// BEDROCK CONVERSE ------------------------------------------------------------
+
 import type { ProviderStreams } from "../types.ts";
 import { lazyApi } from "./lazy.ts";
 
 let bedrockModuleOverride: ProviderStreams | undefined;
+
+// provider module
 
 export function setBedrockProviderModule(module: ProviderStreams): void {
 	bedrockModuleOverride = module;
@@ -18,5 +22,7 @@ export const bedrockConverseStreamApi = (): ProviderStreams =>
 	lazyApi(
 		async () =>
 			bedrockModuleOverride ??
-			((await importNodeOnlyApi("./bedrock-converse-stream.ts")) as ProviderStreams),
+			((await importNodeOnlyApi(
+				"./bedrock-converse-stream.ts",
+			)) as ProviderStreams),
 	);

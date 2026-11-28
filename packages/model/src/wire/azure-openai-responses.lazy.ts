@@ -1,3 +1,5 @@
+// AZURE OPENAI ----------------------------------------------------------------
+
 import type { ProviderStreams } from "../types.ts";
 import { lazyApi } from "./lazy.ts";
 

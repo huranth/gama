@@ -1,3 +1,5 @@
+// BEDROCK CONVERSE ------------------------------------------------------------
+
 import {
 	BedrockRuntimeClient,
 	type BedrockRuntimeClientConfig,
@@ -37,9 +39,15 @@ import type {
 	ToolResultMessage,
 	UserMessage,
 } from "../types.ts";
+import { createEmptyAssistantMessage } from "../types.ts";
+import { ABORTED_MESSAGE } from "../utils/abort.ts";
 import { combineAbortSignals } from "../utils/abort-signals.ts";
 import { appendAssistantMessageDiagnostic } from "../utils/diagnostics.ts";
-import { normalizeProviderError } from "../utils/error-body.ts";
+import {
+	NO_STOP_REASON,
+	normalizeProviderError,
+	UNKNOWN_ERROR,
+} from "../utils/error-body.ts";
 import { ReplyStream } from "../utils/event-stream.ts";
 import { providerHeadersToRecord } from "../utils/headers.ts";
 import { parseStreamingJson } from "../utils/json-parse.ts";
@@ -61,23 +69,40 @@ import {
 } from "./constrained-sampling.ts";
 import {
 	adjustMaxTokensForThinking,
+	DEFAULT_THINKING_BUDGETS as BASE_THINKING_BUDGETS,
 	buildBaseOptions,
 	clampMaxTokensToContext,
 	clampReasoning,
+	MIN_ANSWER_TOKENS,
+	resolveCacheRetention,
 } from "./simple-options.ts";
 import { transformMessages } from "./transform-messages.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 export type BedrockThinkingDisplay = "summarized" | "omitted";
+
+// API -------------------------------------------------------------------------
 
 const isClaude = (id: string) => id.includes("claude");
 
+// is claude5
+
 const isClaude5 = (id: string) => /fable-5|opus-5|sonnet-5/.test(id);
+
+// is claude4
 
 const isClaude4 = (id: string) => id.includes("-4-");
 
+// claude37 sonnet
+
 const isClaude37Sonnet = (id: string) => id.includes("claude-3-7-sonnet");
 
+// claude35 haiku
+
 const isClaude35Haiku = (id: string) => id.includes("claude-3-5-haiku");
+
+// PUBLIC SURFACE --------------------------------------------------------------
 
 export interface BedrockOptions extends StreamOptions {
 	region?: string;
@@ -91,13 +116,21 @@ export interface BedrockOptions extends StreamOptions {
 	bearerToken?: string;
 }
 
+// block
+
 type Block = (TextContent | ThinkingContent | ToolCall) & {
 	index?: number;
 	partialJson?: string;
 	redactedChunks?: Uint8Array[];
 };
 
-type SdkErrorMetadata = { $metadata?: { httpStatusCode?: unknown; requestId?: unknown } };
+// error metadata
+
+type SdkErrorMetadata = {
+	$metadata?: { httpStatusCode?: unknown; requestId?: unknown };
+};
+
+// CONSTANTS -------------------------------------------------------------------
 
 const EMPTY_TEXT_PLACEHOLDER = "<empty>";
 
@@ -130,16 +163,24 @@ const ADAPTIVE_THINKING_MATCHES = [
 	"fable-5",
 ];
 
-const ADVANCED_THINKING_MATCHES = ["opus-4-7", "opus-4-8", "opus-5", "sonnet-5", "fable-5"];
+const ADVANCED_THINKING_MATCHES = [
+	"opus-4-7",
+	"opus-4-8",
+	"opus-5",
+	"sonnet-5",
+	"fable-5",
+];
+
+const MAX_THINKING_BUDGET = 16384;
 
 const DEFAULT_THINKING_BUDGETS: Record<string, number> = {
-	minimal: 1024,
-	low: 2048,
-	medium: 8192,
-	high: 16384,
-	xhigh: 16384,
-	max: 16384,
+	...BASE_THINKING_BUDGETS,
+	high: MAX_THINKING_BUDGET,
+	xhigh: MAX_THINKING_BUDGET,
+	max: MAX_THINKING_BUDGET,
 };
+
+// INTERNALS -------------------------------------------------------------------
 
 function finalizeStreamingBlock(block: Block): void {
 	delete block.index;
@@ -147,7 +188,12 @@ function finalizeStreamingBlock(block: Block): void {
 	flushRedactedContent(block);
 }
 
-function getModelMatchCandidates(modelId: string, modelName: string | undefined): string[] {
+// match candidates
+
+function getModelMatchCandidates(
+	modelId: string,
+	modelName: string | undefined,
+): string[] {
 	const values = modelName ? [modelId, modelName] : [modelId];
 	return values.flatMap((value) => {
 		const lower = value.toLowerCase();
@@ -155,24 +201,34 @@ function getModelMatchCandidates(modelId: string, modelName: string | undefined)
 	});
 }
 
+// text block
+
 function createNonBlankTextBlock(text: string): { text: string } | undefined {
 	const sanitized = sanitizeSurrogates(text);
 	return sanitized.trim().length === 0 ? undefined : { text: sanitized };
 }
+
+// reserved header
 
 function isReservedHeader(key: string): boolean {
 	const lower = key.toLowerCase();
 	return lower.startsWith("x-amz-") || RESERVED_HEADER_EXACT.has(lower);
 }
 
+// text block
+
 function createRequiredTextBlock(text: string): { text: string } {
 	return createNonBlankTextBlock(text) ?? { text: EMPTY_TEXT_PLACEHOLDER };
 }
+
+// provider response
 
 function toProviderResponse(response: unknown): ProviderResponse | undefined {
 	if (!isSmithyHttpResponse(response)) return undefined;
 	return { status: response.statusCode, headers: { ...response.headers } };
 }
+
+// map reason
 
 function mapStopReason(reason: string | undefined): {
 	stopReason: StopReason;
@@ -189,12 +245,19 @@ function mapStopReason(reason: string | undefined): {
 			return { stopReason: "toolUse" };
 		default:
 			return reason
-				? { stopReason: "error", errorMessage: `Provider stopped with: ${reason}` }
+				? {
+						stopReason: "error",
+						errorMessage: `Provider stopped with: ${reason}`,
+					}
 				: { stopReason: "error" };
 	}
 }
 
-function getStandardBedrockEndpointRegion(baseUrl: string | undefined): string | undefined {
+// endpoint region
+
+function getStandardBedrockEndpointRegion(
+	baseUrl: string | undefined,
+): string | undefined {
 	if (!baseUrl) {
 		return undefined;
 	}
@@ -202,12 +265,17 @@ function getStandardBedrockEndpointRegion(baseUrl: string | undefined): string |
 		const { hostname } = new URL(baseUrl);
 		const match = hostname
 			.toLowerCase()
-			.match(/^bedrock-runtime(?:-fips)?\.([a-z0-9-]+)\.amazonaws\.com(?:\.cn)?$/);
+			.match(
+				/^bedrock-runtime(?:-fips)?\.([a-z0-9-]+)\.amazonaws\.com(?:\.cn)?$/,
+			);
 		return match?.[1];
 	} catch {
+		// bad url
 		return undefined;
 	}
 }
+
+// image block
 
 function createImageBlock(mimeType: string, data: string): { image: unknown } {
 	let format: ImageFormat;
@@ -228,8 +296,12 @@ function createImageBlock(mimeType: string, data: string): { image: unknown } {
 		default:
 			throw new Error(`Unknown image type: ${mimeType}`);
 	}
-	return { source: { bytes: base64ToBytes(data) }, format } as unknown as { image: unknown };
+	return { source: { bytes: base64ToBytes(data) }, format } as unknown as {
+		image: unknown;
+	};
 }
+
+// base64 bytes
 
 function base64ToBytes(data: string): Uint8Array {
 	const binaryString = atob(data);
@@ -240,19 +312,29 @@ function base64ToBytes(data: string): Uint8Array {
 	return bytes;
 }
 
-function decodeRedactedContent(signature: string | undefined): Uint8Array | undefined {
+// redacted content
+
+function decodeRedactedContent(
+	signature: string | undefined,
+): Uint8Array | undefined {
 	if (!signature) return undefined;
 	try {
 		return base64ToBytes(signature);
 	} catch {
+		// bad data
 		return undefined;
 	}
 }
 
+// error code
+
 function extractBedrockErrorCode(error: unknown): string | undefined {
-	if (!(error instanceof Error) || !error.name.endsWith("Exception")) return undefined;
+	if (!(error instanceof Error) || !error.name.endsWith("Exception"))
+		return undefined;
 	return normalizeDiagnosticValue(error.name);
 }
+
+// redacted content
 
 function flushRedactedContent(block: Block): void {
 	if (block.type !== "thinking" || !block.redactedChunks) return;
@@ -260,7 +342,11 @@ function flushRedactedContent(block: Block): void {
 	delete block.redactedChunks;
 }
 
-function getConfiguredBedrockRegion(options: BedrockOptions): string | undefined {
+// bedrock region
+
+function getConfiguredBedrockRegion(
+	options: BedrockOptions,
+): string | undefined {
 	return (
 		options.region ||
 		getProviderEnvValue("AWS_REGION", options.env) ||
@@ -269,9 +355,13 @@ function getConfiguredBedrockRegion(options: BedrockOptions): string | undefined
 	);
 }
 
+// bedrock credentials
+
 function getConfiguredBedrockCredentials(
 	env: ProviderEnv | undefined,
-): { accessKeyId: string; secretAccessKey: string; sessionToken?: string } | undefined {
+):
+	| { accessKeyId: string; secretAccessKey: string; sessionToken?: string }
+	| undefined {
 	const accessKeyId = getProviderEnvValue("AWS_ACCESS_KEY_ID", env);
 	const secretAccessKey = getProviderEnvValue("AWS_SECRET_ACCESS_KEY", env);
 	if (!accessKeyId || !secretAccessKey) {
@@ -285,6 +375,8 @@ function getConfiguredBedrockCredentials(
 	};
 }
 
+// bedrock endpoint
+
 function shouldUseExplicitBedrockEndpoint(
 	baseUrl: string | undefined,
 	configuredRegion: string | undefined,
@@ -297,18 +389,7 @@ function shouldUseExplicitBedrockEndpoint(
 	return !configuredRegion && !hasAmbientConfiguredProfile;
 }
 
-function resolveCacheRetention(
-	cacheRetention: CacheRetention | undefined,
-	env: ProviderEnv | undefined,
-): CacheRetention {
-	if (cacheRetention) {
-		return cacheRetention;
-	}
-	if (getProviderEnvValue("GAMA_CACHE_RETENTION", env) === "long") {
-		return "long";
-	}
-	return "short";
-}
+// bytes base64
 
 function bytesToBase64(chunks: Uint8Array[]): string {
 	const WINDOW = 0x8000;
@@ -321,6 +402,8 @@ function bytesToBase64(chunks: Uint8Array[]): string {
 	return btoa(binary);
 }
 
+// http response
+
 function isSmithyHttpResponse(response: unknown): response is HttpResponse {
 	if (!response || typeof response !== "object") return false;
 	const candidate = response as HttpResponse;
@@ -331,13 +414,20 @@ function isSmithyHttpResponse(response: unknown): response is HttpResponse {
 	);
 }
 
+// diagnostic value
+
 function normalizeDiagnosticValue(value: unknown): string | undefined {
 	if (typeof value !== "string") return undefined;
 	const trimmed = value.trim();
-	if (trimmed.length === 0 || trimmed.length > MAX_BEDROCK_DIAGNOSTIC_VALUE_CHARS)
+	if (
+		trimmed.length === 0 ||
+		trimmed.length > MAX_BEDROCK_DIAGNOSTIC_VALUE_CHARS
+	)
 		return undefined;
 	return trimmed;
 }
+
+// bedrock document
 
 function sanitizeBedrockDocument(value: unknown): unknown {
 	if (Array.isArray(value)) {
@@ -347,30 +437,50 @@ function sanitizeBedrockDocument(value: unknown): unknown {
 		return Object.fromEntries(
 			Object.entries(value)
 				.filter(([key]) => key.length > 0)
-				.map(([key, nestedValue]) => [key, sanitizeBedrockDocument(nestedValue)]),
+				.map(([key, nestedValue]) => [
+					key,
+					sanitizeBedrockDocument(nestedValue),
+				]),
 		);
 	}
 	return value;
 }
 
-function matchesModel(model: Model<"bedrock-converse-stream">, matches: string[]): boolean {
+// matches model
+
+function matchesModel(
+	model: Model<"bedrock-converse-stream">,
+	matches: string[],
+): boolean {
 	const candidates = getModelMatchCandidates(model.id, model.name);
 
-	return candidates.some((candidate) => matches.some((match) => candidate.includes(match)));
+	return candidates.some((candidate) =>
+		matches.some((match) => candidate.includes(match)),
+	);
 }
 
-function supportsAdaptiveThinking(model: Model<"bedrock-converse-stream">): boolean {
-	return matchesModel(model, ADAPTIVE_THINKING_MATCHES);
+// adaptive thinking
+
+function supportsAdaptiveThinking(
+	model: Model<"bedrock-converse-stream">,
+): boolean {
+	return (
+		model.compat?.supportsAdaptiveThinking ??
+		matchesModel(model, ADAPTIVE_THINKING_MATCHES)
+	);
 }
+
+// headers middleware
 
 function addCustomHeadersMiddleware(
 	client: BedrockRuntimeClient,
 	headers: Record<string, string>,
 ): void {
-	const middleware = (next: (args: unknown) => Promise<unknown>) => async (args: unknown) => {
-		applyCustomHeaders(args, headers);
-		return next(args);
-	};
+	const middleware =
+		(next: (args: unknown) => Promise<unknown>) => async (args: unknown) => {
+			applyCustomHeaders(args, headers);
+			return next(args);
+		};
 
 	client.middlewareStack.add(middleware as never, {
 		step: "build",
@@ -379,11 +489,18 @@ function addCustomHeadersMiddleware(
 	});
 }
 
-function applyCustomHeaders(args: unknown, headers: Record<string, string>): void {
-	const request = (args as { request?: unknown }).request;
-	if (!request || typeof request !== "object" || !("headers" in request)) return;
+// custom headers
 
-	const requestHeaders = (request as { headers: Record<string, string> }).headers;
+function applyCustomHeaders(
+	args: unknown,
+	headers: Record<string, string>,
+): void {
+	const request = (args as { request?: unknown }).request;
+	if (!request || typeof request !== "object" || !("headers" in request))
+		return;
+
+	const requestHeaders = (request as { headers: Record<string, string> })
+		.headers;
 
 	for (const [key, value] of Object.entries(headers)) {
 		if (isReservedHeader(key)) continue;
@@ -392,8 +509,15 @@ function applyCustomHeaders(args: unknown, headers: Record<string, string>): voi
 	}
 }
 
+// result content
+
 function convertToolResultContent(
-	content: Array<{ type: string; text?: string; mimeType?: string; data?: string }>,
+	content: Array<{
+		type: string;
+		text?: string;
+		mimeType?: string;
+		data?: string;
+	}>,
 ): unknown[] {
 	const result: unknown[] = [];
 
@@ -411,6 +535,8 @@ function convertToolResultContent(
 	return result;
 }
 
+// tool config
+
 function convertToolConfig(
 	tools: ReadonlyArray<{ name: string; description: string }> | undefined,
 	toolChoice: BedrockOptions["toolChoice"],
@@ -419,7 +545,10 @@ function convertToolConfig(
 	if (!tools?.length) return undefined;
 	if (toolChoice === "none") return undefined;
 	const bedrockTools = tools.map((tool) => {
-		const strict = resolveJsonSchemaStrictSampling(tool as never, supportsStrictMode);
+		const strict = resolveJsonSchemaStrictSampling(
+			tool as never,
+			supportsStrictMode,
+		);
 		return {
 			toolSpec: {
 				name: tool.name,
@@ -447,6 +576,8 @@ function convertToolConfig(
 	return { tools: bedrockTools, toolChoice: bedrockToolChoice };
 }
 
+// failure diagnostic
+
 function appendBedrockFailureDiagnostic(
 	output: AssistantMessage,
 	error: unknown,
@@ -462,7 +593,8 @@ function appendBedrockFailureDiagnostic(
 	const errorCode = extractBedrockErrorCode(error);
 	if (errorCode !== undefined) details.errorCode = errorCode;
 
-	const requestId = normalizeDiagnosticValue(metadata?.requestId) ?? fallbackRequestId;
+	const requestId =
+		normalizeDiagnosticValue(metadata?.requestId) ?? fallbackRequestId;
 	if (requestId !== undefined) details.requestId = requestId;
 
 	if (Object.keys(details).length === 0) return;
@@ -474,18 +606,30 @@ function appendBedrockFailureDiagnostic(
 	});
 }
 
-function supportsThinkingSignature(model: Model<"bedrock-converse-stream">): boolean {
-	return isAnthropicClaudeModel(model);
+// thinking signature
+
+function supportsThinkingSignature(
+	model: Model<"bedrock-converse-stream">,
+): boolean {
+	return (
+		model.compat?.supportsThinkingSignature ?? isAnthropicClaudeModel(model)
+	);
 }
+
+// headers middleware
 
 function addResponseHeadersMiddleware(
 	client: BedrockRuntimeClient,
-	onResponse: (response: ProviderResponse, model: Model<Api>) => void | Promise<void>,
+	onResponse: (
+		response: ProviderResponse,
+		model: Model<Api>,
+	) => void | Promise<void>,
 	model: Model<Api>,
 	onObserved: () => void,
 ): void {
 	const middleware =
-		(next: (args: unknown) => Promise<{ response?: unknown }>) => async (args: unknown) => {
+		(next: (args: unknown) => Promise<{ response?: unknown }>) =>
+		async (args: unknown) => {
 			const result = await next(args);
 			const providerResponse = toProviderResponse(result.response);
 			if (providerResponse) {
@@ -500,6 +644,8 @@ function addResponseHeadersMiddleware(
 	});
 }
 
+// bedrock target
+
 function isGovCloudBedrockTarget(
 	model: Model<"bedrock-converse-stream">,
 	options: BedrockOptions,
@@ -509,8 +655,12 @@ function isGovCloudBedrockTarget(
 		return true;
 	}
 	const modelId = model.id.toLowerCase();
-	return modelId.startsWith("us-gov.") || modelId.startsWith("arn:aws-us-gov:");
+	return (
+		modelId.startsWith("us-gov.") || modelId.startsWith("arn:aws-us-gov:")
+	);
 }
+
+// RESPONSE HANDLING -----------------------------------------------------------
 
 function handleContentBlockStart(
 	event: {
@@ -534,9 +684,15 @@ function handleContentBlockStart(
 			index,
 		};
 		output.content.push(block);
-		stream.push({ type: "toolcall_start", contentIndex: blocks.length - 1, partial: output });
+		stream.push({
+			type: "toolcall_start",
+			contentIndex: blocks.length - 1,
+			partial: output,
+		});
 	}
 }
+
+// content block
 
 function handleContentBlockStop(
 	event: { contentBlockIndex?: number },
@@ -581,22 +737,41 @@ function handleContentBlockStop(
 	}
 }
 
-function supportsNativeXhighEffort(model: Model<"bedrock-converse-stream">): boolean {
-	return matchesModel(model, ADVANCED_THINKING_MATCHES);
+// xhigh effort
+
+function supportsNativeXhighEffort(
+	model: Model<"bedrock-converse-stream">,
+): boolean {
+	return (
+		model.compat?.supportsNativeXhighEffort ??
+		matchesModel(model, ADVANCED_THINKING_MATCHES)
+	);
 }
 
-function supportsThinkingBlockBinding(model: Model<"bedrock-converse-stream">): boolean {
-	return matchesModel(model, ADVANCED_THINKING_MATCHES);
+// block binding
+
+function supportsThinkingBlockBinding(
+	model: Model<"bedrock-converse-stream">,
+): boolean {
+	return (
+		model.compat?.supportsThinkingBlockBinding ??
+		matchesModel(model, ADVANCED_THINKING_MATCHES)
+	);
 }
+
+// bedrock error
 
 function formatBedrockError(error: unknown): string {
 	const norm = normalizeProviderError(error);
 	const core =
-		!norm.messageCarriesBody && norm.status !== undefined && norm.body !== undefined
+		!norm.messageCarriesBody &&
+		norm.status !== undefined &&
+		norm.body !== undefined
 			? `${norm.status}: ${norm.body}`
 			: norm.message;
 	const dataRetentionHint = /data retention mode/i.test(core)
-		? ` See ${BEDROCK_DATA_RETENTION_DOCS_URL} for supported data retention modes.`
+		? ` See ${BEDROCK_DATA_RETENTION_DOCS_URL} for supported data retention ` +
+			`modes.`
 		: "";
 	if (error instanceof BedrockRuntimeServiceException) {
 		const prefix = BEDROCK_ERROR_PREFIXES[error.name] ?? error.name;
@@ -605,7 +780,11 @@ function formatBedrockError(error: unknown): string {
 	return `${core}${dataRetentionHint}`;
 }
 
-function isAnthropicClaudeModel(model: Model<"bedrock-converse-stream">): boolean {
+// claude model
+
+function isAnthropicClaudeModel(
+	model: Model<"bedrock-converse-stream">,
+): boolean {
 	const id = model.id.toLowerCase();
 	const name = model.name?.toLowerCase() ?? "";
 	return (
@@ -617,6 +796,8 @@ function isAnthropicClaudeModel(model: Model<"bedrock-converse-stream">): boolea
 	);
 }
 
+// system prompt
+
 function buildSystemPrompt(
 	systemPrompt: string | undefined,
 	model: Model<"bedrock-converse-stream">,
@@ -626,7 +807,8 @@ function buildSystemPrompt(
 	if (!systemPrompt) return undefined;
 
 	const blocks: unknown[] = [{ text: sanitizeSurrogates(systemPrompt) }];
-	if (cacheRetention === "none" || !supportsPromptCaching(model, env)) return blocks;
+	if (cacheRetention === "none" || !supportsPromptCaching(model, env))
+		return blocks;
 
 	blocks.push({
 		cachePoint: {
@@ -638,11 +820,10 @@ function buildSystemPrompt(
 	return blocks;
 }
 
-export const streamSimple: StreamFunction<"bedrock-converse-stream", SimpleStreamOptions> = (
-	model,
-	context,
-	options,
-) => {
+export const streamSimple: StreamFunction<
+	"bedrock-converse-stream",
+	SimpleStreamOptions
+> = (model, context, options) => {
 	const base = {
 		...buildBaseOptions(model, context, options, undefined),
 		toolChoice: (options as BedrockOptions | undefined)?.toolChoice,
@@ -667,7 +848,11 @@ export const streamSimple: StreamFunction<"bedrock-converse-stream", SimpleStrea
 			options.reasoning,
 			options.thinkingBudgets,
 		);
-		const maxTokens = clampMaxTokensToContext(model, context, adjusted.maxTokens);
+		const maxTokens = clampMaxTokensToContext(
+			model,
+			context,
+			adjusted.maxTokens,
+		);
 
 		return stream(model, context, {
 			...base,
@@ -677,7 +862,7 @@ export const streamSimple: StreamFunction<"bedrock-converse-stream", SimpleStrea
 				...(options.thinkingBudgets || {}),
 				[clampReasoning(options.reasoning) as string]: Math.min(
 					adjusted.thinkingBudget,
-					Math.max(0, maxTokens - 1024),
+					Math.max(0, maxTokens - MIN_ANSWER_TOKENS),
 				),
 			},
 		});
@@ -690,7 +875,11 @@ export const streamSimple: StreamFunction<"bedrock-converse-stream", SimpleStrea
 	});
 };
 
+// TYPES -----------------------------------------------------------------------
+
 type BedrockEffort = "low" | "medium" | "high" | "xhigh";
+
+// level effort
 
 function mapThinkingLevelToEffort(
 	model: Model<"bedrock-converse-stream">,
@@ -711,6 +900,8 @@ function mapThinkingLevelToEffort(
 			return "high";
 	}
 }
+
+// handle metadata
 
 function handleMetadata(
 	event: {
@@ -734,7 +925,8 @@ function handleMetadata(
 
 		output.usage.cacheWrite1h = event.usage.cacheDetails?.reduce(
 			(total, detail) =>
-				total + (detail.ttl === CacheTTL.ONE_HOUR ? (detail.inputTokens ?? 0) : 0),
+				total +
+				(detail.ttl === CacheTTL.ONE_HOUR ? (detail.inputTokens ?? 0) : 0),
 			0,
 		);
 
@@ -749,6 +941,8 @@ function handleMetadata(
 	}
 }
 
+// request fields
+
 function buildAdditionalModelRequestFields(
 	model: Model<"bedrock-converse-stream">,
 	options: BedrockOptions,
@@ -757,7 +951,8 @@ function buildAdditionalModelRequestFields(
 	if (!isAnthropicClaudeModel(model)) return undefined;
 
 	const display = getThinkingDisplay(model, options);
-	const useBlockBinding = display !== undefined && supportsThinkingBlockBinding(model);
+	const useBlockBinding =
+		display !== undefined && supportsThinkingBlockBinding(model);
 	const adaptive = supportsAdaptiveThinking(model);
 
 	const fields = adaptive
@@ -772,6 +967,8 @@ function buildAdditionalModelRequestFields(
 	return fields;
 }
 
+// thinking display
+
 function getThinkingDisplay(
 	model: Model<"bedrock-converse-stream">,
 	options: BedrockOptions,
@@ -780,6 +977,8 @@ function getThinkingDisplay(
 
 	return options.thinkingDisplay ?? "summarized";
 }
+
+// adaptive fields
 
 function buildAdaptiveFields(
 	model: Model<"bedrock-converse-stream">,
@@ -798,16 +997,21 @@ function buildAdaptiveFields(
 			...blockBinding,
 		},
 		output_config: { effort: mapThinkingLevelToEffort(model, reasoning) },
-		...(useBlockBinding ? { anthropic_beta: [THINKING_BINDING_CONTROLS_BETA] } : {}),
+		...(useBlockBinding
+			? { anthropic_beta: [THINKING_BINDING_CONTROLS_BETA] }
+			: {}),
 	};
 }
+
+// budget fields
 
 function buildBudgetFields(
 	reasoning: ThinkingLevel,
 	budgets: ThinkingBudgets | undefined,
 	display: string | undefined,
 ): Record<string, unknown> {
-	const level = reasoning === "xhigh" || reasoning === "max" ? "high" : reasoning;
+	const level =
+		reasoning === "xhigh" || reasoning === "max" ? "high" : reasoning;
 	const budget = budgets?.[level] ?? DEFAULT_THINKING_BUDGETS[reasoning];
 
 	return {
@@ -818,6 +1022,8 @@ function buildBudgetFields(
 		},
 	};
 }
+
+// prompt caching
 
 function supportsPromptCaching(
 	model: Model<"bedrock-converse-stream">,
@@ -836,6 +1042,8 @@ function supportsPromptCaching(
 
 	return false;
 }
+
+// block delta
 
 function handleContentBlockDelta(
 	event: {
@@ -862,11 +1070,19 @@ function handleContentBlockDelta(
 
 	if (delta?.text !== undefined) {
 		if (!block) {
-			const newBlock: Block = { type: "text", text: "", index: contentBlockIndex };
+			const newBlock: Block = {
+				type: "text",
+				text: "",
+				index: contentBlockIndex,
+			};
 			output.content.push(newBlock);
 			index = blocks.length - 1;
 			block = blocks[index]!;
-			stream.push({ type: "text_start", contentIndex: index, partial: output });
+			stream.push({
+				type: "text_start",
+				contentIndex: index,
+				partial: output,
+			});
 		}
 		if (block.type === "text") {
 			block.text += delta.text;
@@ -878,7 +1094,8 @@ function handleContentBlockDelta(
 			});
 		}
 	} else if (delta?.toolUse && block?.type === "toolCall") {
-		block.partialJson = (block.partialJson || "") + (delta.toolUse.input || "");
+		block.partialJson =
+			(block.partialJson || "") + (delta.toolUse.input || "");
 		block.arguments = parseStreamingJson(block.partialJson);
 		stream.push({
 			type: "toolcall_delta",
@@ -900,7 +1117,11 @@ function handleContentBlockDelta(
 			output.content.push(newBlock);
 			thinkingIndex = blocks.length - 1;
 			thinkingBlock = blocks[thinkingIndex]!;
-			stream.push({ type: "thinking_start", contentIndex: thinkingIndex, partial: output });
+			stream.push({
+				type: "thinking_start",
+				contentIndex: thinkingIndex,
+				partial: output,
+			});
 		}
 
 		if (thinkingBlock?.type === "thinking") {
@@ -916,7 +1137,8 @@ function handleContentBlockDelta(
 
 			if (delta.reasoningContent.signature && !thinkingBlock.redacted) {
 				thinkingBlock.thinkingSignature =
-					(thinkingBlock.thinkingSignature || "") + delta.reasoningContent.signature;
+					(thinkingBlock.thinkingSignature || "") +
+					delta.reasoningContent.signature;
 			}
 
 			if (delta.reasoningContent.redactedContent?.length) {
@@ -932,11 +1154,15 @@ function handleContentBlockDelta(
 					});
 				}
 				thinkingBlock.redactedChunks ??= [];
-				thinkingBlock.redactedChunks.push(delta.reasoningContent.redactedContent);
+				thinkingBlock.redactedChunks.push(
+					delta.reasoningContent.redactedContent,
+				);
 			}
 		}
 	}
 }
+
+// REQUEST BUILDING ------------------------------------------------------------
 
 function convertMessages(
 	context: TranscriptContext,
@@ -955,7 +1181,10 @@ function convertMessages(
 		const message = messages[i]!;
 
 		if (message.role === "user") {
-			result.push({ role: ConversationRole.USER, content: toUserContent(message) });
+			result.push({
+				role: ConversationRole.USER,
+				content: toUserContent(message),
+			});
 			continue;
 		}
 
@@ -973,7 +1202,9 @@ function convertMessages(
 
 		let next = i + 1;
 		while (next < messages.length && messages[next]!.role === "toolResult") {
-			toolResults.push(toToolResultBlock(messages[next] as ToolResultMessage));
+			toolResults.push(
+				toToolResultBlock(messages[next] as ToolResultMessage),
+			);
 			next++;
 		}
 
@@ -986,8 +1217,11 @@ function convertMessages(
 	return result;
 }
 
+// user content
+
 function toUserContent(message: UserMessage): unknown[] {
-	if (typeof message.content === "string") return [createRequiredTextBlock(message.content)];
+	if (typeof message.content === "string")
+		return [createRequiredTextBlock(message.content)];
 
 	const content: unknown[] = [];
 
@@ -1006,6 +1240,8 @@ function toUserContent(message: UserMessage): unknown[] {
 
 	return content.length > 0 ? content : [{ text: EMPTY_TEXT_PLACEHOLDER }];
 }
+
+// assistant content
 
 function toAssistantContent(
 	model: Model<"bedrock-converse-stream">,
@@ -1040,6 +1276,8 @@ function toAssistantContent(
 	return content;
 }
 
+// thinking content
+
 function pushThinkingContent(
 	content: unknown[],
 	model: Model<"bedrock-converse-stream">,
@@ -1047,7 +1285,8 @@ function pushThinkingContent(
 ): void {
 	if (block.redacted) {
 		const redactedContent = decodeRedactedContent(block.thinkingSignature);
-		if (redactedContent?.length) content.push({ reasoningContent: { redactedContent } });
+		if (redactedContent?.length)
+			content.push({ reasoningContent: { redactedContent } });
 
 		return;
 	}
@@ -1066,18 +1305,26 @@ function pushThinkingContent(
 		return;
 	}
 
-	content.push({ reasoningContent: { reasoningText: { text: thinking, signature } } });
+	content.push({
+		reasoningContent: { reasoningText: { text: thinking, signature } },
+	});
 }
+
+// result block
 
 function toToolResultBlock(message: ToolResultMessage): unknown {
 	return {
 		toolResult: {
 			toolUseId: message.toolCallId,
 			content: convertToolResultContent(message.content as never),
-			status: message.isError ? ToolResultStatus.ERROR : ToolResultStatus.SUCCESS,
+			status: message.isError
+				? ToolResultStatus.ERROR
+				: ToolResultStatus.SUCCESS,
 		},
 	};
 }
+
+// cache point
 
 function addCachePoint(
 	messages: Array<{ role: string; content: unknown[] }>,
@@ -1100,35 +1347,19 @@ function addCachePoint(
 	});
 }
 
-export const stream: StreamFunction<"bedrock-converse-stream", BedrockOptions> = (
-	model,
-	context,
-	options = {},
-) => {
+export const stream: StreamFunction<
+	"bedrock-converse-stream",
+	BedrockOptions
+> = (model, context, options = {}) => {
 	const stream = new ReplyStream();
 	const normalizedContext = appendSystemUpdatesAsUser(context);
 
 	(async () => {
-		const output: AssistantMessage = {
-			role: "assistant",
-			content: [],
-			api: "bedrock-converse-stream",
-			provider: model.provider,
-			model: model.id,
-			usage: {
-				input: 0,
-				output: 0,
-				cacheRead: 0,
-				cacheWrite: 0,
-				totalTokens: 0,
-				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-			},
-			stopReason: "pending",
-			timestamp: Date.now(),
-		};
+		const output = createEmptyAssistantMessage(model);
 		const blocks = output.content as Block[];
 
-		const profile = options.profile || getProviderEnvValue("AWS_PROFILE", options.env);
+		const profile =
+			options.profile || getProviderEnvValue("AWS_PROFILE", options.env);
 		const config: Record<string, unknown> = { profile };
 
 		const configuredRegion = getConfiguredBedrockRegion(options);
@@ -1144,7 +1375,8 @@ export const stream: StreamFunction<"bedrock-converse-stream", BedrockOptions> =
 			config.endpoint = model.baseUrl;
 		}
 
-		const skipAuth = getProviderEnvValue("AWS_BEDROCK_SKIP_AUTH", options.env) === "1";
+		const skipAuth =
+			getProviderEnvValue("AWS_BEDROCK_SKIP_AUTH", options.env) === "1";
 		const bearerToken =
 			options.bearerToken ||
 			options.apiKey ||
@@ -1152,8 +1384,13 @@ export const stream: StreamFunction<"bedrock-converse-stream", BedrockOptions> =
 			undefined;
 		const useBearerToken = bearerToken !== undefined && !skipAuth;
 
-		if (typeof process !== "undefined" && (process.versions?.node || process.versions?.bun)) {
-			const arnRegionMatch = model.id.match(/^arn:aws(?:-[a-z0-9-]+)?:bedrock:([a-z0-9-]+):/);
+		if (
+			typeof process !== "undefined" &&
+			(process.versions?.node || process.versions?.bun)
+		) {
+			const arnRegionMatch = model.id.match(
+				/^arn:aws(?:-[a-z0-9-]+)?:bedrock:([a-z0-9-]+):/,
+			);
 			if (arnRegionMatch) {
 				config.region = arnRegionMatch[1];
 			} else if (configuredRegion) {
@@ -1176,19 +1413,26 @@ export const stream: StreamFunction<"bedrock-converse-stream", BedrockOptions> =
 				config.credentials = credentials;
 			}
 
-			const proxyUrl = resolveHttpProxyUrlForTarget(model.baseUrl, options.env);
+			const proxyUrl = resolveHttpProxyUrlForTarget(
+				model.baseUrl,
+				options.env,
+			);
 			if (proxyUrl) {
 				config.requestHandler = new NodeHttpHandler({
 					httpAgent: new HttpProxyAgent(proxyUrl),
 					httpsAgent: new HttpsProxyAgent(proxyUrl),
 				});
-			} else if (getProviderEnvValue("AWS_BEDROCK_FORCE_HTTP1", options.env) === "1") {
+			} else if (
+				getProviderEnvValue("AWS_BEDROCK_FORCE_HTTP1", options.env) === "1"
+			) {
 				config.requestHandler = new NodeHttpHandler();
 			}
 		} else {
 			config.region =
 				configuredRegion ||
-				(endpointRegion && useExplicitEndpoint ? endpointRegion : undefined) ||
+				(endpointRegion && useExplicitEndpoint
+					? endpointRegion
+					: undefined) ||
 				"us-east-1";
 		}
 
@@ -1202,29 +1446,48 @@ export const stream: StreamFunction<"bedrock-converse-stream", BedrockOptions> =
 			timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs > 0
 				? AbortSignal.timeout(Math.floor(timeoutMs))
 				: undefined;
-		const requestSignal = combineAbortSignals([options.signal, timeoutSignal]);
+		const requestSignal = combineAbortSignals([
+			options.signal,
+			timeoutSignal,
+		]);
 		let responseRequestId: string | undefined;
 
 		try {
 			const supportsStrictMode = model.compat?.supportsStrictMode ?? false;
-			const client = new BedrockRuntimeClient(config as BedrockRuntimeClientConfig);
+			const client = new BedrockRuntimeClient(
+				config as BedrockRuntimeClientConfig,
+			);
 			let observedRawResponse = false;
 
 			if (options.onResponse) {
-				addResponseHeadersMiddleware(client, options.onResponse, model, () => {
-					observedRawResponse = true;
-				});
+				addResponseHeadersMiddleware(
+					client,
+					options.onResponse,
+					model,
+					() => {
+						observedRawResponse = true;
+					},
+				);
 			}
 
 			const customHeaders = providerHeadersToRecord(options.headers);
 			if (customHeaders) {
-				addCustomHeadersMiddleware(client, customHeaders as Record<string, string>);
+				addCustomHeadersMiddleware(
+					client,
+					customHeaders as Record<string, string>,
+				);
 			}
 
-			const cacheRetention = resolveCacheRetention(options.cacheRetention, options.env);
+			const cacheRetention = resolveCacheRetention(
+				options.cacheRetention,
+				options.env,
+			);
 			const inferenceMaxTokens =
-				options.maxTokens ?? (isAnthropicClaudeModel(model) ? model.maxTokens : undefined);
-			const initialSystemMessage = getInitialSystemMessage(normalizedContext.messages);
+				options.maxTokens ??
+				(isAnthropicClaudeModel(model) ? model.maxTokens : undefined);
+			const initialSystemMessage = getInitialSystemMessage(
+				normalizedContext.messages,
+			);
 			const initialSystemPrompt = initialSystemMessage
 				? getSystemMessageText(initialSystemMessage)
 				: undefined;
@@ -1237,12 +1500,19 @@ export const stream: StreamFunction<"bedrock-converse-stream", BedrockOptions> =
 					cacheRetention,
 					options.env,
 				) as never,
-				system: buildSystemPrompt(initialSystemPrompt, model, cacheRetention, options.env) as
-					| SystemContentBlock[]
-					| undefined,
+				system: buildSystemPrompt(
+					initialSystemPrompt,
+					model,
+					cacheRetention,
+					options.env,
+				) as SystemContentBlock[] | undefined,
 				inferenceConfig: {
-					...(inferenceMaxTokens !== undefined && { maxTokens: inferenceMaxTokens }),
-					...(options.temperature !== undefined && { temperature: options.temperature }),
+					...(inferenceMaxTokens !== undefined && {
+						maxTokens: inferenceMaxTokens,
+					}),
+					...(options.temperature !== undefined && {
+						temperature: options.temperature,
+					}),
 				},
 				toolConfig: convertToolConfig(
 					getCurrentTools(normalizedContext.messages),
@@ -1258,22 +1528,36 @@ export const stream: StreamFunction<"bedrock-converse-stream", BedrockOptions> =
 				}),
 			};
 
-			const nextCommandInput = await options?.onPayload?.(commandInput, model);
+			const nextCommandInput = await options?.onPayload?.(
+				commandInput,
+				model,
+			);
 			if (nextCommandInput !== undefined) {
 				commandInput = nextCommandInput as ConverseStreamCommandInput;
 			}
 
 			const command = new ConverseStreamCommand(commandInput);
-			const response = await client.send(command, { abortSignal: requestSignal.signal });
-			responseRequestId = normalizeDiagnosticValue(response.$metadata.requestId);
+			const response = await client.send(command, {
+				abortSignal: requestSignal.signal,
+			});
+			responseRequestId = normalizeDiagnosticValue(
+				response.$metadata.requestId,
+			);
 
-			if (!observedRawResponse && response.$metadata.httpStatusCode !== undefined) {
+			if (
+				!observedRawResponse &&
+				response.$metadata.httpStatusCode !== undefined
+			) {
 				const responseHeaders: Record<string, string> = {};
 				if (response.$metadata.requestId) {
-					responseHeaders["x-amzn-requestid"] = response.$metadata.requestId;
+					responseHeaders["x-amzn-requestid"] =
+						response.$metadata.requestId;
 				}
 				await options?.onResponse?.(
-					{ status: response.$metadata.httpStatusCode, headers: responseHeaders },
+					{
+						status: response.$metadata.httpStatusCode,
+						headers: responseHeaders,
+					},
 					model,
 				);
 			}
@@ -1286,14 +1570,31 @@ export const stream: StreamFunction<"bedrock-converse-stream", BedrockOptions> =
 					}
 					stream.push({ type: "start", partial: output });
 				} else if (item.contentBlockStart) {
-					handleContentBlockStart(item.contentBlockStart, blocks, output, stream);
+					handleContentBlockStart(
+						item.contentBlockStart,
+						blocks,
+						output,
+						stream,
+					);
 				} else if (item.contentBlockDelta) {
-					handleContentBlockDelta(item.contentBlockDelta, blocks, output, stream);
+					handleContentBlockDelta(
+						item.contentBlockDelta,
+						blocks,
+						output,
+						stream,
+					);
 				} else if (item.contentBlockStop) {
-					handleContentBlockStop(item.contentBlockStop, blocks, output, stream);
+					handleContentBlockStop(
+						item.contentBlockStop,
+						blocks,
+						output,
+						stream,
+					);
 				} else if (item.messageStop) {
 					output.rawStopReason = item.messageStop.stopReason;
-					const { stopReason, errorMessage } = mapStopReason(item.messageStop.stopReason);
+					const { stopReason, errorMessage } = mapStopReason(
+						item.messageStop.stopReason,
+					);
 					output.stopReason = stopReason;
 					if (errorMessage) {
 						output.errorMessage = errorMessage;
@@ -1314,21 +1615,25 @@ export const stream: StreamFunction<"bedrock-converse-stream", BedrockOptions> =
 			}
 
 			if (options.signal?.aborted) {
-				throw new Error("Request was aborted");
+				throw new Error(ABORTED_MESSAGE);
 			}
 
 			if (output.stopReason === "pending") {
-				throw new Error("No stop reason");
+				throw new Error(NO_STOP_REASON);
 			}
 
 			if (output.stopReason === "error" || output.stopReason === "aborted") {
-				throw new Error(output.errorMessage || "Unknown error");
+				throw new Error(output.errorMessage || UNKNOWN_ERROR);
 			}
 
 			for (const block of output.content) {
 				finalizeStreamingBlock(block as Block);
 			}
-			stream.push({ type: "done", reason: output.stopReason, message: output });
+			stream.push({
+				type: "done",
+				reason: output.stopReason,
+				message: output,
+			});
 			stream.end();
 		} catch (error) {
 			for (const block of output.content) {
@@ -1339,7 +1644,11 @@ export const stream: StreamFunction<"bedrock-converse-stream", BedrockOptions> =
 			if (output.stopReason === "error") {
 				appendBedrockFailureDiagnostic(output, error, responseRequestId);
 			}
-			stream.push({ type: "error", reason: output.stopReason, error: output });
+			stream.push({
+				type: "error",
+				reason: output.stopReason,
+				error: output,
+			});
 			stream.end();
 		} finally {
 			requestSignal.cleanup();
