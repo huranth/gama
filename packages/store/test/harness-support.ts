@@ -1,18 +1,28 @@
+// HARNESS SUPPORT -------------------------------------------------------------
+
 import type {
 	AssistantMessage,
 	Message,
+	Models,
 	StopReason,
 	SystemMessage,
 	ToolCall,
 	ToolResultMessage,
 	UserMessage,
 } from "@huranth/gama-ai";
-import { createModels, Type } from "@huranth/gama-ai";
+import {
+	createModels,
+	fauxAssistantMessage,
+	fauxText,
+	Type,
+} from "@huranth/gama-ai";
+import type { Context } from "@huranth/gama-bus";
 import {
 	type AnyTask,
 	createRegistry,
 	defineExtension,
 	defineTool,
+	type EntryRecord,
 	type Extension,
 	Harness,
 	type HooksOf,
@@ -22,10 +32,16 @@ import {
 	type Storage,
 	section,
 	type ToolRegistration,
+	ToolResultEntry,
 } from "@huranth/gama-durable";
 import { context } from "./session-support.ts";
 
-export function tool(name: string, description = `${name} tool`): ToolRegistration {
+// tool
+
+export function tool(
+	name: string,
+	description = `${name} tool`,
+): ToolRegistration {
 	return defineTool({
 		name,
 		description,
@@ -34,15 +50,23 @@ export function tool(name: string, description = `${name} tool`): ToolRegistrati
 	});
 }
 
+// open harness
+
 export async function openHarness(
 	storage: Storage,
 	toolNames: readonly string[] = [],
-	options: { readonly registry?: Registry; readonly onReport?: (error: unknown) => void } = {},
+	options: {
+		readonly registry?: Registry;
+		readonly onReport?: (error: unknown) => void;
+	} = {},
 ): Promise<{ readonly harness: Harness; readonly registry: Registry }> {
 	const registry = options.registry ?? createRegistry();
 	if (toolNames.length > 0) {
 		registry.install(
-			defineExtension({ name: "tools", tools: toolNames.map((name) => tool(name)) }),
+			defineExtension({
+				name: "tools",
+				tools: toolNames.map((name) => tool(name)),
+			}),
 		);
 	}
 
@@ -51,20 +75,29 @@ export async function openHarness(
 		{
 			models: createModels(),
 			registry,
-			...(options.onReport === undefined ? {} : { onReport: options.onReport }),
+			...(options.onReport === undefined
+				? {}
+				: { onReport: options.onReport }),
 		},
 		context,
 	);
 	return { harness, registry };
 }
 
+// user
+
 export function user(text: string): UserMessage {
 	return { role: "user", content: text, timestamp: 1 };
 }
 
+// assistant
+
 export function assistant(
 	text: string,
-	options: { readonly calls?: readonly string[]; readonly stopReason?: StopReason } = {},
+	options: {
+		readonly calls?: readonly string[];
+		readonly stopReason?: StopReason;
+	} = {},
 ): AssistantMessage {
 	const calls: ToolCall[] = (options.calls ?? []).map((id) => ({
 		type: "toolCall",
@@ -91,7 +124,12 @@ export function assistant(
 	};
 }
 
-export function toolResult(id: string, text = `result ${id}`): ToolResultMessage {
+// tool result
+
+export function toolResult(
+	id: string,
+	text = `result ${id}`,
+): ToolResultMessage {
 	return {
 		role: "toolResult",
 		toolCallId: id,
@@ -102,20 +140,28 @@ export function toolResult(id: string, text = `result ${id}`): ToolResultMessage
 	};
 }
 
+// system
+
 export function system(sections: Record<string, string | null>): SystemMessage {
 	return { role: "system", content: "", sections, timestamp: 4 };
 }
+
+// describe message
 
 export function describeMessage(message: Message): string {
 	switch (message.role) {
 		case "user":
 			return `user:${message.content as string}`;
 		case "assistant": {
-			const text = message.content.find((content) => content.type === "text");
+			const text = message.content.find(
+				(content) => content.type === "text",
+			);
 			return `assistant:${text?.type === "text" ? text.text : ""}`;
 		}
 		case "toolResult": {
-			const text = message.content.find((content) => content.type === "text");
+			const text = message.content.find(
+				(content) => content.type === "text",
+			);
 			const body = text?.type === "text" ? text.text : "";
 			return `result:${message.toolCallId}:${message.isError ? "error" : body}`;
 		}
@@ -124,7 +170,37 @@ export function describeMessage(message: Message): string {
 	}
 }
 
+// drained
+
+export async function drained(): Promise<void> {
+	await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+// answer
+
+export function answer(text: string): AssistantMessage {
+	return fauxAssistantMessage([fauxText(text)]);
+}
+
+// with signal
+
+export function withSignal(signal: AbortSignal): Context {
+	return { ...context, abortSignal: signal };
+}
+
+// results
+
+export function results(entries: readonly EntryRecord[]): ToolResultMessage[] {
+	return entries
+		.filter((entry) => ToolResultEntry.is(entry))
+		.map((entry) => entry.model![0] as ToolResultMessage);
+}
+
+// TYPES -----------------------------------------------------------------------
+
 export type Installed = { dispose(): void };
+
+// install one
 
 function installOne<Tool extends ToolRegistration>(
 	registry: Registry<Tool>,
@@ -134,6 +210,8 @@ function installOne<Tool extends ToolRegistration>(
 	return { dispose: () => registry.uninstall(extension) };
 }
 
+// add tool
+
 export function addTool<Tool extends ToolRegistration>(
 	registry: Registry<Tool>,
 	tool: Tool,
@@ -141,6 +219,8 @@ export function addTool<Tool extends ToolRegistration>(
 ): Installed {
 	return installOne(registry, defineExtension<Tool>({ name, tools: [tool] }));
 }
+
+// add task
 
 export function addTask(
 	registry: Registry,
@@ -152,14 +232,21 @@ export function addTask(
 
 let hookExtensions = 0;
 
+// add hooks
+
 export function addHooks<K extends AnyTask>(
 	registry: Registry,
 	task: K,
 	handlers: Partial<HooksOf<K>>,
 	name = `hooks:${++hookExtensions}`,
 ): Installed {
-	return installOne(registry, defineExtension({ name, hooks: [hook(task, handlers)] }));
+	return installOne(
+		registry,
+		defineExtension({ name, hooks: [hook(task, handlers)] }),
+	);
 }
+
+// add section
 
 export function addSection<Tool extends ToolRegistration = ToolRegistration>(
 	registry: Registry<Tool>,
@@ -170,6 +257,27 @@ export function addSection<Tool extends ToolRegistration = ToolRegistration>(
 ): Installed {
 	return installOne(
 		registry,
-		defineExtension<Tool>({ name, sections: [section(key, render, options)] }),
+		defineExtension<Tool>({
+			name,
+			sections: [section(key, render, options)],
+		}),
 	);
+}
+
+// invalid stream
+
+export function invalidFinalStream(): ReturnType<Models["streamSimple"]> {
+	const events = async function* () {
+		yield {
+			type: "start",
+			partial: fauxAssistantMessage("partial", { stopReason: "pending" }),
+		};
+		await new Promise((resolve) => setTimeout(resolve, 300));
+	};
+	const final = { ...fauxAssistantMessage("final"), invalid: () => {} };
+
+	return {
+		[Symbol.asyncIterator]: events,
+		result: async () => final,
+	} as unknown as ReturnType<Models["streamSimple"]>;
 }

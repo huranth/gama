@@ -1,3 +1,5 @@
+// HARNESS REGISTRY ------------------------------------------------------------
+
 import { Type } from "@huranth/gama-ai";
 import {
 	type AgentState,
@@ -16,10 +18,18 @@ import {
 	wrapTool,
 } from "@huranth/gama-durable";
 import { describe, expect, it } from "vitest";
-import { agentHooks, resolveAgent, resolveSettings } from "../src/engine/agent.ts";
+import {
+	agentHooks,
+	resolveAgent,
+	resolveSettings,
+} from "../src/engine/agent.ts";
 import { context } from "./session-support.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 type AppTool = ToolRegistration & { readonly snippet?: string };
+
+// tool
 
 function tool(name: string, extra: Partial<AppTool> = {}): AppTool {
 	return {
@@ -31,6 +41,8 @@ function tool(name: string, extra: Partial<AppTool> = {}): AppTool {
 	};
 }
 
+// task
+
 function task(name: string, version = 1) {
 	return defineTask<undefined, { phase: "run" }, null>({
 		name,
@@ -41,9 +53,13 @@ function task(name: string, version = 1) {
 	});
 }
 
+// names
+
 function names(items: readonly { readonly name: string }[]): string[] {
 	return items.map((item) => item.name);
 }
+
+// resolve
 
 function resolve(
 	state: AgentState | undefined,
@@ -51,8 +67,12 @@ function resolve(
 	settings: HarnessSettings = {},
 	reports: unknown[] = [],
 ) {
-	return resolveAgent(state, snapshot, resolveSettings(settings), (error) => reports.push(error));
+	return resolveAgent(state, snapshot, resolveSettings(settings), (error) =>
+		reports.push(error),
+	);
 }
+
+// rendered
 
 async function rendered(
 	agent: ReturnType<typeof resolve>,
@@ -62,12 +82,18 @@ async function rendered(
 		agent,
 		env: undefined,
 		shown: {},
-		read: { snapshot: async () => undefined, snapshotAsOf: async () => undefined },
+		read: {
+			snapshot: async () => undefined,
+			snapshotAsOf: async () => undefined,
+		},
 	};
 	return Promise.all(
 		agent.sections.map(
 			async (item) =>
-				[item.key, await item.render(input, context)] as [string, string | undefined],
+				[item.key, await item.render(input, context)] as [
+					string,
+					string | undefined,
+				],
 		),
 	);
 }
@@ -76,12 +102,17 @@ describe("registry", () => {
 	it("installs, replaces in place, and uninstalls extensions by name", () => {
 		const registry = createRegistry<AppTool>();
 		const listener: string[] = [];
-		registry.subscribe(() => listener.push(names(registry.snapshot().installed()).join(",")));
+		registry.subscribe(() =>
+			listener.push(names(registry.snapshot().installed()).join(",")),
+		);
 		const a = defineExtension<AppTool>({
 			name: "a",
 			tools: [tool("read", { snippet: "Read files" })],
 		});
-		const b = defineExtension<AppTool>({ name: "b", tools: [tool("read"), tool("bash")] });
+		const b = defineExtension<AppTool>({
+			name: "b",
+			tools: [tool("read"), tool("bash")],
+		});
 		registry.install(a);
 		registry.install(b);
 		const before = registry.snapshot();
@@ -105,45 +136,78 @@ describe("registry", () => {
 		expect(listener).toEqual(["a", "a,b", "a,b", "b", "b,a"]);
 	});
 
-	it("validates the registry after an install and publishes nothing when invalid", () => {
-		const registry = createRegistry();
-		const Tasks = defineExtension({ name: "tasks", tasks: [task("app.index")] });
-		registry.install(Tasks);
-		const published: number[] = [];
-		registry.subscribe(() => published.push(1));
-		const before = registry.snapshot();
-		const invalid = [
-			[
-				defineExtension({ name: "x", tools: [tool("read"), tool("read")] }),
-				"Duplicate tool: read",
-			],
-			[
-				defineExtension({
-					name: "x",
-					sections: [section("a", () => "1"), section("a", () => "2")],
-				}),
-				"Duplicate section",
-			],
-			[defineExtension({ name: "x", sections: [section("Bad Key", () => "")] }), "must match"],
-			[
-				defineExtension({ name: "x", sections: [section("instructions", () => "")] }),
-				"Reserved key",
-			],
-			[defineExtension({ name: "x", tasks: [task("gama.generation")] }), "Duplicate task"],
-			[defineExtension({ name: "x", tasks: [task("app.index")] }), "Duplicate task"],
-		] as const;
-		for (const [extension, message] of invalid)
-			expect(() => registry.install(extension)).toThrow(message);
-		expect(registry.snapshot()).toBe(before);
-		expect(published).toEqual([]);
-		registry.install(defineExtension({ name: "tasks", tasks: [task("app.index", 2)] }));
-		expect(registry.snapshot().task("app.index")?.definition.version).toBe(2);
-	});
+	it(
+		"validates the registry after an install and publishes nothing when " +
+			"invalid",
+		() => {
+			const registry = createRegistry();
+			const Tasks = defineExtension({
+				name: "tasks",
+				tasks: [task("app.index")],
+			});
+			registry.install(Tasks);
+			const published: number[] = [];
+			registry.subscribe(() => published.push(1));
+			const before = registry.snapshot();
+			const invalid = [
+				[
+					defineExtension({
+						name: "x",
+						tools: [tool("read"), tool("read")],
+					}),
+					"Duplicate tool: read",
+				],
+				[
+					defineExtension({
+						name: "x",
+						sections: [section("a", () => "1"), section("a", () => "2")],
+					}),
+					"Duplicate section",
+				],
+				[
+					defineExtension({
+						name: "x",
+						sections: [section("Bad Key", () => "")],
+					}),
+					"must match",
+				],
+				[
+					defineExtension({
+						name: "x",
+						sections: [section("instructions", () => "")],
+					}),
+					"Reserved key",
+				],
+				[
+					defineExtension({ name: "x", tasks: [task("gama.generation")] }),
+					"Duplicate task",
+				],
+				[
+					defineExtension({ name: "x", tasks: [task("app.index")] }),
+					"Duplicate task",
+				],
+			] as const;
+			for (const [extension, message] of invalid)
+				expect(() => registry.install(extension)).toThrow(message);
+			expect(registry.snapshot()).toBe(before);
+			expect(published).toEqual([]);
+			registry.install(
+				defineExtension({ name: "tasks", tasks: [task("app.index", 2)] }),
+			);
+			expect(registry.snapshot().task("app.index")?.definition.version).toBe(
+				2,
+			);
+		},
+	);
 
 	it("always holds the built-in tasks, which are not an extension", () => {
 		const registry = createRegistry();
 		expect(registry.snapshot().installed()).toEqual([]);
-		expect(registry.snapshot().tasks()).toEqual([GenerationTask, ToolTask, CompactionTask]);
+		expect(registry.snapshot().tasks()).toEqual([
+			GenerationTask,
+			ToolTask,
+			CompactionTask,
+		]);
 		const custom = task("app.custom");
 		registry.install(defineExtension({ name: "custom", tasks: [custom] }));
 		expect(registry.snapshot().tasks()).toEqual([
@@ -184,158 +248,247 @@ describe("agent resolution", () => {
 	}
 	const snapshot = registry.snapshot();
 
-	it("selects the default, an array, or the default edited by add and remove", () => {
-		expect(names(resolve(undefined, snapshot).extensions)).toEqual([
-			"coding",
-			"skills",
-			"reviewer",
-		]);
-		const settings = { extensions: [Coding, Skills] };
-		expect(names(resolve({}, snapshot, settings).extensions)).toEqual(["coding", "skills"]);
-		expect(
-			names(resolve({ extensions: ["reviewer", "coding"] }, snapshot, settings).extensions),
-		).toEqual(["reviewer", "coding"]);
-		const edited = { extensions: { add: ["reviewer", "coding", "gone"], remove: ["skills"] } };
-		expect(names(resolve(edited, snapshot, settings).extensions)).toEqual(["coding", "reviewer"]);
-		const stale = { extensions: [defineExtension({ name: "skills" }), Skills] };
-		expect(resolve({}, snapshot, stale).extensions).toEqual([Skills]);
-	});
+	it(
+		"selects the default, an array, or " +
+			"the default edited by add and remove",
+		() => {
+			expect(names(resolve(undefined, snapshot).extensions)).toEqual([
+				"coding",
+				"skills",
+				"reviewer",
+			]);
+			const settings = { extensions: [Coding, Skills] };
+			expect(names(resolve({}, snapshot, settings).extensions)).toEqual([
+				"coding",
+				"skills",
+			]);
+			expect(
+				names(
+					resolve(
+						{ extensions: ["reviewer", "coding"] },
+						snapshot,
+						settings,
+					).extensions,
+				),
+			).toEqual(["reviewer", "coding"]);
+			const edited = {
+				extensions: {
+					add: ["reviewer", "coding", "gone"],
+					remove: ["skills"],
+				},
+			};
+			expect(names(resolve(edited, snapshot, settings).extensions)).toEqual([
+				"coding",
+				"reviewer",
+			]);
+			const stale = {
+				extensions: [defineExtension({ name: "skills" }), Skills],
+			};
+			expect(resolve({}, snapshot, stale).extensions).toEqual([Skills]);
+		},
+	);
 
-	it("skips uninstalled names and resolves them again once they are installed", () => {
-		const local = createRegistry<AppTool>();
-		local.install(Coding);
-		const state: AgentState = { extensions: ["coding", "skills"] };
-		expect(names(resolve(state, local.snapshot()).extensions)).toEqual(["coding"]);
-		local.install(Skills);
-		expect(names(resolve(state, local.snapshot()).extensions)).toEqual(["coding", "skills"]);
-	});
+	it(
+		"skips uninstalled names and resolves them again once they are " +
+			"installed",
+		() => {
+			const local = createRegistry<AppTool>();
+			local.install(Coding);
+			const state: AgentState = { extensions: ["coding", "skills"] };
+			expect(names(resolve(state, local.snapshot()).extensions)).toEqual([
+				"coding",
+			]);
+			local.install(Skills);
+			expect(names(resolve(state, local.snapshot()).extensions)).toEqual([
+				"coding",
+				"skills",
+			]);
+		},
+	);
 
-	it("replaces same-name tools in place, wraps the winner, then applies the filter", () => {
-		const local = createRegistry<AppTool>();
-		const venvBash = tool("bash", { description: "venv bash" });
-		const calls: string[] = [];
-		const Venv = defineExtension<AppTool>({ name: "venv", tools: [venvBash] });
-		const Timing = defineExtension<AppTool>({
-			name: "timing",
-			wraps: [
-				wrapTool(bash, (inner) => ({ ...inner, description: `${inner.description} (timed)` })),
-				wrapTool(bash, (inner) => ({ ...inner, description: `${inner.description} [2]` })),
-				wrapTool(tool("grep"), () => {
-					calls.push("grep");
-					return tool("grep");
-				}),
-			],
-		});
-		for (const extension of [Coding, Venv, Timing]) {
-			local.install(extension);
-		}
-		const reports: unknown[] = [];
-		const agent = resolve(undefined, local.snapshot(), {}, reports);
-		expect(agent.tools.map((each) => [each.name, each.description])).toEqual([
-			["read", "read tool"],
-			["bash", "venv bash (timed) [2]"],
-			["edit", "edit tool"],
-		]);
-		expect(reports).toEqual([]);
-		expect(calls).toEqual([]);
+	it(
+		"replaces same-name tools in place, wraps the winner, then applies the " +
+			"filter",
+		() => {
+			const local = createRegistry<AppTool>();
+			const venvBash = tool("bash", { description: "venv bash" });
+			const calls: string[] = [];
+			const Venv = defineExtension<AppTool>({
+				name: "venv",
+				tools: [venvBash],
+			});
+			const Timing = defineExtension<AppTool>({
+				name: "timing",
+				wraps: [
+					wrapTool(bash, (inner) => ({
+						...inner,
+						description: `${inner.description} (timed)`,
+					})),
+					wrapTool(bash, (inner) => ({
+						...inner,
+						description: `${inner.description} [2]`,
+					})),
+					wrapTool(tool("grep"), () => {
+						calls.push("grep");
+						return tool("grep");
+					}),
+				],
+			});
+			for (const extension of [Coding, Venv, Timing]) {
+				local.install(extension);
+			}
+			const reports: unknown[] = [];
+			const agent = resolve(undefined, local.snapshot(), {}, reports);
+			expect(
+				agent.tools.map((each) => [each.name, each.description]),
+			).toEqual([
+				["read", "read tool"],
+				["bash", "venv bash (timed) [2]"],
+				["edit", "edit tool"],
+			]);
+			expect(reports).toEqual([]);
+			expect(calls).toEqual([]);
 
-		const filtered = resolve({ tools: ["edit", "missing", "read", "edit"] }, local.snapshot());
-		expect(names(filtered.tools)).toEqual(["edit", "read"]);
-		expect(names(resolve({ tools: { remove: ["bash"] } }, local.snapshot()).tools)).toEqual([
-			"read",
-			"edit",
-		]);
-	});
-
-	it("drops a tool or section whose wrapper throws or renames it and reports the failure", () => {
-		const local = createRegistry<AppTool>();
-		const Broken = defineExtension<AppTool>({
-			name: "broken",
-			wraps: [
-				wrapTool(read, () => {
-					throw new Error("wrapper failed");
-				}),
-				wrapTool(edit, (inner) => ({ ...inner, name: "renamed" })),
-				wrapSection("cwd", () => {
-					throw new Error("section wrapper failed");
-				}),
-			],
-		});
-		local.install(Coding);
-		local.install(Broken);
-		const reports: unknown[] = [];
-		const agent = resolve(undefined, local.snapshot(), {}, reports);
-		expect(names(agent.tools)).toEqual(["bash"]);
-		expect(agent.sections.map((each) => each.key)).toEqual(["preamble"]);
-		expect(reports.map((error) => (error as Error).message)).toEqual([
-			"wrapper failed",
-			"Wrapper renamed: edit",
-			"section wrapper failed",
-		]);
-	});
-
-	it("orders sections by extension, replaces keys in place, renders instructions last", async () => {
-		const local = createRegistry<AppTool>();
-		const Override = defineExtension<AppTool>({
-			name: "override",
-			sections: [section("preamble", () => "You review.", { tag: false })],
-			wraps: [
-				wrapSection("cwd", (inner) => ({
-					...inner,
-					render: async (input, ctx) => `${await inner.render(input, ctx)}!`,
-				})),
-				wrapSection("instructions", () => {
-					throw new Error("never");
-				}),
-			],
-		});
-		for (const extension of [Coding, Skills, Override]) {
-			local.install(extension);
-		}
-		const reports: unknown[] = [];
-		const agent = resolve({ instructions: "Be terse." }, local.snapshot(), {}, reports);
-		expect(await rendered(agent)).toEqual([
-			["preamble", "You review."],
-			["cwd", "/repo!"],
-			["skills", "S"],
-			["instructions", "Be terse."],
-		]);
-		expect(agent.sections.at(-1)!.tag).toBeUndefined();
-		expect(reports).toEqual([]);
-	});
-
-	it("collects hooks of selected extensions in order and applies defaults", () => {
-		const local = createRegistry<AppTool>();
-		const first = { beforeTool: () => undefined };
-		const second = { beforeTool: () => undefined };
-		const onYield = { onYield: () => undefined };
-		local.install(
-			defineExtension<AppTool>({
-				name: "a",
-				hooks: [hook(ToolTask, first), hook(GenerationTask, onYield)],
-			}),
-		);
-		local.install(defineExtension<AppTool>({ name: "b", hooks: [hook(ToolTask, second)] }));
-		expect(agentHooks(resolve(undefined, local.snapshot()), "gama.tool")).toEqual([
-			first,
-			second,
-		]);
-		expect(
-			agentHooks(resolve({ extensions: ["b", "a"] }, local.snapshot()), "gama.tool"),
-		).toEqual([second, first]);
-		expect(
-			agentHooks(resolve({ extensions: ["b"] }, local.snapshot()), "gama.generation"),
-		).toEqual([]);
-
-		const defaults = resolve(undefined, local.snapshot());
-		expect(defaults.model).toBeUndefined();
-		expect(defaults.thinkingLevel).toBe("off");
-		expect(defaults.cwd).toBeUndefined();
-		expect(
-			resolve(
-				{ model: { provider: "p", modelId: "m" }, thinkingLevel: "high", cwd: "/w" },
+			const filtered = resolve(
+				{ tools: ["edit", "missing", "read", "edit"] },
 				local.snapshot(),
-			),
-		).toMatchObject({ model: { provider: "p", modelId: "m" }, thinkingLevel: "high", cwd: "/w" });
-	});
+			);
+			expect(names(filtered.tools)).toEqual(["edit", "read"]);
+			expect(
+				names(
+					resolve({ tools: { remove: ["bash"] } }, local.snapshot()).tools,
+				),
+			).toEqual(["read", "edit"]);
+		},
+	);
+
+	it(
+		"drops a tool or section whose wrapper throws or renames it and reports " +
+			"the failure",
+		() => {
+			const local = createRegistry<AppTool>();
+			const Broken = defineExtension<AppTool>({
+				name: "broken",
+				wraps: [
+					wrapTool(read, () => {
+						throw new Error("wrapper failed");
+					}),
+					wrapTool(edit, (inner) => ({ ...inner, name: "renamed" })),
+					wrapSection("cwd", () => {
+						throw new Error("section wrapper failed");
+					}),
+				],
+			});
+			local.install(Coding);
+			local.install(Broken);
+			const reports: unknown[] = [];
+			const agent = resolve(undefined, local.snapshot(), {}, reports);
+			expect(names(agent.tools)).toEqual(["bash"]);
+			expect(agent.sections.map((each) => each.key)).toEqual(["preamble"]);
+			expect(reports.map((error) => (error as Error).message)).toEqual([
+				"wrapper failed",
+				"Wrapper renamed: edit",
+				"section wrapper failed",
+			]);
+		},
+	);
+
+	it(
+		"orders sections by extension, replaces keys in place, renders " +
+			"instructions last",
+		async () => {
+			const local = createRegistry<AppTool>();
+			const Override = defineExtension<AppTool>({
+				name: "override",
+				sections: [
+					section("preamble", () => "You review.", { tag: false }),
+				],
+				wraps: [
+					wrapSection("cwd", (inner) => ({
+						...inner,
+						render: async (input, ctx) =>
+							`${await inner.render(input, ctx)}!`,
+					})),
+					wrapSection("instructions", () => {
+						throw new Error("never");
+					}),
+				],
+			});
+			for (const extension of [Coding, Skills, Override]) {
+				local.install(extension);
+			}
+			const reports: unknown[] = [];
+			const agent = resolve(
+				{ instructions: "Be terse." },
+				local.snapshot(),
+				{},
+				reports,
+			);
+			expect(await rendered(agent)).toEqual([
+				["preamble", "You review."],
+				["cwd", "/repo!"],
+				["skills", "S"],
+				["instructions", "Be terse."],
+			]);
+			expect(agent.sections.at(-1)!.tag).toBeUndefined();
+			expect(reports).toEqual([]);
+		},
+	);
+
+	it(
+		"collects hooks of selected extensions " +
+			"in order and applies defaults",
+		() => {
+			const local = createRegistry<AppTool>();
+			const first = { beforeTool: () => undefined };
+			const second = { beforeTool: () => undefined };
+			const onYield = { onYield: () => undefined };
+			local.install(
+				defineExtension<AppTool>({
+					name: "a",
+					hooks: [hook(ToolTask, first), hook(GenerationTask, onYield)],
+				}),
+			);
+			local.install(
+				defineExtension<AppTool>({
+					name: "b",
+					hooks: [hook(ToolTask, second)],
+				}),
+			);
+			expect(
+				agentHooks(resolve(undefined, local.snapshot()), "gama.tool"),
+			).toEqual([first, second]);
+			expect(
+				agentHooks(
+					resolve({ extensions: ["b", "a"] }, local.snapshot()),
+					"gama.tool",
+				),
+			).toEqual([second, first]);
+			expect(
+				agentHooks(
+					resolve({ extensions: ["b"] }, local.snapshot()),
+					"gama.generation",
+				),
+			).toEqual([]);
+
+			const defaults = resolve(undefined, local.snapshot());
+			expect(defaults.model).toBeUndefined();
+			expect(defaults.thinkingLevel).toBe("off");
+			expect(defaults.cwd).toBeUndefined();
+			expect(
+				resolve(
+					{
+						model: { provider: "p", modelId: "m" },
+						thinkingLevel: "high",
+						cwd: "/w",
+					},
+					local.snapshot(),
+				),
+			).toMatchObject({
+				model: { provider: "p", modelId: "m" },
+				thinkingLevel: "high",
+				cwd: "/w",
+			});
+		},
+	);
 });

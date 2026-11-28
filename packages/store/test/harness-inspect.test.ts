@@ -1,10 +1,21 @@
-import { defineTask, MemoryStorage, type TaskId, type TaskInspection } from "@huranth/gama-durable";
+// HARNESS INSPECT -------------------------------------------------------------
+
+import {
+	defineTask,
+	MemoryStorage,
+	type TaskId,
+	type TaskInspection,
+} from "@huranth/gama-durable";
 import { describe, expect, it } from "vitest";
 import { chatSetup, openChat, unanswered, waitFor } from "./chat-support.ts";
 import { context } from "./session-support.ts";
 import { completed, deferred, eventually, openTasks } from "./task-support.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 type Step = { phase: "run" };
+
+// task
 
 function task(
 	name: string,
@@ -34,6 +45,8 @@ function task(
 	});
 }
 
+// state of
+
 function stateOf(
 	tasks: readonly TaskInspection[],
 	id: TaskId,
@@ -46,7 +59,11 @@ describe("Harness.inspect()", () => {
 		const gate = deferred();
 		const Gate = task("test.gate", 1, { gate: gate.promise });
 		let gateId: TaskId | undefined;
-		const Dependent = defineTask<null, { phase: "wait" } | { phase: "done" }, null>({
+		const Dependent = defineTask<
+			null,
+			{ phase: "wait" } | { phase: "done" },
+			null
+		>({
 			name: "test.dependent",
 			version: 1,
 			initial: () => ({ phase: "wait" }),
@@ -54,11 +71,17 @@ describe("Harness.inspect()", () => {
 				wait: async (_task, runtime, ctx) => {
 					const checkpoint = { phase: "done" } as const;
 					await runtime.commit(
-						() => ({ status: "waiting", checkpoint, on: [gateId!], policy: "allSettled" }),
+						() => ({
+							status: "waiting",
+							checkpoint,
+							on: [gateId!],
+							policy: "allSettled",
+						}),
 						ctx,
 					);
 				},
-				done: async (_task, runtime, ctx) => runtime.commit(() => completed(null), ctx),
+				done: async (_task, runtime, ctx) =>
+					runtime.commit(() => completed(null), ctx),
 			},
 			abort: async () => {},
 		});
@@ -82,7 +105,9 @@ describe("Harness.inspect()", () => {
 		const { harness } = await openTasks(new MemoryStorage(), registered);
 		const root = await harness.root(context);
 		const ids = await root.commit(async (tx) => {
-			gateId = await tx.createTask(Gate, null, { ownership: { kind: "conversation" } });
+			gateId = await tx.createTask(Gate, null, {
+				ownership: { kind: "conversation" },
+			});
 			return {
 				gate: gateId,
 				dependent: await tx.createTask(Dependent, null, {
@@ -91,9 +116,13 @@ describe("Harness.inspect()", () => {
 				migrating: await tx.createTask(task("test.migrating", 1), null, {
 					ownership: { kind: "conversation" },
 				}),
-				noMigration: await tx.createTask(task("test.no-migration", 1), null, {
-					ownership: { kind: "conversation" },
-				}),
+				noMigration: await tx.createTask(
+					task("test.no-migration", 1),
+					null,
+					{
+						ownership: { kind: "conversation" },
+					},
+				),
 				failing: await tx.createTask(task("test.failing", 1), null, {
 					ownership: { kind: "conversation" },
 				}),
@@ -108,11 +137,25 @@ describe("Harness.inspect()", () => {
 
 		const paused = await harness.inspect(context);
 		expect(paused.scheduling).toBe("paused");
-		expect(paused.tasks.map((entry) => entry.record.id)).toEqual(Object.values(ids));
-		expect(stateOf(paused.tasks, ids.gate)).toEqual({ kind: "ready", migrates: false });
-		expect(stateOf(paused.tasks, ids.dependent)).toEqual({ kind: "ready", migrates: false });
-		expect(stateOf(paused.tasks, ids.migrating)).toEqual({ kind: "ready", migrates: true });
-		expect(stateOf(paused.tasks, ids.failing)).toEqual({ kind: "ready", migrates: true });
+		expect(paused.tasks.map((entry) => entry.record.id)).toEqual(
+			Object.values(ids),
+		);
+		expect(stateOf(paused.tasks, ids.gate)).toEqual({
+			kind: "ready",
+			migrates: false,
+		});
+		expect(stateOf(paused.tasks, ids.dependent)).toEqual({
+			kind: "ready",
+			migrates: false,
+		});
+		expect(stateOf(paused.tasks, ids.migrating)).toEqual({
+			kind: "ready",
+			migrates: true,
+		});
+		expect(stateOf(paused.tasks, ids.failing)).toEqual({
+			kind: "ready",
+			migrates: true,
+		});
 		expect(stateOf(paused.tasks, ids.noMigration)).toMatchObject({
 			kind: "blocked",
 			reason: "migration_failed",
@@ -140,7 +183,10 @@ describe("Harness.inspect()", () => {
 				stateOf(running.tasks, ids.dependent)?.kind === "waiting"
 			);
 		});
-		expect(stateOf(running.tasks, ids.dependent)).toEqual({ kind: "waiting", on: [ids.gate] });
+		expect(stateOf(running.tasks, ids.dependent)).toEqual({
+			kind: "waiting",
+			on: [ids.gate],
+		});
 		expect(running.scheduling).toBe("running");
 		expect(stateOf(running.tasks, ids.gate)).toEqual({ kind: "running" });
 		expect(stateOf(running.tasks, ids.migrating)).toBeUndefined();
@@ -167,16 +213,22 @@ describe("Harness.inspect()", () => {
 		const busy = unanswered();
 		setup.faux.setResponses([busy.step]);
 		const { harness, root } = await openChat(new MemoryStorage(), setup);
-		const other = await harness.createConversation({ ownership: { kind: "ownerless" } }, context);
+		const other = await harness.createConversation(
+			{ ownership: { kind: "ownerless" } },
+			context,
+		);
 		await other.submit({ type: "write", entry: { kind: "note" } }, context);
-		const input = await root.submit({ type: "input", content: "hi" }, context);
+		const input = await root.submit(
+			{ type: "input", content: "hi" },
+			context,
+		);
 		await busy.reached;
 
 		const inspection = await harness.inspect(context);
 		expect(inspection.submissions).toEqual([await input.status(context)]);
-		expect(inspection.tasks.map((entry) => [entry.record.kind, entry.state.kind])).toEqual([
-			["gama.generation", "running"],
-		]);
+		expect(
+			inspection.tasks.map((entry) => [entry.record.kind, entry.state.kind]),
+		).toEqual([["gama.generation", "running"]]);
 		await harness.close(context);
 	});
 });

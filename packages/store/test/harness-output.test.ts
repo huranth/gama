@@ -1,3 +1,5 @@
+// HARNESS OUTPUT --------------------------------------------------------------
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	boundOutput,
@@ -6,6 +8,8 @@ import {
 	Progress,
 	sanitizeOutput,
 } from "../src/engine/output.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const head = (maxLines: number, maxBytes = 1000): OutputLimits => ({
 	maxBytes,
@@ -18,6 +22,8 @@ const tail = (maxLines: number, maxBytes = 1000): OutputLimits => ({
 	retain: "tail",
 });
 
+// buffer tail
+
 function bufferTail(content: string, maxBytes: number): string {
 	const bytes = Buffer.from(content, "utf8");
 	if (bytes.length <= maxBytes) return content;
@@ -28,23 +34,38 @@ function bufferTail(content: string, maxBytes: number): string {
 	return bytes.subarray(start).toString("utf8");
 }
 
-function assertMatchesBufferTail(input: string, maxByteValues?: readonly number[]): void {
+// buffer tail
+
+function assertMatchesBufferTail(
+	input: string,
+	maxByteValues?: readonly number[],
+): void {
 	const totalBytes = Buffer.byteLength(input, "utf8");
 	const values =
-		maxByteValues ?? Array.from({ length: totalBytes + 5 }, (_, maxBytes) => maxBytes);
+		maxByteValues ??
+		Array.from({ length: totalBytes + 5 }, (_, maxBytes) => maxBytes);
 	for (const maxBytes of values) {
-		const kept = boundOutput(input, { maxBytes, maxLines: 10, retain: "tail" }).text;
+		const kept = boundOutput(input, {
+			maxBytes,
+			maxLines: 10,
+			retain: "tail",
+		}).text;
 		const expected = bufferTail(input, maxBytes);
 		if (kept !== expected) {
-			const detail = `tail mismatch input=${JSON.stringify(input)} maxBytes=${maxBytes}`;
+			const detail =
+				`tail mismatch input=${JSON.stringify(input)} ` +
+				`maxBytes=${maxBytes}`;
 			throw new Error(
-				`${detail} expected=${JSON.stringify(expected)} actual=${JSON.stringify(kept)}`,
+				`${detail} expected=${JSON.stringify(expected)} ` +
+					`actual=${JSON.stringify(kept)}`,
 			);
 		}
 		if (Buffer.byteLength(kept, "utf8") > maxBytes)
 			throw new Error(`tail output exceeded ${maxBytes} bytes`);
 	}
 }
+
+// byte limits
 
 function sampledByteLimits(input: string): number[] {
 	const totalBytes = Buffer.byteLength(input, "utf8");
@@ -62,8 +83,12 @@ function sampledByteLimits(input: string): number[] {
 		totalBytes,
 		totalBytes + 1,
 	];
-	return [...new Set(candidates.filter((value) => value >= 0))].sort((a, b) => a - b);
+	return [...new Set(candidates.filter((value) => value >= 0))].sort(
+		(a, b) => a - b,
+	);
 }
+
+// bound
 
 function bound(text: string, limits: OutputLimits) {
 	const { text: kept, droppedBytes, droppedLines } = boundOutput(text, limits);
@@ -71,9 +96,15 @@ function bound(text: string, limits: OutputLimits) {
 }
 
 describe("tool output bounds", () => {
-	it("removes control characters but keeps tabs, newlines, and other text", () => {
-		expect(sanitizeOutput("a\0b\tc\nd\re\u0007f\ufff9g\ufffbh😀")).toBe("ab\tc\ndefgh😀");
-	});
+	it(
+		"removes control characters but " +
+			"keeps tabs, newlines, and other text",
+		() => {
+			expect(sanitizeOutput("a\0b\tc\nd\re\u0007f\ufff9g\ufffbh😀")).toBe(
+				"ab\tc\ndefgh😀",
+			);
+		},
+	);
 
 	it("keeps output within the limits unchanged", () => {
 		expect(bound("a\nb\n", head(2))).toEqual({
@@ -81,8 +112,16 @@ describe("tool output bounds", () => {
 			droppedBytes: 0,
 			droppedLines: 0,
 		});
-		expect(bound("a\nb", tail(2))).toEqual({ kept: "a\nb", droppedBytes: 0, droppedLines: 0 });
-		expect(bound("", tail(2))).toEqual({ kept: "", droppedBytes: 0, droppedLines: 0 });
+		expect(bound("a\nb", tail(2))).toEqual({
+			kept: "a\nb",
+			droppedBytes: 0,
+			droppedLines: 0,
+		});
+		expect(bound("", tail(2))).toEqual({
+			kept: "",
+			droppedBytes: 0,
+			droppedLines: 0,
+		});
 	});
 
 	it("keeps nothing with a zero limit", () => {
@@ -91,7 +130,11 @@ describe("tool output bounds", () => {
 			droppedBytes: 6,
 			droppedLines: 2,
 		});
-		expect(bound("ab\ncd\n", tail(0))).toEqual({ kept: "", droppedBytes: 6, droppedLines: 2 });
+		expect(bound("ab\ncd\n", tail(0))).toEqual({
+			kept: "",
+			droppedBytes: 6,
+			droppedLines: 2,
+		});
 	});
 
 	it("keeps exact slices of whole lines, trailing newline included", () => {
@@ -105,7 +148,11 @@ describe("tool output bounds", () => {
 			droppedBytes: 2,
 			droppedLines: 1,
 		});
-		expect(bound("a\nb\nc", tail(2))).toEqual({ kept: "b\nc", droppedBytes: 2, droppedLines: 1 });
+		expect(bound("a\nb\nc", tail(2))).toEqual({
+			kept: "b\nc",
+			droppedBytes: 2,
+			droppedLines: 1,
+		});
 		expect(bound("a\nb\nc\n\n", tail(3))).toEqual({
 			kept: "b\nc\n\n",
 			droppedBytes: 2,
@@ -126,18 +173,22 @@ describe("tool output bounds", () => {
 		});
 	});
 
-	it("cuts a single line longer than the byte limit on a character boundary", () => {
-		expect(bound("ééé\n", head(10, 5))).toEqual({
-			kept: "éé",
-			droppedBytes: 3,
-			droppedLines: 0,
-		});
-		expect(bound("x\néééé", tail(10, 5))).toEqual({
-			kept: "éé",
-			droppedBytes: 6,
-			droppedLines: 1,
-		});
-	});
+	it(
+		"cuts a single line longer than the " +
+			"byte limit on a character boundary",
+		() => {
+			expect(bound("ééé\n", head(10, 5))).toEqual({
+				kept: "éé",
+				droppedBytes: 3,
+				droppedLines: 0,
+			});
+			expect(bound("x\néééé", tail(10, 5))).toEqual({
+				kept: "éé",
+				droppedBytes: 6,
+				droppedLines: 1,
+			});
+		},
+	);
 
 	it("cuts tails of surrogate edge cases exactly like Buffer", () => {
 		const inputs = [
@@ -196,51 +247,83 @@ describe("tool output bounds", () => {
 });
 
 describe("OutputBuffer", () => {
-	it("keeps exact totals across chunks and decodes UTF-8 split across byte chunks", () => {
-		const buffer = new OutputBuffer(tail(2));
-		const bytes = new TextEncoder().encode("😀\n");
-		buffer.push("a\nb\n");
-		buffer.push(bytes.subarray(0, 2));
-		buffer.push(bytes.subarray(2));
-		expect(buffer.snapshot()).toEqual({ text: "b\n😀\n", droppedBytes: 2, droppedLines: 1 });
-	});
+	it(
+		"keeps exact totals across chunks and decodes UTF-8 split across byte " +
+			"chunks",
+		() => {
+			const buffer = new OutputBuffer(tail(2));
+			const bytes = new TextEncoder().encode("😀\n");
+			buffer.push("a\nb\n");
+			buffer.push(bytes.subarray(0, 2));
+			buffer.push(bytes.subarray(2));
+			expect(buffer.snapshot()).toEqual({
+				text: "b\n😀\n",
+				droppedBytes: 2,
+				droppedLines: 1,
+			});
+		},
+	);
 
 	it("sanitizes the retained text but counts the raw stream", () => {
 		const buffer = new OutputBuffer(tail(1));
 		buffer.push("a\u0007\n");
-		expect(buffer.snapshot()).toEqual({ text: "a\n", droppedBytes: 0, droppedLines: 0 });
+		expect(buffer.snapshot()).toEqual({
+			text: "a\n",
+			droppedBytes: 0,
+			droppedLines: 0,
+		});
 		buffer.push("b\u001b\n");
-		expect(buffer.snapshot()).toEqual({ text: "b\n", droppedBytes: 3, droppedLines: 1 });
+		expect(buffer.snapshot()).toEqual({
+			text: "b\n",
+			droppedBytes: 3,
+			droppedLines: 1,
+		});
 	});
 
-	it("flushes an incomplete character before a string chunk and at the end", () => {
-		const buffer = new OutputBuffer(tail(10));
-		const euro = new TextEncoder().encode("€");
-		buffer.push(euro.subarray(0, 1));
-		buffer.push("x");
-		buffer.push(euro.subarray(0, 2));
-		buffer.end();
-		expect(buffer.snapshot().text).toBe("\ufffdx\ufffd");
-	});
+	it(
+		"flushes an incomplete character " +
+			"before a string chunk and at the end",
+		() => {
+			const buffer = new OutputBuffer(tail(10));
+			const euro = new TextEncoder().encode("€");
+			buffer.push(euro.subarray(0, 1));
+			buffer.push("x");
+			buffer.push(euro.subarray(0, 2));
+			buffer.end();
+			expect(buffer.snapshot().text).toBe("\ufffdx\ufffd");
+		},
+	);
 
-	it("matches bounding the whole stream when several chunks arrive between snapshots", () => {
-		for (const limits of [head(3, 40), tail(3, 40), head(50, 25), tail(50, 25)]) {
-			const buffer = new OutputBuffer(limits);
-			let stream = "";
-			for (let index = 0; index < 300; index++) {
-				const chunk = index % 7 === 0 ? `${"é".repeat(index % 30)}\n` : `line ${index}\n`;
-				stream += chunk;
-				buffer.push(chunk);
-				if (index % 5 !== 4) continue;
-				const expected = boundOutput(stream, limits);
-				expect(buffer.snapshot()).toEqual({
-					text: expected.text,
-					droppedBytes: expected.droppedBytes,
-					droppedLines: expected.droppedLines,
-				});
+	it(
+		"matches bounding the whole stream when several chunks arrive between " +
+			"snapshots",
+		() => {
+			for (const limits of [
+				head(3, 40),
+				tail(3, 40),
+				head(50, 25),
+				tail(50, 25),
+			]) {
+				const buffer = new OutputBuffer(limits);
+				let stream = "";
+				for (let index = 0; index < 300; index++) {
+					const chunk =
+						index % 7 === 0
+							? `${"é".repeat(index % 30)}\n`
+							: `line ${index}\n`;
+					stream += chunk;
+					buffer.push(chunk);
+					if (index % 5 !== 4) continue;
+					const expected = boundOutput(stream, limits);
+					expect(buffer.snapshot()).toEqual({
+						text: expected.text,
+						droppedBytes: expected.droppedBytes,
+						droppedLines: expected.droppedLines,
+					});
+				}
 			}
-		}
-	});
+		},
+	);
 
 	it("stops storing head output once the window is full", () => {
 		const buffer = new OutputBuffer(head(2));
@@ -274,68 +357,79 @@ describe("Progress", () => {
 		vi.useRealTimers();
 	});
 
-	it("commits the first change at once, then waits 100 ms and the size at 100 KiB/s", async () => {
-		vi.useFakeTimers({ now: 0 });
-		const commits: number[] = [];
-		let size = 50 * 1024;
-		const progress = new Progress(
-			async () => {
-				commits.push(Date.now());
-				return size;
-			},
-			() => {},
-		);
-		progress.mark();
-		await vi.advanceTimersByTimeAsync(0);
-		expect(commits).toEqual([0]);
-		size = 10;
-		progress.mark();
-		progress.mark();
-		await vi.advanceTimersByTimeAsync(499);
-		expect(commits).toEqual([0]);
-		await vi.advanceTimersByTimeAsync(1);
-		expect(commits).toEqual([0, 500]);
-		progress.mark();
-		await vi.advanceTimersByTimeAsync(99);
-		expect(commits).toEqual([0, 500]);
-		await vi.advanceTimersByTimeAsync(1);
-		expect(commits).toEqual([0, 500, 600]);
-	});
+	it(
+		"commits the first change at once, then waits 100 ms and the size at " +
+			"100 KiB/s",
+		async () => {
+			vi.useFakeTimers({ now: 0 });
+			const commits: number[] = [];
+			let size = 50 * 1024;
+			const progress = new Progress(
+				async () => {
+					commits.push(Date.now());
+					return size;
+				},
+				() => {},
+			);
+			progress.mark();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(commits).toEqual([0]);
+			size = 10;
+			progress.mark();
+			progress.mark();
+			await vi.advanceTimersByTimeAsync(499);
+			expect(commits).toEqual([0]);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(commits).toEqual([0, 500]);
+			progress.mark();
+			await vi.advanceTimersByTimeAsync(99);
+			expect(commits).toEqual([0, 500]);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(commits).toEqual([0, 500, 600]);
+		},
+	);
 
-	it("rejects the waiters of a failed commit and reports its error", async () => {
-		const errors: unknown[] = [];
-		const failure = new Error("commit failed");
-		const progress = new Progress(
-			async () => {
-				throw failure;
-			},
-			(error) => errors.push(error),
-		);
-		await expect(progress.markAndWait()).rejects.toBe(failure);
-		expect(errors).toEqual([failure]);
-	});
+	it(
+		"rejects the waiters of a failed " + "commit and reports its error",
+		async () => {
+			const errors: unknown[] = [];
+			const failure = new Error("commit failed");
+			const progress = new Progress(
+				async () => {
+					throw failure;
+				},
+				(error) => errors.push(error),
+			);
+			await expect(progress.markAndWait()).rejects.toBe(failure);
+			expect(errors).toEqual([failure]);
+		},
+	);
 
-	it("stops: waits for the commit in flight and hands back uncovered waiters", async () => {
-		vi.useFakeTimers({ now: 0 });
-		let release!: () => void;
-		const inFlight = new Promise<void>((resolve) => {
-			release = resolve;
-		});
-		const progress = new Progress(
-			async () => {
-				await inFlight;
-				return 0;
-			},
-			() => {},
-		);
-		const first = progress.markAndWait();
-		const second = progress.markAndWait();
-		const stopped = progress.stop();
-		release();
-		const pending = await stopped;
-		await first;
-		expect(pending).toHaveLength(1);
-		pending[0]!.resolve();
-		await second;
-	});
+	it(
+		"stops: waits for the commit in flight " +
+			"and hands back uncovered waiters",
+		async () => {
+			vi.useFakeTimers({ now: 0 });
+			let release!: () => void;
+			const inFlight = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			const progress = new Progress(
+				async () => {
+					await inFlight;
+					return 0;
+				},
+				() => {},
+			);
+			const first = progress.markAndWait();
+			const second = progress.markAndWait();
+			const stopped = progress.stop();
+			release();
+			const pending = await stopped;
+			await first;
+			expect(pending).toHaveLength(1);
+			pending[0]!.resolve();
+			await second;
+		},
+	);
 });
