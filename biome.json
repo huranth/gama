@@ -21,14 +21,18 @@
 		"formatWithErrors": false,
 		"indentStyle": "tab",
 		"indentWidth": 3,
-		"lineWidth": 100
+		"lineWidth": 80
 	},
 	"files": {
 		"includes": [
 			"update/**/*.ts",
+			"vitest.base.ts",
 			"packages/*/src/**/*.ts",
 			"packages/*/test/**/*.ts",
 			"packages/cli/examples/**/*.ts",
+			"packages/bench/container/**/*.ts",
+			"packages/bench/container/**/*.mjs",
+			"packages/bench/evals/**/*.ts",
 			"!**/node_modules/**/*",
 			"!**/*.models.ts"
 		]
