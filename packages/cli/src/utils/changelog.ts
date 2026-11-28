@@ -1,7 +1,17 @@
+// CHANGELOG -------------------------------------------------------------------
+
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { existsSync, readFileSync } from "fs";
+import { BRAND } from "../config.ts";
+import { isTruthyEnvFlag } from "../core/ping.ts";
+import { errorMessage } from "./errors.ts";
+import { toPosixPath } from "./paths.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 export { getChangelogPath } from "../config.ts";
+
+// TYPES AND CONSTANTS ---------------------------------------------------------
 
 export interface ChangelogEntry {
 	major: number;
@@ -10,13 +20,17 @@ export interface ChangelogEntry {
 	content: string;
 }
 
+// changelog version
+
 interface ChangelogVersion {
 	major: number;
 	minor: number;
 	patch: number;
 }
 
-const githubRepo = "huranth/gama";
+// CONSTANTS -------------------------------------------------------------------
+
+const githubRepoUrl = `https://github.com/${BRAND.repo}`;
 
 const changelogBasePath = "packages/cli";
 
@@ -32,20 +46,26 @@ const floatingRefBranches = ["main", "master"];
 
 const defaultTimeoutMs = 5000;
 
+// VERSIONS AND LINKS ----------------------------------------------------------
+
 function entryVersion(entry: ChangelogEntry): string {
 	return `${entry.major}.${entry.minor}.${entry.patch}`;
 }
 
+// normalize tag
+
 function normalizeTag(version: string | ChangelogEntry): string {
-	const versionString = typeof version === "string" ? version : entryVersion(version);
+	const versionString =
+		typeof version === "string" ? version : entryVersion(version);
 	return versionString.startsWith("v") ? versionString : `v${versionString}`;
 }
+
+// PARSE -----------------------------------------------------------------------
 
 function parseVersion(version: string): [number, number, number] | undefined {
 	const core = version.trim().replace(/^v/, "").split("-")[0]!;
 	const parts = core.split(".");
 
-	// Exact version
 	if (parts.length !== 3) return undefined;
 
 	const [major, minor, patch] = parts.map(Number);
@@ -54,18 +74,33 @@ function parseVersion(version: string): [number, number, number] | undefined {
 	return [major!, minor!, patch!];
 }
 
-function buildEntry(version: ChangelogVersion, lines: string[]): ChangelogEntry {
+// build entry
+
+function buildEntry(
+	version: ChangelogVersion,
+	lines: string[],
+): ChangelogEntry {
 	return { ...version, content: lines.join("\n").trim() };
 }
 
-export function compareVersions(v1: ChangelogEntry, v2: ChangelogEntry): number {
+// compare versions
+
+export function compareVersions(
+	v1: ChangelogEntry,
+	v2: ChangelogEntry,
+): number {
 	if (v1.major !== v2.major) return v1.major - v2.major;
 	if (v1.minor !== v2.minor) return v1.minor - v2.minor;
 
 	return v1.patch - v2.patch;
 }
 
-export function getNewEntries(entries: ChangelogEntry[], lastVersion: string): ChangelogEntry[] {
+// READER ----------------------------------------------------------------------
+
+export function getNewEntries(
+	entries: ChangelogEntry[],
+	lastVersion: string,
+): ChangelogEntry[] {
 	const parts = lastVersion.split(".").map(Number);
 	const last: ChangelogEntry = {
 		major: parts[0] || 0,
@@ -77,6 +112,8 @@ export function getNewEntries(entries: ChangelogEntry[], lastVersion: string): C
 	return entries.filter((entry) => compareVersions(entry, last) > 0);
 }
 
+// changelog entry
+
 export function findChangelogEntry(
 	entries: ChangelogEntry[],
 	version: string,
@@ -86,15 +123,20 @@ export function findChangelogEntry(
 
 	const [major, minor, patch] = parsed;
 	return entries.find(
-		(entry) => entry.major === major && entry.minor === minor && entry.patch === patch,
+		(entry) =>
+			entry.major === major &&
+			entry.minor === minor &&
+			entry.patch === patch,
 	);
 }
 
-function toPosixSlashes(value: string): string {
-	return value.replaceAll("\\", "/");
-}
+// local target
 
-function splitLocalTarget(target: string): { fragment: string; pathPart: string; query: string } {
+function splitLocalTarget(target: string): {
+	fragment: string;
+	pathPart: string;
+	query: string;
+} {
 	const hashIndex = target.indexOf("#");
 	const beforeHash = hashIndex === -1 ? target : target.slice(0, hashIndex);
 	const fragment = hashIndex === -1 ? "" : target.slice(hashIndex);
@@ -111,7 +153,12 @@ function splitLocalTarget(target: string): { fragment: string; pathPart: string;
 	};
 }
 
-function isDirectoryTarget(targetPath: string, repositoryPath: string): boolean {
+// GUARDS ----------------------------------------------------------------------
+
+function isDirectoryTarget(
+	targetPath: string,
+	repositoryPath: string,
+): boolean {
 	if (targetPath.endsWith("/")) {
 		return true;
 	}
@@ -120,11 +167,15 @@ function isDirectoryTarget(targetPath: string, repositoryPath: string): boolean 
 	return !basename.includes(".");
 }
 
+// repository path
+
 function resolveRepositoryPath(targetPath: string): string | undefined {
-	const normalizedTarget = toPosixSlashes(targetPath);
+	const normalizedTarget = toPosixPath(targetPath);
 	const joined = normalizedTarget.startsWith("/")
 		? path.posix.normalize(normalizedTarget.replace(/^\/+/, ""))
-		: path.posix.normalize(path.posix.join(changelogBasePath, normalizedTarget));
+		: path.posix.normalize(
+				path.posix.join(changelogBasePath, normalizedTarget),
+			);
 
 	if (joined === "." || joined.startsWith("../") || joined === "..") {
 		return undefined;
@@ -133,26 +184,28 @@ function resolveRepositoryPath(targetPath: string): string | undefined {
 	return joined;
 }
 
+// floating ref
+
 function pinFloatingRef(target: string, tag: string): string {
-	const repoUrl = `https://github.com/${githubRepo}`;
 	let canonicalTarget = target;
 
 	for (const route of floatingRefRoutes) {
 		for (const branch of floatingRefBranches) {
-			const floatingRefPrefix = `${repoUrl}/${route}/${branch}/`;
+			const floatingRefPrefix = `${githubRepoUrl}/${route}/${branch}/`;
 			if (!canonicalTarget.startsWith(floatingRefPrefix)) continue;
 
 			const suffix = canonicalTarget.slice(floatingRefPrefix.length);
-			canonicalTarget = `${repoUrl}/${route}/${tag}/${suffix}`;
+			canonicalTarget = `${githubRepoUrl}/${route}/${tag}/${suffix}`;
 		}
 	}
 
 	return canonicalTarget;
 }
 
+// MATH ------------------------------------------------------------------------
+
 function normalizeChangelogLinkTarget(target: string, tag: string): string {
 	const canonicalTarget = pinFloatingRef(target, tag);
-	const repoUrl = `https://github.com/${githubRepo}`;
 
 	const isAbsolute =
 		canonicalTarget.startsWith("#") ||
@@ -160,7 +213,6 @@ function normalizeChangelogLinkTarget(target: string, tag: string): string {
 		schemePattern.test(canonicalTarget);
 	if (isAbsolute) return canonicalTarget;
 
-	// Local links
 	const { fragment, pathPart, query } = splitLocalTarget(canonicalTarget);
 	if (!pathPart) return canonicalTarget;
 
@@ -170,8 +222,10 @@ function normalizeChangelogLinkTarget(target: string, tag: string): string {
 	const route = isDirectoryTarget(pathPart, repositoryPath) ? "tree" : "blob";
 	const encodedPath = encodeURI(repositoryPath);
 
-	return `${repoUrl}/${route}/${tag}/${encodedPath}${query}${fragment}`;
+	return `${githubRepoUrl}/${route}/${tag}/${encodedPath}${query}${fragment}`;
 }
+
+// changelog links
 
 export function normalizeChangelogLinks(
 	markdown: string,
@@ -179,10 +233,15 @@ export function normalizeChangelogLinks(
 ): string {
 	const tag = normalizeTag(version);
 
-	return markdown.replace(inlineLinkPattern, (_match, prefix, target, suffix) => {
-		return `${prefix}${normalizeChangelogLinkTarget(target, tag)}${suffix}`;
-	});
+	return markdown.replace(
+		inlineLinkPattern,
+		(_match, prefix, target, suffix) => {
+			return `${prefix}${normalizeChangelogLinkTarget(target, tag)}${suffix}`;
+		},
+	);
 }
+
+// PARSING AND FETCH -----------------------------------------------------------
 
 export function parseChangelogContent(content: string): ChangelogEntry[] {
 	const lines = content.split("\n");
@@ -224,6 +283,8 @@ export function parseChangelogContent(content: string): ChangelogEntry[] {
 	return entries;
 }
 
+// parse changelog
+
 export function parseChangelog(changelogPath: string): ChangelogEntry[] {
 	if (!existsSync(changelogPath)) {
 		return [];
@@ -232,32 +293,42 @@ export function parseChangelog(changelogPath: string): ChangelogEntry[] {
 	try {
 		return parseChangelogContent(readFileSync(changelogPath, "utf-8"));
 	} catch (error) {
-		console.error(`Changelog failed: ${error}`);
+		console.error(`Changelog failed: ${errorMessage(error)}`);
 		return [];
 	}
 }
+
+// for version
 
 export async function fetchChangelogForVersion(
 	packageName: string,
 	version: string,
 	timeoutMs = defaultTimeoutMs,
 ): Promise<string | undefined> {
-	if (process.env.GAMA_OFFLINE) return undefined;
+	if (isTruthyEnvFlag(process.env[BRAND.env.offline])) return undefined;
 
 	for (const host of changelogHosts) {
 		try {
-			const response = await fetch(`${host}/${packageName}@${version}/CHANGELOG.md`, {
-				headers: { accept: "text/plain" },
-				signal: AbortSignal.timeout(timeoutMs),
-			});
+			const response = await fetch(
+				`${host}/${packageName}@${version}/CHANGELOG.md`,
+				{
+					headers: { accept: "text/plain" },
+					signal: AbortSignal.timeout(timeoutMs),
+				},
+			);
 			if (!response.ok) {
 				await response.body?.cancel();
 				continue;
 			}
 
-			const entry = findChangelogEntry(parseChangelogContent(await response.text()), version);
+			const entry = findChangelogEntry(
+				parseChangelogContent(await response.text()),
+				version,
+			);
 			if (entry) return entry.content;
-		} catch {}
+		} catch {
+			// best effort
+		}
 	}
 
 	return undefined;

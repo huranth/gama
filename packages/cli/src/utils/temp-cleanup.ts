@@ -1,6 +1,10 @@
+// TEMP CLEANUP ----------------------------------------------------------------
+
 import { readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+// files options
 
 export interface PruneTempFilesOptions {
 	prefix: string;
@@ -9,6 +13,8 @@ export interface PruneTempFilesOptions {
 	isTarget?: (name: string) => boolean;
 }
 
+// is expired
+
 function isExpired(path: string, now: number, maxAgeMs: number): boolean {
 	try {
 		return now - statSync(path).mtimeMs > maxAgeMs;
@@ -16,6 +22,8 @@ function isExpired(path: string, now: number, maxAgeMs: number): boolean {
 		return false;
 	}
 }
+
+// temp files
 
 export function pruneTempFiles(options: PruneTempFilesOptions): void {
 	const { prefix, maxAgeMs, folder = tmpdir(), isTarget } = options;
@@ -30,7 +38,11 @@ export function pruneTempFiles(options: PruneTempFilesOptions): void {
 			const path = join(folder, entry.name);
 			try {
 				if (isExpired(path, now, maxAgeMs)) rmSync(path, { force: true });
-			} catch {}
+			} catch {
+				// cleanup
+			}
 		}
-	} catch {}
+	} catch {
+		// cleanup
+	}
 }

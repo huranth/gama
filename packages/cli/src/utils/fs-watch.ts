@@ -1,6 +1,10 @@
+// FS WATCH --------------------------------------------------------------------
+
 import { type FSWatcher, type WatchListener, watch } from "node:fs";
 
 export const FS_WATCH_RETRY_DELAY_MS = 5000;
+
+// close watcher
 
 export function closeWatcher(watcher: FSWatcher | null | undefined): void {
 	if (!watcher) {
@@ -9,8 +13,12 @@ export function closeWatcher(watcher: FSWatcher | null | undefined): void {
 
 	try {
 		watcher.close();
-	} catch {}
+	} catch {
+		// cleanup
+	}
 }
+
+// error handler
 
 export function watchWithErrorHandler(
 	path: string,
