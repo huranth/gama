@@ -1,3 +1,5 @@
+// TOOL RENDERER ---------------------------------------------------------------
+
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,9 +14,16 @@ import { SettingsStore } from "../src/core/settings.ts";
 import { withBuiltInRenderers } from "../src/core/tools/ui/index.ts";
 import { initTheme, theme } from "../src/term/theme/theme.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const examplesDir = join(import.meta.dirname, "../examples/extensions");
 
-function renderEditTool(definition: ToolDefinition, cwd: string): string | undefined {
+// edit tool
+
+function renderEditTool(
+	definition: ToolDefinition,
+	cwd: string,
+): string | undefined {
 	const renderer = createToolHtmlRenderer({
 		getToolRenderers: (name) => withBuiltInRenderers(name, definition),
 		theme,
@@ -51,7 +60,10 @@ describe("tool renderer examples", () => {
 		}
 	});
 
-	async function getSessionState(extensionPath: string | undefined, tools: string[]) {
+	async function getSessionState(
+		extensionPath: string | undefined,
+		tools: string[],
+	) {
 		const settingsManager = SettingsStore.inMemory();
 		const resourceLoader = new DefaultResourceLoader({
 			cwd: tempDir,
@@ -107,10 +119,15 @@ describe("tool renderer examples", () => {
 	);
 
 	it("keeps minimal mode's edit tool in the default shell", async () => {
-		const minimalMode = await getSessionState(join(examplesDir, "minimal-mode.ts"), ["edit"]);
+		const minimalMode = await getSessionState(
+			join(examplesDir, "minimal-mode.ts"),
+			["edit"],
+		);
 		const editToolDefinition = minimalMode.editToolDefinition;
-		if (!editToolDefinition) throw new Error("minimal mode did not register the edit tool");
-		const { renderShell: _renderShell, ...defaultShellDefinition } = editToolDefinition;
+		if (!editToolDefinition)
+			throw new Error("minimal mode did not register the edit tool");
+		const { renderShell: _renderShell, ...defaultShellDefinition } =
+			editToolDefinition;
 
 		expect(renderEditTool(editToolDefinition, tempDir)).toEqual(
 			renderEditTool(defaultShellDefinition, tempDir),

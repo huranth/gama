@@ -1,3 +1,5 @@
+// THINKING SELECTOR -----------------------------------------------------------
+
 import { setKeybindings } from "@huranth/gama-tui";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Keymap } from "../src/core/hotkeys.ts";

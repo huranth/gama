@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// THEME PICKER ----------------------------------------------------------------
+
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +15,8 @@ import {
 	getAvailableThemesWithPaths,
 	setRegisteredThemes,
 } from "../src/term/theme/theme.ts";
+
+// theme file
 
 type ThemeFile = {
 	name: string;
@@ -33,19 +43,31 @@ describe("theme picker", () => {
 
 	it("uses custom theme content names instead of file names", () => {
 		const darkTheme = JSON.parse(
-			readFileSync(new URL("../src/term/theme/dark.json", import.meta.url), "utf-8"),
+			readFileSync(
+				new URL("../src/term/theme/dark.json", import.meta.url),
+				"utf-8",
+			),
 		) as ThemeFile;
 		const customTheme: ThemeFile = {
 			...darkTheme,
 			name: "bar",
 		};
 
-		const themePath = join(process.env.GAMA_CODING_AGENT_DIR!, "themes", "foo.json");
+		const themePath = join(
+			process.env.GAMA_CODING_AGENT_DIR!,
+			"themes",
+			"foo.json",
+		);
 		writeFileSync(themePath, JSON.stringify(customTheme, null, 2));
 
 		expect(getAvailableThemes()).toContain("bar");
 		expect(getAvailableThemes()).not.toContain("foo");
-		expect(getAvailableThemesWithPaths()).toContainEqual({ name: "bar", path: themePath });
-		expect(getAvailableThemesWithPaths().some((theme) => theme.name === "foo")).toBe(false);
+		expect(getAvailableThemesWithPaths()).toContainEqual({
+			name: "bar",
+			path: themePath,
+		});
+		expect(
+			getAvailableThemesWithPaths().some((theme) => theme.name === "foo"),
+		).toBe(false);
 	});
 });

@@ -1,3 +1,5 @@
+// TOOL FAILURES ---------------------------------------------------------------
+
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +10,7 @@ import { createEditTool } from "../src/core/tools/edit.ts";
 import {
 	createFileReadTracker,
 	READ_BEFORE_CHANGE_MESSAGE,
+	READ_BEFORE_EDIT_MESSAGE,
 } from "../src/core/tools/file-read-tracker.ts";
 import { createFindTool } from "../src/core/tools/find.ts";
 import { createGrepTool } from "../src/core/tools/grep.ts";
@@ -16,6 +19,9 @@ import { createReadTool } from "../src/core/tools/read.ts";
 import { createWriteTool } from "../src/core/tools/write.ts";
 import { formatActivityLine } from "../src/term/parts/activity.ts";
 import { initTheme } from "../src/term/theme/theme.ts";
+import { stripAnsi } from "../src/utils/ansi.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 type FailureCase = {
 	name: string;
@@ -23,6 +29,8 @@ type FailureCase = {
 	args: Record<string, unknown>;
 	message: string;
 };
+
+// audit
 
 async function audit(cwd: string, failure: FailureCase) {
 	const tool = failure.tool(cwd);
@@ -35,7 +43,11 @@ async function audit(cwd: string, failure: FailureCase) {
 		},
 		{
 			tools: [tool],
-			assistantMessage: { role: "assistant", content: [], timestamp: 0 } as any,
+			assistantMessage: {
+				role: "assistant",
+				content: [],
+				timestamp: 0,
+			} as any,
 			context: { messages: [], tools: [tool] },
 		},
 	);
@@ -45,6 +57,8 @@ async function audit(cwd: string, failure: FailureCase) {
 		.join("\n");
 	return { outcome, text };
 }
+
+// cases
 
 function cases(): FailureCase[] {
 	const tracker = createFileReadTracker();
@@ -100,7 +114,10 @@ function cases(): FailureCase[] {
 		{
 			name: "edit duplicate match",
 			tool: createEditTool,
-			args: { path: "a.ts", edits: [{ oldText: "const value = 1;", newText: "x" }] },
+			args: {
+				path: "a.ts",
+				edits: [{ oldText: "const value = 1;", newText: "x" }],
+			},
 			message: "Duplicate text",
 		},
 		{
@@ -112,8 +129,11 @@ function cases(): FailureCase[] {
 		{
 			name: "edit unread file",
 			tool: (dir) => createEditTool(dir, { tracker }),
-			args: { path: "a.ts", edits: [{ oldText: "const value", newText: "x" }] },
-			message: READ_BEFORE_CHANGE_MESSAGE,
+			args: {
+				path: "a.ts",
+				edits: [{ oldText: "const value", newText: "x" }],
+			},
+			message: READ_BEFORE_EDIT_MESSAGE,
 		},
 		{
 			name: "write unread file",
@@ -183,11 +203,13 @@ describe("tool failures", () => {
 	beforeAll(async () => {
 		initTheme("dark");
 		cwd = await mkdtemp(join(tmpdir(), "gama-tool-failures-"));
-		await writeFile(join(cwd, "a.ts"), "const value = 1;\nconst value = 1;\n");
-		// Bad png
+		await writeFile(
+			join(cwd, "a.ts"),
+			"const value = 1;\nconst value = 1;\n",
+		);
 		const pngHeader = Buffer.from([
-			0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0,
-			0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0, 0, 0, 0,
+			0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49,
+			0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0, 0, 0, 0,
 		]);
 		await writeFile(join(cwd, "broken.png"), pngHeader);
 	});
@@ -214,8 +236,27 @@ describe("tool failures", () => {
 				},
 				cwd,
 			);
-			expect(row, failure.name).toContain("failed");
+			expect(row, failure.name).not.toMatch(/failed/i);
+			expect(stripAnsi(row).trim(), failure.name).not.toBe("");
 		}
+	});
+
+	it("renders the exact failed tool invocation in red", () => {
+		const row = stripAnsi(
+			formatActivityLine(
+				{
+					toolCallId: "outline-failure",
+					name: "outline",
+					args: { path: "src/protocol.rs" },
+					status: "error",
+					timestamp: Date.now(),
+				},
+				cwd,
+			),
+		);
+
+		expect(row.trim()).toBe("outline src/protocol.rs");
+		expect(row).not.toMatch(/failed/i);
 	});
 
 	it("explains a failed git command", async () => {
@@ -223,17 +264,21 @@ describe("tool failures", () => {
 			exec: async (_command, _cwd, { onData }) => {
 				onData(
 					Buffer.from(
-						"fatal: not a git repository (or any of the parent directories): .git\n",
+						"fatal: not a git repository (or any of the parent " +
+							"directories): .git\n",
 						"utf-8",
 					),
 				);
 				return { exitCode: 128 };
 			},
 		};
-		const result = await createBashTool(cwd, { operations }).execute("test-git", {
-			command: "git status",
-			timeout: 10, // Mocked
-		});
+		const result = await createBashTool(cwd, { operations }).execute(
+			"test-git",
+			{
+				command: "git status",
+				timeout: 10,
+			},
+		);
 		const text = (result.content ?? [])
 			.filter((part) => part.type === "text")
 			.map((part) => part.text)

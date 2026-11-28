@@ -1,9 +1,16 @@
+// THEME STYLE -----------------------------------------------------------------
+
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { colorToHex, okhslColor, styleText } from "@huranth/gama-tui";
 import { afterEach, describe, expect, it } from "vitest";
-import { loadThemeFromPath, setTerminalColors } from "../src/term/theme/theme.ts";
+import {
+	loadThemeFromPath,
+	setTerminalColors,
+} from "../src/term/theme/theme.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 type ThemeFile = {
 	name: string;
@@ -12,11 +19,21 @@ type ThemeFile = {
 	colors: Record<string, string | number>;
 };
 
+// CONSTANTS -------------------------------------------------------------------
+
 const tempDirs: string[] = [];
 
-function loadTheme(base: "dark" | "light", edit: (theme: ThemeFile) => void = () => {}) {
+// load theme
+
+function loadTheme(
+	base: "dark" | "light",
+	edit: (theme: ThemeFile) => void = () => {},
+) {
 	const themeJson = JSON.parse(
-		readFileSync(new URL(`../src/term/theme/${base}.json`, import.meta.url), "utf8"),
+		readFileSync(
+			new URL(`../src/term/theme/${base}.json`, import.meta.url),
+			"utf8",
+		),
 	) as ThemeFile;
 	edit(themeJson);
 	const dir = mkdtempSync(join(tmpdir(), "gama-theme-style-"));
@@ -36,10 +53,20 @@ afterEach(() => {
 describe("theme styles", () => {
 	it("renders theme tokens the same as the generic text styler", () => {
 		const theme = loadTheme("dark");
-		expect(theme.style("Ready", { fg: "success", bg: "toolSuccessBg", bold: true })).toBe(
+		expect(
+			theme.style("Ready", {
+				fg: "success",
+				bg: "toolSuccessBg",
+				bold: true,
+			}),
+		).toBe(
 			styleText(
 				"Ready",
-				{ fg: theme.colors.success, bg: theme.colors.toolSuccessBg, bold: true },
+				{
+					fg: theme.colors.success,
+					bg: theme.colors.toolSuccessBg,
+					bold: true,
+				},
 				"truecolor",
 			),
 		);
@@ -60,7 +87,12 @@ describe("theme styles", () => {
 		const theme = loadTheme("dark", (json) => {
 			json.colors.accent = "oklch(62% 0.1 200)";
 		});
-		expect(theme.colors.accent).toEqual({ kind: "oklch", l: 0.62, c: 0.1, h: 200 });
+		expect(theme.colors.accent).toEqual({
+			kind: "oklch",
+			l: 0.62,
+			c: 0.1,
+			h: 200,
+		});
 	});
 
 	it("loads OKHSL theme values, including through variables", () => {
@@ -69,15 +101,21 @@ describe("theme styles", () => {
 			json.colors.accent = "brand";
 			json.colors.error = "okhsl(20 90% 60%)";
 		});
-		expect(colorToHex(theme.colors.accent)).toBe(colorToHex(okhslColor(250, 0.6, 0.55)));
-		expect(colorToHex(theme.colors.error)).toBe(colorToHex(okhslColor(20, 0.9, 0.6)));
+		expect(colorToHex(theme.colors.accent)).toBe(
+			colorToHex(okhslColor(250, 0.6, 0.55)),
+		);
+		expect(colorToHex(theme.colors.error)).toBe(
+			colorToHex(okhslColor(20, 0.9, 0.6)),
+		);
 	});
 
 	it("detects the appearance unless it is declared", () => {
 		expect(loadTheme("dark").appearance).toBe("dark");
 		expect(loadTheme("light").appearance).toBe("light");
 		for (const base of ["dark", "light"] as const) {
-			expect(loadTheme(base, (json) => delete json.appearance).appearance).toBe(base);
+			expect(
+				loadTheme(base, (json) => delete json.appearance).appearance,
+			).toBe(base);
 		}
 		expect(
 			loadTheme("dark", (json) => {
@@ -96,21 +134,25 @@ describe("theme styles", () => {
 		expect(paletteOnly.appearance).toBe("light");
 	});
 
-	it("renders empty tokens as terminal defaults and reports concrete colors for them", () => {
-		const theme = loadTheme("dark", (json) => {
-			json.colors.text = "";
-			json.colors.userMessageBg = "";
-		});
-		expect(theme.fg("text", "x")).toBe("\x1b[39mx\x1b[39m");
-		expect(theme.bg("userMessageBg", "x")).toBe("\x1b[49mx\x1b[49m");
-		expect(colorToHex(theme.colors.text)).toBe("#e5e5e7");
-		expect(colorToHex(theme.colors.userMessageBg)).toBe("#000000");
+	it(
+		"renders empty tokens as terminal defaults and reports concrete colors " +
+			"for them",
+		() => {
+			const theme = loadTheme("dark", (json) => {
+				json.colors.text = "";
+				json.colors.userMessageBg = "";
+			});
+			expect(theme.fg("text", "x")).toBe("\x1b[39mx\x1b[39m");
+			expect(theme.bg("userMessageBg", "x")).toBe("\x1b[49mx\x1b[49m");
+			expect(colorToHex(theme.colors.text)).toBe("#e5e5e7");
+			expect(colorToHex(theme.colors.userMessageBg)).toBe("#000000");
 
-		setTerminalColors({
-			foreground: { r: 200, g: 210, b: 220 },
-			background: { r: 10, g: 20, b: 30 },
-		});
-		expect(colorToHex(theme.colors.text)).toBe("#c8d2dc");
-		expect(colorToHex(theme.colors.userMessageBg)).toBe("#0a141e");
-	});
+			setTerminalColors({
+				foreground: { r: 200, g: 210, b: 220 },
+				background: { r: 10, g: 20, b: 30 },
+			});
+			expect(colorToHex(theme.colors.text)).toBe("#c8d2dc");
+			expect(colorToHex(theme.colors.userMessageBg)).toBe("#0a141e");
+		},
+	);
 });

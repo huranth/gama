@@ -1,9 +1,17 @@
+// TOOL SEARCH -----------------------------------------------------------------
+
 import type { AgentTool } from "@huranth/gama-agent-core";
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
 import type { ToolNamespace } from "../src/core/ext/types.ts";
 import { createCodemodeDescription } from "../src/ext/codemode/tool.ts";
-import { Bm25Ranker, createToolSearchDocument, tokenize } from "../src/ext/search/tool.ts";
+import {
+	Bm25Ranker,
+	createToolSearchDocument,
+	tokenize,
+} from "../src/ext/search/tool.ts";
+
+// tool
 
 function tool(
 	name: string,
@@ -20,21 +28,25 @@ function tool(
 }
 
 describe("tokenize", () => {
-	it("splits camelCase and snake_case, drops stop words, and folds plurals", () => {
-		expect(tokenize("listIssues for the GitHub_repo")).toEqual([
-			"list",
-			"issue",
-			"git",
-			"hub",
-			"repo",
-		]);
-		expect(tokenize("searches queries HTTPServer")).toEqual([
-			"search",
-			"query",
-			"http",
-			"server",
-		]);
-	});
+	it(
+		"splits camelCase and snake_case, " +
+			"drops stop words, and folds plurals",
+		() => {
+			expect(tokenize("listIssues for the GitHub_repo")).toEqual([
+				"list",
+				"issue",
+				"git",
+				"hub",
+				"repo",
+			]);
+			expect(tokenize("searches queries HTTPServer")).toEqual([
+				"search",
+				"query",
+				"http",
+				"server",
+			]);
+		},
+	);
 });
 
 describe("Bm25Ranker", () => {
@@ -50,17 +62,16 @@ describe("Bm25Ranker", () => {
 
 	it("ranks by term relevance and respects the limit", () => {
 		const ranker = new Bm25Ranker();
-		expect(ranker.rank("issue", documents, 8).map((match) => match.name)).toEqual([
-			"mcp__linear__search_issues",
-			"mcp__github__list_issues",
-		]);
+		expect(
+			ranker.rank("issue", documents, 8).map((match) => match.name),
+		).toEqual(["mcp__linear__search_issues", "mcp__github__list_issues"]);
 		expect(ranker.rank("pull requests", documents, 8)[0].name).toBe(
 			"mcp__github__create_pull_request",
 		);
 		expect(ranker.rank("search", documents, 1)).toHaveLength(1);
-		expect(ranker.rank("closed", documents, 8).map((match) => match.name)).toEqual([
-			"mcp__github__list_issues",
-		]);
+		expect(
+			ranker.rank("closed", documents, 8).map((match) => match.name),
+		).toEqual(["mcp__github__list_issues"]);
 	});
 
 	it("returns nothing for unknown or empty queries", () => {
@@ -71,10 +82,13 @@ describe("Bm25Ranker", () => {
 	});
 
 	it("includes the namespace in the search text", () => {
-		const document = createToolSearchDocument(tool("mcp__x__run", "Run it."), {
-			name: "mcp__x",
-			description: "Kubernetes cluster tools",
-		});
+		const document = createToolSearchDocument(
+			tool("mcp__x__run", "Run it."),
+			{
+				name: "mcp__x",
+				description: "Kubernetes cluster tools",
+			},
+		);
 		expect(new Bm25Ranker().rank("kubernetes", [document], 8)).toEqual([
 			{ name: "mcp__x__run", score: expect.any(Number) },
 		]);
@@ -93,7 +107,11 @@ describe("codemode description catalog", () => {
 	const all = [plain, ...github, ...docs];
 	const namespaces = new Map<string, ToolNamespace>([
 		...github.map(
-			(entry) => [entry.name, { name: "mcp__github", description: "GitHub server" }] as const,
+			(entry) =>
+				[
+					entry.name,
+					{ name: "mcp__github", description: "GitHub server" },
+				] as const,
 		),
 		...docs.map((entry) => [entry.name, { name: "mcp__docs" }] as const),
 	]);
@@ -106,22 +124,40 @@ describe("codemode description catalog", () => {
 		expect(description).toContain("find unlisted tools, such as MCP tools");
 	});
 
-	it("fills the budget round-robin, cheapest first, and says what is missing", () => {
-		const description = createCodemodeDescription(all, { namespaces, inlineBudget: 170 });
-		expect(description).toContain("### `read_notes`");
-		expect(description).toContain("## mcp__docs (some tools not listed)");
-		expect(description).toContain("### `mcp__docs__search`");
-		expect(description).not.toContain("### `mcp__docs__long`");
-		expect(description).toContain("## mcp__github (some tools not listed)");
-		expect(description).toContain("find unlisted tools, such as MCP tools");
-		expect(createCodemodeDescription(all, { namespaces, inlineBudget: 170 })).toBe(description);
-	});
+	it(
+		"fills the budget round-robin, cheapest " +
+			"first, and says what is missing",
+		() => {
+			const description = createCodemodeDescription(all, {
+				namespaces,
+				inlineBudget: 170,
+			});
+			expect(description).toContain("### `read_notes`");
+			expect(description).toContain("## mcp__docs (some tools not listed)");
+			expect(description).toContain("### `mcp__docs__search`");
+			expect(description).not.toContain("### `mcp__docs__long`");
+			expect(description).toContain(
+				"## mcp__github (some tools not listed)",
+			);
+			expect(description).toContain(
+				"find unlisted tools, such as MCP tools",
+			);
+			expect(
+				createCodemodeDescription(all, { namespaces, inlineBudget: 170 }),
+			).toBe(description);
+		},
+	);
 
 	it("leaves deferred tools and their namespaces out entirely", () => {
 		const deferred = new Set(github.map((entry) => entry.name));
-		const description = createCodemodeDescription(all, { namespaces, deferred });
+		const description = createCodemodeDescription(all, {
+			namespaces,
+			deferred,
+		});
 		expect(description).not.toContain("mcp__github");
-		expect(description).toBe(createCodemodeDescription([plain, ...docs], { namespaces }));
+		expect(description).toBe(
+			createCodemodeDescription([plain, ...docs], { namespaces }),
+		);
 	});
 
 	it("leaves namespace instructions out", () => {
@@ -129,7 +165,10 @@ describe("codemode description catalog", () => {
 			namespaces: new Map(
 				github.map(
 					(entry) =>
-						[entry.name, { name: "mcp__github", instructions: "Long usage guide." }] as const,
+						[
+							entry.name,
+							{ name: "mcp__github", instructions: "Long usage guide." },
+						] as const,
 				),
 			),
 		});
@@ -138,7 +177,10 @@ describe("codemode description catalog", () => {
 	});
 
 	it("lists only namespaces with a zero budget", () => {
-		const description = createCodemodeDescription(all, { namespaces, inlineBudget: 0 });
+		const description = createCodemodeDescription(all, {
+			namespaces,
+			inlineBudget: 0,
+		});
 		expect(description).toContain("## mcp__docs (tools not listed)");
 		expect(description).not.toContain("codemode tool declaration:");
 	});
