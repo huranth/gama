@@ -1,7 +1,15 @@
+// HANDOFF ---------------------------------------------------------------------
+
 import type { AgentMessage } from "@huranth/gama-agent-core";
 import { type Message, uuidv7 } from "@huranth/gama-ai";
 import type { ExtensionAPI, SessionEntry } from "@huranth/gama-harness";
-import { BorderedLoader, convertToLlm, serializeConversation } from "@huranth/gama-harness";
+import {
+	BorderedLoader,
+	convertToLlm,
+	serializeConversation,
+} from "@huranth/gama-harness";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const SYSTEM_PROMPT = `You are a context transfer assistant. \
 Given a conversation history and the user's goal for a new thread, generate a focused prompt \
@@ -14,7 +22,8 @@ findings)
 4. Is self-contained - the new thread should be able to proceed without the old conversation
 
 Format your response as a prompt the user can send to start the new thread. Be concise but \
-include all necessary context. Do not include any preamble like "Here's the prompt" - just \
+include all necessary context. Do not include any preamble like "Here's the " +
+	"prompt" - just \
 output the prompt itself.
 
 Example output format:
@@ -29,6 +38,8 @@ Files involved:
 
 ## Task
 [Clear description of what to do next based on user's goal]`;
+
+// entry message
 
 function entryToMessage(entry: SessionEntry): AgentMessage | undefined {
 	if (entry.type === "message") {
@@ -45,6 +56,8 @@ function entryToMessage(entry: SessionEntry): AgentMessage | undefined {
 	return undefined;
 }
 
+// handoff messages
+
 function getHandoffMessages(branch: SessionEntry[]): AgentMessage[] {
 	let compactionIndex = -1;
 	for (let i = branch.length - 1; i >= 0; i--) {
@@ -54,7 +67,9 @@ function getHandoffMessages(branch: SessionEntry[]): AgentMessage[] {
 		}
 	}
 	if (compactionIndex < 0) {
-		return branch.map(entryToMessage).filter((message) => message !== undefined);
+		return branch
+			.map(entryToMessage)
+			.filter((message) => message !== undefined);
 	}
 
 	const compaction = branch[compactionIndex];
@@ -64,10 +79,14 @@ function getHandoffMessages(branch: SessionEntry[]): AgentMessage[] {
 			: -1;
 	const compactedBranch = [
 		compaction,
-		...(firstKeptIndex >= 0 ? branch.slice(firstKeptIndex, compactionIndex) : []),
+		...(firstKeptIndex >= 0
+			? branch.slice(firstKeptIndex, compactionIndex)
+			: []),
 		...branch.slice(compactionIndex + 1),
 	];
-	return compactedBranch.map(entryToMessage).filter((message) => message !== undefined);
+	return compactedBranch
+		.map(entryToMessage)
+		.filter((message) => message !== undefined);
 }
 
 export default function (gama: ExtensionAPI) {
@@ -101,60 +120,74 @@ export default function (gama: ExtensionAPI) {
 			const conversationText = serializeConversation(llmMessages);
 			const currentSessionFile = ctx.sessionManager.getSessionFile();
 
-			const result = await ctx.ui.custom<string | null>((tui, theme, _kb, done) => {
-				const loader = new BorderedLoader(tui, theme, `Generating handoff prompt...`);
-				loader.onAbort = () => done(null);
+			const result = await ctx.ui.custom<string | null>(
+				(tui, theme, _kb, done) => {
+					const loader = new BorderedLoader(
+						tui,
+						theme,
+						`Generating handoff prompt...`,
+					);
+					loader.onAbort = () => done(null);
 
-				const doGenerate = async () => {
-					const userMessage: Message = {
-						role: "user",
-						content: [
+					const doGenerate = async () => {
+						const userMessage: Message = {
+							role: "user",
+							content: [
+								{
+									type: "text",
+									text:
+										`## Conversation ` +
+										`History\n\n${conversationText}\n\n## ` +
+										`User's Goal for New Thread\n\n` +
+										`${goal}`,
+								},
+							],
+							timestamp: Date.now(),
+						};
+
+						const response = await ctx.modelRegistry.complete(
+							ctx.model!,
+							{ systemPrompt: SYSTEM_PROMPT, messages: [userMessage] },
 							{
-								type: "text",
-								text:
-									`## Conversation History\n\n${conversationText}\n\n## User's Goal for New Thread\n\n` +
-									`${goal}`,
+								signal: loader.signal,
+								cacheRetention: "none",
+								sessionId: uuidv7(),
 							},
-						],
-						timestamp: Date.now(),
+						);
+
+						if (response.stopReason === "aborted") {
+							return null;
+						}
+
+						return response.content
+							.filter(
+								(c): c is { type: "text"; text: string } =>
+									c.type === "text",
+							)
+							.map((c) => c.text)
+							.join("\n");
 					};
 
-					const response = await ctx.modelRegistry.complete(
-						ctx.model!,
-						{ systemPrompt: SYSTEM_PROMPT, messages: [userMessage] },
-						{
-							signal: loader.signal,
-							cacheRetention: "none",
-							sessionId: uuidv7(),
-						},
-					);
+					doGenerate()
+						.then(done)
+						.catch((err) => {
+							console.error("Handoff generation failed:", err);
+							done(null);
+						});
 
-					if (response.stopReason === "aborted") {
-						return null;
-					}
-
-					return response.content
-						.filter((c): c is { type: "text"; text: string } => c.type === "text")
-						.map((c) => c.text)
-						.join("\n");
-				};
-
-				doGenerate()
-					.then(done)
-					.catch((err) => {
-						console.error("Handoff generation failed:", err);
-						done(null);
-					});
-
-				return loader;
-			});
+					return loader;
+				},
+			);
 
 			if (result === null) {
 				ctx.ui.notify("Cancelled", "info");
 				return;
 			}
 
-			const editedPrompt = await ctx.ui.editor("Edit handoff prompt", result);
+			const editedPrompt = await ctx.ui.editor(
+				"Edit handoff prompt",
+				result,
+			);
 
 			if (editedPrompt === undefined) {
 				ctx.ui.notify("Cancelled", "info");
@@ -165,7 +198,10 @@ export default function (gama: ExtensionAPI) {
 				parentSession: currentSessionFile,
 				withSession: async (replacementCtx) => {
 					replacementCtx.ui.setEditorText(editedPrompt);
-					replacementCtx.ui.notify("Handoff ready. Submit when ready.", "info");
+					replacementCtx.ui.notify(
+						"Handoff ready. Submit when ready.",
+						"info",
+					);
 				},
 			});
 

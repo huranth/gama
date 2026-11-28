@@ -1,3 +1,5 @@
+// GITHUB ISSUE ----------------------------------------------------------------
+
 import type { ExtensionAPI } from "@huranth/gama-harness";
 import {
 	type AutocompleteItem,
@@ -6,29 +8,43 @@ import {
 	fuzzyFilter,
 } from "@huranth/gama-tui";
 
+// TYPES -----------------------------------------------------------------------
+
 type GitHubIssue = {
 	number: number;
 	title: string;
 	state: string;
 };
 
+// repo resolution
+
 type RepoResolution = { ok: true; repo: string } | { ok: false; error: string };
+
+// CONSTANTS -------------------------------------------------------------------
 
 const MAX_ISSUES = 100;
 const MAX_SUGGESTIONS = 20;
+
+// issue token
 
 function extractIssueToken(textBeforeCursor: string): string | undefined {
 	const match = textBeforeCursor.match(/(?:^|[ \t])#([^\s#]*)$/);
 	return match?.[1];
 }
 
+// hub repo
+
 function parseGitHubRepo(remoteUrl: string): string | undefined {
-	const sshMatch = remoteUrl.match(/^git@github\.com:([^/]+\/[^/]+?)(?:\.git)?$/);
+	const sshMatch = remoteUrl.match(
+		/^git@github\.com:([^/]+\/[^/]+?)(?:\.git)?$/,
+	);
 	if (sshMatch) {
 		return sshMatch[1];
 	}
 
-	const httpsMatch = remoteUrl.match(/^https?:\/\/github\.com\/([^/]+\/[^/]+?)(?:\.git)?$/);
+	const httpsMatch = remoteUrl.match(
+		/^https?:\/\/github\.com\/([^/]+\/[^/]+?)(?:\.git)?$/,
+	);
 	if (httpsMatch) {
 		return httpsMatch[1];
 	}
@@ -36,10 +52,21 @@ function parseGitHubRepo(remoteUrl: string): string | undefined {
 	return undefined;
 }
 
-async function resolveGitHubRepo(gama: ExtensionAPI, cwd: string): Promise<RepoResolution> {
-	const result = await gama.exec("git", ["remote", "-v"], { cwd, timeout: 5_000 });
+// hub repo
+
+async function resolveGitHubRepo(
+	gama: ExtensionAPI,
+	cwd: string,
+): Promise<RepoResolution> {
+	const result = await gama.exec("git", ["remote", "-v"], {
+		cwd,
+		timeout: 5_000,
+	});
 	if (result.code !== 0) {
-		return { ok: false, error: "github-issue-autocomplete: cwd is not a git repository" };
+		return {
+			ok: false,
+			error: "github-issue-autocomplete: cwd is not a git repository",
+		};
 	}
 
 	for (const line of result.stdout.split("\n")) {
@@ -54,8 +81,13 @@ async function resolveGitHubRepo(gama: ExtensionAPI, cwd: string): Promise<RepoR
 		}
 	}
 
-	return { ok: false, error: "github-issue-autocomplete: cwd is not a GitHub repository" };
+	return {
+		ok: false,
+		error: "github-issue-autocomplete: cwd is not a GitHub repository",
+	};
 }
+
+// issue item
 
 function formatIssueItem(issue: GitHubIssue): AutocompleteItem {
 	return {
@@ -65,7 +97,12 @@ function formatIssueItem(issue: GitHubIssue): AutocompleteItem {
 	};
 }
 
-function filterIssues(issues: GitHubIssue[], query: string): AutocompleteItem[] {
+// filter issues
+
+function filterIssues(
+	issues: GitHubIssue[],
+	query: string,
+): AutocompleteItem[] {
 	if (!query.trim()) {
 		return issues.slice(0, MAX_SUGGESTIONS).map(formatIssueItem);
 	}
@@ -80,10 +117,16 @@ function filterIssues(issues: GitHubIssue[], query: string): AutocompleteItem[] 
 		}
 	}
 
-	return fuzzyFilter(issues, query, (issue) => `${issue.number} ${issue.title}`)
+	return fuzzyFilter(
+		issues,
+		query,
+		(issue) => `${issue.number} ${issue.title}`,
+	)
 		.slice(0, MAX_SUGGESTIONS)
 		.map(formatIssueItem);
 }
+
+// autocomplete provider
 
 function createIssueAutocompleteProvider(
 	current: AutocompleteProvider,
@@ -100,17 +143,32 @@ function createIssueAutocompleteProvider(
 			const textBeforeCursor = currentLine.slice(0, cursorCol);
 			const token = extractIssueToken(textBeforeCursor);
 			if (token === undefined) {
-				return current.getSuggestions(lines, cursorLine, cursorCol, options);
+				return current.getSuggestions(
+					lines,
+					cursorLine,
+					cursorCol,
+					options,
+				);
 			}
 
 			const issues = await getIssues();
 			if (options.signal.aborted || !issues || issues.length === 0) {
-				return current.getSuggestions(lines, cursorLine, cursorCol, options);
+				return current.getSuggestions(
+					lines,
+					cursorLine,
+					cursorCol,
+					options,
+				);
 			}
 
 			const suggestions = filterIssues(issues, token);
 			if (suggestions.length === 0) {
-				return current.getSuggestions(lines, cursorLine, cursorCol, options);
+				return current.getSuggestions(
+					lines,
+					cursorLine,
+					cursorCol,
+					options,
+				);
 			}
 
 			return {
@@ -120,11 +178,23 @@ function createIssueAutocompleteProvider(
 		},
 
 		applyCompletion(lines, cursorLine, cursorCol, item, prefix) {
-			return current.applyCompletion(lines, cursorLine, cursorCol, item, prefix);
+			return current.applyCompletion(
+				lines,
+				cursorLine,
+				cursorCol,
+				item,
+				prefix,
+			);
 		},
 
 		shouldTriggerFileCompletion(lines, cursorLine, cursorCol) {
-			return current.shouldTriggerFileCompletion?.(lines, cursorLine, cursorCol) ?? true;
+			return (
+				current.shouldTriggerFileCompletion?.(
+					lines,
+					cursorLine,
+					cursorCol,
+				) ?? true
+			);
 		},
 	};
 }
@@ -163,9 +233,11 @@ export default function (gama: ExtensionAPI): void {
 					issuesPromise = undefined;
 					if (!loadErrorShown) {
 						loadErrorShown = true;
-						const details = result.stderr.trim() || `exit code ${result.code}`;
+						const details =
+							result.stderr.trim() || `exit code ${result.code}`;
 						ctx.ui.notify(
-							`github-issue-autocomplete: failed to load issues: ${details}`,
+							`github-issue-autocomplete: failed to load issues: ` +
+								`${details}`,
 							"error",
 						);
 					}
@@ -179,7 +251,8 @@ export default function (gama: ExtensionAPI): void {
 					if (!loadErrorShown) {
 						loadErrorShown = true;
 						ctx.ui.notify(
-							"github-issue-autocomplete: failed to parse gh issue list output",
+							"github-issue-autocomplete: failed to parse gh issue " +
+								"list output",
 							"error",
 						);
 					}

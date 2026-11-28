@@ -1,3 +1,5 @@
+// HIDDEN THINKING -------------------------------------------------------------
+
 import type { ExtensionAPI, ExtensionContext } from "@huranth/gama-harness";
 
 const DEFAULT_LABEL = "Pondering...";

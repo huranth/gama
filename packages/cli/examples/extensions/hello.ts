@@ -1,3 +1,5 @@
+// HELLO -----------------------------------------------------------------------
+
 import { Type } from "@huranth/gama-ai";
 import { defineTool, type ExtensionAPI } from "@huranth/gama-harness";
 

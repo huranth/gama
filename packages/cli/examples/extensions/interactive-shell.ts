@@ -1,5 +1,9 @@
+// INTERACTIVE SHELL -----------------------------------------------------------
+
 import { spawnSync } from "node:child_process";
 import type { ExtensionAPI } from "@huranth/gama-harness";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const DEFAULT_INTERACTIVE_COMMANDS = [
 	"vim",
@@ -63,18 +67,24 @@ const DEFAULT_INTERACTIVE_COMMANDS = [
 	"ncdu",
 ];
 
+// interactive commands
+
 function getInteractiveCommands(): string[] {
 	const additional =
 		process.env.INTERACTIVE_COMMANDS?.split(",")
 			.map((s) => s.trim())
 			.filter(Boolean) ?? [];
 	const excluded = new Set(
-		process.env.INTERACTIVE_EXCLUDE?.split(",").map((s) => s.trim().toLowerCase()) ?? [],
+		process.env.INTERACTIVE_EXCLUDE?.split(",").map((s) =>
+			s.trim().toLowerCase(),
+		) ?? [],
 	);
 	return [...DEFAULT_INTERACTIVE_COMMANDS, ...additional].filter(
 		(cmd) => !excluded.has(cmd.toLowerCase()),
 	);
 }
+
+// interactive command
 
 function isInteractiveCommand(command: string): boolean {
 	const trimmed = command.trim().toLowerCase();
@@ -110,7 +120,8 @@ export default function (gama: ExtensionAPI) {
 			command = command.slice(2).trim();
 		}
 
-		const shouldBeInteractive = forceInteractive || isInteractiveCommand(command);
+		const shouldBeInteractive =
+			forceInteractive || isInteractiveCommand(command);
 		if (!shouldBeInteractive) {
 			return;
 		}
@@ -126,30 +137,34 @@ export default function (gama: ExtensionAPI) {
 			};
 		}
 
-		const exitCode = await ctx.ui.custom<number | null>((tui, _theme, _kb, done) => {
-			tui.stop();
+		const exitCode = await ctx.ui.custom<number | null>(
+			(tui, _theme, _kb, done) => {
+				tui.stop();
 
-			process.stdout.write("\x1b[2J\x1b[H");
+				process.stdout.write("\x1b[2J\x1b[H");
 
-			const shell =
-				process.env.SHELL ??
-				(process.platform === "win32" ? (process.env.ComSpec ?? "cmd.exe") : "/bin/sh");
-			const shellArgs =
-				process.env.SHELL || process.platform !== "win32"
-					? ["-c", command]
-					: ["/d", "/s", "/c", command];
-			const result = spawnSync(shell, shellArgs, {
-				stdio: "inherit",
-				env: process.env,
-			});
+				const shell =
+					process.env.SHELL ??
+					(process.platform === "win32"
+						? (process.env.ComSpec ?? "cmd.exe")
+						: "/bin/sh");
+				const shellArgs =
+					process.env.SHELL || process.platform !== "win32"
+						? ["-c", command]
+						: ["/d", "/s", "/c", command];
+				const result = spawnSync(shell, shellArgs, {
+					stdio: "inherit",
+					env: process.env,
+				});
 
-			tui.start();
-			tui.requestRender(true);
+				tui.start();
+				tui.requestRender(true);
 
-			done(result.status);
+				done(result.status);
 
-			return { render: () => [], invalidate: () => {} };
-		});
+				return { render: () => [], invalidate: () => {} };
+			},
+		);
 
 		const output =
 			exitCode === 0

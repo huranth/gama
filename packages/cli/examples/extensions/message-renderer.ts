@@ -1,28 +1,43 @@
+// MESSAGE RENDERER ------------------------------------------------------------
+
 import type { ExtensionAPI } from "@huranth/gama-harness";
 import { Box, Text } from "@huranth/gama-tui";
 
 export default function (gama: ExtensionAPI) {
-	gama.registerMessageRenderer("status-update", (message, { expanded, outputPad }, theme) => {
-		const details = message.details as { level: string; timestamp: number } | undefined;
-		const level = details?.level ?? "info";
+	gama.registerMessageRenderer(
+		"status-update",
+		(message, { expanded, outputPad }, theme) => {
+			const details = message.details as
+				| { level: string; timestamp: number }
+				| undefined;
+			const level = details?.level ?? "info";
 
-		const color = level === "error" ? "error" : level === "warn" ? "warning" : "success";
-		const prefix = theme.fg(color, `[${level.toUpperCase()}]`);
+			const color =
+				level === "error"
+					? "error"
+					: level === "warn"
+						? "warning"
+						: "success";
+			const prefix = theme.fg(color, `[${level.toUpperCase()}]`);
 
-		let text = `${prefix} ${message.content}`;
+			let text = `${prefix} ${message.content}`;
 
-		if (expanded && details?.timestamp) {
-			const time = new Date(details.timestamp).toLocaleTimeString();
-			text += `\n${theme.fg("dim", `  at ${time}`)}`;
-		}
+			if (expanded && details?.timestamp) {
+				const time = new Date(details.timestamp).toLocaleTimeString();
+				text += `\n${theme.fg("dim", `  at ${time}`)}`;
+			}
 
-		const box = new Box(outputPad, 1, (t) => theme.bg("customMessageBg", t));
-		box.addChild(new Text(text, 0, 0));
-		return box;
-	});
+			const box = new Box(outputPad, 1, (t) =>
+				theme.bg("customMessageBg", t),
+			);
+			box.addChild(new Text(text, 0, 0));
+			return box;
+		},
+	);
 
 	gama.registerCommand("status", {
-		description: "Send a status message (usage: /status [warn|error] message)",
+		description:
+			"Send a status message (usage: /status [warn|error] message)",
 		handler: async (args, _ctx) => {
 			const parts = args.trim().split(/\s+/);
 			let level = "info";

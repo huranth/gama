@@ -1,3 +1,5 @@
+// INPUT TRANSFORM -------------------------------------------------------------
+
 import type { ExtensionAPI } from "@huranth/gama-harness";
 
 const TRIGGER = /\b(changes?|diff|modified)\b/i;
@@ -19,7 +21,9 @@ export default function (gama: ExtensionAPI) {
 
 		return {
 			action: "transform",
-			text: `${event.text}\n\nCurrent uncommitted changes:\n\`\`\`\n${stdout.trim()}\n\`\`\``,
+			text:
+				`${event.text}\n\nCurrent uncommitted ` +
+				`changes:\n\`\`\`\n${stdout.trim()}\n\`\`\``,
 		};
 	});
 }

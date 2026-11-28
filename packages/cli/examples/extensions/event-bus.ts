@@ -1,3 +1,5 @@
+// EVENT BUS -------------------------------------------------------------------
+
 import type { ExtensionAPI, ExtensionContext } from "@huranth/gama-harness";
 
 export default function (gama: ExtensionAPI) {
@@ -16,7 +18,10 @@ export default function (gama: ExtensionAPI) {
 		description: "Emit my:notification event (usage: /emit message)",
 		handler: async (args, _ctx) => {
 			const message = args.trim() || "hello";
-			gama.events.emit("my:notification", { message, from: "/emit command" });
+			gama.events.emit("my:notification", {
+				message,
+				from: "/emit command",
+			});
 		},
 	});
 

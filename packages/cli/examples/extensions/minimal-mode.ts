@@ -1,3 +1,5 @@
+// MINIMAL MODE ----------------------------------------------------------------
+
 import type { ExtensionAPI } from "@huranth/gama-harness";
 import {
 	createBashToolDefinition,
@@ -11,6 +13,8 @@ import {
 import { Text } from "@huranth/gama-tui";
 import { homedir } from "os";
 
+// shorten path
+
 function shortenPath(path: string): string {
 	const home = homedir();
 	if (path.startsWith(home)) {
@@ -18,6 +22,8 @@ function shortenPath(path: string): string {
 	}
 	return path;
 }
+
+// in tools
 
 function createBuiltInTools(cwd: string) {
 	return {
@@ -31,6 +37,54 @@ function createBuiltInTools(cwd: string) {
 	};
 }
 
+// render count
+
+type MiniResult = {
+	content: Array<{ type: string; text?: string }>;
+};
+
+// render theme
+
+type MiniTheme = {
+	fg(style: "muted" | "toolOutput", text: string): string;
+};
+
+// count result
+
+function renderCount(
+	result: MiniResult,
+	expanded: boolean,
+	theme: MiniTheme,
+	noun: string,
+): Text {
+	const textContent = result.content.find((c) => c.type === "text");
+
+	if (!expanded) {
+		if (textContent?.type === "text") {
+			const count = (textContent.text ?? "")
+				.trim()
+				.split("\n")
+				.filter(Boolean).length;
+			if (count > 0) {
+				return new Text(theme.fg("muted", `${count} ${noun}`), 0, 0);
+			}
+		}
+		return new Text("", 0, 0);
+	}
+
+	if (!textContent || textContent.type !== "text") {
+		return new Text("", 0, 0);
+	}
+
+	const output = (textContent.text ?? "")
+		.trim()
+		.split("\n")
+		.map((line) => theme.fg("toolOutput", line))
+		.join("\n");
+
+	return new Text(`\n${output}`, 0, 0);
+}
+
 export default function (gama: ExtensionAPI) {
 	const tools = createBuiltInTools(process.cwd());
 
@@ -39,15 +93,25 @@ export default function (gama: ExtensionAPI) {
 
 		renderCall(args, theme, _context) {
 			const path = shortenPath(args.path || "");
-			let pathDisplay = path ? theme.fg("accent", path) : theme.fg("toolOutput", "...");
+			let pathDisplay = path
+				? theme.fg("accent", path)
+				: theme.fg("toolOutput", "...");
 
 			if (args.offset !== undefined || args.limit !== undefined) {
 				const startLine = args.offset ?? 1;
-				const endLine = args.limit !== undefined ? startLine + args.limit - 1 : "";
-				pathDisplay += theme.fg("warning", `:${startLine}${endLine ? `-${endLine}` : ""}`);
+				const endLine =
+					args.limit !== undefined ? startLine + args.limit - 1 : "";
+				pathDisplay += theme.fg(
+					"warning",
+					`:${startLine}${endLine ? `-${endLine}` : ""}`,
+				);
 			}
 
-			return new Text(`${theme.fg("toolTitle", theme.bold("read"))} ${pathDisplay}`, 0, 0);
+			return new Text(
+				`${theme.fg("toolTitle", theme.bold("read"))} ${pathDisplay}`,
+				0,
+				0,
+			);
 		},
 
 		renderResult(result, { expanded }, theme, _context) {
@@ -61,7 +125,9 @@ export default function (gama: ExtensionAPI) {
 			}
 
 			const lines = textContent.text.split("\n");
-			const output = lines.map((line) => theme.fg("toolOutput", line)).join("\n");
+			const output = lines
+				.map((line) => theme.fg("toolOutput", line))
+				.join("\n");
 			return new Text(`\n${output}`, 0, 0);
 		},
 	});
@@ -72,9 +138,15 @@ export default function (gama: ExtensionAPI) {
 		renderCall(args, theme, _context) {
 			const command = args.command || "...";
 			const timeout = args.timeout as number | undefined;
-			const timeoutSuffix = timeout ? theme.fg("muted", ` (timeout ${timeout}s)`) : "";
+			const timeoutSuffix = timeout
+				? theme.fg("muted", ` (timeout ${timeout}s)`)
+				: "";
 
-			return new Text(theme.fg("toolTitle", theme.bold(`$ ${command}`)) + timeoutSuffix, 0, 0);
+			return new Text(
+				theme.fg("toolTitle", theme.bold(`$ ${command}`)) + timeoutSuffix,
+				0,
+				0,
+			);
 		},
 
 		renderResult(result, { expanded }, theme, _context) {
@@ -106,12 +178,16 @@ export default function (gama: ExtensionAPI) {
 
 		renderCall(args, theme, _context) {
 			const path = shortenPath(args.path || "");
-			const pathDisplay = path ? theme.fg("accent", path) : theme.fg("toolOutput", "...");
+			const pathDisplay = path
+				? theme.fg("accent", path)
+				: theme.fg("toolOutput", "...");
 			const lineCount = args.content ? args.content.split("\n").length : 0;
-			const lineInfo = lineCount > 0 ? theme.fg("muted", ` (${lineCount} lines)`) : "";
+			const lineInfo =
+				lineCount > 0 ? theme.fg("muted", ` (${lineCount} lines)`) : "";
 
 			return new Text(
-				`${theme.fg("toolTitle", theme.bold("write"))} ${pathDisplay}${lineInfo}`,
+				`${theme.fg("toolTitle", theme.bold("write"))} ` +
+					`${pathDisplay}${lineInfo}`,
 				0,
 				0,
 			);
@@ -125,7 +201,11 @@ export default function (gama: ExtensionAPI) {
 			if (result.content.some((c) => c.type === "text" && c.text)) {
 				const textContent = result.content.find((c) => c.type === "text");
 				if (textContent?.type === "text" && textContent.text) {
-					return new Text(`\n${theme.fg("error", textContent.text)}`, 0, 0);
+					return new Text(
+						`\n${theme.fg("error", textContent.text)}`,
+						0,
+						0,
+					);
 				}
 			}
 
@@ -139,9 +219,15 @@ export default function (gama: ExtensionAPI) {
 
 		renderCall(args, theme, _context) {
 			const path = shortenPath(args.path || "");
-			const pathDisplay = path ? theme.fg("accent", path) : theme.fg("toolOutput", "...");
+			const pathDisplay = path
+				? theme.fg("accent", path)
+				: theme.fg("toolOutput", "...");
 
-			return new Text(`${theme.fg("toolTitle", theme.bold("edit"))} ${pathDisplay}`, 0, 0);
+			return new Text(
+				`${theme.fg("toolTitle", theme.bold("edit"))} ${pathDisplay}`,
+				0,
+				0,
+			);
 		},
 
 		renderResult(result, { expanded }, theme, _context) {
@@ -171,7 +257,9 @@ export default function (gama: ExtensionAPI) {
 			const path = shortenPath(args.path || ".");
 			const limit = args.limit;
 
-			let text = `${theme.fg("toolTitle", theme.bold("find"))} ${theme.fg("accent", pattern)}`;
+			let text =
+				`${theme.fg("toolTitle", theme.bold("find"))} ` +
+				`${theme.fg("accent", pattern)}`;
 			text += theme.fg("toolOutput", ` in ${path}`);
 			if (limit !== undefined) {
 				text += theme.fg("toolOutput", ` (limit ${limit})`);
@@ -181,29 +269,7 @@ export default function (gama: ExtensionAPI) {
 		},
 
 		renderResult(result, { expanded }, theme, _context) {
-			if (!expanded) {
-				const textContent = result.content.find((c) => c.type === "text");
-				if (textContent?.type === "text") {
-					const count = textContent.text.trim().split("\n").filter(Boolean).length;
-					if (count > 0) {
-						return new Text(theme.fg("muted", `${count} files`), 0, 0);
-					}
-				}
-				return new Text("", 0, 0);
-			}
-
-			const textContent = result.content.find((c) => c.type === "text");
-			if (!textContent || textContent.type !== "text") {
-				return new Text("", 0, 0);
-			}
-
-			const output = textContent.text
-				.trim()
-				.split("\n")
-				.map((line) => theme.fg("toolOutput", line))
-				.join("\n");
-
-			return new Text(`\n${output}`, 0, 0);
+			return renderCount(result, expanded, theme, "files");
 		},
 	});
 
@@ -216,7 +282,9 @@ export default function (gama: ExtensionAPI) {
 			const glob = args.glob;
 			const limit = args.limit;
 
-			let text = `${theme.fg("toolTitle", theme.bold("grep"))} ${theme.fg("accent", `/${pattern}/`)}`;
+			let text =
+				`${theme.fg("toolTitle", theme.bold("grep"))} ` +
+				`${theme.fg("accent", `/${pattern}/`)}`;
 			text += theme.fg("toolOutput", ` in ${path}`);
 			if (glob) {
 				text += theme.fg("toolOutput", ` (${glob})`);
@@ -229,29 +297,7 @@ export default function (gama: ExtensionAPI) {
 		},
 
 		renderResult(result, { expanded }, theme, _context) {
-			if (!expanded) {
-				const textContent = result.content.find((c) => c.type === "text");
-				if (textContent?.type === "text") {
-					const count = textContent.text.trim().split("\n").filter(Boolean).length;
-					if (count > 0) {
-						return new Text(theme.fg("muted", `${count} matches`), 0, 0);
-					}
-				}
-				return new Text("", 0, 0);
-			}
-
-			const textContent = result.content.find((c) => c.type === "text");
-			if (!textContent || textContent.type !== "text") {
-				return new Text("", 0, 0);
-			}
-
-			const output = textContent.text
-				.trim()
-				.split("\n")
-				.map((line) => theme.fg("toolOutput", line))
-				.join("\n");
-
-			return new Text(`\n${output}`, 0, 0);
+			return renderCount(result, expanded, theme, "matches");
 		},
 	});
 
@@ -262,7 +308,9 @@ export default function (gama: ExtensionAPI) {
 			const path = shortenPath(args.path || ".");
 			const limit = args.limit;
 
-			let text = `${theme.fg("toolTitle", theme.bold("ls"))} ${theme.fg("accent", path)}`;
+			let text =
+				`${theme.fg("toolTitle", theme.bold("ls"))} ` +
+				`${theme.fg("accent", path)}`;
 			if (limit !== undefined) {
 				text += theme.fg("toolOutput", ` (limit ${limit})`);
 			}
@@ -271,29 +319,7 @@ export default function (gama: ExtensionAPI) {
 		},
 
 		renderResult(result, { expanded }, theme, _context) {
-			if (!expanded) {
-				const textContent = result.content.find((c) => c.type === "text");
-				if (textContent?.type === "text") {
-					const count = textContent.text.trim().split("\n").filter(Boolean).length;
-					if (count > 0) {
-						return new Text(theme.fg("muted", `${count} entries`), 0, 0);
-					}
-				}
-				return new Text("", 0, 0);
-			}
-
-			const textContent = result.content.find((c) => c.type === "text");
-			if (!textContent || textContent.type !== "text") {
-				return new Text("", 0, 0);
-			}
-
-			const output = textContent.text
-				.trim()
-				.split("\n")
-				.map((line) => theme.fg("toolOutput", line))
-				.join("\n");
-
-			return new Text(`\n${output}`, 0, 0);
+			return renderCount(result, expanded, theme, "entries");
 		},
 	});
 }

@@ -1,8 +1,12 @@
+// MAC SYSTEM ------------------------------------------------------------------
+
 import { exec } from "node:child_process";
 import { promisify } from "node:util";
 import type { ExtensionAPI } from "@huranth/gama-harness";
 
 const execAsync = promisify(exec);
+
+// dark mode
 
 async function isDarkMode(): Promise<boolean> {
 	try {

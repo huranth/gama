@@ -1,3 +1,5 @@
+// FILE TRIGGER ----------------------------------------------------------------
+
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +11,6 @@ export default function (gama: ExtensionAPI) {
 	gama.on("session_start", async (_event, ctx) => {
 		const triggerFile = join(tmpdir(), "agent-trigger.txt");
 
-		// Watch target
 		if (!fs.existsSync(triggerFile)) fs.writeFileSync(triggerFile, "");
 
 		watcher?.close();
@@ -27,7 +28,9 @@ export default function (gama: ExtensionAPI) {
 					);
 					fs.writeFileSync(triggerFile, "");
 				}
-			} catch {}
+			} catch {
+				// best effort
+			}
 		});
 
 		if (ctx.hasUI) {

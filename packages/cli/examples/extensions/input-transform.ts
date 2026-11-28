@@ -1,3 +1,5 @@
+// INPUT TRANSFORM -------------------------------------------------------------
+
 import type { ExtensionAPI } from "@huranth/gama-harness";
 
 export default function (gama: ExtensionAPI) {
@@ -12,7 +14,10 @@ export default function (gama: ExtensionAPI) {
 				ctx.ui.notify("Usage: ?quick <question>", "warning");
 				return { action: "handled" };
 			}
-			return { action: "transform", text: `Respond briefly in 1-2 sentences: ${query}` };
+			return {
+				action: "transform",
+				text: `Respond briefly in 1-2 sentences: ${query}`,
+			};
 		}
 
 		if (event.text.toLowerCase() === "ping") {
