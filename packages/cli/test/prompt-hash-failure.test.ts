@@ -1,3 +1,5 @@
+// PROMPT HASH -----------------------------------------------------------------
+
 import {
 	type AssistantMessage,
 	createReplyStream,
@@ -6,8 +8,13 @@ import {
 	type ReplyStream,
 } from "@huranth/gama-ai";
 import { describe, expect, it } from "vitest";
-import { fingerprintPrompt, withPromptCacheStamping } from "../src/core/cache/prompt-hash.ts";
+import {
+	fingerprintPrompt,
+	withPromptCacheStamping,
+} from "../src/core/cache/prompt-hash.ts";
 import { testAnthropicModel as model } from "./model-run-test-utils.ts";
+
+// broken source
 
 function brokenSource(error: Error, partial?: AssistantMessage): ReplyStream {
 	return {
@@ -56,7 +63,6 @@ describe("prompt cache stamping failures", () => {
 			);
 
 			for await (const _event of stamped) {
-				// Drain
 			}
 
 			await new Promise((resolve) => setImmediate(resolve));

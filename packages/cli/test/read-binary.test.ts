@@ -1,3 +1,5 @@
+// READ BINARY -----------------------------------------------------------------
+
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,7 +31,8 @@ describe("read binary guard", () => {
 		);
 
 		expect(result.isError).toBe(true);
-		const text = result.content[0]?.type === "text" ? result.content[0].text : "";
+		const text =
+			result.content[0]?.type === "text" ? result.content[0].text : "";
 		expect(text).toContain("binary");
 		expect(text).not.toContain("\x00");
 	});

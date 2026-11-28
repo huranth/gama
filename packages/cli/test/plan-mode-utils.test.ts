@@ -1,3 +1,5 @@
+// PLAN MODE -------------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import {
 	cleanStepText,
@@ -92,10 +94,13 @@ describe("isSafeCommand", () => {
 	});
 
 	describe("edge cases", () => {
-		it("requires command to be in safe list (not just non-destructive)", () => {
-			expect(isSafeCommand("unknown-command")).toBe(false);
-			expect(isSafeCommand("my-script.sh")).toBe(false);
-		});
+		it(
+			"requires command to be in safe " + "list (not just non-destructive)",
+			() => {
+				expect(isSafeCommand("unknown-command")).toBe(false);
+				expect(isSafeCommand("my-script.sh")).toBe(false);
+			},
+		);
 
 		it("handles commands with leading whitespace", () => {
 			expect(isSafeCommand("  ls -la")).toBe(true);
@@ -112,7 +117,9 @@ describe("cleanStepText", () => {
 
 	it("removes markdown code", () => {
 		expect(cleanStepText("run `npm install`")).toBe("Npm install");
-		expect(cleanStepText("check the `config.json` file")).toBe("Config.json file");
+		expect(cleanStepText("check the `config.json` file")).toBe(
+			"Config.json file",
+		);
 	});
 
 	it("removes leading action words", () => {
@@ -127,14 +134,17 @@ describe("cleanStepText", () => {
 
 	it("truncates long text", () => {
 		const longText =
-			"This is a very long step description that exceeds the maximum allowed length for display";
+			"This is a very long step description that exceeds the maximum " +
+			"allowed length for display";
 		const result = cleanStepText(longText);
 		expect(result.length).toBe(50);
 		expect(result.endsWith("...")).toBe(true);
 	});
 
 	it("normalizes whitespace", () => {
-		expect(cleanStepText("multiple   spaces   here")).toBe("Multiple spaces here");
+		expect(cleanStepText("multiple   spaces   here")).toBe(
+			"Multiple spaces here",
+		);
 	});
 });
 

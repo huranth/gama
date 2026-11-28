@@ -1,3 +1,5 @@
+// PROMPT TEMPLATES ------------------------------------------------------------
+
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -12,7 +14,9 @@ import {
 
 describe("substituteArgs", () => {
 	test("replace $ARGUMENTS with all args joined", () => {
-		expect(substituteArgs("Test: $ARGUMENTS", ["a", "b", "c"])).toBe("Test: a b c");
+		expect(substituteArgs("Test: $ARGUMENTS", ["a", "b", "c"])).toBe(
+			"Test: a b c",
+		);
 	});
 
 	test("replace $@ with all args joined", () => {
@@ -21,21 +25,29 @@ describe("substituteArgs", () => {
 
 	test("replace $@ and $ARGUMENTS identically", () => {
 		const args = ["foo", "bar", "baz"];
-		expect(substituteArgs("Test: $@", args)).toBe(substituteArgs("Test: $ARGUMENTS", args));
+		expect(substituteArgs("Test: $@", args)).toBe(
+			substituteArgs("Test: $ARGUMENTS", args),
+		);
 	});
 
 	test("NOTT recursively substitute patterns in argument values", () => {
-		expect(substituteArgs("$ARGUMENTS", ["$1", "$ARGUMENTS"])).toBe("$1 $ARGUMENTS");
+		expect(substituteArgs("$ARGUMENTS", ["$1", "$ARGUMENTS"])).toBe(
+			"$1 $ARGUMENTS",
+		);
 		expect(substituteArgs("$@", ["$100", "$1"])).toBe("$100 $1");
 		expect(substituteArgs("$ARGUMENTS", ["$100", "$1"])).toBe("$100 $1");
 	});
 
 	test("support mixed $1, $2, and $ARGUMENTS", () => {
-		expect(substituteArgs("$1: $ARGUMENTS", ["prefix", "a", "b"])).toBe("prefix: prefix a b");
+		expect(substituteArgs("$1: $ARGUMENTS", ["prefix", "a", "b"])).toBe(
+			"prefix: prefix a b",
+		);
 	});
 
 	test("support mixed $1, $2, and $@", () => {
-		expect(substituteArgs("$1: $@", ["prefix", "a", "b"])).toBe("prefix: prefix a b");
+		expect(substituteArgs("$1: $@", ["prefix", "a", "b"])).toBe(
+			"prefix: prefix a b",
+		);
 	});
 
 	test("handle empty arguments array with $ARGUMENTS", () => {
@@ -51,7 +63,9 @@ describe("substituteArgs", () => {
 	});
 
 	test("handle multiple occurrences of $ARGUMENTS", () => {
-		expect(substituteArgs("$ARGUMENTS and $ARGUMENTS", ["a", "b"])).toBe("a b and a b");
+		expect(substituteArgs("$ARGUMENTS and $ARGUMENTS", ["a", "b"])).toBe(
+			"a b and a b",
+		);
 	});
 
 	test("handle multiple occurrences of $@", () => {
@@ -59,7 +73,9 @@ describe("substituteArgs", () => {
 	});
 
 	test("handle mixed occurrences of $@ and $ARGUMENTS", () => {
-		expect(substituteArgs("$@ and $ARGUMENTS", ["a", "b"])).toBe("a b and a b");
+		expect(substituteArgs("$@ and $ARGUMENTS", ["a", "b"])).toBe(
+			"a b and a b",
+		);
 	});
 
 	test("handle special characters in arguments", () => {
@@ -73,7 +89,9 @@ describe("substituteArgs", () => {
 	});
 
 	test("handle unicode characters", () => {
-		expect(substituteArgs("$ARGUMENTS", ["日本語", "🎉", "café"])).toBe("日本語 🎉 café");
+		expect(substituteArgs("$ARGUMENTS", ["日本語", "🎉", "café"])).toBe(
+			"日本語 🎉 café",
+		);
 	});
 
 	test("preserve newlines and tabs in argument values", () => {
@@ -137,9 +155,9 @@ describe("substituteArgs", () => {
 	});
 
 	test("handle case variations (case-sensitive)", () => {
-		expect(substituteArgs("$arguments $Arguments $ARGUMENTS", ["a", "b"])).toBe(
-			"$arguments $Arguments a b",
-		);
+		expect(
+			substituteArgs("$arguments $Arguments $ARGUMENTS", ["a", "b"]),
+		).toBe("$arguments $Arguments a b");
 	});
 
 	test("handle both syntaxes in same command with same result", () => {
@@ -170,13 +188,15 @@ describe("substituteArgs", () => {
 	});
 
 	test("handle mixed numbered and wildcard placeholders", () => {
-		expect(substituteArgs("$1: $@ ($ARGUMENTS)", ["first", "second", "third"])).toBe(
-			"first: first second third (first second third)",
-		);
+		expect(
+			substituteArgs("$1: $@ ($ARGUMENTS)", ["first", "second", "third"]),
+		).toBe("first: first second third (first second third)");
 	});
 
 	test("handle command with no placeholders", () => {
-		expect(substituteArgs("Just plain text", ["a", "b"])).toBe("Just plain text");
+		expect(substituteArgs("Just plain text", ["a", "b"])).toBe(
+			"Just plain text",
+		);
 	});
 
 	test("handle command with only placeholders", () => {
@@ -195,9 +215,9 @@ describe("substituteArgs - positional defaults", () => {
 		const template = `\${@:-default}\n\${ARGUMENTS:-default}`;
 
 		expect(substituteArgs(template, [])).toBe("default\ndefault");
-		expect(substituteArgs(template, ["This", "would", "be", "the", "arguments"])).toBe(
-			"This would be the arguments\nThis would be the arguments",
-		);
+		expect(
+			substituteArgs(template, ["This", "would", "be", "the", "arguments"]),
+		).toBe("This would be the arguments\nThis would be the arguments");
 	});
 
 	test("use positional arg when present", () => {
@@ -213,7 +233,9 @@ describe("substituteArgs - positional defaults", () => {
 	test("support multiple positional defaults", () => {
 		expect(substituteArgs(`\${1:-7} \${2:-brief}`, [])).toBe("7 brief");
 		expect(substituteArgs(`\${1:-7} \${2:-brief}`, ["3"])).toBe("3 brief");
-		expect(substituteArgs(`\${1:-7} \${2:-brief}`, ["3", "verbose"])).toBe("3 verbose");
+		expect(substituteArgs(`\${1:-7} \${2:-brief}`, ["3", "verbose"])).toBe(
+			"3 verbose",
+		);
 	});
 
 	test("not recursively substitute patterns in arg values", () => {
@@ -223,7 +245,9 @@ describe("substituteArgs - positional defaults", () => {
 
 	test("not recursively substitute patterns in default values", () => {
 		expect(substituteArgs(`\${1:-$ARGUMENTS}`, ["a", "b"])).toBe("a");
-		expect(substituteArgs(`\${3:-$ARGUMENTS}`, ["a", "b"])).toBe("$ARGUMENTS");
+		expect(substituteArgs(`\${3:-$ARGUMENTS}`, ["a", "b"])).toBe(
+			"$ARGUMENTS",
+		);
 	});
 
 	test("support defaults with spaces", () => {
@@ -250,7 +274,9 @@ describe("substituteArgs - array slicing", () => {
 		expect(substituteArgs(`\${@:2:2}`, ["a", "b", "c", "d"])).toBe("b c");
 		expect(substituteArgs(`\${@:1:1}`, ["a", "b", "c"])).toBe("a");
 		expect(substituteArgs(`\${@:3:1}`, ["a", "b", "c", "d"])).toBe("c");
-		expect(substituteArgs(`\${@:2:3}`, ["a", "b", "c", "d", "e"])).toBe("b c d");
+		expect(substituteArgs(`\${@:2:3}`, ["a", "b", "c", "d", "e"])).toBe(
+			"b c d",
+		);
 	});
 
 	test("handle out of range slices", () => {
@@ -270,20 +296,30 @@ describe("substituteArgs - array slicing", () => {
 	});
 
 	test("process slice before simple $@", () => {
-		expect(substituteArgs(`\${@:2} vs $@`, ["a", "b", "c"])).toBe("b c vs a b c");
+		expect(substituteArgs(`\${@:2} vs $@`, ["a", "b", "c"])).toBe(
+			"b c vs a b c",
+		);
 		expect(substituteArgs(`First: \${@:1:1}, All: $@`, ["x", "y", "z"])).toBe(
 			"First: x, All: x y z",
 		);
 	});
 
 	test("not recursively substitute slice patterns in args", () => {
-		expect(substituteArgs(`\${@:1}`, [`\${@:2}`, "test"])).toBe(`\${@:2} test`);
-		expect(substituteArgs(`\${@:2}`, ["a", `\${@:3}`, "c"])).toBe(`\${@:3} c`);
+		expect(substituteArgs(`\${@:1}`, [`\${@:2}`, "test"])).toBe(
+			`\${@:2} test`,
+		);
+		expect(substituteArgs(`\${@:2}`, ["a", `\${@:3}`, "c"])).toBe(
+			`\${@:3} c`,
+		);
 	});
 
 	test("handle mixed usage with positional args", () => {
-		expect(substituteArgs(`$1: \${@:2}`, ["cmd", "arg1", "arg2"])).toBe("cmd: arg1 arg2");
-		expect(substituteArgs(`$1 $2 \${@:3}`, ["a", "b", "c", "d"])).toBe("a b c d");
+		expect(substituteArgs(`$1: \${@:2}`, ["cmd", "arg1", "arg2"])).toBe(
+			"cmd: arg1 arg2",
+		);
+		expect(substituteArgs(`$1 $2 \${@:3}`, ["a", "b", "c", "d"])).toBe(
+			"a b c d",
+		);
 	});
 
 	test(`treat \${@:0} as all args`, () => {
@@ -301,47 +337,58 @@ describe("substituteArgs - array slicing", () => {
 	});
 
 	test("handle slice in middle of text", () => {
-		expect(substituteArgs(`Process \${@:2} with $1`, ["tool", "file1", "file2"])).toBe(
-			"Process file1 file2 with tool",
-		);
+		expect(
+			substituteArgs(`Process \${@:2} with $1`, ["tool", "file1", "file2"]),
+		).toBe("Process file1 file2 with tool");
 	});
 
 	test("handle multiple slices in one template", () => {
-		expect(substituteArgs(`\${@:1:1} and \${@:2}`, ["a", "b", "c"])).toBe("a and b c");
-		expect(substituteArgs(`\${@:1:2} vs \${@:3:2}`, ["a", "b", "c", "d", "e"])).toBe(
-			"a b vs c d",
+		expect(substituteArgs(`\${@:1:1} and \${@:2}`, ["a", "b", "c"])).toBe(
+			"a and b c",
 		);
+		expect(
+			substituteArgs(`\${@:1:2} vs \${@:3:2}`, ["a", "b", "c", "d", "e"]),
+		).toBe("a b vs c d");
 	});
 
 	test("handle quoted arguments in slices", () => {
-		expect(substituteArgs(`\${@:2}`, ["cmd", "first arg", "second arg"])).toBe(
-			"first arg second arg",
-		);
+		expect(
+			substituteArgs(`\${@:2}`, ["cmd", "first arg", "second arg"]),
+		).toBe("first arg second arg");
 	});
 
 	test("handle special characters in sliced args", () => {
-		expect(substituteArgs(`\${@:2}`, ["cmd", "$100", "@user", "#tag"])).toBe("$100 @user #tag");
+		expect(substituteArgs(`\${@:2}`, ["cmd", "$100", "@user", "#tag"])).toBe(
+			"$100 @user #tag",
+		);
 	});
 
 	test("handle unicode in sliced args", () => {
-		expect(substituteArgs(`\${@:1}`, ["日本語", "🎉", "café"])).toBe("日本語 🎉 café");
+		expect(substituteArgs(`\${@:1}`, ["日本語", "🎉", "café"])).toBe(
+			"日本語 🎉 café",
+		);
 	});
 
 	test("combine positional, slice, and wildcard placeholders", () => {
 		const template = `Run $1 on \${@:2:2}, then process $@`;
 		const args = ["eslint", "file1.ts", "file2.ts", "file3.ts"];
 		expect(substituteArgs(template, args)).toBe(
-			"Run eslint on file1.ts file2.ts, then process eslint file1.ts file2.ts file3.ts",
+			"Run eslint on file1.ts file2.ts, then process eslint file1.ts " +
+				"file2.ts file3.ts",
 		);
 	});
 
 	test("handle slice with no spacing", () => {
-		expect(substituteArgs(`prefix\${@:2}suffix`, ["a", "b", "c"])).toBe("prefixb csuffix");
+		expect(substituteArgs(`prefix\${@:2}suffix`, ["a", "b", "c"])).toBe(
+			"prefixb csuffix",
+		);
 	});
 
 	test("handle large slice lengths gracefully", () => {
 		const args = Array.from({ length: 10 }, (_, i) => `arg${i + 1}`);
-		expect(substituteArgs(`\${@:5:100}`, args)).toBe("arg5 arg6 arg7 arg8 arg9 arg10");
+		expect(substituteArgs(`\${@:5:100}`, args)).toBe(
+			"arg5 arg6 arg7 arg8 arg9 arg10",
+		);
 	});
 });
 
@@ -351,11 +398,17 @@ describe("parseCommandArgs", () => {
 	});
 
 	test("parse quoted arguments with spaces", () => {
-		expect(parseCommandArgs('"first arg" second')).toEqual(["first arg", "second"]);
+		expect(parseCommandArgs('"first arg" second')).toEqual([
+			"first arg",
+			"second",
+		]);
 	});
 
 	test("parse single-quoted arguments", () => {
-		expect(parseCommandArgs("'first arg' second")).toEqual(["first arg", "second"]);
+		expect(parseCommandArgs("'first arg' second")).toEqual([
+			"first arg",
+			"second",
+		]);
 	});
 
 	test("parse mixed quote styles", () => {
@@ -383,26 +436,32 @@ describe("parseCommandArgs", () => {
 	});
 
 	test("handle arguments with special characters", () => {
-		expect(parseCommandArgs("$100 @user #tag")).toEqual(["$100", "@user", "#tag"]);
+		expect(parseCommandArgs("$100 @user #tag")).toEqual([
+			"$100",
+			"@user",
+			"#tag",
+		]);
 	});
 
 	test("handle unicode characters", () => {
-		expect(parseCommandArgs("日本語 🎉 café")).toEqual(["日本語", "🎉", "café"]);
+		expect(parseCommandArgs("日本語 🎉 café")).toEqual([
+			"日本語",
+			"🎉",
+			"café",
+		]);
 	});
 
 	test("handle newlines in quoted arguments", () => {
-		expect(parseCommandArgs('"line1\nline2" second')).toEqual(["line1\nline2", "second"]);
+		expect(parseCommandArgs('"line1\nline2" second')).toEqual([
+			"line1\nline2",
+			"second",
+		]);
 	});
 
 	test("treat unquoted newlines as separators", () => {
-		expect(parseCommandArgs("label-2\n\nHere is some description #2.")).toEqual([
-			"label-2",
-			"Here",
-			"is",
-			"some",
-			"description",
-			"#2.",
-		]);
+		expect(
+			parseCommandArgs("label-2\n\nHere is some description #2."),
+		).toEqual(["label-2", "Here", "is", "some", "description", "#2."]);
 	});
 
 	test("collapse mixed unquoted whitespace", () => {
@@ -410,7 +469,9 @@ describe("parseCommandArgs", () => {
 	});
 
 	test("handle escaped quotes inside quoted strings", () => {
-		expect(parseCommandArgs('"quoted \\"text\\""')).toEqual(["quoted \\text\\"]);
+		expect(parseCommandArgs('"quoted \\"text\\""')).toEqual([
+			"quoted \\text\\",
+		]);
 	});
 
 	test("handle trailing spaces", () => {
@@ -424,22 +485,27 @@ describe("parseCommandArgs", () => {
 
 describe("expandPromptTemplate", () => {
 	test("split template arguments on unquoted newlines", () => {
-		const result = expandPromptTemplate("/arg-test label-2\n\nHere is some description #2.", [
-			{
-				name: "arg-test",
-				description: "test",
-				content: `- arg1: $1\n- rest: \${@:2}`,
-				sourceInfo: {
-					path: "/tmp/arg-test.md",
-					source: "local",
-					scope: "temporary",
-					origin: "top-level",
+		const result = expandPromptTemplate(
+			"/arg-test label-2\n\nHere is some description #2.",
+			[
+				{
+					name: "arg-test",
+					description: "test",
+					content: `- arg1: $1\n- rest: \${@:2}`,
+					sourceInfo: {
+						path: "/tmp/arg-test.md",
+						source: "local",
+						scope: "temporary",
+						origin: "top-level",
+					},
+					filePath: "/tmp/arg-test.md",
 				},
-				filePath: "/tmp/arg-test.md",
-			},
-		]);
+			],
+		);
 
-		expect(result).toBe("- arg1: label-2\n- rest: Here is some description #2.");
+		expect(result).toBe(
+			"- arg1: label-2\n- rest: Here is some description #2.",
+		);
 	});
 
 	test("support template command separated from args by newline", () => {
@@ -469,17 +535,20 @@ describe("parseCommandArgs + substituteArgs integration", () => {
 		const template = "Create component $1 with features: $ARGUMENTS";
 		const result = substituteArgs(template, args);
 		expect(result).toBe(
-			"Create component Button with features: Button onClick handler disabled support",
+			"Create component Button with features: Button onClick handler " +
+				"disabled support",
 		);
 	});
 
 	test("handle the example from README", () => {
 		const input = 'Button "onClick handler" "disabled support"';
 		const args = parseCommandArgs(input);
-		const template = "Create a React component named $1 with features: $ARGUMENTS";
+		const template =
+			"Create a React component named $1 with features: $ARGUMENTS";
 		const result = substituteArgs(template, args);
 		expect(result).toBe(
-			"Create a React component named Button with features: Button onClick handler disabled support",
+			"Create a React component named Button with features: Button onClick " +
+				"handler disabled support",
 		);
 	});
 
@@ -487,7 +556,9 @@ describe("parseCommandArgs + substituteArgs integration", () => {
 		const args = parseCommandArgs("feature1 feature2 feature3");
 		const template1 = "Implement: $@";
 		const template2 = "Implement: $ARGUMENTS";
-		expect(substituteArgs(template1, args)).toBe(substituteArgs(template2, args));
+		expect(substituteArgs(template1, args)).toBe(
+			substituteArgs(template2, args),
+		);
 	});
 });
 
@@ -519,7 +590,9 @@ You are given one or more GitHub PR URLs: $@`,
 		const pr = templates.find((t) => t.name === "pr");
 		expect(pr).toBeDefined();
 		expect(pr!.argumentHint).toBe("<PR-URL>");
-		expect(pr!.description).toBe("Review PRs from URLs with structured issue and code analysis");
+		expect(pr!.description).toBe(
+			"Review PRs from URLs with structured issue and code analysis",
+		);
 	});
 
 	test("parse optional argument-hint from frontmatter", () => {
@@ -615,7 +688,9 @@ Analyze GitHub issue(s): $ARGUMENTS`,
 	afterAll(() => {
 		try {
 			rmSync(testDir, { recursive: true, force: true });
-		} catch {}
+		} catch {
+			// cleanup
+		}
 	});
 });
 

@@ -1,10 +1,13 @@
+// READ STREAM -----------------------------------------------------------------
+
 import type { ReadStream } from "node:fs";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// Captured streams
+// CONSTANTS -------------------------------------------------------------------
+
 const opened: ReadStream[] = [];
 
 vi.mock("node:fs", async (importOriginal) => {
@@ -12,7 +15,9 @@ vi.mock("node:fs", async (importOriginal) => {
 
 	return {
 		...actual,
-		createReadStream: (...args: Parameters<typeof actual.createReadStream>) => {
+		createReadStream: (
+			...args: Parameters<typeof actual.createReadStream>
+		) => {
 			const stream = actual.createReadStream(...args);
 			opened.push(stream);
 
@@ -23,11 +28,11 @@ vi.mock("node:fs", async (importOriginal) => {
 
 const { createReadToolDefinition } = await import("../src/core/tools/read.ts");
 
-// Buffered read
 const LINE_COUNT = 30_000;
 
-// Abort checks
 const ABORT_AT = 3;
+
+// after checks
 
 function abortAfterChecks(limit: number): AbortSignal {
 	let checks = 0;
@@ -77,7 +82,7 @@ describe("read tool streaming", () => {
 		expect(opened[0]?.destroyed).toBe(true);
 	});
 
-	it("stops scanning once the byte limit is reached", async () => {
+	it("streams past the buffer threshold without truncating", async () => {
 		const tool = createReadToolDefinition(testDir);
 
 		const result = await tool.execute(
@@ -87,11 +92,11 @@ describe("read tool streaming", () => {
 			undefined,
 			{} as never,
 		);
-		const text = result.content[0]?.type === "text" ? result.content[0].text : "";
+		const text =
+			result.content[0]?.type === "text" ? result.content[0].text : "";
 
-		// Scanned lines
-		expect(text).toContain("of 255");
-		expect(text).not.toContain(`of ${LINE_COUNT}`);
+		expect(text.split("\n")).toHaveLength(LINE_COUNT);
+		expect(text).not.toContain("[Showing lines");
 	});
 
 	it("stops scanning after the requested limit", async () => {
@@ -104,18 +109,90 @@ describe("read tool streaming", () => {
 			undefined,
 			{} as never,
 		);
-		const text = result.content[0]?.type === "text" ? result.content[0].text : "";
+		const text =
+			result.content[0]?.type === "text" ? result.content[0].text : "";
 
-		expect(text.split("\n")).toHaveLength(5);
-		expect(text).not.toContain("more lines in file");
+		expect(text.split("\n")).toHaveLength(7);
+		expect(text).toContain("[More lines in file. Use offset=6 to continue.]");
 	});
 
-	it("stops scanning at the line cap", async () => {
+	it(
+		"reports the next offset when " + "a streamed read has more lines",
+		async () => {
+			const tool = createReadToolDefinition(testDir);
+
+			const result = await tool.execute(
+				"read-stream-offset",
+				{ path: writeLargeFile("offset.txt"), offset: 10, limit: 5 },
+				undefined,
+				undefined,
+				{} as never,
+			);
+			const text =
+				result.content[0]?.type === "text" ? result.content[0].text : "";
+
+			expect(text).toContain(
+				"[More lines in file. Use offset=15 to continue.]",
+			);
+		},
+	);
+
+	it(
+		"does not claim more lines when " + "the limit ends at the file end",
+		async () => {
+			const tool = createReadToolDefinition(testDir);
+			const file = join(testDir, "exact.txt");
+
+			writeFileSync(file, `${"x".repeat(1024 * 1024)}\n`.repeat(5));
+
+			const result = await tool.execute(
+				"read-stream-exact",
+				{ path: file, limit: 5 },
+				undefined,
+				undefined,
+				{} as never,
+			);
+			const text =
+				result.content[0]?.type === "text" ? result.content[0].text : "";
+
+			expect(text.split("\n")).toHaveLength(5);
+			expect(text).not.toContain("More lines in file");
+		},
+	);
+
+	it(
+		"reports a single line over the " + "byte budget instead of looping",
+		async () => {
+			const tool = createReadToolDefinition(testDir);
+			const file = join(testDir, "one-line.txt");
+
+			writeFileSync(file, "y".repeat(9 * 1024 * 1024));
+
+			const result = await tool.execute(
+				"read-stream-one-line",
+				{ path: file },
+				undefined,
+				undefined,
+				{} as never,
+			);
+			const text =
+				result.content[0]?.type === "text" ? result.content[0].text : "";
+			const details = result.details as
+				| { truncation?: { firstLineExceedsLimit?: boolean } }
+				| undefined;
+
+			expect(text).toContain("exceeds 8.0MB limit");
+			expect(text).toContain("Use bash: sed -n '1p'");
+			expect(text).not.toContain("Showing lines 1-0");
+			expect(details?.truncation?.firstLineExceedsLimit).toBe(true);
+		},
+	);
+
+	it("reads past the old line cap", async () => {
 		const tool = createReadToolDefinition(testDir);
 		const file = join(testDir, "lines.txt");
 		const line = "abcdefghijklmnopqrs\n";
 
-		// Buffered read
 		writeFileSync(file, line.repeat(210_000));
 
 		const result = await tool.execute(
@@ -125,11 +202,35 @@ describe("read tool streaming", () => {
 			undefined,
 			{} as never,
 		);
-		const text = result.content[0]?.type === "text" ? result.content[0].text : "";
+		const text =
+			result.content[0]?.type === "text" ? result.content[0].text : "";
 
-		// Scanned lines
-		expect(text).toContain("of 2001");
-		expect(text).not.toContain("of 210000");
+		expect(text.split("\n")).toHaveLength(210_000);
+		expect(text).not.toContain("[Showing lines");
+	});
+
+	it("caps streamed output at the byte budget", async () => {
+		const tool = createReadToolDefinition(testDir);
+		const file = join(testDir, "huge.txt");
+		const line = `${"x".repeat(200)}\n`;
+
+		writeFileSync(file, line.repeat(50_000));
+
+		const result = await tool.execute(
+			"read-stream-budget",
+			{ path: file },
+			undefined,
+			undefined,
+			{} as never,
+		);
+		const text =
+			result.content[0]?.type === "text" ? result.content[0].text : "";
+		const details = result.details as
+			| { truncation?: { truncated?: boolean } }
+			| undefined;
+
+		expect(text).toContain("[Showing lines");
+		expect(details?.truncation?.truncated).toBe(true);
 	});
 
 	it("destroys the file stream when the read aborts", async () => {

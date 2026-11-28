@@ -1,37 +1,33 @@
+// PLAN MODE -------------------------------------------------------------------
+
 import type { AgentMessage } from "@huranth/gama-agent-core";
-import type { AssistantMessage } from "@huranth/gama-ai";
 import { describe, expect, it, vi } from "vitest";
 import planModeExtension from "../examples/extensions/plan-mode/index.ts";
 import type { ExtensionAPI, ExtensionContext } from "../src/core/ext/index.ts";
+import { createAssistantMessage } from "./assistant-fixture.ts";
 
-type CommandHandler = (args: string, ctx: ExtensionContext) => Promise<void> | void;
+// TYPES -----------------------------------------------------------------------
+
+type CommandHandler = (
+	args: string,
+	ctx: ExtensionContext,
+) => Promise<void> | void;
+
+// end handler
+
 type AgentEndHandler = (
 	event: { type: "agent_end"; messages: AgentMessage[] },
 	ctx: ExtensionContext,
 ) => Promise<void> | void;
 
-function createAssistantMessage(text: string): AssistantMessage {
-	return {
-		role: "assistant",
-		content: [{ type: "text", text }],
-		api: "anthropic-messages",
-		provider: "anthropic",
-		model: "mock",
-		usage: {
-			input: 0,
-			output: 0,
-			cacheRead: 0,
-			cacheWrite: 0,
-			totalTokens: 0,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-		},
-		stopReason: "stop",
-		timestamp: Date.now(),
-	};
-}
+// setup
 
 function setup(
-	options: { activeTools?: string[]; selectChoice?: string; editorText?: string } = {},
+	options: {
+		activeTools?: string[];
+		selectChoice?: string;
+		editorText?: string;
+	} = {},
 ) {
 	let activeTools = options.activeTools ?? ["read", "bash", "edit", "write"];
 	const commands = new Map<string, CommandHandler>();
@@ -51,7 +47,8 @@ function setup(
 		},
 		registerShortcut: vi.fn(),
 		on(event: string, handler: unknown) {
-			if (event === "agent_end") agentEndHandler = handler as AgentEndHandler;
+			if (event === "agent_end")
+				agentEndHandler = handler as AgentEndHandler;
 		},
 		getFlag: vi.fn(() => false),
 		getActiveTools: vi.fn(() => [...activeTools]),
@@ -89,7 +86,10 @@ function setup(
 
 	async function triggerAgentEnd(text: string): Promise<void> {
 		if (!agentEndHandler) throw new Error("Missing agent_end handler");
-		await agentEndHandler({ type: "agent_end", messages: [createAssistantMessage(text)] }, ctx);
+		await agentEndHandler(
+			{ type: "agent_end", messages: [createAssistantMessage(text)] },
+			ctx,
+		);
 	}
 
 	return {
@@ -133,7 +133,13 @@ describe("plan-mode example extension", () => {
 
 		await runCommand("plan");
 
-		expect(activeTools()).toEqual(["read", "bash", "edit", "write", "echo_tool"]);
+		expect(activeTools()).toEqual([
+			"read",
+			"bash",
+			"edit",
+			"write",
+			"echo_tool",
+		]);
 		expect(setActiveTools).toHaveBeenLastCalledWith([
 			"read",
 			"bash",
@@ -143,15 +149,20 @@ describe("plan-mode example extension", () => {
 		]);
 	});
 
-	it("does not prompt when the assistant response contains no plan", async () => {
-		const { ctx, runCommand, sendMessage, triggerAgentEnd } = setup();
+	it(
+		"does not prompt when the assistant " + "response contains no plan",
+		async () => {
+			const { ctx, runCommand, sendMessage, triggerAgentEnd } = setup();
 
-		await runCommand("plan");
-		await triggerAgentEnd("This file defines the command-line argument parser.");
+			await runCommand("plan");
+			await triggerAgentEnd(
+				"This file defines the command-line argument parser.",
+			);
 
-		expect(ctx.ui.select).not.toHaveBeenCalled();
-		expect(sendMessage).not.toHaveBeenCalled();
-	});
+			expect(ctx.ui.select).not.toHaveBeenCalled();
+			expect(sendMessage).not.toHaveBeenCalled();
+		},
+	);
 
 	it("queues plan refinement as a follow-up user message", async () => {
 		const { runCommand, sendUserMessage, triggerAgentEnd } = setup({
@@ -161,7 +172,8 @@ describe("plan-mode example extension", () => {
 
 		await runCommand("plan");
 		await triggerAgentEnd(
-			"Plan:\n1. Inspect the current implementation\n2. Add a regression test",
+			"Plan:\n1. Inspect the current implementation\n2. Add a regression " +
+				"test",
 		);
 
 		expect(sendUserMessage).toHaveBeenCalledWith("Add a regression test.", {
@@ -177,10 +189,17 @@ describe("plan-mode example extension", () => {
 
 		await runCommand("plan");
 		await triggerAgentEnd(
-			"Plan:\n1. Inspect the current implementation\n2. Add a regression test",
+			"Plan:\n1. Inspect the current implementation\n2. Add a regression " +
+				"test",
 		);
 
-		expect(activeTools()).toEqual(["read", "bash", "edit", "write", "echo_tool"]);
+		expect(activeTools()).toEqual([
+			"read",
+			"bash",
+			"edit",
+			"write",
+			"echo_tool",
+		]);
 		expect(sendMessage).toHaveBeenCalledWith(
 			expect.objectContaining({ customType: "plan-mode-execute" }),
 			{

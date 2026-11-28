@@ -1,20 +1,32 @@
+// PRINT -----------------------------------------------------------------------
+
 import { spawn } from "node:child_process";
 import type { AssistantMessage, ImageContent } from "@huranth/gama-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CacheSnapshot, SessionShutdownEvent } from "../src/index.ts";
 import { runPrintMode } from "../src/print.ts";
 import { trackDetachedChildPid } from "../src/utils/shell.ts";
+import { createAssistantMessage as makeMsg } from "./assistant-fixture.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 type EmitEvent = SessionShutdownEvent;
+
+// extension runner
 
 type FakeExtensionRunner = {
 	hasHandlers: (eventType: string) => boolean;
 	emit: ReturnType<typeof vi.fn<(event: EmitEvent) => Promise<void>>>;
 };
 
+// fake session
+
 type FakeSession = {
 	sessionManager: { getHeader: () => object | undefined };
-	agent: { waitForIdle: () => Promise<void>; subscribe: ReturnType<typeof vi.fn> };
+	agent: {
+		waitForIdle: () => Promise<void>;
+		subscribe: ReturnType<typeof vi.fn>;
+	};
 	state: { messages: AssistantMessage[] };
 	extensionRunner: FakeExtensionRunner;
 	bindExtensions: ReturnType<typeof vi.fn>;
@@ -23,6 +35,8 @@ type FakeSession = {
 	reload: ReturnType<typeof vi.fn>;
 	cacheSnapshot: () => CacheSnapshot;
 };
+
+// runtime host
 
 type FakeRuntimeHost = {
 	session: FakeSession;
@@ -33,30 +47,27 @@ type FakeRuntimeHost = {
 	setRebindSession: ReturnType<typeof vi.fn>;
 };
 
+// assistant message
+
 function createAssistantMessage(options?: {
 	text?: string;
 	stopReason?: AssistantMessage["stopReason"];
 	errorMessage?: string;
 }): AssistantMessage {
-	return {
-		role: "assistant",
-		content: options?.text ? [{ type: "text", text: options.text }] : [],
+	return makeMsg(options?.text ? [{ type: "text", text: options.text }] : [], {
 		api: "openai-responses",
 		provider: "openai",
 		model: "gpt-4o-mini",
-		usage: {
-			input: 0,
-			output: 0,
-			cacheRead: 0,
-			cacheWrite: 0,
-			totalTokens: 0,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-		},
-		stopReason: options?.stopReason ?? "stop",
-		errorMessage: options?.errorMessage,
-		timestamp: Date.now(),
-	};
+		...(options?.stopReason === undefined
+			? {}
+			: { stopReason: options.stopReason }),
+		...(options?.errorMessage === undefined
+			? {}
+			: { errorMessage: options.errorMessage }),
+	});
 }
+
+// cache snapshot
 
 function emptyCacheSnapshot(): CacheSnapshot {
 	return {
@@ -88,7 +99,11 @@ function emptyCacheSnapshot(): CacheSnapshot {
 	};
 }
 
-function createRuntimeHost(assistantMessage: AssistantMessage): FakeRuntimeHost {
+// runtime host
+
+function createRuntimeHost(
+	assistantMessage: AssistantMessage,
+): FakeRuntimeHost {
 	const extensionRunner: FakeExtensionRunner = {
 		hasHandlers: (eventType: string) => eventType === "session_shutdown",
 		emit: vi.fn(async () => {}),
@@ -114,7 +129,10 @@ function createRuntimeHost(assistantMessage: AssistantMessage): FakeRuntimeHost 
 		fork: vi.fn(async () => ({ selectedText: "" })),
 		switchSession: vi.fn(async () => undefined),
 		dispose: vi.fn(async () => {
-			await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+			await session.extensionRunner.emit({
+				type: "session_shutdown",
+				reason: "quit",
+			});
 		}),
 		setRebindSession: vi.fn(),
 	};
@@ -126,9 +144,13 @@ afterEach(() => {
 
 describe("runPrintMode", () => {
 	it("emits session_shutdown in text mode", async () => {
-		const runtimeHost = createRuntimeHost(createAssistantMessage({ text: "done" }));
+		const runtimeHost = createRuntimeHost(
+			createAssistantMessage({ text: "done" }),
+		);
 		const { session } = runtimeHost;
-		const images: ImageContent[] = [{ type: "image", mimeType: "image/png", data: "abc" }];
+		const images: ImageContent[] = [
+			{ type: "image", mimeType: "image/png", data: "abc" },
+		];
 
 		const exitCode = await runPrintMode(
 			runtimeHost as unknown as Parameters<typeof runPrintMode>[0],
@@ -149,7 +171,9 @@ describe("runPrintMode", () => {
 	});
 
 	it("emits session_shutdown in json mode", async () => {
-		const runtimeHost = createRuntimeHost(createAssistantMessage({ text: "done" }));
+		const runtimeHost = createRuntimeHost(
+			createAssistantMessage({ text: "done" }),
+		);
 		const { session } = runtimeHost;
 
 		const exitCode = await runPrintMode(
@@ -169,33 +193,52 @@ describe("runPrintMode", () => {
 		});
 	});
 
-	it("emits session_shutdown and returns non-zero on assistant error", async () => {
-		const runtimeHost = createRuntimeHost(
-			createAssistantMessage({ stopReason: "error", errorMessage: "provider failure" }),
-		);
-		const { session } = runtimeHost;
-		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+	it(
+		"emits session_shutdown and returns " + "non-zero on assistant error",
+		async () => {
+			const runtimeHost = createRuntimeHost(
+				createAssistantMessage({
+					stopReason: "error",
+					errorMessage: "provider failure",
+				}),
+			);
+			const { session } = runtimeHost;
+			const errorSpy = vi
+				.spyOn(console, "error")
+				.mockImplementation(() => {});
 
-		const exitCode = await runPrintMode(
-			runtimeHost as unknown as Parameters<typeof runPrintMode>[0],
-			{
-				mode: "text",
-			},
-		);
+			const exitCode = await runPrintMode(
+				runtimeHost as unknown as Parameters<typeof runPrintMode>[0],
+				{
+					mode: "text",
+				},
+			);
 
-		expect(exitCode).toBe(1);
-		expect(errorSpy).toHaveBeenCalledWith("provider failure");
-		expect(session.extensionRunner.emit).toHaveBeenCalledTimes(1);
-		expect(session.extensionRunner.emit).toHaveBeenCalledWith({
-			type: "session_shutdown",
-			reason: "quit",
-		});
-	});
+			expect(exitCode).toBe(1);
+			expect(errorSpy).toHaveBeenCalledWith("Provider failure");
+			expect(session.extensionRunner.emit).toHaveBeenCalledTimes(1);
+			expect(session.extensionRunner.emit).toHaveBeenCalledWith({
+				type: "session_shutdown",
+				reason: "quit",
+			});
+		},
+	);
 
 	it("kills tracked detached children and exits 130 on SIGINT", async () => {
-		const runtimeHost = createRuntimeHost(createAssistantMessage({ text: "done" }));
-		runtimeHost.session.prompt.mockImplementation(() => new Promise(() => {}));
-		const child = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
+		const runtimeHost = createRuntimeHost(
+			createAssistantMessage({ text: "done" }),
+		);
+		runtimeHost.session.prompt.mockImplementation(
+			() => new Promise(() => {}),
+		);
+		const child = spawn(
+			process.execPath,
+			["-e", "setInterval(() => {}, 1000)"],
+			{
+				detached: true,
+				stdio: "ignore",
+			},
+		);
 		const pid = child.pid as number;
 		trackDetachedChildPid(pid);
 		const exited = new Promise<number>((resolve) => {
@@ -203,13 +246,20 @@ describe("runPrintMode", () => {
 				resolve(code ?? 0);
 			}) as never);
 		});
-		const childGone = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+		const childGone = new Promise<void>((resolve) =>
+			child.once("exit", () => resolve()),
+		);
 
-		void runPrintMode(runtimeHost as unknown as Parameters<typeof runPrintMode>[0], {
-			mode: "text",
-			initialMessage: "hang",
-		});
-		await vi.waitFor(() => expect(runtimeHost.session.prompt).toHaveBeenCalled());
+		void runPrintMode(
+			runtimeHost as unknown as Parameters<typeof runPrintMode>[0],
+			{
+				mode: "text",
+				initialMessage: "hang",
+			},
+		);
+		await vi.waitFor(() =>
+			expect(runtimeHost.session.prompt).toHaveBeenCalled(),
+		);
 		process.emit("SIGINT");
 
 		expect(await exited).toBe(130);

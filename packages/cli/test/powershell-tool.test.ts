@@ -1,13 +1,11 @@
+// POWERSHELL TOOL -------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import { createPowerShellTool } from "../src/core/tools/powershell.ts";
 import { getPowerShellConfig, POWERSHELL_ARGS } from "../src/utils/shell.ts";
+import { getTextOutput } from "./test-helpers.ts";
 
-function getTextOutput(result: { content: Array<{ type: string; text?: string }> }): string {
-	return result.content
-		.filter((content) => content.type === "text")
-		.map((content) => content.text ?? "")
-		.join("\n");
-}
+// text output
 
 describe("powershell tool", () => {
 	it("uses process-local execution policy bypass", () => {
@@ -28,8 +26,8 @@ describe("powershell tool", () => {
 
 			const tool = createPowerShellTool(process.cwd());
 			const result = await tool.execute("powershell-test", {
-				command: "Write-Output 'héllo €'; Get-ExecutionPolicy -Scope Process",
-				// Short command
+				command:
+					"Write-Output 'héllo €'; Get-ExecutionPolicy -Scope Process",
 				timeout: 30,
 			});
 			const output = getTextOutput(result);
