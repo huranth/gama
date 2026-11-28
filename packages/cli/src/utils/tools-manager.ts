@@ -1,5 +1,6 @@
-import { type SpawnSyncReturns, spawnSync } from "child_process";
-import { createHash } from "crypto";
+// TOOLS MANAGER ---------------------------------------------------------------
+
+import { createHash } from "node:crypto";
 import {
 	chmodSync,
 	createReadStream,
@@ -10,15 +11,23 @@ import {
 	readdirSync,
 	renameSync,
 	rmSync,
-} from "fs";
-import { arch, platform } from "os";
-import { join } from "path";
-import { Readable } from "stream";
+} from "node:fs";
+import { arch, platform } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { type SpawnSyncReturns, spawnSync } from "child_process";
 import { pipeline } from "stream/promises";
-import { APP_NAME, getBinDir } from "../config.ts";
+import { APP_NAME, BRAND, getBinDir } from "../config.ts";
+import { isTruthyEnvFlag } from "../core/ping.ts";
+import { errorMessage as toErrorMessage } from "./errors.ts";
 import { fetchWithRetry } from "./management-http.ts";
+import { PRIVATE_FILE_MODE } from "./mode.ts";
+
+// TYPES AND CONSTANTS ---------------------------------------------------------
 
 type ToolName = "fd" | "rg";
+
+// tool config
 
 interface ToolConfig {
 	name: string;
@@ -26,13 +35,21 @@ interface ToolConfig {
 	binaryName: string;
 	systemBinaryNames?: string[];
 	tagPrefix: string;
-	getAssetName: (version: string, plat: string, architecture: string) => string | null;
+	getAssetName: (
+		version: string,
+		plat: string,
+		architecture: string,
+	) => string | null;
 }
+
+// tool status
 
 export interface ToolStatus {
 	type: "info" | "warning";
 	message: string;
 }
+
+// CONSTANTS -------------------------------------------------------------------
 
 const toolsDir = getBinDir();
 
@@ -40,7 +57,6 @@ const networkTimeoutMs = 10_000;
 
 const downloadTimeoutMs = 120_000;
 
-// Pin fd
 const fdDarwinX64Version = "10.3.0";
 
 const userAgent = `${APP_NAME}-coding-agent`;
@@ -54,12 +70,13 @@ const termuxPackages: Record<string, string> = {
 	rg: "ripgrep",
 };
 
-function isOfflineModeEnabled(): boolean {
-	const value = process.env.GAMA_OFFLINE;
-	if (!value) return false;
+// DISCOVERY AND DOWNLOAD ------------------------------------------------------
 
-	return value === "1" || value.toLowerCase() === "true" || value.toLowerCase() === "yes";
+function isOfflineModeEnabled(): boolean {
+	return isTruthyEnvFlag(process.env[BRAND.env.offline]);
 }
+
+// asset name
 
 function rustAssetName(
 	name: string,
@@ -69,8 +86,10 @@ function rustAssetName(
 ): string | null {
 	const arch = architecture === "arm64" ? "aarch64" : "x86_64";
 
-	if (plat === "darwin") return `${name}${version}-${arch}-apple-darwin.tar.gz`;
-	if (plat === "linux") return `${name}${version}-${arch}-unknown-linux-musl.tar.gz`;
+	if (plat === "darwin")
+		return `${name}${version}-${arch}-apple-darwin.tar.gz`;
+	if (plat === "linux")
+		return `${name}${version}-${arch}-unknown-linux-musl.tar.gz`;
 	if (plat === "win32") return `${name}${version}-${arch}-pc-windows-msvc.zip`;
 
 	return null;
@@ -98,11 +117,14 @@ const tools: Record<string, ToolConfig> = {
 	},
 };
 
+// tool path
+
 export function getToolPath(tool: ToolName): string | null {
 	const config = tools[tool];
 	if (!config) return null;
 
-	const binaryName = config.binaryName + (platform() === "win32" ? ".exe" : "");
+	const binaryName =
+		config.binaryName + (platform() === "win32" ? ".exe" : "");
 	const localPath = join(toolsDir, binaryName);
 	if (existsSync(localPath)) {
 		return localPath;
@@ -117,6 +139,8 @@ export function getToolPath(tool: ToolName): string | null {
 
 	return null;
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 export async function ensureTool(
 	tool: ToolName,
@@ -133,7 +157,9 @@ export async function ensureTool(
 	if (isOfflineModeEnabled()) {
 		onStatus?.({
 			type: "warning",
-			message: `${config.name} not found. Offline mode enabled, skipping download.`,
+			message:
+				`${config.name} not found. Offline mode enabled, skipping ` +
+				`download`,
 		});
 		return undefined;
 	}
@@ -142,7 +168,9 @@ export async function ensureTool(
 		const packageName = termuxPackages[tool] ?? tool;
 		onStatus?.({
 			type: "warning",
-			message: `${config.name} not found. Install with: pkg install ${packageName}`,
+			message:
+				`${config.name} not found. Install with: pkg install ` +
+				`${packageName}`,
 		});
 		return undefined;
 	}
@@ -154,7 +182,7 @@ export async function ensureTool(
 		onStatus?.({ type: "info", message: `Installed: ${config.name}` });
 		return path;
 	} catch (error) {
-		const detail = error instanceof Error ? error.message : String(error);
+		const detail = toErrorMessage(error);
 		onStatus?.({
 			type: "warning",
 			message: `Download failed: ${config.name} (${detail})`,
@@ -162,6 +190,8 @@ export async function ensureTool(
 		return undefined;
 	}
 }
+
+// command exists
 
 function commandExists(command: string): boolean {
 	try {
@@ -171,6 +201,8 @@ function commandExists(command: string): boolean {
 		return false;
 	}
 }
+
+// latest version
 
 export async function getLatestVersion(repo: string): Promise<string> {
 	const response = await fetchWithRetry(
@@ -184,15 +216,21 @@ export async function getLatestVersion(repo: string): Promise<string> {
 
 	try {
 		await response.body?.cancel();
-	} catch {}
+	} catch {
+		// cleanup
+	}
 
 	const location =
-		response.status >= 300 && response.status < 400 ? response.headers.get("location") : null;
+		response.status >= 300 && response.status < 400
+			? response.headers.get("location")
+			: null;
 	if (!location) {
 		throw new Error(`Release lookup failed: ${repo}`);
 	}
 
-	const tag = new URL(location, "https://github.com").pathname.split("/").pop();
+	const tag = new URL(location, "https://github.com").pathname
+		.split("/")
+		.pop();
 	if (!tag || !location.includes("/releases/tag/")) {
 		throw new Error(`Release redirect failed: ${repo}`);
 	}
@@ -200,13 +238,19 @@ export async function getLatestVersion(repo: string): Promise<string> {
 	return decodeURIComponent(tag).replace(/^v/, "");
 }
 
+// download file
+
 export async function downloadFile(url: string, dest: string): Promise<void> {
-	const response = await fetchWithRetry(url, undefined, { timeoutMs: downloadTimeoutMs });
+	const response = await fetchWithRetry(url, undefined, {
+		timeoutMs: downloadTimeoutMs,
+	});
 
 	if (!response.ok) {
 		try {
 			await response.body?.cancel();
-		} catch {}
+		} catch {
+			// cleanup
+		}
 		throw new Error(`Download failed: ${response.status}`);
 	}
 
@@ -214,12 +258,27 @@ export async function downloadFile(url: string, dest: string): Promise<void> {
 		throw new Error("Empty response");
 	}
 
-	// No clobber
-	const fileStream = createWriteStream(dest, { flags: "wx", mode: 0o600 });
-	await pipeline(Readable.fromWeb(response.body as any), fileStream);
+	const fileStream = createWriteStream(dest, {
+		flags: "wx",
+		mode: PRIVATE_FILE_MODE,
+	});
+	try {
+		await pipeline(Readable.fromWeb(response.body as any), fileStream);
+	} catch (error) {
+		const exists =
+			error instanceof Error && "code" in error && error.code === "EEXIST";
+		if (!exists) rmSync(dest, { force: true });
+		throw error;
+	}
 }
 
-async function fetchAssetDigest(repo: string, tag: string, assetName: string): Promise<string> {
+// READER ----------------------------------------------------------------------
+
+async function fetchAssetDigest(
+	repo: string,
+	tag: string,
+	assetName: string,
+): Promise<string> {
 	const response = await fetchWithRetry(
 		`https://api.github.com/repos/${repo}/releases/tags/${tag}`,
 		{ headers: { "User-Agent": userAgent } },
@@ -229,7 +288,9 @@ async function fetchAssetDigest(repo: string, tag: string, assetName: string): P
 	if (!response.ok) {
 		try {
 			await response.body?.cancel();
-		} catch {}
+		} catch {
+			// cleanup
+		}
 		throw new Error(`Release read failed: ${tag}`);
 	}
 
@@ -245,6 +306,8 @@ async function fetchAssetDigest(repo: string, tag: string, assetName: string): P
 
 	return digest.slice(sha256Prefix.length);
 }
+
+// sidecar digest
 
 async function fetchSidecarDigest(url: string): Promise<string | undefined> {
 	try {
@@ -266,6 +329,8 @@ async function fetchSidecarDigest(url: string): Promise<string | undefined> {
 	}
 }
 
+// hash file
+
 async function hashFile(path: string): Promise<string> {
 	const hash = createHash("sha256");
 	const stream = createReadStream(path);
@@ -276,6 +341,8 @@ async function hashFile(path: string): Promise<string> {
 
 	return hash.digest("hex");
 }
+
+// expected digest
 
 export async function resolveExpectedDigest(
 	downloadUrl: string,
@@ -289,6 +356,8 @@ export async function resolveExpectedDigest(
 	return fetchAssetDigest(repo, tag, assetName);
 }
 
+// GUARDS ----------------------------------------------------------------------
+
 export async function verifyAssetDigest(
 	path: string,
 	expected: string,
@@ -300,6 +369,8 @@ export async function verifyAssetDigest(
 		throw new Error(`Checksum mismatch: ${assetName}`);
 	}
 }
+
+// EXTRACTION ------------------------------------------------------------------
 
 function formatSpawnFailure(result: SpawnSyncReturns<Buffer>): string {
 	if (result.error?.message) {
@@ -319,6 +390,8 @@ function formatSpawnFailure(result: SpawnSyncReturns<Buffer>): string {
 	return `exit status ${result.status ?? "unknown"}`;
 }
 
+// extraction command
+
 function runExtractionCommand(command: string, args: string[]): string | null {
 	const result = spawnSync(command, args, { stdio: "pipe" });
 	if (!result.error && result.status === 0) {
@@ -327,6 +400,8 @@ function runExtractionCommand(command: string, args: string[]): string | null {
 
 	return `${command}: ${formatSpawnFailure(result)}`;
 }
+
+// tar command
 
 function getWindowsTarCommand(): string {
 	const systemRoot = process.env.SystemRoot ?? process.env.WINDIR;
@@ -340,14 +415,31 @@ function getWindowsTarCommand(): string {
 	return "tar.exe";
 }
 
-function extractTarGzArchive(archivePath: string, extractDir: string, assetName: string): void {
-	const failure = runExtractionCommand("tar", ["xzf", archivePath, "-C", extractDir]);
+// HELPERS ---------------------------------------------------------------------
+
+function extractTarGzArchive(
+	archivePath: string,
+	extractDir: string,
+	assetName: string,
+): void {
+	const failure = runExtractionCommand("tar", [
+		"xzf",
+		archivePath,
+		"-C",
+		extractDir,
+	]);
 	if (failure) {
 		throw new Error(`Extract failed: ${assetName}`);
 	}
 }
 
-function extractZipArchive(archivePath: string, extractDir: string, assetName: string): void {
+// zip archive
+
+function extractZipArchive(
+	archivePath: string,
+	extractDir: string,
+	assetName: string,
+): void {
 	const failures: string[] = [];
 
 	if (platform() === "win32") {
@@ -363,7 +455,8 @@ function extractZipArchive(archivePath: string, extractDir: string, assetName: s
 
 		const script =
 			"& { param($archive, $destination) $ErrorActionPreference = 'Stop'; " +
-			"Expand-Archive -LiteralPath $archive -DestinationPath $destination -Force }";
+			"Expand-Archive -LiteralPath $archive -DestinationPath $destination " +
+			"-Force }";
 		const powershellFailure = runExtractionCommand("powershell.exe", [
 			"-NoLogo",
 			"-NoProfile",
@@ -379,12 +472,22 @@ function extractZipArchive(archivePath: string, extractDir: string, assetName: s
 
 		failures.push(powershellFailure);
 	} else {
-		const unzipFailure = runExtractionCommand("unzip", ["-q", archivePath, "-d", extractDir]);
+		const unzipFailure = runExtractionCommand("unzip", [
+			"-q",
+			archivePath,
+			"-d",
+			extractDir,
+		]);
 		if (!unzipFailure) return;
 
 		failures.push(unzipFailure);
 
-		const tarFailure = runExtractionCommand("tar", ["xf", archivePath, "-C", extractDir]);
+		const tarFailure = runExtractionCommand("tar", [
+			"xf",
+			archivePath,
+			"-C",
+			extractDir,
+		]);
 		if (!tarFailure) return;
 
 		failures.push(tarFailure);
@@ -393,7 +496,12 @@ function extractZipArchive(archivePath: string, extractDir: string, assetName: s
 	throw new Error(`Extract failed: ${assetName}`);
 }
 
-function findBinaryRecursively(rootDir: string, binaryFileName: string): string | null {
+// binary recursively
+
+function findBinaryRecursively(
+	rootDir: string,
+	binaryFileName: string,
+): string | null {
 	const stack: string[] = [rootDir];
 
 	while (stack.length > 0) {
@@ -416,7 +524,13 @@ function findBinaryRecursively(rootDir: string, binaryFileName: string): string 
 	return null;
 }
 
-function extractArchive(archivePath: string, extractDir: string, assetName: string): void {
+// extract archive
+
+function extractArchive(
+	archivePath: string,
+	extractDir: string,
+	assetName: string,
+): void {
 	if (assetName.endsWith(".tar.gz")) {
 		extractTarGzArchive(archivePath, extractDir, assetName);
 		return;
@@ -430,31 +544,50 @@ function extractArchive(archivePath: string, extractDir: string, assetName: stri
 	throw new Error(`Unsupported archive: ${assetName}`);
 }
 
+// locate binary
+
 function locateBinary(
 	extractDir: string,
 	assetName: string,
 	binaryFileName: string,
 ): string | undefined {
-	const extractedDir = join(extractDir, assetName.replace(/\.(tar\.gz|zip)$/, ""));
-	const candidates = [join(extractedDir, binaryFileName), join(extractDir, binaryFileName)];
+	const extractedDir = join(
+		extractDir,
+		assetName.replace(/\.(tar\.gz|zip)$/, ""),
+	);
+	const candidates = [
+		join(extractedDir, binaryFileName),
+		join(extractDir, binaryFileName),
+	];
 	const found = candidates.find((candidate) => existsSync(candidate));
 
-	return found ?? findBinaryRecursively(extractDir, binaryFileName) ?? undefined;
+	return (
+		found ?? findBinaryRecursively(extractDir, binaryFileName) ?? undefined
+	);
 }
 
-function resolveToolVersion(tool: ToolName, plat: string, architecture: string): Promise<string> {
+// tool version
+
+function resolveToolVersion(
+	tool: ToolName,
+	plat: string,
+	architecture: string,
+): Promise<string> {
 	const config = tools[tool];
 	if (!config) {
 		return Promise.reject(new Error(`Unknown tool: ${tool}`));
 	}
 
-	const needsPin = tool === "fd" && plat === "darwin" && architecture === "x64";
+	const needsPin =
+		tool === "fd" && plat === "darwin" && architecture === "x64";
 	if (needsPin) {
 		return Promise.resolve(fdDarwinX64Version);
 	}
 
 	return getLatestVersion(config.repo);
 }
+
+// download tool
 
 async function downloadTool(tool: ToolName): Promise<string> {
 	const config = tools[tool];
@@ -486,18 +619,28 @@ async function downloadTool(tool: ToolName): Promise<string> {
 		throw error;
 	}
 
-	// Fresh directory
-	const extractDir = mkdtempSync(join(toolsDir, `extract_tmp_${config.binaryName}_`));
+	const extractDir = mkdtempSync(
+		join(toolsDir, `extract_tmp_${config.binaryName}_`),
+	);
 
 	try {
 		const tag = `${config.tagPrefix}${version}`;
-		const expected = await resolveExpectedDigest(downloadUrl, config.repo, tag, assetName);
+		const expected = await resolveExpectedDigest(
+			downloadUrl,
+			config.repo,
+			tag,
+			assetName,
+		);
 		await verifyAssetDigest(archivePath, expected, assetName);
 
 		extractArchive(archivePath, extractDir, assetName);
 
 		const binaryFileName = config.binaryName + binaryExt;
-		const extractedBinary = locateBinary(extractDir, assetName, binaryFileName);
+		const extractedBinary = locateBinary(
+			extractDir,
+			assetName,
+			binaryFileName,
+		);
 		if (!extractedBinary) {
 			throw new Error(`Missing binary: ${binaryFileName}`);
 		}
@@ -505,7 +648,6 @@ async function downloadTool(tool: ToolName): Promise<string> {
 		try {
 			renameSync(extractedBinary, binaryPath);
 		} catch (error) {
-			// Install race
 			if (!existsSync(binaryPath)) throw error;
 		}
 
