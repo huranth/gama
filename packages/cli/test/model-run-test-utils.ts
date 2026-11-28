@@ -1,3 +1,5 @@
+// MODEL RUN -------------------------------------------------------------------
+
 import type { CredentialStore, Model } from "@huranth/gama-ai";
 import { ModelHub } from "../src/core/model-run.ts";
 import { InMemoryCodingAgentModelsStore } from "../src/core/models-store.ts";
@@ -18,7 +20,8 @@ export const testAnthropicModel: Model<"anthropic-messages"> = {
 
 const runtimes = new WeakMap<ModelRegistry, ModelHub>();
 
-// Provider
+// anthropic provider
+
 export function registerTestAnthropicProvider(registry: ModelRegistry): void {
 	registry.registerProvider("anthropic", {
 		baseUrl: "https://api.anthropic.com",
@@ -38,11 +41,15 @@ export function registerTestAnthropicProvider(registry: ModelRegistry): void {
 	});
 }
 
+// wrap
+
 function wrap(runtime: ModelHub): ModelRegistry {
 	const registry = new ModelRegistry(runtime);
 	runtimes.set(registry, runtime);
 	return registry;
 }
+
+// model registry
 
 export async function createModelRegistry(
 	credentials: CredentialStore,
@@ -59,6 +66,8 @@ export async function createModelRegistry(
 	);
 }
 
+// model registry
+
 export async function createInMemoryModelRegistry(
 	credentials: CredentialStore,
 ): Promise<ModelRegistry> {
@@ -72,8 +81,11 @@ export async function createInMemoryModelRegistry(
 	);
 }
 
+// model runtime
+
 export function getModelRuntime(modelRegistry: ModelRegistry): ModelHub {
 	const runtime = runtimes.get(modelRegistry);
-	if (!runtime) throw new Error("ModelRegistry was not created by the test helper");
+	if (!runtime)
+		throw new Error("ModelRegistry was not created by the test helper");
 	return runtime;
 }

@@ -1,10 +1,16 @@
+// MODEL RUN -------------------------------------------------------------------
+
 import type { Model, Provider } from "@huranth/gama-ai";
 import { describe, expect, it } from "vitest";
 import { ModelHub } from "../src/core/model-run.ts";
 import type { ProviderModelConfig } from "../src/core/provider-composer.ts";
 import { AuthStorage } from "../src/core/vault.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const MODEL_ID = "glm-5.3";
+
+// model definition
 
 function modelDefinition(): ProviderModelConfig {
 	return {
@@ -17,6 +23,8 @@ function modelDefinition(): ProviderModelConfig {
 		maxTokens: 131_072,
 	};
 }
+
+// provider model
 
 function providerModel(providerId: string): Model<"openai-completions"> {
 	return {
@@ -32,6 +40,8 @@ function providerModel(providerId: string): Model<"openai-completions"> {
 		maxTokens: 131_072,
 	};
 }
+
+// native provider
 
 function nativeProvider(
 	id: string,
@@ -52,7 +62,9 @@ function nativeProvider(
 						? { type: "api_key", source: "stored" }
 						: undefined,
 				resolve: async ({ credential }) =>
-					credential ? { auth: { apiKey: credential.key }, source: "stored" } : undefined,
+					credential
+						? { auth: { apiKey: credential.key }, source: "stored" }
+						: undefined,
 			},
 		},
 		getModels: () => [model],
@@ -65,8 +77,12 @@ function nativeProvider(
 	};
 }
 
+// available providers
+
 function availableProviders(runtime: ModelHub): Set<string> {
-	return new Set(runtime.getAvailableSnapshot().map((model) => model.provider));
+	return new Set(
+		runtime.getAvailableSnapshot().map((model) => model.provider),
+	);
 }
 
 describe("model runtime custom provider visibility", () => {
@@ -96,36 +112,66 @@ describe("model runtime custom provider visibility", () => {
 		await runtime.refresh({ allowNetwork: true });
 
 		expect(availableProviders(runtime).has("tokenharbor")).toBe(true);
-		expect(runtime.getAvailableSnapshot().some((model) => model.id === MODEL_ID)).toBe(true);
-		// Separate failures
+		expect(
+			runtime.getAvailableSnapshot().some((model) => model.id === MODEL_ID),
+		).toBe(true);
 		expect(runtime.getError() ?? "").not.toContain("unreachable");
 	});
 
-	it("does not expose a stored-but-unconfirmed provider before auth is rechecked", async () => {
-		const credentials = AuthStorage.inMemory({
-			aetherapi: { type: "api_key", key: "sk-test" },
-		});
-		let authValid = true;
-		const provider = nativeProvider("aetherapi", { authValid: () => authValid });
+	it("keeps healthy providers when one auth check throws", async () => {
 		const runtime = await ModelHub.create({
-			credentials,
+			credentials: AuthStorage.inMemory({
+				broken: { type: "api_key", key: "broken" },
+				healthy: { type: "api_key", key: "healthy" },
+			}),
 			modelsPath: null,
 			allowModelNetwork: false,
 		});
-
-		runtime.registerNativeProvider(provider);
-		await runtime.refresh({ allowNetwork: false });
-		expect(availableProviders(runtime).has("aetherapi")).toBe(true);
-
-		authValid = false;
-		await runtime.refresh({ allowNetwork: false });
-		expect(availableProviders(runtime).has("aetherapi")).toBe(false);
-
-		// Credentials unconfirmed
-		runtime.registerNativeProvider(provider);
-		expect(availableProviders(runtime).has("aetherapi")).toBe(false);
+		runtime.registerNativeProvider(
+			nativeProvider("broken", {
+				authValid: () => {
+					throw new Error("auth check down");
+				},
+			}),
+		);
+		runtime.registerNativeProvider(nativeProvider("healthy"));
 
 		await runtime.refresh({ allowNetwork: false });
-		expect(availableProviders(runtime).has("aetherapi")).toBe(false);
+
+		expect(availableProviders(runtime).has("healthy")).toBe(true);
+		expect(runtime.getError()).toContain("auth check down");
 	});
+
+	it(
+		"does not expose a stored-but-unconfirmed provider before auth is " +
+			"rechecked",
+		async () => {
+			const credentials = AuthStorage.inMemory({
+				aetherapi: { type: "api_key", key: "sk-test" },
+			});
+			let authValid = true;
+			const provider = nativeProvider("aetherapi", {
+				authValid: () => authValid,
+			});
+			const runtime = await ModelHub.create({
+				credentials,
+				modelsPath: null,
+				allowModelNetwork: false,
+			});
+
+			runtime.registerNativeProvider(provider);
+			await runtime.refresh({ allowNetwork: false });
+			expect(availableProviders(runtime).has("aetherapi")).toBe(true);
+
+			authValid = false;
+			await runtime.refresh({ allowNetwork: false });
+			expect(availableProviders(runtime).has("aetherapi")).toBe(false);
+
+			runtime.registerNativeProvider(provider);
+			expect(availableProviders(runtime).has("aetherapi")).toBe(false);
+
+			await runtime.refresh({ allowNetwork: false });
+			expect(availableProviders(runtime).has("aetherapi")).toBe(false);
+		},
+	);
 });

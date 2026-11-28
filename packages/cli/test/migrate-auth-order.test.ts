@@ -1,3 +1,5 @@
+// MIGRATE AUTH ----------------------------------------------------------------
+
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,10 +10,13 @@ import { migrateAuthToAuthJson } from "../src/migrations.ts";
 const writeAuth = vi.hoisted(() => ({ fail: false }));
 
 vi.mock("../src/utils/atomic-write.ts", async (importOriginal) => {
-	const original = await importOriginal<typeof import("../src/utils/atomic-write.ts")>();
+	const original =
+		await importOriginal<typeof import("../src/utils/atomic-write.ts")>();
 	return {
 		...original,
-		writeFileAtomicSync: (...args: Parameters<typeof original.writeFileAtomicSync>) => {
+		writeFileAtomicSync: (
+			...args: Parameters<typeof original.writeFileAtomicSync>
+		) => {
 			if (writeAuth.fail) throw new Error("ENOSPC");
 			original.writeFileAtomicSync(...args);
 		},
@@ -37,42 +42,60 @@ describe("migrateAuthToAuthJson", () => {
 
 	it("keeps apiKeys in settings.json when the auth.json write fails", () => {
 		const settingsPath = join(dir, "settings.json");
-		writeFileSync(settingsPath, JSON.stringify({ theme: "dark", apiKeys: { anthropic: "k" } }));
+		writeFileSync(
+			settingsPath,
+			JSON.stringify({ theme: "dark", apiKeys: { anthropic: "k" } }),
+		);
 		writeAuth.fail = true;
 
 		expect(() => migrateAuthToAuthJson()).toThrow("ENOSPC");
 
-		expect(JSON.parse(readFileSync(settingsPath, "utf-8")).apiKeys).toEqual({ anthropic: "k" });
+		expect(JSON.parse(readFileSync(settingsPath, "utf-8")).apiKeys).toEqual({
+			anthropic: "k",
+		});
 	});
 
 	it("moves apiKeys to auth.json and strips them from settings.json", () => {
 		const settingsPath = join(dir, "settings.json");
-		writeFileSync(settingsPath, JSON.stringify({ theme: "dark", apiKeys: { anthropic: "k" } }));
+		writeFileSync(
+			settingsPath,
+			JSON.stringify({ theme: "dark", apiKeys: { anthropic: "k" } }),
+		);
 
 		expect(migrateAuthToAuthJson()).toEqual(["anthropic"]);
 
-		expect(JSON.parse(readFileSync(join(dir, "auth.json"), "utf-8"))).toEqual({
-			anthropic: { type: "api_key", key: "k" },
+		expect(JSON.parse(readFileSync(join(dir, "auth.json"), "utf-8"))).toEqual(
+			{
+				anthropic: { type: "api_key", key: "k" },
+			},
+		);
+		expect(JSON.parse(readFileSync(settingsPath, "utf-8"))).toEqual({
+			theme: "dark",
 		});
-		expect(JSON.parse(readFileSync(settingsPath, "utf-8"))).toEqual({ theme: "dark" });
 	});
 
 	it("is idempotent and preserves keys already in auth.json", () => {
 		const settingsPath = join(dir, "settings.json");
 		writeFileSync(
 			settingsPath,
-			JSON.stringify({ apiKeys: { anthropic: "new-key", legacy: "legacy-key" } }),
+			JSON.stringify({
+				apiKeys: { anthropic: "new-key", legacy: "legacy-key" },
+			}),
 		);
 		writeFileSync(
 			join(dir, "auth.json"),
-			JSON.stringify({ anthropic: { type: "api_key", key: "existing-key" } }),
+			JSON.stringify({
+				anthropic: { type: "api_key", key: "existing-key" },
+			}),
 		);
 
 		expect(migrateAuthToAuthJson()).toEqual(["legacy"]);
-		expect(JSON.parse(readFileSync(join(dir, "auth.json"), "utf-8"))).toEqual({
-			anthropic: { type: "api_key", key: "existing-key" },
-			legacy: { type: "api_key", key: "legacy-key" },
-		});
+		expect(JSON.parse(readFileSync(join(dir, "auth.json"), "utf-8"))).toEqual(
+			{
+				anthropic: { type: "api_key", key: "existing-key" },
+				legacy: { type: "api_key", key: "legacy-key" },
+			},
+		);
 		expect(JSON.parse(readFileSync(settingsPath, "utf-8"))).toEqual({});
 
 		expect(migrateAuthToAuthJson()).toEqual([]);
@@ -83,7 +106,9 @@ describe("migrateAuthToAuthJson", () => {
 		const settingsPath = join(dir, "settings.json");
 		writeFileSync(
 			settingsPath,
-			JSON.stringify({ apiKeys: { anthropic: "k", malformed: { nested: true } } }),
+			JSON.stringify({
+				apiKeys: { anthropic: "k", malformed: { nested: true } },
+			}),
 		);
 
 		expect(migrateAuthToAuthJson()).toEqual(["anthropic"]);
