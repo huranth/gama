@@ -1,4 +1,11 @@
-import type { Message, SystemMessage, Tool, ToolReference } from "@huranth/gama-ai";
+// PROMPT ----------------------------------------------------------------------
+
+import type {
+	Message,
+	SystemMessage,
+	Tool,
+	ToolReference,
+} from "@huranth/gama-ai";
 import {
 	declarationsEqual,
 	getCurrentTools,
@@ -7,11 +14,25 @@ import {
 import type { Context } from "@huranth/gama-bus";
 import { SystemEntry } from "../messages.ts";
 import type { ContextEdit, TypedEntryDraft } from "../types.ts";
-import type { ContextView, PromptInput, PromptSection, ToolRegistration } from "./types.ts";
+import type {
+	ContextView,
+	PromptInput,
+	PromptSection,
+	ToolRegistration,
+} from "./types.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 type SystemDraft = TypedEntryDraft<never>;
 
-type ToolChanges = { readonly toolsRemoved: ToolReference[]; readonly toolsAdded: Tool[] };
+// tool changes
+
+type ToolChanges = {
+	readonly toolsRemoved: ToolReference[];
+	readonly toolsAdded: Tool[];
+};
+
+// HELPERS ---------------------------------------------------------------------
 
 function systemEntry(
 	sections: Record<string, string | null> | undefined,
@@ -34,7 +55,12 @@ function systemEntry(
 	return { model: [message] };
 }
 
-function planTools(offered: readonly Tool[], desired: readonly Tool[]): ToolChanges {
+// plan tools
+
+function planTools(
+	offered: readonly Tool[],
+	desired: readonly Tool[],
+): ToolChanges {
 	const wanted = new Map(desired.map((tool) => [tool.name, tool]));
 	const kept = offered.filter((tool) => {
 		const next = wanted.get(tool.name);
@@ -59,7 +85,11 @@ function planTools(offered: readonly Tool[], desired: readonly Tool[]): ToolChan
 	};
 }
 
-export function replaySections(messages: readonly Message[]): Map<string, string> {
+// COMPUTING -------------------------------------------------------------------
+
+export function replaySections(
+	messages: readonly Message[],
+): Map<string, string> {
 	const shown = new Map<string, string>();
 	for (const message of messages) {
 		if (message.role !== "system" || message.sections === undefined) continue;
@@ -70,6 +100,8 @@ export function replaySections(messages: readonly Message[]): Map<string, string
 	}
 	return shown;
 }
+
+// API -------------------------------------------------------------------------
 
 export function planSystemEntries(
 	view: ContextView,
@@ -97,11 +129,18 @@ export function planSystemEntries(
 	if (changes.toolsRemoved.length === 0 && changes.toolsAdded.length === 0) {
 		return sections.map((patch) => systemEntry(patch, undefined, timestamp));
 	}
-	if (sections.length === 0) return [systemEntry(undefined, changes, timestamp)];
+	if (sections.length === 0)
+		return [systemEntry(undefined, changes, timestamp)];
 	return sections.map((patch, index) =>
-		systemEntry(patch, index === sections.length - 1 ? changes : undefined, timestamp),
+		systemEntry(
+			patch,
+			index === sections.length - 1 ? changes : undefined,
+			timestamp,
+		),
 	);
 }
+
+// render sections
 
 export async function renderSections<Tool extends ToolRegistration>(
 	sections: readonly PromptSection<Tool>[],
@@ -125,11 +164,15 @@ export async function renderSections<Tool extends ToolRegistration>(
 		if (text === undefined) continue;
 		desired.set(
 			section.key,
-			section.tag === false ? text : `<${section.key}>\n${text}\n</${section.key}>`,
+			section.tag === false
+				? text
+				: `<${section.key}>\n${text}\n</${section.key}>`,
 		);
 	}
 	return desired;
 }
+
+// plan sections
 
 function planSections(
 	shown: ReadonlyMap<string, string>,

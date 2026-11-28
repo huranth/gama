@@ -1,4 +1,8 @@
+// OUTPUT ----------------------------------------------------------------------
+
 import { utf8ByteLength } from "../truncate.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const NEWLINE = 0x0a;
 
@@ -10,7 +14,11 @@ const decoder = new TextDecoder();
 
 const MIN_PROGRESS_INTERVAL_MS = 100;
 
+const MS_PER_SECOND = 1000;
+
 const PROGRESS_BYTES_PER_SECOND = 100 * 1024;
+
+// BOUNDING --------------------------------------------------------------------
 
 export type OutputLimits = {
 	readonly maxBytes: number;
@@ -18,11 +26,15 @@ export type OutputLimits = {
 	readonly retain: "head" | "tail";
 };
 
+// bounded output
+
 export type BoundedOutput = {
 	readonly text: string;
 	readonly droppedBytes: number;
 	readonly droppedLines: number;
 };
+
+// output slice
 
 export type OutputSlice = {
 	readonly text: string;
@@ -31,14 +43,20 @@ export type OutputSlice = {
 	readonly droppedLines: number;
 };
 
+// sanitize output
+
 export function sanitizeOutput(text: string): string {
 	return text.replace(INVALID_OUTPUT, "");
 }
 
+// IMPLEMENTATION --------------------------------------------------------------
+
 export function boundOutput(text: string, limits: OutputLimits): OutputSlice {
 	const bytes = encoder.encode(text);
 	const [from, to] =
-		limits.retain === "head" ? headRange(bytes, limits) : tailRange(bytes, limits);
+		limits.retain === "head"
+			? headRange(bytes, limits)
+			: tailRange(bytes, limits);
 	const kept = bytes.subarray(from, to);
 
 	return {
@@ -49,17 +67,27 @@ export function boundOutput(text: string, limits: OutputLimits): OutputSlice {
 	};
 }
 
+// lines
+
 function lines(newlines: number, terminated: boolean): number {
 	return newlines + (terminated ? 0 : 1);
 }
 
+// count newlines
+
 function countNewlines(text: string): number {
 	let count = 0;
-	for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) {
+	for (
+		let index = text.indexOf("\n");
+		index !== -1;
+		index = text.indexOf("\n", index + 1)
+	) {
 		count++;
 	}
 	return count;
 }
+
+// API -------------------------------------------------------------------------
 
 export function characterEnd(bytes: Uint8Array, index: number): number {
 	let end = index;
@@ -69,6 +97,8 @@ export function characterEnd(bytes: Uint8Array, index: number): number {
 	return end;
 }
 
+// character start
+
 function characterStart(bytes: Uint8Array, index: number): number {
 	let start = index;
 	while (start < bytes.length && ((bytes[start] ?? 0) & 0xc0) === 0x80) {
@@ -76,6 +106,8 @@ function characterStart(bytes: Uint8Array, index: number): number {
 	}
 	return start;
 }
+
+// line count
 
 function lineCount(bytes: Uint8Array): number {
 	if (bytes.length === 0) return 0;
@@ -89,6 +121,8 @@ function lineCount(bytes: Uint8Array): number {
 	}
 	return newlines + (bytes[bytes.length - 1] === NEWLINE ? 0 : 1);
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 function headRange(bytes: Uint8Array, limits: OutputLimits): [number, number] {
 	if (limits.maxLines === 0 || limits.maxBytes === 0) return [0, 0];
@@ -111,12 +145,19 @@ function headRange(bytes: Uint8Array, limits: OutputLimits): [number, number] {
 	return [0, end];
 }
 
+// tail range
+
 function tailRange(bytes: Uint8Array, limits: OutputLimits): [number, number] {
-	if (limits.maxLines === 0 || limits.maxBytes === 0) return [bytes.length, bytes.length];
-	const last = bytes[bytes.length - 1] === NEWLINE ? bytes.length - 2 : bytes.length - 1;
+	if (limits.maxLines === 0 || limits.maxBytes === 0)
+		return [bytes.length, bytes.length];
+	const last =
+		bytes[bytes.length - 1] === NEWLINE ? bytes.length - 2 : bytes.length - 1;
 	let start = 0;
 	let lines = 1;
-	for (let index = last < 0 ? -1 : bytes.lastIndexOf(NEWLINE, last); index !== -1; ) {
+	for (
+		let index = last < 0 ? -1 : bytes.lastIndexOf(NEWLINE, last);
+		index !== -1;
+	) {
 		if (lines === limits.maxLines) {
 			start = index + 1;
 			break;
@@ -128,10 +169,14 @@ function tailRange(bytes: Uint8Array, limits: OutputLimits): [number, number] {
 		const from = bytes.length - limits.maxBytes;
 		const newline = bytes.indexOf(NEWLINE, from - 1);
 		start =
-			newline !== -1 && newline + 1 < bytes.length ? newline + 1 : characterStart(bytes, from);
+			newline !== -1 && newline + 1 < bytes.length
+				? newline + 1
+				: characterStart(bytes, from);
 	}
 	return [start, bytes.length];
 }
+
+// STREAMING -------------------------------------------------------------------
 
 export class Progress {
 	readonly #write: () => Promise<number>;
@@ -143,7 +188,10 @@ export class Progress {
 	#dirty = false;
 	#stopped = false;
 
-	constructor(write: () => Promise<number>, onError: (error: unknown) => void) {
+	constructor(
+		write: () => Promise<number>,
+		onError: (error: unknown) => void,
+	) {
 		this.#write = write;
 		this.#onError = onError;
 	}
@@ -169,7 +217,12 @@ export class Progress {
 	}
 
 	#schedule(): void {
-		if (this.#stopped || this.#timer !== undefined || this.#inFlight !== undefined) return;
+		if (
+			this.#stopped ||
+			this.#timer !== undefined ||
+			this.#inFlight !== undefined
+		)
+			return;
 		const wait = this.#nextAt - Date.now();
 		if (wait <= 0) {
 			this.#flush();
@@ -191,7 +244,10 @@ export class Progress {
 				(bytes) => {
 					this.#nextAt =
 						started +
-						Math.max(MIN_PROGRESS_INTERVAL_MS, (bytes * 1000) / PROGRESS_BYTES_PER_SECOND);
+						Math.max(
+							MIN_PROGRESS_INTERVAL_MS,
+							(bytes * MS_PER_SECOND) / PROGRESS_BYTES_PER_SECOND,
+						);
 					for (const waiter of waiters) {
 						waiter.resolve();
 					}
@@ -211,10 +267,16 @@ export class Progress {
 	}
 }
 
+// output buffer
+
 export class OutputBuffer {
 	readonly #limits: OutputLimits;
 	readonly #decoder = new TextDecoder();
-	#chunks: { readonly text: string; readonly bytes: number; readonly newlines: number }[] = [];
+	#chunks: {
+		readonly text: string;
+		readonly bytes: number;
+		readonly newlines: number;
+	}[] = [];
 	#storedBytes = 0;
 	#storedNewlines = 0;
 	#full = false;
@@ -263,7 +325,10 @@ export class OutputBuffer {
 			const first = this.#chunks[0]!;
 			const bytesAfter = this.#storedBytes - first.bytes;
 			const newlinesAfter = this.#storedNewlines - first.newlines;
-			if (bytesAfter <= this.#limits.maxBytes + 1 && newlinesAfter <= this.#limits.maxLines + 1)
+			if (
+				bytesAfter <= this.#limits.maxBytes + 1 &&
+				newlinesAfter <= this.#limits.maxLines + 1
+			)
 				break;
 			this.#chunks.shift();
 			this.#storedBytes = bytesAfter;
@@ -278,19 +343,25 @@ export class OutputBuffer {
 				? this.#chunks[0]!.text
 				: this.#chunks.map((chunk) => chunk.text).join("");
 		const kept = boundOutput(stored, this.#limits);
-		const storedLines = lines(this.#storedNewlines, stored === "" || stored.endsWith("\n"));
+		const storedLines = lines(
+			this.#storedNewlines,
+			stored === "" || stored.endsWith("\n"),
+		);
 		const keptLines = storedLines - kept.droppedLines;
 		if (this.#limits.retain === "tail" || this.#chunks.length > 1) {
 			const text = this.#limits.retain === "tail" ? kept.text : stored;
-			const bytes = this.#limits.retain === "tail" ? kept.bytes : this.#storedBytes;
-			this.#chunks = text === "" ? [] : [{ text, bytes, newlines: countNewlines(text) }];
+			const bytes =
+				this.#limits.retain === "tail" ? kept.bytes : this.#storedBytes;
+			this.#chunks =
+				text === "" ? [] : [{ text, bytes, newlines: countNewlines(text) }];
 			this.#storedBytes = bytes;
 			this.#storedNewlines = this.#chunks[0]?.newlines ?? 0;
 		}
 		return {
 			text: sanitizeOutput(kept.text),
 			droppedBytes: this.#totalBytes - kept.bytes,
-			droppedLines: lines(this.#totalNewlines, this.#endsWithNewline) - keptLines,
+			droppedLines:
+				lines(this.#totalNewlines, this.#endsWithNewline) - keptLines,
 		};
 	}
 }

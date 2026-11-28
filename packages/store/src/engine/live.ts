@@ -1,3 +1,5 @@
+// LIVE ------------------------------------------------------------------------
+
 import type { AssistantMessage } from "@huranth/gama-ai";
 import type { Draft, JsonRepresentation, JsonValue } from "@huranth/gama-bus";
 import { defineDoc } from "../docs.ts";
@@ -12,7 +14,13 @@ import type {
 } from "../types.ts";
 import { convertPartial } from "./generation.ts";
 import type { SchedulerOutcome } from "./scheduler.ts";
-import type { CompactionReason, CompactionResult, ToolDiagnostic } from "./types.ts";
+import type {
+	CompactionReason,
+	CompactionResult,
+	ToolDiagnostic,
+} from "./types.ts";
+
+// tool slot
 
 export type ToolSlot = {
 	callId: string;
@@ -27,6 +35,8 @@ export type ToolSlot = {
 	entry?: EntryId;
 };
 
+// compaction status
+
 export type CompactionStatus = {
 	taskId: TaskId<CompactionResult>;
 	reason: CompactionReason;
@@ -34,6 +44,8 @@ export type CompactionStatus = {
 	attempt: number;
 	retry?: { at: number; error: string };
 };
+
+// live state
 
 export type LiveState = {
 	run?: { taskId: TaskId; inputs: SubmissionId[] };
@@ -46,6 +58,8 @@ export type LiveState = {
 	tools?: ToolSlot[];
 	compactions?: CompactionStatus[];
 };
+
+// DOCUMENT --------------------------------------------------------------------
 
 export const LiveDoc = defineDoc<LiveState>({
 	kind: "gama.live",
@@ -61,9 +75,13 @@ export const LiveDoc = defineDoc<LiveState>({
 
 const RUN_TASK_KINDS: ReadonlySet<string> = new Set(["gama.generation"]);
 
+// CONSTANTS -------------------------------------------------------------------
+
 const TOOL_TASK_KIND = "gama.tool";
 
 const COMPACTION_TASK_KIND = "gama.compaction";
+
+// UPDATES ---------------------------------------------------------------------
 
 export function endRun(
 	tx: Tx,
@@ -81,10 +99,17 @@ export function endRun(
 	delete live.tools;
 }
 
-export function addCompactionStatus(live: Draft<LiveState>, status: CompactionStatus): void {
+// IMPLEMENTATION --------------------------------------------------------------
+
+export function addCompactionStatus(
+	live: Draft<LiveState>,
+	status: CompactionStatus,
+): void {
 	live.compactions ??= [];
 	live.compactions.push(status);
 }
+
+// compaction status
 
 export function compactionStatus(
 	live: Draft<LiveState>,
@@ -93,7 +118,12 @@ export function compactionStatus(
 	return live.compactions?.find((status) => status.taskId === taskId);
 }
 
-export function removeCompactionStatus(live: Draft<LiveState>, taskId: TaskId): void {
+// remove status
+
+export function removeCompactionStatus(
+	live: Draft<LiveState>,
+	taskId: TaskId,
+): void {
 	const statuses = live.compactions;
 	if (statuses === undefined) return;
 
@@ -102,15 +132,27 @@ export function removeCompactionStatus(live: Draft<LiveState>, taskId: TaskId): 
 	if (statuses.length === 0) delete live.compactions;
 }
 
-export function toolSlot(live: Draft<LiveState>, taskId: TaskId): Draft<ToolSlot> | undefined {
+// tool slot
+
+export function toolSlot(
+	live: Draft<LiveState>,
+	taskId: TaskId,
+): Draft<ToolSlot> | undefined {
 	return live.tools?.find((slot) => slot.taskId === taskId);
 }
 
-export function finishSlot(slot: Draft<ToolSlot>, entry: EntryId | undefined): void {
+// API -------------------------------------------------------------------------
+
+export function finishSlot(
+	slot: Draft<ToolSlot>,
+	entry: EntryId | undefined,
+): void {
 	slot.status = "done";
 	if (entry !== undefined) slot.entry = entry;
 	clearProgress(slot);
 }
+
+// clear progress
 
 export function clearProgress(slot: Draft<ToolSlot>): void {
 	delete slot.output;
@@ -120,19 +162,27 @@ export function clearProgress(slot: Draft<ToolSlot>): void {
 	delete slot.diagnostics;
 }
 
+// scheduler outcome
+
 export async function settleSchedulerOutcome(
 	tx: Transaction,
 	record: TaskRecord<JsonValue, JsonValue, JsonValue>,
 	outcome: SchedulerOutcome,
 ): Promise<void> {
 	if (record.kind === TOOL_TASK_KIND) {
-		const slot = toolSlot(await tx.doc(LiveDoc, record.conversationId), record.id);
+		const slot = toolSlot(
+			await tx.doc(LiveDoc, record.conversationId),
+			record.id,
+		);
 		if (slot !== undefined) finishSlot(slot, undefined);
 		return;
 	}
 
 	if (record.kind === COMPACTION_TASK_KIND) {
-		removeCompactionStatus(await tx.doc(LiveDoc, record.conversationId), record.id);
+		removeCompactionStatus(
+			await tx.doc(LiveDoc, record.conversationId),
+			record.id,
+		);
 		return;
 	}
 
@@ -147,7 +197,11 @@ export async function settleSchedulerOutcome(
 		live,
 		record.id,
 		outcome.status === "faulted"
-			? { status: "unanswered", reason: "faulted", detail: outcome.error.message }
+			? {
+					status: "unanswered",
+					reason: "faulted",
+					detail: outcome.error.message,
+				}
 			: { status: "unanswered", reason: outcome.reason },
 	);
 }

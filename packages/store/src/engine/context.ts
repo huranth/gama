@@ -1,5 +1,13 @@
-import type { AssistantMessage, Message, ToolCall, ToolResultMessage } from "@huranth/gama-ai";
+// CONTEXT ---------------------------------------------------------------------
+
+import type {
+	AssistantMessage,
+	Message,
+	ToolCall,
+	ToolResultMessage,
+} from "@huranth/gama-ai";
 import type { Context } from "@huranth/gama-bus";
+import { hiddenEntry } from "../errors.ts";
 import type { SessionImpl } from "../records/session.ts";
 import type {
 	ContextEdit,
@@ -12,18 +20,22 @@ import type {
 import type { ContextView } from "./types.ts";
 import { SCAN_PAGE_SIZE } from "./util.ts";
 
-const EXCLUDED_STOP_REASONS: ReadonlySet<AssistantMessage["stopReason"]> = new Set([
-	"aborted",
-	"error",
-	"deferred",
-]);
+// CONSTANTS -------------------------------------------------------------------
 
-const MISSING_RESULT_TEXT = "Tool result unavailable: history ends before this call completed.";
+const EXCLUDED_STOP_REASONS: ReadonlySet<AssistantMessage["stopReason"]> =
+	new Set(["aborted", "error", "deferred"]);
+
+const MISSING_RESULT_TEXT =
+	"Tool result unavailable: history ends before this call completed.";
+
+// READING ---------------------------------------------------------------------
 
 export type ContextBounds = {
 	readonly head: (EntryRecord & { readonly head: EntryId }) | undefined;
 	readonly tail: EntryId;
 };
+
+// read context
 
 export async function readContext(
 	session: SessionImpl,
@@ -38,9 +50,18 @@ export async function readContext(
 	return deriveContext(storage, conversationId, bounds, context);
 }
 
-function selectActive(head: ContextBounds["head"], range: EntryRecord[]): EntryRecord[] {
-	return head === undefined ? range : [head, ...range.filter((entry) => entry.head === undefined)];
+// HELPERS ---------------------------------------------------------------------
+
+function selectActive(
+	head: ContextBounds["head"],
+	range: EntryRecord[],
+): EntryRecord[] {
+	return head === undefined
+		? range
+		: [head, ...range.filter((entry) => entry.head === undefined)];
 }
+
+// missing result
 
 function missingResult(call: ToolCall, timestamp: number): ToolResultMessage {
 	return {
@@ -54,6 +75,8 @@ function missingResult(call: ToolCall, timestamp: number): ToolResultMessage {
 	};
 }
 
+// IMPLEMENTATION --------------------------------------------------------------
+
 export async function activeEntries(
 	storage: Storage,
 	conversationId: ConversationId,
@@ -61,8 +84,13 @@ export async function activeEntries(
 	context: Context,
 ): Promise<EntryRecord[]> {
 	if (bounds === undefined) return [];
-	return selectActive(bounds.head, await scanRange(storage, conversationId, bounds, context));
+	return selectActive(
+		bounds.head,
+		await scanRange(storage, conversationId, bounds, context),
+	);
 }
+
+// scan range
 
 async function scanRange(
 	storage: Storage,
@@ -78,7 +106,11 @@ async function scanRange(
 		const page = await storage.scanEntries(
 			head === undefined
 				? { conversationId, maxEntryId: bounds.tail }
-				: { conversationId, minEntryId: head.head, maxEntryId: bounds.tail },
+				: {
+						conversationId,
+						minEntryId: head.head,
+						maxEntryId: bounds.tail,
+					},
 			SCAN_PAGE_SIZE,
 			cursor,
 			context,
@@ -91,6 +123,8 @@ async function scanRange(
 	return range.reverse();
 }
 
+// context bounds
+
 export async function captureContextBounds(
 	storage: Storage,
 	conversationId: ConversationId,
@@ -100,17 +134,24 @@ export async function captureContextBounds(
 	let tail: EntryId | undefined;
 
 	if (at === undefined) {
-		tail = (await storage.scanEntries({ conversationId }, 1, undefined, context)).items[0]?.id;
+		tail = (
+			await storage.scanEntries({ conversationId }, 1, undefined, context)
+		).items[0]?.id;
 		if (tail === undefined) return undefined;
 	} else {
 		if ((await storage.entry(conversationId, at, context)) === undefined) {
-			throw new Error(`Hidden entry: ${at}`);
+			throw hiddenEntry(at);
 		}
 		tail = at;
 	}
 
-	return { head: await storage.findLatestHeadMarker(conversationId, tail, context), tail };
+	return {
+		head: await storage.findLatestHeadMarker(conversationId, tail, context),
+		tail,
+	};
 }
+
+// DERIVING --------------------------------------------------------------------
 
 export async function deriveContext(
 	storage: Storage,
@@ -134,14 +175,23 @@ export async function deriveContext(
 	const contributions = entries.map((entry): Message[] => {
 		const edit = edits.get(entry.id);
 		if (edit?.action === "omit") return [];
-		const contributed = edit?.action === "replace" ? edit.messages : (entry.model ?? []);
+		const contributed =
+			edit?.action === "replace" ? edit.messages : (entry.model ?? []);
 		return contributed.filter(
 			(message) =>
-				message.role !== "assistant" || !EXCLUDED_STOP_REASONS.has(message.stopReason),
+				message.role !== "assistant" ||
+				!EXCLUDED_STOP_REASONS.has(message.stopReason),
 		);
 	});
-	return { head, entries, contributions, messages: orderToolResults(contributions.flat()) };
+	return {
+		head,
+		entries,
+		contributions,
+		messages: orderToolResults(contributions.flat()),
+	};
 }
+
+// API -------------------------------------------------------------------------
 
 export function orderToolResults(messages: readonly Message[]): Message[] {
 	const ordered: Message[] = [];
@@ -161,7 +211,10 @@ export function orderToolResults(messages: readonly Message[]): Message[] {
 			next++
 		) {
 			const candidate = messages[next]!;
-			if (candidate.role === "toolResult" && !results.has(candidate.toolCallId)) {
+			if (
+				candidate.role === "toolResult" &&
+				!results.has(candidate.toolCallId)
+			) {
 				results.set(candidate.toolCallId, next);
 			}
 		}

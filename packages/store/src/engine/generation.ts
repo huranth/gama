@@ -1,3 +1,5 @@
+// GENERATION ------------------------------------------------------------------
+
 import type {
 	Api,
 	AssistantMessage,
@@ -9,10 +11,23 @@ import type {
 	ToolCall,
 } from "@huranth/gama-ai";
 import { isContextOverflow } from "@huranth/gama-ai/utils/overflow";
-import { isRetryableAssistantError, retryDelayMs } from "@huranth/gama-ai/utils/retry";
+import {
+	isRetryableAssistantError,
+	retryDelayMs,
+} from "@huranth/gama-ai/utils/retry";
 import { getCurrentTools } from "@huranth/gama-ai/utils/transcript";
-import { type Context, copyJson, type Draft, type JsonValue } from "@huranth/gama-bus";
-import { AssistantEntry, ResetEntry, SystemEntry, UserEntry } from "../messages.ts";
+import {
+	type Context,
+	copyJson,
+	type Draft,
+	type JsonValue,
+} from "@huranth/gama-bus";
+import {
+	AssistantEntry,
+	ResetEntry,
+	SystemEntry,
+	UserEntry,
+} from "../messages.ts";
 import type { ExecutionEnv } from "../system/index.ts";
 import { defineTask } from "../tasks.ts";
 import type {
@@ -31,7 +46,12 @@ import { applyBoundary, prepareBoundary } from "./inbox.ts";
 import { assignJson } from "./json.ts";
 import { endRun, LiveDoc, type LiveState, type ToolSlot } from "./live.ts";
 import { planSystemEntries, renderSections, replaySections } from "./prompt.ts";
-import { appendToolResult, harnessError, ToolTask, type ToolTaskResult } from "./tool.ts";
+import {
+	appendToolResult,
+	harnessError,
+	ToolTask,
+	type ToolTaskResult,
+} from "./tool.ts";
 import type {
 	CompactionPolicy,
 	CompactionResult,
@@ -44,8 +64,13 @@ import type {
 	UserInput,
 } from "./types.ts";
 import { recordUsage } from "./usage.ts";
+import { modelMessage } from "./util.ts";
+
+// generation input
 
 export type GenerationInput = Record<string, never>;
+
+// generation checkpoint
 
 export type GenerationCheckpoint =
 	| {
@@ -63,7 +88,12 @@ export type GenerationCheckpoint =
 			streamOptions: ConversationStreamOptions;
 			cutoff: EntryId;
 	  }
-	| { phase: "retry"; attempt: number; compacted?: TaskId<CompactionResult>; until: number }
+	| {
+			phase: "retry";
+			attempt: number;
+			compacted?: TaskId<CompactionResult>;
+			until: number;
+	  }
 	| {
 			phase: "poll";
 			attempt: number;
@@ -80,7 +110,11 @@ export type GenerationCheckpoint =
 			pending: string[];
 	  };
 
+// generation result
+
 export type GenerationResult = { entryId: EntryId };
+
+// runtime
 
 type Runtime = TaskRuntime<
 	GenerationInput,
@@ -89,7 +123,11 @@ type Runtime = TaskRuntime<
 	GenerationHooks
 >;
 
+// TYPES -----------------------------------------------------------------------
+
 type Next = NextTaskState<GenerationCheckpoint, GenerationResult>;
+
+// request
 
 type Request = {
 	readonly attempt: number;
@@ -100,13 +138,23 @@ type Request = {
 	readonly pollAt?: number;
 };
 
+// CONSTANTS -------------------------------------------------------------------
+
 const PARTIAL_THROTTLE_MS = 100;
 
 const DEFAULT_POLL_AFTER_MS = 5000;
 
-export function handOver(live: Draft<LiveState>, from: TaskId, to: TaskId): void {
+// hand over
+
+export function handOver(
+	live: Draft<LiveState>,
+	from: TaskId,
+	to: TaskId,
+): void {
 	if (live.run?.taskId === from) live.run.taskId = to;
 }
+
+// read calls
 
 async function readCalls(
 	runtime: Runtime,
@@ -114,13 +162,18 @@ async function readCalls(
 	callIds: readonly string[],
 	context: Context,
 ): Promise<ToolCall[]> {
-	const message = (await runtime.entry(AssistantEntry, assistant, context))?.model?.[0];
+	const message = (await runtime.entry(AssistantEntry, assistant, context))
+		?.model?.[0];
 	const calls =
 		message?.role === "assistant"
 			? message.content.filter((content) => content.type === "toolCall")
 			: [];
-	return callIds.flatMap((id) => calls.filter((call) => call.id === id).slice(0, 1));
+	return callIds.flatMap((id) =>
+		calls.filter((call) => call.id === id).slice(0, 1),
+	);
 }
+
+// tool task
 
 function createToolTask(
 	tx: Tx,
@@ -135,22 +188,29 @@ function createToolTask(
 	);
 }
 
-async function failModelError(runtime: Runtime, text: string, context: Context): Promise<void> {
+// IMPLEMENTATION --------------------------------------------------------------
+
+async function failModelError(
+	runtime: Runtime,
+	text: string,
+	context: Context,
+): Promise<void> {
 	await failRun(runtime, "model_error", text, context, text);
 }
+
+// no model
 
 async function failNoModel(
 	runtime: Runtime,
 	ref: ModelRef | undefined,
 	context: Context,
 ): Promise<void> {
-	const message =
-		ref === undefined
-			? "No model is configured"
-			: `Model ${ref.provider}/${ref.modelId} is not available`;
+	const message = modelMessage(ref);
 
 	await failRun(runtime, "no_model", message, context);
 }
+
+// fail run
 
 async function failRun(
 	runtime: Runtime,
@@ -174,6 +234,8 @@ async function failRun(
 		};
 	}, context);
 }
+
+// append assistant
 
 async function appendAssistant(
 	tx: Tx,
@@ -201,6 +263,8 @@ function createGeneration(
 	);
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 export async function startRun(
 	tx: Tx,
 	conversationId: ConversationId,
@@ -210,6 +274,8 @@ export async function startRun(
 	live.run = { taskId: await createGeneration(tx, conversationId), inputs };
 }
 
+// convert partial
+
 export async function convertPartial(
 	tx: Tx,
 	live: Draft<LiveState>,
@@ -218,8 +284,13 @@ export async function convertPartial(
 	const partial = live.generation?.message;
 	if (partial === undefined) return;
 	const message = copyJson(partial) as unknown as AssistantMessage;
-	await appendAssistant(tx, conversationId, { ...message, stopReason: "aborted" });
+	await appendAssistant(tx, conversationId, {
+		...message,
+		stopReason: "aborted",
+	});
 }
+
+// INTERNALS -------------------------------------------------------------------
 
 function thresholdCompaction(
 	view: ContextView,
@@ -241,12 +312,17 @@ function thresholdCompaction(
 			: policy.backgroundTokens > 0 && tokens > background
 				? "background"
 				: undefined;
-	if (over === undefined || selectCut(view, policy.keepRecentTokens) === undefined) {
+	if (
+		over === undefined ||
+		selectCut(view, policy.keepRecentTokens) === undefined
+	) {
 		return undefined;
 	}
 
 	return over;
 }
+
+// answer
 
 async function answer(
 	runtime: Runtime,
@@ -260,18 +336,35 @@ async function answer(
 	});
 	const conversationId = runtime.conversationId;
 	await runtime.commit(async (tx): Promise<Next> => {
-		const boundary = await prepareBoundary(tx, conversationId, runtime.settings);
+		const boundary = await prepareBoundary(
+			tx,
+			conversationId,
+			runtime.settings,
+		);
 		const live = await tx.doc(LiveDoc, conversationId);
 		const entry = await appendAssistant(tx, conversationId, message);
 		const result: Next = {
 			status: "terminal",
 			outcome: { status: "completed", result: { entryId: entry.id } },
 		};
-		const { users, reset } = await applyBoundary(tx, boundary, "final", runtime.now());
+		const { users, reset } = await applyBoundary(
+			tx,
+			boundary,
+			"final",
+			runtime.now(),
+		);
 		if (continuation !== undefined && users.length === 0 && !reset) {
-			const user = { role: "user", content: continuation, timestamp: runtime.now() } as const;
+			const user = {
+				role: "user",
+				content: continuation,
+				timestamp: runtime.now(),
+			} as const;
 			await tx.appendEntry(UserEntry, conversationId, { model: [user] });
-			handOver(live, runtime.taskId, await createGeneration(tx, conversationId));
+			handOver(
+				live,
+				runtime.taskId,
+				await createGeneration(tx, conversationId),
+			);
 			delete live.generation;
 			return result;
 		}
@@ -280,6 +373,8 @@ async function answer(
 		return result;
 	}, context);
 }
+
+// tool round
 
 async function startToolRound(
 	runtime: Runtime,
@@ -290,7 +385,8 @@ async function startToolRound(
 ): Promise<void> {
 	const conversationId = runtime.conversationId;
 	const messages =
-		request.messages ?? (await runtime.context(conversationId, context, request.cutoff)).messages;
+		request.messages ??
+		(await runtime.context(conversationId, context, request.cutoff)).messages;
 	const offered = new Set(getCurrentTools(messages).map((tool) => tool.name));
 	const tools = (await runtime.agent(context)).tools;
 
@@ -299,7 +395,8 @@ async function startToolRound(
 		calls.some(
 			(call) =>
 				offered.has(call.name) &&
-				tools.find((tool) => tool.name === call.name)?.executionMode === "sequential",
+				tools.find((tool) => tool.name === call.name)?.executionMode ===
+					"sequential",
 		);
 
 	await runtime.commit(async (tx): Promise<Next> => {
@@ -321,7 +418,12 @@ async function startToolRound(
 					unavailable,
 					runtime.now(),
 				);
-				slots.push({ callId: call.id, name: call.name, status: "done", entry: result.id });
+				slots.push({
+					callId: call.id,
+					name: call.name,
+					status: "done",
+					entry: result.id,
+				});
 				continue;
 			}
 			if (sequential && tools.length > 0) {
@@ -331,14 +433,26 @@ async function startToolRound(
 			}
 			const taskId = await createToolTask(tx, runtime, entry.id, call.id);
 			tools.push(taskId);
-			slots.push({ callId: call.id, name: call.name, taskId, status: "pending" });
+			slots.push({
+				callId: call.id,
+				name: call.name,
+				taskId,
+				status: "pending",
+			});
 		}
 		delete live.generation;
 		live.tools = slots;
-		const checkpoint = { phase: "tools", assistant: entry.id, tools, pending } as const;
+		const checkpoint = {
+			phase: "tools",
+			assistant: entry.id,
+			tools,
+			pending,
+		} as const;
 		return { status: "waiting", checkpoint, on: tools, policy: "allSettled" };
 	}, context);
 }
+
+// stream response
 
 async function streamResponse(
 	runtime: Runtime,
@@ -362,7 +476,11 @@ async function streamResponse(
 			await runtime.commit(async (tx) => {
 				const live = await tx.doc(LiveDoc, runtime.conversationId);
 				live.generation ??= { attempt };
-				assignJson(live.generation as Draft<Record<string, JsonValue>>, "message", message);
+				assignJson(
+					live.generation as Draft<Record<string, JsonValue>>,
+					"message",
+					message,
+				);
 				return undefined;
 			}, context);
 		})()
@@ -371,14 +489,23 @@ async function streamResponse(
 			})
 			.finally(() => {
 				inFlight = undefined;
-				if (pending !== undefined && !stopped) timer = setTimeout(flush, PARTIAL_THROTTLE_MS);
+				if (pending !== undefined && !stopped)
+					timer = setTimeout(flush, PARTIAL_THROTTLE_MS);
 			});
 	};
 
 	try {
-		const events = runtime.models.streamSimple(model, { messages: [...messages] }, options);
+		const events = runtime.models.streamSimple(
+			model,
+			{ messages: [...messages] },
+			options,
+		);
 		for await (const event of events) {
-			if (event.type === "done" || event.type === "error" || event.partial.content.length === 0)
+			if (
+				event.type === "done" ||
+				event.type === "error" ||
+				event.partial.content.length === 0
+			)
 				continue;
 			pending = event.partial;
 			if (timer === undefined && inFlight === undefined)
@@ -392,6 +519,8 @@ async function streamResponse(
 	}
 }
 
+// finish round
+
 async function finishToolRound(
 	runtime: Runtime,
 	assistant: EntryId,
@@ -403,31 +532,51 @@ async function finishToolRound(
 	const outcomes = await runtime.outcomes(tools, context);
 	tools.forEach((id, index) => {
 		const outcome = outcomes[index]!;
-		controls.set(id, outcome.status === "completed" ? outcome.result.control : undefined);
+		controls.set(
+			id,
+			outcome.status === "completed" ? outcome.result.control : undefined,
+		);
 	});
 
-	const slots = (await runtime.snapshot(LiveDoc, conversationId, context))?.tools ?? [];
-	const results = slots.flatMap((slot) => (slot.entry === undefined ? [] : [slot.entry]));
-	await runtime.hooks.each("afterTools", (hook) => hook(assistant, results, runtime, context));
+	const slots =
+		(await runtime.snapshot(LiveDoc, conversationId, context))?.tools ?? [];
+	const results = slots.flatMap((slot) =>
+		slot.entry === undefined ? [] : [slot.entry],
+	);
+	await runtime.hooks.each("afterTools", (hook) =>
+		hook(assistant, results, runtime, context),
+	);
 
 	const terminate =
 		slots.length > 0 &&
 		slots.every(
-			(slot) => slot.taskId !== undefined && controls.get(slot.taskId)?.terminate === true,
+			(slot) =>
+				slot.taskId !== undefined &&
+				controls.get(slot.taskId)?.terminate === true,
 		);
-	const added = [...controls.values()].flatMap((control) => control?.addTools ?? []);
+	const added = [...controls.values()].flatMap(
+		(control) => control?.addTools ?? [],
+	);
 	const handoff = [...controls.values()].findLast(
 		(control) => control?.handoff !== undefined,
 	)?.handoff;
 
 	await runtime.commit(async (tx): Promise<Next> => {
-		const boundary = await prepareBoundary(tx, conversationId, runtime.settings);
+		const boundary = await prepareBoundary(
+			tx,
+			conversationId,
+			runtime.settings,
+		);
 		if (added.length > 0) await addTools(tx, conversationId, added);
 		const live = await tx.doc(LiveDoc, conversationId);
 		const now = runtime.now();
 		if (terminate || handoff !== undefined) {
 			if (handoff !== undefined) {
-				const message = { role: "user", content: handoff, timestamp: now } as const;
+				const message = {
+					role: "user",
+					content: handoff,
+					timestamp: now,
+				} as const;
 				const entry = await tx.appendEntry(ResetEntry, conversationId, {
 					head: "self",
 					model: [message],
@@ -435,17 +584,34 @@ async function finishToolRound(
 				boundary.head = entry.id;
 			}
 			const { users } = await applyBoundary(tx, boundary, "final", now);
-			endRun(tx, live, runtime.taskId, { status: "done", answer: assistant });
+			endRun(tx, live, runtime.taskId, {
+				status: "done",
+				answer: assistant,
+			});
 			if (users.length > 0) await startRun(tx, conversationId, live, users);
 		} else {
-			const { users, reset } = await applyBoundary(tx, boundary, "postTools", now);
+			const { users, reset } = await applyBoundary(
+				tx,
+				boundary,
+				"postTools",
+				now,
+			);
 			if (reset) {
-				endRun(tx, live, runtime.taskId, { status: "unanswered", reason: "reset" });
-				if (users.length > 0) await startRun(tx, conversationId, live, users);
+				endRun(tx, live, runtime.taskId, {
+					status: "unanswered",
+					reason: "reset",
+				});
+				if (users.length > 0)
+					await startRun(tx, conversationId, live, users);
 			} else {
 				delete live.tools;
-				if (live.run?.taskId === runtime.taskId) live.run.inputs.push(...users);
-				handOver(live, runtime.taskId, await createGeneration(tx, conversationId));
+				if (live.run?.taskId === runtime.taskId)
+					live.run.inputs.push(...users);
+				handOver(
+					live,
+					runtime.taskId,
+					await createGeneration(tx, conversationId),
+				);
 			}
 		}
 		return {
@@ -454,6 +620,8 @@ async function finishToolRound(
 		};
 	}, context);
 }
+
+// classify
 
 async function classify(
 	runtime: Runtime,
@@ -469,10 +637,15 @@ async function classify(
 		const handle = message.deferred;
 		const pollAt = Math.max(
 			runtime.now() + (handle.pollAfterMs ?? DEFAULT_POLL_AFTER_MS),
-			request.pollAt === undefined ? Number.NEGATIVE_INFINITY : request.pollAt + 1,
+			request.pollAt === undefined
+				? Number.NEGATIVE_INFINITY
+				: request.pollAt + 1,
 		);
 		await runtime.commit(async (tx) => {
-			(await tx.doc(LiveDoc, conversationId)).generation = { attempt, deferred: { pollAt } };
+			(await tx.doc(LiveDoc, conversationId)).generation = {
+				attempt,
+				deferred: { pollAt },
+			};
 			const checkpoint = {
 				phase: "poll",
 				attempt,
@@ -487,7 +660,9 @@ async function classify(
 		return;
 	}
 
-	await runtime.hooks.each("afterResponse", (hook) => hook(message, runtime, context));
+	await runtime.hooks.each("afterResponse", (hook) =>
+		hook(message, runtime, context),
+	);
 
 	const calls = message.content.filter(
 		(content): content is ToolCall => content.type === "toolCall",
@@ -503,7 +678,8 @@ async function classify(
 		return answer(runtime, message, context);
 	}
 	const settings = runtime.settings;
-	const overflow = message.stopReason === "error" && isContextOverflow(message);
+	const overflow =
+		message.stopReason === "error" && isContextOverflow(message);
 
 	if (overflow && compacted === undefined && settings.compaction.enabled) {
 		const policy = settings.compaction;
@@ -526,7 +702,12 @@ async function classify(
 					compacted: child,
 					overflow: text,
 				} as const;
-				return { status: "waiting", checkpoint, on: [child], policy: "allSettled" };
+				return {
+					status: "waiting",
+					checkpoint,
+					on: [child],
+					policy: "allSettled",
+				};
 			}, context);
 			return;
 		}
@@ -544,7 +725,10 @@ async function classify(
 		const live = await tx.doc(LiveDoc, conversationId);
 		await appendAssistant(tx, conversationId, message);
 		if (retry) {
-			live.generation = { attempt, retry: { at: until, error: message.errorMessage ?? "" } };
+			live.generation = {
+				attempt,
+				retry: { at: until, error: message.errorMessage ?? "" },
+			};
 			const checkpoint = {
 				phase: "retry",
 				attempt,
@@ -554,7 +738,8 @@ async function classify(
 			return { status: "running", checkpoint };
 		}
 		const text =
-			message.errorMessage ?? `Model response ended with stop reason ${message.stopReason}`;
+			message.errorMessage ??
+			`Model response ended with stop reason ${message.stopReason}`;
 		endRun(tx, live, runtime.taskId, {
 			status: "unanswered",
 			reason: "model_error",
@@ -562,10 +747,15 @@ async function classify(
 		});
 		return {
 			status: "terminal",
-			outcome: { status: "failed", error: { message: text, detail: { reason: "model_error" } } },
+			outcome: {
+				status: "failed",
+				error: { message: text, detail: { reason: "model_error" } },
+			},
 		};
 	}, context);
 }
+
+// TASK ------------------------------------------------------------------------
 
 export const GenerationTask = defineTask<
 	GenerationInput,
@@ -591,7 +781,10 @@ export const GenerationTask = defineTask<
 			const { attempt, compacted, overflow } = task.state.checkpoint;
 			if (compacted !== undefined && overflow !== undefined) {
 				const [outcome] = await runtime.outcomes([compacted], context);
-				if (outcome?.status !== "completed" || outcome.result.entryId === undefined) {
+				if (
+					outcome?.status !== "completed" ||
+					outcome.result.entryId === undefined
+				) {
 					return failModelError(runtime, overflow, context);
 				}
 			}
@@ -612,11 +805,27 @@ export const GenerationTask = defineTask<
 				shown: Object.fromEntries(shown),
 				read: runtime,
 			};
-			const desired = await renderSections(agent.sections, input, shown, report, context);
-			const entries = planSystemEntries(view, desired, agent.tools, runtime.now());
+			const desired = await renderSections(
+				agent.sections,
+				input,
+				shown,
+				report,
+				context,
+			);
+			const entries = planSystemEntries(
+				view,
+				desired,
+				agent.tools,
+				runtime.now(),
+			);
 			const threshold =
 				compacted === undefined
-					? thresholdCompaction(view, entries, resolved.contextWindow, settings.compaction)
+					? thresholdCompaction(
+							view,
+							entries,
+							resolved.contextWindow,
+							settings.compaction,
+						)
 					: undefined;
 			if (threshold === "blocking") {
 				await runtime.commit(async (tx): Promise<Next> => {
@@ -626,21 +835,36 @@ export const GenerationTask = defineTask<
 						{ reason: "threshold" },
 						runtime.taskId,
 					);
-					const checkpoint = { phase: "prepare", attempt, compacted: child } as const;
-					return { status: "waiting", checkpoint, on: [child], policy: "allSettled" };
+					const checkpoint = {
+						phase: "prepare",
+						attempt,
+						compacted: child,
+					} as const;
+					return {
+						status: "waiting",
+						checkpoint,
+						on: [child],
+						policy: "allSettled",
+					};
 				}, context);
 				return;
 			}
 			await runtime.commit(async (tx) => {
-				let cutoff = (await tx.scanEntries({ conversationId }, 1)).items[0]?.id;
+				let cutoff = (await tx.scanEntries({ conversationId }, 1)).items[0]
+					?.id;
 				for (const entry of entries)
-					cutoff = (await tx.appendEntry(SystemEntry, conversationId, entry)).id;
-				if (cutoff === undefined) throw new Error(`Empty conversation: ${conversationId}`);
+					cutoff = (
+						await tx.appendEntry(SystemEntry, conversationId, entry)
+					).id;
+				if (cutoff === undefined)
+					throw new Error(`Empty conversation: ${conversationId}`);
 				if (
 					threshold === "background" &&
 					(await tx.doc(LiveDoc, conversationId)).compactions === undefined
 				) {
-					await createCompaction(tx, conversationId, { reason: "threshold" });
+					await createCompaction(tx, conversationId, {
+						reason: "threshold",
+					});
 				}
 				const request = {
 					attempt,
@@ -650,7 +874,10 @@ export const GenerationTask = defineTask<
 					streamOptions: settings.stream,
 					cutoff,
 				};
-				return { status: "running", checkpoint: { phase: "request", ...request } };
+				return {
+					status: "running",
+					checkpoint: { phase: "request", ...request },
+				};
 			}, context);
 		},
 		request: async (task, runtime, context) => {
@@ -682,15 +909,30 @@ export const GenerationTask = defineTask<
 				signal: runtime.signal,
 				...(thinkingLevel === "off" ? {} : { reasoning: thinkingLevel }),
 			};
-			const message = await streamResponse(runtime, model, messages, options, attempt, context);
-			const request = { attempt, compacted, model: ref, cutoff, messages: view.messages };
+			const message = await streamResponse(
+				runtime,
+				model,
+				messages,
+				options,
+				attempt,
+				context,
+			);
+			const request = {
+				attempt,
+				compacted,
+				model: ref,
+				cutoff,
+				messages: view.messages,
+			};
 			await classify(runtime, request, message, context);
 		},
 		retry: async (task, runtime, context) => {
 			const { attempt, compacted, until } = task.state.checkpoint;
 			await runtime.sleep(until, context);
 			await runtime.commit(async (tx) => {
-				(await tx.doc(LiveDoc, runtime.conversationId)).generation = { attempt: attempt + 1 };
+				(await tx.doc(LiveDoc, runtime.conversationId)).generation = {
+					attempt: attempt + 1,
+				};
 				const checkpoint: GenerationCheckpoint = {
 					phase: "prepare",
 					attempt: attempt + 1,
@@ -700,7 +942,14 @@ export const GenerationTask = defineTask<
 			}, context);
 		},
 		poll: async (task, runtime, context) => {
-			const { attempt, compacted, model: ref, cutoff, handle, pollAt } = task.state.checkpoint;
+			const {
+				attempt,
+				compacted,
+				model: ref,
+				cutoff,
+				handle,
+				pollAt,
+			} = task.state.checkpoint;
 			const model = runtime.models.getModel(ref.provider, ref.modelId);
 			if (model === undefined) return failNoModel(runtime, ref, context);
 			await runtime.sleep(pollAt, context);
@@ -713,7 +962,8 @@ export const GenerationTask = defineTask<
 		tools: async (task, runtime, context) => {
 			const { assistant, tools, pending } = task.state.checkpoint;
 			const [next, ...rest] = pending;
-			if (next === undefined) return finishToolRound(runtime, assistant, tools, context);
+			if (next === undefined)
+				return finishToolRound(runtime, assistant, tools, context);
 			await runtime.commit(async (tx): Promise<Next> => {
 				const live = await tx.doc(LiveDoc, runtime.conversationId);
 				const taskId = await createToolTask(tx, runtime, assistant, next);
@@ -727,14 +977,22 @@ export const GenerationTask = defineTask<
 					tools: [...tools, taskId],
 					pending: rest,
 				};
-				return { status: "waiting", checkpoint, on: [taskId], policy: "allSettled" };
+				return {
+					status: "waiting",
+					checkpoint,
+					on: [taskId],
+					policy: "allSettled",
+				};
 			}, context);
 		},
 	},
 	abort: async (task, runtime, context) => {
 		const checkpoint = task.state.checkpoint;
 		if (checkpoint.phase === "poll") {
-			const model = runtime.models.getModel(checkpoint.model.provider, checkpoint.model.modelId);
+			const model = runtime.models.getModel(
+				checkpoint.model.provider,
+				checkpoint.model.modelId,
+			);
 			if (model !== undefined) {
 				try {
 					await runtime.models.cancelDeferred(model, checkpoint.handle, {
@@ -748,16 +1006,33 @@ export const GenerationTask = defineTask<
 		const conversationId = runtime.conversationId;
 		const unstarted =
 			checkpoint.phase === "tools"
-				? await readCalls(runtime, checkpoint.assistant, checkpoint.pending, context)
+				? await readCalls(
+						runtime,
+						checkpoint.assistant,
+						checkpoint.pending,
+						context,
+					)
 				: [];
 		await runtime.commit(async (tx) => {
 			const live = await tx.doc(LiveDoc, conversationId);
 			await convertPartial(tx, live, conversationId);
 			for (const call of unstarted) {
-				const result = harnessError("aborted", `Tool ${call.name} was aborted`);
-				await appendToolResult(tx, conversationId, call, result, runtime.now());
+				const result = harnessError(
+					"aborted",
+					`Tool ${call.name} was aborted`,
+				);
+				await appendToolResult(
+					tx,
+					conversationId,
+					call,
+					result,
+					runtime.now(),
+				);
 			}
-			endRun(tx, live, runtime.taskId, { status: "unanswered", reason: "aborted" });
+			endRun(tx, live, runtime.taskId, {
+				status: "unanswered",
+				reason: "aborted",
+			});
 			return { status: "terminal", outcome: { status: "aborted" } };
 		}, context);
 	},

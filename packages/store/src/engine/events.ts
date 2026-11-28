@@ -1,3 +1,5 @@
+// EVENTS ----------------------------------------------------------------------
+
 import type { AssistantMessage, Message, Usage } from "@huranth/gama-ai";
 import type { Context, JsonValue } from "@huranth/gama-bus";
 import type { Op, Path } from "@huranth/gama-bus/delta";
@@ -16,14 +18,25 @@ import type {
 import { AgentDoc } from "./agent.ts";
 import type { InboxItem, InboxState } from "./inbox.ts";
 import type { CompactionStatus, LiveState, ToolSlot } from "./live.ts";
-import type { AgentState, CompactionReason, Harness, ToolDiagnostic } from "./types.ts";
+import type {
+	AgentState,
+	CompactionReason,
+	Harness,
+	ToolDiagnostic,
+} from "./types.ts";
 import { UsageDoc, type UsageState } from "./usage.ts";
-import { scanAll } from "./util.ts";
+import { SCAN_PAGE_SIZE, scanAll } from "./util.ts";
 import { type ConversationView, conversationViews } from "./view.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 type Block = AssistantMessage["content"][number];
 
+// queued item
+
 type QueuedItem = { id: SubmissionId; mode: InboxItem["mode"] };
+
+// message change
 
 export type MessageChange =
 	| {
@@ -31,7 +44,11 @@ export type MessageChange =
 			contentIndex: number;
 			block: Block;
 	  }
-	| { type: "text_delta" | "thinking_delta"; contentIndex: number; delta: string }
+	| {
+			type: "text_delta" | "thinking_delta";
+			contentIndex: number;
+			delta: string;
+	  }
 	| {
 			type: "toolcall_delta";
 			contentIndex: number;
@@ -40,6 +57,8 @@ export type MessageChange =
 	  }
 	| { type: "block"; contentIndex: number; block: Block }
 	| { type: "message"; message: AssistantMessage };
+
+// snapshot event
 
 export type SnapshotEvent = {
 	type: "snapshot";
@@ -58,6 +77,8 @@ export type SnapshotEvent = {
 	usage: UsageState;
 };
 
+// agent event
+
 export type AgentEvent =
 	| SnapshotEvent
 	| { type: "run_start"; inputs: readonly SubmissionId[] }
@@ -67,7 +88,12 @@ export type AgentEvent =
 	| { type: "message_start"; message: Message }
 	| { type: "message_update"; usage: Usage; changes: readonly MessageChange[] }
 	| { type: "message_end"; entry: EntryRecord }
-	| { type: "tool_execution_start"; toolCallId: string; toolName: string; args: JsonObject }
+	| {
+			type: "tool_execution_start";
+			toolCallId: string;
+			toolName: string;
+			args: JsonObject;
+	  }
 	| {
 			type: "tool_execution_update";
 			toolCallId: string;
@@ -76,25 +102,49 @@ export type AgentEvent =
 			details?: JsonValue;
 			diagnostics?: readonly ToolDiagnostic[];
 	  }
-	| { type: "tool_execution_end"; toolCallId: string; toolName: string; entry?: EntryRecord }
+	| {
+			type: "tool_execution_end";
+			toolCallId: string;
+			toolName: string;
+			entry?: EntryRecord;
+	  }
 	| { type: "inbox_update"; items: readonly QueuedItem[] }
 	| { type: "submission"; record: SubmissionRecord }
-	| { type: "auto_retry_start"; attempt: number; at: number; errorMessage: string }
+	| {
+			type: "auto_retry_start";
+			attempt: number;
+			at: number;
+			errorMessage: string;
+	  }
 	| { type: "auto_retry_end"; attempt: number }
 	| { type: "deferred_poll"; pollAt: number }
 	| { type: "entry_appended"; entry: EntryRecord }
 	| { type: "agent_changed"; agent: AgentState }
 	| { type: "usage_changed"; usage: UsageState }
 	| { type: "task_failed"; taskId: TaskId; kind: string; message: string }
-	| { type: "compaction_start"; taskId: TaskId; reason: CompactionReason; blocking: boolean }
+	| {
+			type: "compaction_start";
+			taskId: TaskId;
+			reason: CompactionReason;
+			blocking: boolean;
+	  }
 	| { type: "compaction_end"; taskId: TaskId; reason: CompactionReason };
+
+// event stream
 
 export interface AgentEventStream {
 	readonly snapshot: SnapshotEvent;
-	start(listener: (events: readonly AgentEvent[], context: Context) => Promise<void>): void;
+	start(
+		listener: (
+			events: readonly AgentEvent[],
+			context: Context,
+		) => Promise<void>,
+	): void;
 	stop(): Promise<WatchEnd>;
 	readonly closed: Promise<WatchEnd>;
 }
+
+// parts
 
 type Parts = {
 	live: LiveState;
@@ -103,9 +153,15 @@ type Parts = {
 	usage: UsageState | undefined;
 };
 
+// task change
+
 type TaskChange = Extract<CommitChange, { type: "task" }>;
 
+// CONSTANTS -------------------------------------------------------------------
+
 const PARTIAL_PATH = ["docs", "gama.live", "generation", "message"];
+
+// IMPLEMENTATION --------------------------------------------------------------
 
 function parts(view: ConversationView): Parts {
 	return {
@@ -116,21 +172,35 @@ function parts(view: ConversationView): Parts {
 	};
 }
 
+// queued
+
 function queued(inbox: InboxState | undefined): QueuedItem[] {
-	return (inbox?.items ?? []).map((item) => ({ id: item.id, mode: item.mode }));
+	return (inbox?.items ?? []).map((item) => ({
+		id: item.id,
+		mode: item.mode,
+	}));
 }
 
-function resultOf(entries: readonly EntryRecord[], callId: string): EntryRecord | undefined {
+// result of
+
+function resultOf(
+	entries: readonly EntryRecord[],
+	callId: string,
+): EntryRecord | undefined {
 	return entries.find((entry) => {
 		const message = entry.model?.[0];
 		return message?.role === "toolResult" && message.toolCallId === callId;
 	});
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function startsWith(path: Path, prefix: readonly (string | number)[]): boolean {
 	if (prefix.length > path.length) return false;
 	return prefix.every((segment, index) => path[index] === segment);
 }
+
+// snapshot of
 
 function snapshotOf(view: ConversationView): SnapshotEvent {
 	const { live, inbox, agent, usage } = parts(view);
@@ -149,6 +219,8 @@ function snapshotOf(view: ConversationView): SnapshotEvent {
 	};
 }
 
+// WATCHING --------------------------------------------------------------------
+
 export async function watchEvents(
 	harness: Harness,
 	conversationId: ConversationId,
@@ -159,9 +231,13 @@ export async function watchEvents(
 	await conversationViews(harness).attach(
 		conversationId,
 		async (initial, release, storage) => {
-			const query = { conversationId, kind: "gama.generation", status: "completing" } as const;
+			const query = {
+				conversationId,
+				kind: "gama.generation",
+				status: "completing",
+			} as const;
 			const completing = await scanAll((cursor) =>
-				storage.scanTasks(query, 100, cursor, context),
+				storage.scanTasks(query, SCAN_PAGE_SIZE, cursor, context),
 			);
 			const held = new Set<TaskId>(completing.map((record) => record.id));
 			let current = initial;
@@ -172,7 +248,14 @@ export async function watchEvents(
 			return {
 				publication: (before, after, ops, publication, commitContext) => {
 					current = after;
-					const events = translate(conversationId, before, after, ops, publication, held);
+					const events = translate(
+						conversationId,
+						before,
+						after,
+						ops,
+						publication,
+						held,
+					);
 					if (events.length > 0) watch.advance(events, [], commitContext);
 				},
 				closeSession: () => watch.closeSession(),
@@ -189,11 +272,15 @@ export async function watchEvents(
 	return {
 		snapshot,
 		start: (listener) =>
-			watch.start((events, _ops, deliveryContext) => listener(events, deliveryContext)),
+			watch.start((events, _ops, deliveryContext) =>
+				listener(events, deliveryContext),
+			),
 		stop: () => watch.stop(),
 		closed: watch.closed,
 	};
 }
+
+// tool update
 
 function toolUpdate(
 	viewOps: readonly Op[],
@@ -216,35 +303,57 @@ function toolUpdate(
 		else if (op[0] === "a") append += op[2];
 		else set = true;
 	}
-	let output: { trimStart?: number; append?: string } | { set: string } | undefined;
-	if (set || (slot.output !== previous.output && trimStart === 0 && append === ""))
+	let output:
+		| { trimStart?: number; append?: string }
+		| { set: string }
+		| undefined;
+	if (
+		set ||
+		(slot.output !== previous.output && trimStart === 0 && append === "")
+	)
 		output = { set: slot.output ?? "" };
 	else if (trimStart > 0 || append !== "") {
-		output = { ...(trimStart > 0 ? { trimStart } : {}), ...(append === "" ? {} : { append }) };
+		output = {
+			...(trimStart > 0 ? { trimStart } : {}),
+			...(append === "" ? {} : { append }),
+		};
 	}
 	const update = {
 		...(output === undefined ? {} : { output }),
-		...(slot.details === previous.details ? {} : { details: slot.details ?? null }),
-		...(slot.diagnostics === previous.diagnostics ? {} : { diagnostics: slot.diagnostics ?? [] }),
+		...(slot.details === previous.details
+			? {}
+			: { details: slot.details ?? null }),
+		...(slot.diagnostics === previous.diagnostics
+			? {}
+			: { diagnostics: slot.diagnostics ?? [] }),
 	};
 	return Object.keys(update).length === 0 ? undefined : update;
 }
 
-function messageChanges(viewOps: readonly Op[], message: AssistantMessage): MessageChange[] {
+// message changes
+
+function messageChanges(
+	viewOps: readonly Op[],
+	message: AssistantMessage,
+): MessageChange[] {
 	const changes: MessageChange[] = [];
 	const whole = new Set<number>();
 	for (const op of viewOps) {
 		const path = op[1] as Path;
 		if (!startsWith(path, PARTIAL_PATH)) {
-			if (startsWith(PARTIAL_PATH, path)) return [{ type: "message", message }];
+			if (startsWith(PARTIAL_PATH, path))
+				return [{ type: "message", message }];
 			continue;
 		}
 		const rest = path.slice(PARTIAL_PATH.length);
 		if (rest[0] === "usage") continue;
 		if (rest[0] !== "content") return [{ type: "message", message }];
 		if (rest.length === 1) {
-			if (op[0] !== "p" || op[3] !== 0) return [{ type: "message", message }];
-			for (const [offset, block] of (op[4] as unknown as Block[]).entries()) {
+			if (op[0] !== "p" || op[3] !== 0)
+				return [{ type: "message", message }];
+			for (const [offset, block] of (
+				op[4] as unknown as Block[]
+			).entries()) {
 				const type =
 					block.type === "text"
 						? "text_start"
@@ -258,21 +367,36 @@ function messageChanges(viewOps: readonly Op[], message: AssistantMessage): Mess
 		const contentIndex = rest[1] as number;
 		const field = rest[2];
 		if (whole.has(contentIndex)) continue;
-		if (op[0] === "a" && rest.length === 3 && (field === "text" || field === "thinking")) {
+		if (
+			op[0] === "a" &&
+			rest.length === 3 &&
+			(field === "text" || field === "thinking")
+		) {
 			changes.push({
 				type: field === "text" ? "text_delta" : "thinking_delta",
 				contentIndex,
 				delta: op[2],
 			});
 		} else if (op[0] === "a" && field === "arguments") {
-			changes.push({ type: "toolcall_delta", contentIndex, path: rest.slice(3), delta: op[2] });
+			changes.push({
+				type: "toolcall_delta",
+				contentIndex,
+				path: rest.slice(3),
+				delta: op[2],
+			});
 		} else {
 			whole.add(contentIndex);
-			changes.push({ type: "block", contentIndex, block: message.content[contentIndex]! });
+			changes.push({
+				type: "block",
+				contentIndex,
+				block: message.content[contentIndex]!,
+			});
 		}
 	}
 	return changes;
 }
+
+// translate
 
 function translate(
 	conversationId: ConversationId,
@@ -286,35 +410,56 @@ function translate(
 	const tasks = new Map<TaskId, TaskChange["value"]>();
 	const submissions: SubmissionRecord[] = [];
 	for (const change of publication.changes) {
-		if (change.type === "entry" && change.value.conversationId === conversationId) {
+		if (
+			change.type === "entry" &&
+			change.value.conversationId === conversationId
+		) {
 			entries.push(change.value);
 		}
 
-		if (change.type === "task" && change.value.conversationId === conversationId) {
+		if (
+			change.type === "task" &&
+			change.value.conversationId === conversationId
+		) {
 			tasks.set(change.value.id, change.value);
 		}
 
-		if (change.type === "submission" && change.value.conversationId === conversationId) {
+		if (
+			change.type === "submission" &&
+			change.value.conversationId === conversationId
+		) {
 			submissions.push(change.value);
 		}
 	}
 
 	const idle =
-		viewOps.length === 0 && entries.length === 0 && tasks.size === 0 && submissions.length === 0;
+		viewOps.length === 0 &&
+		entries.length === 0 &&
+		tasks.size === 0 &&
+		submissions.length === 0;
 	if (idle) return [];
 	submissions.sort((a, b) => a.id - b.id);
 	const was = parts(before);
 	const now = parts(after);
 	const events: AgentEvent[] = [];
 
-	const slotsBefore = new Map((was.live.tools ?? []).map((slot) => [slot.callId, slot]));
+	const slotsBefore = new Map(
+		(was.live.tools ?? []).map((slot) => [slot.callId, slot]),
+	);
 	const slots = now.live.tools ?? [];
 	for (const slot of slots) {
-		if (slot.status !== "running" || slotsBefore.get(slot.callId)?.status === "running") continue;
+		if (
+			slot.status !== "running" ||
+			slotsBefore.get(slot.callId)?.status === "running"
+		)
+			continue;
 
-		const task = slot.taskId === undefined ? undefined : tasks.get(slot.taskId);
+		const task =
+			slot.taskId === undefined ? undefined : tasks.get(slot.taskId);
 		const checkpoint = task?.state.checkpoint;
-		const args = (checkpoint as { arguments?: JsonObject } | undefined)?.arguments ?? {};
+		const args =
+			(checkpoint as { arguments?: JsonObject } | undefined)?.arguments ??
+			{};
 		events.push({
 			type: "tool_execution_start",
 			toolCallId: slot.callId,
@@ -322,7 +467,9 @@ function translate(
 			args,
 		});
 	}
-	const partialBefore = was.live.generation?.message as AssistantMessage | undefined;
+	const partialBefore = was.live.generation?.message as
+		| AssistantMessage
+		| undefined;
 	const partial = now.live.generation?.message as AssistantMessage | undefined;
 	if (partial !== undefined && partialBefore === undefined) {
 		events.push({ type: "message_start", message: partial });
@@ -347,7 +494,10 @@ function translate(
 	}
 	const generation = now.live.generation;
 	const generationBefore = was.live.generation;
-	if (generation?.retry !== undefined && generationBefore?.retry === undefined) {
+	if (
+		generation?.retry !== undefined &&
+		generationBefore?.retry === undefined
+	) {
 		const { at, error } = generation.retry;
 		events.push({
 			type: "auto_retry_start",
@@ -356,18 +506,31 @@ function translate(
 			errorMessage: error,
 		});
 	}
-	if (generationBefore?.retry !== undefined && generation?.retry === undefined) {
-		events.push({ type: "auto_retry_end", attempt: generationBefore.attempt });
+	if (
+		generationBefore?.retry !== undefined &&
+		generation?.retry === undefined
+	) {
+		events.push({
+			type: "auto_retry_end",
+			attempt: generationBefore.attempt,
+		});
 	}
 	if (
 		generation?.deferred !== undefined &&
 		generation.deferred.pollAt !== generationBefore?.deferred?.pollAt
 	) {
-		events.push({ type: "deferred_poll", pollAt: generation.deferred.pollAt });
+		events.push({
+			type: "deferred_poll",
+			pollAt: generation.deferred.pollAt,
+		});
 	}
 
 	const toolEnds: Extract<AgentEvent, { type: "tool_execution_end" }>[] = [];
-	const endTool = (callId: string, name: string, entryId: number | undefined): void => {
+	const endTool = (
+		callId: string,
+		name: string,
+		entryId: number | undefined,
+	): void => {
 		const entry = entries.find((candidate) => candidate.id === entryId);
 		toolEnds.push({
 			type: "tool_execution_end",
@@ -378,10 +541,17 @@ function translate(
 	};
 	for (const previous of slotsBefore.values()) {
 		if (previous.status === "done") continue;
-		const slot = slots.find((candidate) => candidate.callId === previous.callId);
-		if (slot?.status === "done") endTool(previous.callId, previous.name, slot.entry);
+		const slot = slots.find(
+			(candidate) => candidate.callId === previous.callId,
+		);
+		if (slot?.status === "done")
+			endTool(previous.callId, previous.name, slot.entry);
 		else if (slot === undefined)
-			endTool(previous.callId, previous.name, resultOf(entries, previous.callId)?.id);
+			endTool(
+				previous.callId,
+				previous.name,
+				resultOf(entries, previous.callId)?.id,
+			);
 	}
 	for (const slot of slots) {
 		if (slot.status === "done" && !slotsBefore.has(slot.callId))
@@ -397,7 +567,9 @@ function translate(
 			continue;
 		}
 		const streamed =
-			message.role === "assistant" && partialBefore !== undefined && !assistantAppended;
+			message.role === "assistant" &&
+			partialBefore !== undefined &&
+			!assistantAppended;
 		if (message.role === "assistant") assistantAppended = true;
 		if (!streamed) events.push({ type: "message_start", message });
 		events.push({ type: "message_end", entry });
@@ -414,16 +586,29 @@ function translate(
 	let turnEnded = false;
 	for (const task of tasks.values()) {
 		const status = task.state.status;
-		if (task.kind === "gama.generation" && status === "completing" && !held.has(task.id)) {
+		if (
+			task.kind === "gama.generation" &&
+			status === "completing" &&
+			!held.has(task.id)
+		) {
 			held.add(task.id);
 			turnEnded = true;
 		}
 		if (status !== "terminal") continue;
-		if (task.kind === "gama.generation" && !held.delete(task.id)) turnEnded = true;
+		if (task.kind === "gama.generation" && !held.delete(task.id))
+			turnEnded = true;
 		const outcome = task.state.outcome;
 		if (outcome.status === "faulted" || outcome.status === "orphaned") {
-			const message = outcome.status === "faulted" ? outcome.error.message : outcome.reason;
-			events.push({ type: "task_failed", taskId: task.id, kind: task.kind, message });
+			const message =
+				outcome.status === "faulted"
+					? outcome.error.message
+					: outcome.reason;
+			events.push({
+				type: "task_failed",
+				taskId: task.id,
+				kind: task.kind,
+				message,
+			});
 		}
 	}
 	if (turnEnded) events.push({ type: "turn_end" });
@@ -436,18 +621,26 @@ function translate(
 	for (const record of submissions) {
 		events.push({ type: "submission", record });
 	}
-	if (now.inbox !== was.inbox) events.push({ type: "inbox_update", items: queued(now.inbox) });
+	if (now.inbox !== was.inbox)
+		events.push({ type: "inbox_update", items: queued(now.inbox) });
 	if (now.agent !== was.agent) {
-		events.push({ type: "agent_changed", agent: now.agent ?? AgentDoc.definition.initial() });
+		events.push({
+			type: "agent_changed",
+			agent: now.agent ?? AgentDoc.definition.initial(),
+		});
 	}
 	if (now.usage !== was.usage)
-		events.push({ type: "usage_changed", usage: now.usage ?? UsageDoc.definition.initial() });
+		events.push({
+			type: "usage_changed",
+			usage: now.usage ?? UsageDoc.definition.initial(),
+		});
 	for (const { taskId, reason, blocking } of compactions) {
 		if (!compactionsBefore.some((status) => status.taskId === taskId)) {
 			events.push({ type: "compaction_start", taskId, reason, blocking });
 		}
 	}
-	if (run !== undefined && runChanged) events.push({ type: "run_start", inputs: run.inputs });
+	if (run !== undefined && runChanged)
+		events.push({ type: "run_start", inputs: run.inputs });
 	if (
 		run !== undefined &&
 		run.taskId !== runBefore?.taskId &&

@@ -1,4 +1,10 @@
-import type { AttachedReplicatedState, Context, JsonValue } from "@huranth/gama-bus";
+// HARNESS ---------------------------------------------------------------------
+
+import type {
+	AttachedReplicatedState,
+	Context,
+	JsonValue,
+} from "@huranth/gama-bus";
 import { withAbortSignal, withoutAbortSignal } from "@huranth/gama-bus/context";
 import { ResetEntry } from "../messages.ts";
 import { SessionImpl } from "../records/session.ts";
@@ -20,7 +26,13 @@ import type {
 	Tx,
 } from "../types.ts";
 import { ROOT_CONVERSATION_ID } from "../types.ts";
-import { AgentDoc, configure, createAgent, resolveAgent, resolveSettings } from "./agent.ts";
+import {
+	AgentDoc,
+	configure,
+	createAgent,
+	resolveAgent,
+	resolveSettings,
+} from "./agent.ts";
 import { createCompaction } from "./compaction.ts";
 import { readContext } from "./context.ts";
 import { InboxDoc, withdrawQueuedInputs } from "./inbox.ts";
@@ -28,7 +40,11 @@ import { LiveDoc, settleSchedulerOutcome } from "./live.ts";
 import { BUILTIN_TASKS } from "./registry.ts";
 import { type InvocationBinding, TaskScheduler } from "./scheduler.ts";
 import { Submissions } from "./submissions.ts";
-import { type TaskGraph, TaskGraphView, type TaskGraphWatch } from "./task-graph.ts";
+import {
+	type TaskGraph,
+	TaskGraphView,
+	type TaskGraphWatch,
+} from "./task-graph.ts";
 import type {
 	Agent,
 	AgentChange,
@@ -50,8 +66,10 @@ import type {
 	ToolRegistration,
 } from "./types.ts";
 import { addUsageState, UsageDoc, type UsageState } from "./usage.ts";
-import { SCAN_PAGE_SIZE, scanAll } from "./util.ts";
+import { closedError, SCAN_PAGE_SIZE, scanAll } from "./util.ts";
 import { type ConversationView, ConversationViews } from "./view.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 type CreateTarget =
 	| { readonly kind: "root" }
@@ -63,7 +81,14 @@ type CreateTarget =
 			readonly ownership: ConversationOwnership;
 	  };
 
-type CreateOptions = { readonly agent?: AgentChange; readonly init?: ConversationInit };
+// create options
+
+type CreateOptions = {
+	readonly agent?: AgentChange;
+	readonly init?: ConversationInit;
+};
+
+// conversation host
 
 type ConversationHost<Tool extends ToolRegistration> = {
 	readonly harness: HarnessImpl<Tool>;
@@ -72,10 +97,18 @@ type ConversationHost<Tool extends ToolRegistration> = {
 	readonly submissions: Submissions;
 	readonly views: ConversationViews;
 	readonly now: () => number;
-	create(target: CreateTarget, options: CreateOptions, context: Context): Promise<Conversation>;
+	create(
+		target: CreateTarget,
+		options: CreateOptions,
+		context: Context,
+	): Promise<Conversation>;
 };
 
+// RUNTIME ---------------------------------------------------------------------
+
 export type Harness = HarnessType;
+
+// bound conversation
 
 function boundConversation(
 	id: ConversationId,
@@ -83,7 +116,8 @@ function boundConversation(
 	submissions: Submissions,
 	tasks: TaskScheduler,
 ): ConversationHandle {
-	const bind = (context: Context): Context => withAbortSignal(binding.signal, context);
+	const bind = (context: Context): Context =>
+		withAbortSignal(binding.signal, context);
 	const bound = <T>(operation: (context: Context) => Promise<T>) => {
 		return async (context: Context): Promise<T> => {
 			binding.check();
@@ -104,11 +138,17 @@ function boundConversation(
 		},
 		abort: async (context, options) => {
 			binding.check();
-			return tasks.abortConversation(id, options?.background === true, bind(context));
+			return tasks.abortConversation(
+				id,
+				options?.background === true,
+				bind(context),
+			);
 		},
 		waitForIdle: bound((callContext) => tasks.waitForIdle(id, callContext)),
 	};
 }
+
+// OPEN ------------------------------------------------------------------------
 
 export const Harness = {
 	async open<Tool extends ToolRegistration>(
@@ -138,6 +178,8 @@ export const Harness = {
 	},
 };
 
+// CLASSES ---------------------------------------------------------------------
+
 class ConversationImpl<Tool extends ToolRegistration> implements Conversation {
 	readonly id: ConversationId;
 	readonly #host: ConversationHost<Tool>;
@@ -152,37 +194,67 @@ class ConversationImpl<Tool extends ToolRegistration> implements Conversation {
 	}
 
 	configure(change: AgentChange, context: Context): Promise<void> {
-		return this.#host.harness.commitWith((tx) => configure(tx, this.id, change), context);
+		return this.#host.harness.commitWith(
+			(tx) => configure(tx, this.id, change),
+			context,
+		);
 	}
 
 	submit(submission: SubmissionDraft, context: Context): Promise<Submission> {
 		return this.#host.submissions.submit(this.id, submission, context);
 	}
 
-	compact(instructions: string | undefined, context: Context): Promise<TaskId<CompactionResult>> {
+	// guards ---------------------------------------------------------------------
+
+	compact(
+		instructions: string | undefined,
+		context: Context,
+	): Promise<TaskId<CompactionResult>> {
 		this.#host.tasks.resume();
 		const input = {
 			reason: "manual",
 			...(instructions === undefined ? {} : { instructions }),
 		} as const;
-		return this.#host.harness.commitWith((tx) => createCompaction(tx, this.id, input), context);
+		return this.#host.harness.commitWith(
+			(tx) => createCompaction(tx, this.id, input),
+			context,
+		);
 	}
 
 	async reset(handoff: string | undefined, context: Context): Promise<void> {
 		const model =
 			handoff === undefined
 				? {}
-				: { model: [{ role: "user", content: handoff, timestamp: this.#host.now() } as const] };
+				: {
+						model: [
+							{
+								role: "user",
+								content: handoff,
+								timestamp: this.#host.now(),
+							} as const,
+						],
+					};
 		const entry = { kind: ResetEntry.kind, head: "self", ...model } as const;
-		await this.#host.submissions.submit(this.id, { type: "write", entry }, context);
+		await this.#host.submissions.submit(
+			this.id,
+			{ type: "write", entry },
+			context,
+		);
 	}
 
 	commit<T>(change: (tx: Tx) => T | Promise<T>, context: Context): Promise<T> {
-		return this.#host.harness.commitWith(change, context, { conversationId: this.id });
+		return this.#host.harness.commitWith(change, context, {
+			conversationId: this.id,
+		});
 	}
 
 	context(context: Context): Promise<ContextView> {
-		return readContext(this.#host.harness, this.#host.storage, this.id, context);
+		return readContext(
+			this.#host.harness,
+			this.#host.storage,
+			this.id,
+			context,
+		);
 	}
 
 	entries(
@@ -193,15 +265,23 @@ class ConversationImpl<Tool extends ToolRegistration> implements Conversation {
 	): Promise<Page<EntryRecord, Cursor>> {
 		const bounded: EntryQuery = {
 			conversationId: this.id,
-			...(query.minEntryId === undefined ? {} : { minEntryId: query.minEntryId }),
-			...(query.maxEntryId === undefined ? {} : { maxEntryId: query.maxEntryId }),
+			...(query.minEntryId === undefined
+				? {}
+				: { minEntryId: query.minEntryId }),
+			...(query.maxEntryId === undefined
+				? {}
+				: { maxEntryId: query.maxEntryId }),
 		};
 		return this.#host.harness.readOnLine(() =>
 			this.#host.storage.scanEntries(bounded, limit, cursor, context),
 		);
 	}
 
-	fork(at: EntryId, options: ConversationCreateOptions, context: Context): Promise<Conversation> {
+	fork(
+		at: EntryId,
+		options: ConversationCreateOptions,
+		context: Context,
+	): Promise<Conversation> {
 		return this.#host.create(
 			{ kind: "fork", parentId: this.id, at, ownership: options.ownership },
 			options,
@@ -209,9 +289,15 @@ class ConversationImpl<Tool extends ToolRegistration> implements Conversation {
 		);
 	}
 
+	// abort
+
 	abort(context: Context, options?: ConversationAbortOptions): Promise<void> {
 		this.#host.tasks.resume();
-		return this.#host.tasks.abortConversation(this.id, options?.background === true, context);
+		return this.#host.tasks.abortConversation(
+			this.id,
+			options?.background === true,
+			context,
+		);
 	}
 
 	waitForIdle(context: Context): Promise<void> {
@@ -219,7 +305,9 @@ class ConversationImpl<Tool extends ToolRegistration> implements Conversation {
 		return this.#host.tasks.waitForIdle(this.id, context);
 	}
 
-	viewState(context: Context): Promise<AttachedReplicatedState<ConversationView>> {
+	viewState(
+		context: Context,
+	): Promise<AttachedReplicatedState<ConversationView>> {
 		return this.#host.views.state(this.id, context);
 	}
 
@@ -228,7 +316,12 @@ class ConversationImpl<Tool extends ToolRegistration> implements Conversation {
 	}
 }
 
-class HarnessImpl<Tool extends ToolRegistration> extends SessionImpl implements HarnessType {
+// harness impl
+
+class HarnessImpl<Tool extends ToolRegistration>
+	extends SessionImpl
+	implements HarnessType
+{
 	readonly #storage: Storage;
 	readonly #options: HarnessOptions<Tool>;
 	readonly #report: (error: unknown) => void;
@@ -238,7 +331,13 @@ class HarnessImpl<Tool extends ToolRegistration> extends SessionImpl implements 
 	readonly #taskGraph: TaskGraphView;
 	#closed = false;
 
-	constructor(storage: Storage, options: HarnessOptions<Tool>, context: Context) {
+	// state ----------------------------------------------------------------------
+
+	constructor(
+		storage: Storage,
+		options: HarnessOptions<Tool>,
+		context: Context,
+	) {
 		super(storage);
 		this.#storage = storage;
 		this.#options = options;
@@ -251,7 +350,11 @@ class HarnessImpl<Tool extends ToolRegistration> extends SessionImpl implements 
 			registry: options.registry,
 			models: options.models,
 			agent: (id, snapshot, callContext) =>
-				this.resolveAgent(id, snapshot as RegistrySnapshot<Tool>, callContext),
+				this.resolveAgent(
+					id,
+					snapshot as RegistrySnapshot<Tool>,
+					callContext,
+				),
 			settings,
 			env: (id, callContext) => this.buildEnv(id, callContext),
 			now,
@@ -259,14 +362,18 @@ class HarnessImpl<Tool extends ToolRegistration> extends SessionImpl implements 
 			settleOutcome: settleSchedulerOutcome,
 			withdrawInputs: withdrawQueuedInputs,
 			conversation: async (id, binding, callContext) => {
-				const record = await this.readOnLine(() => storage.conversation(id, callContext));
+				const record = await this.readOnLine(() =>
+					storage.conversation(id, callContext),
+				);
 				return record === undefined
 					? undefined
 					: boundConversation(id, binding, this.#submissions, this.#tasks);
 			},
 			context: withoutAbortSignal(context),
 		});
-		this.#submissions = new Submissions(this, storage, now, settings, () => this.#tasks.resume());
+		this.#submissions = new Submissions(this, storage, now, settings, () =>
+			this.#tasks.resume(),
+		);
 		this.#taskGraph = new TaskGraphView(this, storage);
 		this.#host = {
 			harness: this,
@@ -275,7 +382,8 @@ class HarnessImpl<Tool extends ToolRegistration> extends SessionImpl implements 
 			submissions: this.#submissions,
 			views: new ConversationViews(this, storage),
 			now,
-			create: (target, createOptions, context) => this.#create(target, createOptions, context),
+			create: (target, createOptions, context) =>
+				this.#create(target, createOptions, context),
 		};
 	}
 
@@ -286,15 +394,27 @@ class HarnessImpl<Tool extends ToolRegistration> extends SessionImpl implements 
 	): Promise<Agent<Tool>> {
 		const registry = snapshot ?? this.#options.registry.snapshot();
 		const state = await this.snapshot(AgentDoc, id, context);
-		return resolveAgent(state, registry, resolveSettings(this.#options.settings), this.#report);
+		return resolveAgent(
+			state,
+			registry,
+			resolveSettings(this.#options.settings),
+			this.#report,
+		);
 	}
 
-	async buildEnv(id: ConversationId, context: Context): Promise<ExecutionEnv | undefined> {
+	async buildEnv(
+		id: ConversationId,
+		context: Context,
+	): Promise<ExecutionEnv | undefined> {
 		const build = this.#options.env;
 		if (build === undefined) return undefined;
 		const cwd = (await this.snapshot(AgentDoc, id, context))?.cwd;
 		return build(
-			{ conversationId: id, ...(cwd === undefined ? {} : { cwd }), read: this },
+			{
+				conversationId: id,
+				...(cwd === undefined ? {} : { cwd }),
+				read: this,
+			},
 			context,
 		);
 	}
@@ -317,21 +437,36 @@ class HarnessImpl<Tool extends ToolRegistration> extends SessionImpl implements 
 		>;
 	}
 
+	// ----------------------------------------------------------------------------
+	// INTERNALS
+	// ----------------------------------------------------------------------------
+
 	inspect(context: Context): Promise<HarnessInspection> {
 		return this.readOnLine(async () => {
-			const { scheduling, tasks } = await this.#tasks.inspect(this.#options.registry.snapshot());
+			const { scheduling, tasks } = await this.#tasks.inspect(
+				this.#options.registry.snapshot(),
+			);
 			const scan = (status: "queued" | "placed") =>
 				scanAll((cursor) =>
-					this.#storage.scanSubmissions({ status }, SCAN_PAGE_SIZE, cursor, context),
+					this.#storage.scanSubmissions(
+						{ status },
+						SCAN_PAGE_SIZE,
+						cursor,
+						context,
+					),
 				);
-			const submissions = [...(await scan("queued")), ...(await scan("placed"))].sort(
-				(a, b) => a.id - b.id,
-			);
+			const submissions = [
+				...(await scan("queued")),
+				...(await scan("placed")),
+			].sort((a, b) => a.id - b.id);
 			return { scheduling, tasks, submissions };
 		});
 	}
 
-	submission(id: SubmissionId, context: Context): Promise<Submission | undefined> {
+	submission(
+		id: SubmissionId,
+		context: Context,
+	): Promise<Submission | undefined> {
 		return this.#submissions.get(id, context);
 	}
 
@@ -359,7 +494,14 @@ class HarnessImpl<Tool extends ToolRegistration> extends SessionImpl implements 
 
 	async usage(context: Context): Promise<UsageState> {
 		const conversations = await this.readOnLine(() =>
-			scanAll((cursor) => this.#storage.scanConversations({}, SCAN_PAGE_SIZE, cursor, context)),
+			scanAll((cursor) =>
+				this.#storage.scanConversations(
+					{},
+					SCAN_PAGE_SIZE,
+					cursor,
+					context,
+				),
+			),
 		);
 		const total = UsageDoc.definition.initial();
 		for (const { id } of conversations) {
@@ -379,19 +521,36 @@ class HarnessImpl<Tool extends ToolRegistration> extends SessionImpl implements 
 
 	root(
 		context: Context,
-		options?: { readonly agent?: AgentChange; readonly init?: ConversationInit },
+		options?: {
+			readonly agent?: AgentChange;
+			readonly init?: ConversationInit;
+		},
 	): Promise<Conversation> {
 		return this.#create({ kind: "root" }, options ?? {}, context);
 	}
 
-	async conversation(id: ConversationId, context: Context): Promise<Conversation | undefined> {
+	async conversation(
+		id: ConversationId,
+		context: Context,
+	): Promise<Conversation | undefined> {
 		this.#assertOpen();
-		const record = await this.readOnLine(() => this.#storage.conversation(id, context));
-		return record === undefined ? undefined : new ConversationImpl(record.id, this.#host);
+		const record = await this.readOnLine(() =>
+			this.#storage.conversation(id, context),
+		);
+		return record === undefined
+			? undefined
+			: new ConversationImpl(record.id, this.#host);
 	}
 
-	createConversation(options: ConversationCreateOptions, context: Context): Promise<Conversation> {
-		return this.#create({ kind: "independent", ownership: options.ownership }, options, context);
+	createConversation(
+		options: ConversationCreateOptions,
+		context: Context,
+	): Promise<Conversation> {
+		return this.#create(
+			{ kind: "independent", ownership: options.ownership },
+			options,
+			context,
+		);
 	}
 
 	override close(context: Context): Promise<void> {
@@ -423,8 +582,11 @@ class HarnessImpl<Tool extends ToolRegistration> extends SessionImpl implements 
 						? await tx.forkConversation(target.parentId, target.at, {
 								ownership: target.ownership,
 							})
-						: await tx.createConversation({ ownership: target.ownership });
-			if (options.agent !== undefined) await configure(tx, record.id, options.agent);
+						: await tx.createConversation({
+								ownership: target.ownership,
+							});
+			if (options.agent !== undefined)
+				await configure(tx, record.id, options.agent);
 			if (options.init !== undefined) await options.init(tx, record.id);
 			return record.id;
 		}, context);
@@ -442,7 +604,9 @@ class HarnessImpl<Tool extends ToolRegistration> extends SessionImpl implements 
 		await this.#options.conversationCreated?.(tx, record);
 	}
 
+	// checks ---------------------------------------------------------------------
+
 	#assertOpen(): void {
-		if (this.#closed) throw new Error("Harness is closed");
+		if (this.#closed) throw closedError();
 	}
 }

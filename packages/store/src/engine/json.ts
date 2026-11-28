@@ -1,12 +1,28 @@
+// JSON ------------------------------------------------------------------------
+
 import type { JsonValue } from "@huranth/gama-bus";
 
-function isRecord(value: JsonValue | undefined): value is Record<string, JsonValue> {
+// is record
+
+function isRecord(
+	value: JsonValue | undefined,
+): value is Record<string, JsonValue> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+// json container
+
 type JsonContainer = Record<string, JsonValue> | JsonValue[];
 
-export function assignJson(target: JsonContainer, key: string | number, value: JsonValue): void {
+// assign json
+
+export function assignJson(
+	target: JsonContainer,
+	key: string | number,
+	value: JsonValue,
+): void {
+	if (key === "__proto__") return;
+
 	const slots = target as Record<string | number, JsonValue>;
 	const current = slots[key];
 
@@ -22,7 +38,11 @@ export function assignJson(target: JsonContainer, key: string | number, value: J
 		return;
 	}
 
-	if (Array.isArray(current) && Array.isArray(value) && current.length <= value.length) {
+	if (
+		Array.isArray(current) &&
+		Array.isArray(value) &&
+		current.length <= value.length
+	) {
 		const items = current as JsonValue[];
 
 		for (let index = 0; index < value.length; index++) {

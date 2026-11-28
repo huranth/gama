@@ -1,3 +1,5 @@
+// AGENT -----------------------------------------------------------------------
+
 import { copyJson, type Draft } from "@huranth/gama-bus";
 import { defineDoc } from "../docs.ts";
 import type { ConversationId, ConversationRecord, Tx } from "../types.ts";
@@ -15,6 +17,8 @@ import type {
 	ToolRegistration,
 } from "./types.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const DEFAULT_MAX_RETRIES = 3;
 
 const DEFAULT_RETRY_BASE_DELAY_MS = 2000;
@@ -26,6 +30,8 @@ const DEFAULT_RESERVE_TOKENS = 16384;
 const DEFAULT_KEEP_RECENT_TOKENS = 20000;
 
 const DEFAULT_BACKGROUND_TOKENS = 32768;
+
+// POLICY ----------------------------------------------------------------------
 
 export const DEFAULT_RETRY_POLICY: ConversationRetryPolicy = {
 	enabled: true,
@@ -43,6 +49,8 @@ export const DEFAULT_COMPACTION_POLICY: CompactionPolicy = {
 
 export const INSTRUCTIONS_KEY = "instructions";
 
+// STATE -----------------------------------------------------------------------
+
 export const AgentDoc = defineDoc<AgentState>({
 	kind: "gama.agent",
 	version: 1,
@@ -53,6 +61,8 @@ export const AgentDoc = defineDoc<AgentState>({
 	checkpointWhen: () => true,
 });
 
+// configure
+
 export async function configure(
 	tx: Tx,
 	conversationId: ConversationId,
@@ -62,7 +72,11 @@ export async function configure(
 	applyChange(state, change);
 }
 
-export function resolveSettings(settings: HarnessSettings | undefined): Settings {
+// resolve settings
+
+export function resolveSettings(
+	settings: HarnessSettings | undefined,
+): Settings {
 	const extensions = settings?.extensions;
 
 	return {
@@ -76,7 +90,12 @@ export function resolveSettings(settings: HarnessSettings | undefined): Settings
 	};
 }
 
-export async function createAgent(tx: Tx, conversation: ConversationRecord): Promise<void> {
+// create agent
+
+export async function createAgent(
+	tx: Tx,
+	conversation: ConversationRecord,
+): Promise<void> {
 	if (conversation.parent !== undefined) {
 		return;
 	}
@@ -86,9 +105,13 @@ export async function createAgent(tx: Tx, conversation: ConversationRecord): Pro
 		return;
 	}
 
+	// copy owner
+
 	const owner = await tx.doc(AgentDoc, conversation.owner.conversationId);
 	Object.assign(agent, copyJson(owner) as AgentState);
 }
+
+// EXTENSIONS ------------------------------------------------------------------
 
 export function agentHooks(agent: Agent, taskName: string): object[] {
 	const handlers: object[] = [];
@@ -103,6 +126,8 @@ export function agentHooks(agent: Agent, taskName: string): object[] {
 
 	return handlers;
 }
+
+// add tools
 
 export async function addTools(
 	tx: Tx,
@@ -132,13 +157,19 @@ export async function addTools(
 	}
 }
 
+// is list
+
 function isList<T>(value: readonly T[] | object): value is readonly T[] {
 	return Array.isArray(value);
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function names(items: readonly { readonly name: string }[]): string[] {
 	return items.map((item) => item.name);
 }
+
+// set field
 
 function setField<K extends keyof AgentState>(
 	state: Draft<AgentState>,
@@ -156,6 +187,8 @@ function setField<K extends keyof AgentState>(
 
 	state[key] = value as Draft<AgentState>[K];
 }
+
+// resolve agent
 
 export function resolveAgent<Tool extends ToolRegistration>(
 	state: Readonly<AgentState> | undefined,
@@ -186,6 +219,8 @@ export function resolveAgent<Tool extends ToolRegistration>(
 	return agent;
 }
 
+// to extensions
+
 function toExtensions(
 	extensions: AgentChange["extensions"],
 ): AgentState["extensions"] | null | undefined {
@@ -210,7 +245,11 @@ function toExtensions(
 	return edit;
 }
 
-function toTools(tools: AgentChange["tools"]): AgentState["tools"] | null | undefined {
+// to tools
+
+function toTools(
+	tools: AgentChange["tools"],
+): AgentState["tools"] | null | undefined {
 	if (tools === undefined || tools === null) {
 		return tools;
 	}
@@ -222,9 +261,12 @@ function toTools(tools: AgentChange["tools"]): AgentState["tools"] | null | unde
 	return { remove: names(tools.remove) };
 }
 
+// apply change
+
 function applyChange(state: Draft<AgentState>, change: AgentChange): void {
 	const model = change.model;
-	const nextModel = model === undefined || model === null ? model : { ...model };
+	const nextModel =
+		model === undefined || model === null ? model : { ...model };
 
 	setField(state, "model", nextModel);
 	setField(state, "thinkingLevel", change.thinkingLevel);
@@ -233,6 +275,8 @@ function applyChange(state: Draft<AgentState>, change: AgentChange): void {
 	setField(state, "instructions", change.instructions);
 	setField(state, "cwd", change.cwd);
 }
+
+// apply wrap
 
 function applyWrap<T>(
 	items: Map<string, T>,
@@ -259,6 +303,8 @@ function applyWrap<T>(
 		report(error);
 	}
 }
+
+// apply wraps
 
 function applyWraps<Tool extends ToolRegistration>(
 	extensions: Extension<Tool>[],
@@ -290,6 +336,8 @@ function applyWraps<Tool extends ToolRegistration>(
 	}
 }
 
+// compose tools
+
 function composeTools<Tool extends ToolRegistration>(
 	extensions: Extension<Tool>[],
 ): Map<string, Tool> {
@@ -304,6 +352,8 @@ function composeTools<Tool extends ToolRegistration>(
 	return composed;
 }
 
+// compose sections
+
 function composeSections<Tool extends ToolRegistration>(
 	extensions: Extension<Tool>[],
 ): Map<string, PromptSection<Tool>> {
@@ -317,6 +367,8 @@ function composeSections<Tool extends ToolRegistration>(
 
 	return sections;
 }
+
+// select tools
 
 function selectTools<Tool extends ToolRegistration>(
 	filter: AgentState["tools"],
@@ -344,6 +396,8 @@ function selectTools<Tool extends ToolRegistration>(
 	return [...composed.values()].filter((tool) => !removed.has(tool.name));
 }
 
+// build sections
+
 function buildSections<Tool extends ToolRegistration>(
 	sections: Map<string, PromptSection<Tool>>,
 	instructions: string | undefined,
@@ -356,6 +410,8 @@ function buildSections<Tool extends ToolRegistration>(
 
 	return agentSections;
 }
+
+// select extensions
 
 function selectExtensions<Tool extends ToolRegistration>(
 	stored: AgentState["extensions"],
@@ -375,6 +431,8 @@ function selectExtensions<Tool extends ToolRegistration>(
 
 	return extensions;
 }
+
+// extension names
 
 function resolveExtensionNames<Tool extends ToolRegistration>(
 	stored: AgentState["extensions"],

@@ -1,3 +1,5 @@
+// INBOX -----------------------------------------------------------------------
+
 import type { Draft, JsonRepresentation } from "@huranth/gama-bus";
 import { defineDoc } from "../docs.ts";
 import { UserEntry } from "../messages.ts";
@@ -11,13 +13,25 @@ import type {
 } from "../types.ts";
 import type { QueueMode, Settings, UserInput } from "./types.ts";
 
+// inbox item
+
 export type InboxItem =
-	| { id: SubmissionId; mode: "steer" | "followUp"; content: JsonRepresentation<UserInput> }
+	| {
+			id: SubmissionId;
+			mode: "steer" | "followUp";
+			content: JsonRepresentation<UserInput>;
+	  }
 	| { id: SubmissionId; mode: "write"; entry: JsonObject };
+
+// inbox state
 
 export type InboxState = { items: InboxItem[] };
 
+// queue modes
+
 export type QueueModes = Pick<Settings, "steeringMode" | "followUpMode">;
+
+// boundary
 
 export type Boundary = {
 	readonly conversationId: ConversationId;
@@ -27,7 +41,14 @@ export type Boundary = {
 	head: EntryId | undefined;
 };
 
-export type BoundaryResult = { readonly users: SubmissionId[]; readonly reset: boolean };
+// boundary result
+
+export type BoundaryResult = {
+	readonly users: SubmissionId[];
+	readonly reset: boolean;
+};
+
+// DOCUMENT --------------------------------------------------------------------
 
 export const InboxDoc = defineDoc<InboxState>({
 	kind: "gama.inbox",
@@ -38,6 +59,8 @@ export const InboxDoc = defineDoc<InboxState>({
 	initial: () => ({ items: [] }),
 	checkpointWhen: (value) => value.items.length === 0,
 });
+
+// BOUNDARIES ------------------------------------------------------------------
 
 export async function prepareBoundary(
 	tx: Tx,
@@ -55,11 +78,17 @@ export async function prepareBoundary(
 	};
 }
 
+// IMPLEMENTATION --------------------------------------------------------------
+
 export function isStale(boundary: Boundary, entry: EntryDraft): boolean {
 	return (
-		typeof entry.head === "number" && boundary.head !== undefined && entry.head < boundary.head
+		typeof entry.head === "number" &&
+		boundary.head !== undefined &&
+		entry.head < boundary.head
 	);
 }
+
+// inbox item
 
 export async function removeInboxItem(
 	tx: Tx,
@@ -71,7 +100,12 @@ export async function removeInboxItem(
 	if (index >= 0) items.splice(index, 1);
 }
 
-export async function withdrawQueuedInputs(tx: Tx, conversationId: ConversationId): Promise<void> {
+// API -------------------------------------------------------------------------
+
+export async function withdrawQueuedInputs(
+	tx: Tx,
+	conversationId: ConversationId,
+): Promise<void> {
 	const items = (await tx.doc(InboxDoc, conversationId)).items;
 	for (let index = items.length - 1; index >= 0; index--) {
 		const item = items[index]!;
@@ -81,6 +115,8 @@ export async function withdrawQueuedInputs(tx: Tx, conversationId: ConversationI
 	}
 }
 
+// apply boundary
+
 export async function applyBoundary(
 	tx: Tx,
 	boundary: Boundary,
@@ -89,14 +125,23 @@ export async function applyBoundary(
 ): Promise<BoundaryResult> {
 	const { conversationId, inbox } = boundary;
 	const items = inbox.items;
-	const reset = items.some((item) => item.mode === "write" && item.entry.head === "self");
+	const reset = items.some(
+		(item) => item.mode === "write" && item.entry.head === "self",
+	);
 	const final = at === "final" || reset;
 
-	const pick = (mode: "steer" | "followUp", queueMode: QueueMode): number[] => {
-		const indexes = items.flatMap((item, index) => (item.mode === mode ? [index] : []));
+	const pick = (
+		mode: "steer" | "followUp",
+		queueMode: QueueMode,
+	): number[] => {
+		const indexes = items.flatMap((item, index) =>
+			item.mode === mode ? [index] : [],
+		);
 		return queueMode === "all" ? indexes : indexes.slice(0, 1);
 	};
-	const writes = items.flatMap((item, index) => (item.mode === "write" ? [index] : []));
+	const writes = items.flatMap((item, index) =>
+		item.mode === "write" ? [index] : [],
+	);
 
 	const users = [
 		...pick("steer", boundary.steeringMode),
@@ -108,19 +153,31 @@ export async function applyBoundary(
 		const item = items[index] as Draft<Extract<InboxItem, { mode: "write" }>>;
 		const draft = item.entry as unknown as EntryDraft;
 		if (isStale(boundary, draft)) {
-			tx.settleSubmission(item.id, { status: "unanswered", reason: "stale" });
+			tx.settleSubmission(item.id, {
+				status: "unanswered",
+				reason: "stale",
+			});
 			continue;
 		}
 		const entry = await tx.appendEntry(conversationId, draft);
-		if (draft.head !== undefined) boundary.head = draft.head === "self" ? entry.id : draft.head;
+		if (draft.head !== undefined)
+			boundary.head = draft.head === "self" ? entry.id : draft.head;
 		tx.placeSubmission(item.id, entry.id);
 	}
 
 	const placed: SubmissionId[] = [];
 	for (const index of users) {
-		const item = items[index] as Draft<Extract<InboxItem, { mode: "steer" | "followUp" }>>;
-		const message = { role: "user", content: item.content as UserInput, timestamp: now } as const;
-		const entry = await tx.appendEntry(UserEntry, conversationId, { model: [message] });
+		const item = items[index] as Draft<
+			Extract<InboxItem, { mode: "steer" | "followUp" }>
+		>;
+		const message = {
+			role: "user",
+			content: item.content as UserInput,
+			timestamp: now,
+		} as const;
+		const entry = await tx.appendEntry(UserEntry, conversationId, {
+			model: [message],
+		});
 		tx.placeSubmission(item.id, entry.id);
 		placed.push(item.id);
 	}
