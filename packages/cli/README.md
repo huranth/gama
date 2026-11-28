@@ -1,6 +1,7 @@
 # gama
 
-a coding agent for the terminal, reads files, runs commands, edits code, keeps sessions
+a coding agent for the terminal, reads files, runs commands, edits code, keeps
+sessions
 
 ```sh
 npm install -g @huranth/gama-harness
