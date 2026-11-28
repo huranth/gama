@@ -1,3 +1,5 @@
+// CLI -------------------------------------------------------------------------
+
 import { createHash, randomUUID } from "node:crypto";
 import { globSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -12,6 +14,7 @@ import {
 	requireEvalAuthFile,
 	runTask,
 } from "./container.ts";
+import { ENV_MODEL, ENV_PROVIDER, ENV_RUNS } from "./env.ts";
 import {
 	type EvalObservation,
 	erroredObservation,
@@ -26,6 +29,8 @@ import {
 	parseDiscoveredCases,
 } from "./plan.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 type EvalCliOptions = {
 	provider?: string;
 	model?: string;
@@ -34,14 +39,26 @@ type EvalCliOptions = {
 	discoveryArgs: string[];
 };
 
+// CONSTANTS -------------------------------------------------------------------
+
 const RUNNER_OPTIONS = new Set(["--provider", "--model", "--runs-per-variant"]);
 
 const FILTER_OPTIONS = new Set(["-t", "--testNamePattern"]);
 
-function parseEvalCli(
-	args: readonly string[],
-	environment: NodeJS.ProcessEnv = process.env,
-): EvalCliOptions {
+// SETUP -----------------------------------------------------------------------
+
+type CliScan = {
+	provider?: string;
+	model?: string;
+	runsText?: string;
+	cliSelectedModel: boolean;
+	requestedFiles: string[];
+	discoveryArgs: string[];
+};
+
+// argument scan
+
+function scanArgs(args: readonly string[]): CliScan {
 	let provider: string | undefined;
 	let model: string | undefined;
 	let runsText: string | undefined;
@@ -77,7 +94,8 @@ function parseEvalCli(
 		const name = equals === -1 ? argument : argument.slice(0, equals);
 
 		if (RUNNER_OPTIONS.has(name)) {
-			const value = equals === -1 ? args[index + 1] : argument.slice(equals + 1);
+			const value =
+				equals === -1 ? args[index + 1] : argument.slice(equals + 1);
 
 			if (!value || (equals === -1 && value.startsWith("-"))) {
 				throw new Error(`Missing value: ${name}`);
@@ -104,6 +122,26 @@ function parseEvalCli(
 		throw new Error(`Unsupported eval argument: ${argument}`);
 	}
 
+	return {
+		provider,
+		model,
+		runsText,
+		cliSelectedModel,
+		requestedFiles,
+		discoveryArgs,
+	};
+}
+
+// cli options
+
+function parseEvalCli(
+	args: readonly string[],
+	environment: NodeJS.ProcessEnv = process.env,
+): EvalCliOptions {
+	const scan = scanArgs(args);
+	let { provider, model, runsText, cliSelectedModel } = scan;
+	const { requestedFiles, discoveryArgs } = scan;
+
 	provider = provider?.trim() || undefined;
 	model = model?.trim() || undefined;
 
@@ -112,15 +150,15 @@ function parseEvalCli(
 			throw new Error("Model flags required");
 		}
 	} else {
-		provider = environment.GAMA_PROVIDER?.trim() || undefined;
-		model = environment.GAMA_MODEL?.trim() || undefined;
+		provider = environment[ENV_PROVIDER]?.trim() || undefined;
+		model = environment[ENV_MODEL]?.trim() || undefined;
 
 		if (Boolean(provider) !== Boolean(model)) {
 			throw new Error("Incomplete model env");
 		}
 	}
 
-	const configuredRuns = (runsText ?? environment.GAMA_EVAL_RUNS_PER_VARIANT)?.trim();
+	const configuredRuns = (runsText ?? environment[ENV_RUNS])?.trim();
 	const runsPerVariant = configuredRuns ? Number(configuredRuns) : 1;
 
 	if (!Number.isSafeInteger(runsPerVariant) || runsPerVariant < 1) {
@@ -130,13 +168,19 @@ function parseEvalCli(
 	return { provider, model, runsPerVariant, requestedFiles, discoveryArgs };
 }
 
+// PATHS -----------------------------------------------------------------------
+
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const evalRoot = resolve(packageRoot, "evals");
 
+// RUN -------------------------------------------------------------------------
+
 function artifactRunId(): string {
 	return `${new Date().toISOString().replaceAll(":", "-")}_${randomUUID()}`;
 }
+
+// container path
 
 function containerPath(path: string): string {
 	const absolute = resolve(packageRoot, path);
@@ -148,6 +192,8 @@ function containerPath(path: string): string {
 	return relative(packageRoot, absolute).replaceAll("\\", "/");
 }
 
+// discovered file
+
 function normalizeDiscoveredFile(path: string): string {
 	const prefix = CONTAINER_EVALS_PREFIX;
 
@@ -158,18 +204,26 @@ function normalizeDiscoveredFile(path: string): string {
 	return containerPath(path.slice(prefix.length));
 }
 
+// compare discovery
+
 function compareDiscovery(
 	left: readonly DiscoveredEvalCase[],
 	right: readonly DiscoveredEvalCase[],
 ): void {
 	const identities = (cases: readonly DiscoveredEvalCase[]) =>
 		cases
-			.map(({ fullName, file }) => JSON.stringify([fullName, normalizeDiscoveredFile(file)]))
+			.map(({ fullName, file }) =>
+				JSON.stringify([fullName, normalizeDiscoveredFile(file)]),
+			)
 			.sort();
-	if (JSON.stringify(identities(left)) !== JSON.stringify(identities(right))) {
+	const leftKey = JSON.stringify(identities(left));
+	const rightKey = JSON.stringify(identities(right));
+	if (leftKey !== rightKey) {
 		throw new Error("Variant case mismatch");
 	}
 }
+
+// MAIN ------------------------------------------------------------------------
 
 const cli = parseEvalCli(process.argv.slice(2));
 if (!cli.provider || !cli.model) throw new Error("Missing model choice");
@@ -187,7 +241,8 @@ const files = (
 	.sort();
 if (files.length === 0) throw new Error("No eval files");
 for (const file of files) {
-	if (!file.endsWith(".docs.eval.ts")) throw new Error(`Bad eval type: ${file}`);
+	if (!file.endsWith(".docs.eval.ts"))
+		throw new Error(`Bad eval type: ${file}`);
 }
 
 const artifactDirectory = resolve(packageRoot, ".eval", artifactRunId());
@@ -196,7 +251,8 @@ const authPath = requireEvalAuthFile(selectedModel.provider);
 await mkdir(artifactDirectory, { recursive: true, mode: 0o700 });
 
 const images = buildImages();
-if (images.with_docs.id === images.without_docs.id) throw new Error("Duplicate variant image");
+if (images.with_docs.id === images.without_docs.id)
+	throw new Error("Duplicate variant image");
 
 const docker = createDockerContext(
 	images,
@@ -207,10 +263,14 @@ const docker = createDockerContext(
 	cli.runsPerVariant,
 );
 
+// DISCOVERY -------------------------------------------------------------------
+
 const discoveries = [];
 for (const variant of DOCUMENTATION_VARIANTS) {
 	const path = discoverCases(docker, variant, files, cli.discoveryArgs);
-	discoveries.push(parseDiscoveredCases(JSON.parse(await readFile(path, "utf8"))));
+	discoveries.push(
+		parseDiscoveredCases(JSON.parse(await readFile(path, "utf8"))),
+	);
 }
 compareDiscovery(discoveries[0], discoveries[1]);
 
@@ -220,7 +280,11 @@ const cases = discoveries[0].map((evalCase) => ({
 }));
 if (cases.length === 0) throw new Error("No eval cases");
 
+// TASKS -----------------------------------------------------------------------
+
 const tasks = createTaskPlan(cases, modelIdentity, cli.runsPerVariant);
+
+// PROTOCOL --------------------------------------------------------------------
 
 const protocol = {
 	schemaVersion: 1,
@@ -228,7 +292,11 @@ const protocol = {
 	runsPerVariant: cli.runsPerVariant,
 	images,
 	files,
-	cases: cases.map(({ evalSet, caseId, file }) => ({ evalSet, caseId, file })),
+	cases: cases.map(({ evalSet, caseId, file }) => ({
+		evalSet,
+		caseId,
+		file,
+	})),
 	tasks,
 };
 
@@ -262,12 +330,20 @@ for (const [index, task] of tasks.entries()) {
 	);
 }
 
+// REPORT ----------------------------------------------------------------------
+
 const report = summarizeEvalObservations(protocolDigest, tasks, observations);
 
 const reportText = formatEvalComparisonReport(report);
-await writeFile(resolve(artifactDirectory, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
+await writeFile(
+	resolve(artifactDirectory, "report.json"),
+	`${JSON.stringify(report, null, 2)}\n`,
+);
 const plainReportText = stripVTControlCharacters(reportText);
-await writeFile(resolve(artifactDirectory, "report.txt"), `${plainReportText}\n`);
+await writeFile(
+	resolve(artifactDirectory, "report.txt"),
+	`${plainReportText}\n`,
+);
 console.log(`\n${reportText}`);
 console.log(`\nArtifacts: ${artifactDirectory}`);
 if (report.blockedPairs.length > 0) process.exitCode = 1;

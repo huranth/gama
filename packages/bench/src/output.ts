@@ -1,10 +1,17 @@
+// OUTPUT ----------------------------------------------------------------------
+
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { styleText } from "node:util";
 import type { ReportCase } from "@vitest-evals/core";
-import { readReportWorkspace, readVitestJsonReportFile } from "@vitest-evals/core/node";
+import {
+	readReportWorkspace,
+	readVitestJsonReportFile,
+} from "@vitest-evals/core/node";
 import type { DocumentationVariant, EvalTask } from "./plan.ts";
+
+// SHAPES ----------------------------------------------------------------------
 
 export type EvalRunIdentity = {
 	evalSet: string;
@@ -14,7 +21,11 @@ export type EvalRunIdentity = {
 	runNumber: number;
 };
 
+// expected eval
+
 export type ExpectedEvalRun = EvalRunIdentity;
+
+// eval metrics
 
 type EvalMetrics = {
 	inputTokens?: number;
@@ -27,12 +38,20 @@ type EvalMetrics = {
 	estimatedCostUsd?: number;
 };
 
+// harness run
+
+type EvalRun = NonNullable<NonNullable<ReportCase["harness"]>["run"]>;
+
+// OBSERVATIONS ----------------------------------------------------------------
+
 export type EvalObservation = EvalRunIdentity &
 	EvalMetrics &
 	(
 		| { outcome: "scored"; score: number }
 		| { outcome: "unscored" | "skipped" | "pending" | "errored" }
 	);
+
+// metric summary
 
 export type PairedMetricSummary = {
 	eligiblePairs: number;
@@ -41,6 +60,8 @@ export type PairedMetricSummary = {
 	meanDelta: number | null;
 };
 
+// comparison flag
+
 export type ComparisonFlag =
 	| "no-lift"
 	| "negative-delta"
@@ -48,7 +69,9 @@ export type ComparisonFlag =
 	| "treatment-saturated"
 	| "flaky";
 
-export type EvalSetComparison = {
+// eval comparison
+
+type EvalSetComparison = {
 	evalSet: string;
 	totalPairs: number;
 	eligiblePairs: number;
@@ -63,9 +86,20 @@ export type EvalSetComparison = {
 	estimatedCostUsd: PairedMetricSummary;
 };
 
-export type BlockedPair = Omit<EvalRunIdentity, "variant"> & { reasons: string[] };
+// blocked pair
 
-export type OperationalMetricTotal = { availableRuns: number; total: number | null };
+export type BlockedPair = Omit<EvalRunIdentity, "variant"> & {
+	reasons: string[];
+};
+
+// metric total
+
+export type OperationalMetricTotal = {
+	availableRuns: number;
+	total: number | null;
+};
+
+// variant totals
 
 export type VariantTotals = {
 	variant: DocumentationVariant;
@@ -80,6 +114,8 @@ export type VariantTotals = {
 	estimatedCostUsd: OperationalMetricTotal;
 };
 
+// comparison report
+
 export type EvalComparisonReport = {
 	schemaVersion: 3;
 	protocolDigest: string;
@@ -90,44 +126,64 @@ export type EvalComparisonReport = {
 	operationalTotals: VariantTotals[];
 };
 
+// pair
+
 type Pair = {
 	control: EvalObservation & { outcome: "scored" };
 	treatment: EvalObservation & { outcome: "scored" };
 };
+
+// pair group
 
 type PairGroup = Omit<EvalRunIdentity, "variant"> & {
 	expected: Map<DocumentationVariant, number>;
 	observations: Map<DocumentationVariant, EvalObservation[]>;
 };
 
+// CONSTANTS -------------------------------------------------------------------
+
 export const GAMA_SESSION_SNAPSHOT_ARTIFACT = "gamaSessionJsonl";
+
+// VALIDATION ------------------------------------------------------------------
 
 function optionalMetric(value: unknown, name: string): number | undefined {
 	if (value === undefined) return undefined;
 
 	if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
-		throw new TypeError(`${name} must be a finite non-negative number.`);
+		throw new TypeError(`${name} must be a finite non-negative number`);
 	}
 	return value;
 }
+
+// validate score
 
 function validateScore(value: unknown): number | undefined {
 	if (value === null || value === undefined) return undefined;
 
-	if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
-		throw new TypeError("Eval score must be between 0 and 1.");
+	if (
+		typeof value !== "number" ||
+		!Number.isFinite(value) ||
+		value < 0 ||
+		value > 1
+	) {
+		throw new TypeError("Eval score must be between 0 and 1");
 	}
 	return value;
 }
+
+// case status
 
 export function classifyCaseStatus(
 	status: ReportCase["status"],
 ): "errored" | "skipped" | "pending" | undefined {
 	if (status === "failed") return "errored";
-	if (status === "skipped" || status === "todo" || status === "disabled") return "skipped";
+	if (status === "skipped" || status === "todo" || status === "disabled")
+		return "skipped";
 	if (status === "pending") return "pending";
 	return undefined;
 }
+
+// OBSERVATIONS ----------------------------------------------------------------
 
 function taskIdentity(task: EvalTask): EvalRunIdentity {
 	return {
@@ -139,16 +195,21 @@ function taskIdentity(task: EvalTask): EvalRunIdentity {
 	};
 }
 
+// errored observation
+
 export function erroredObservation(task: EvalTask): EvalObservation {
 	return { ...taskIdentity(task), outcome: "errored" };
 }
+
+// persist session
 
 async function persistSession(
 	caseResult: ReportCase,
 	task: EvalTask,
 	artifactDirectory: string,
 ): Promise<void> {
-	const session = caseResult.harness?.run?.artifacts?.[GAMA_SESSION_SNAPSHOT_ARTIFACT];
+	const session =
+		caseResult.harness?.run?.artifacts?.[GAMA_SESSION_SNAPSHOT_ARTIFACT];
 	if (typeof session !== "string") return;
 
 	const identity = JSON.stringify([
@@ -169,6 +230,34 @@ async function persistSession(
 	await writeFile(join(directory, "session.jsonl"), session, { mode: 0o600 });
 }
 
+// READING ---------------------------------------------------------------------
+
+// run metrics
+
+function readRunMetrics(run: EvalRun): EvalMetrics {
+	const outputTokens = optionalMetric(run.usage.outputTokens, "outputTokens");
+
+	return {
+		inputTokens: optionalMetric(run.usage.inputTokens, "inputTokens"),
+		outputTokens,
+		cacheReadTokens: optionalMetric(
+			run.usage.metadata?.cacheReadTokens,
+			"cacheReadTokens",
+		),
+		cacheWriteTokens: optionalMetric(
+			run.usage.metadata?.cacheWriteTokens,
+			"cacheWriteTokens",
+		),
+		totalTokens: optionalMetric(run.usage.totalTokens, "totalTokens"),
+		toolCalls: optionalMetric(run.usage.toolCalls, "toolCalls"),
+		totalMs: optionalMetric(run.timings?.totalMs, "totalMs"),
+		estimatedCostUsd: optionalMetric(
+			run.usage.metadata?.estimatedCostUsd,
+			"estimatedCostUsd",
+		),
+	};
+}
+
 export async function readTaskObservation(
 	task: EvalTask,
 	reportPath: string,
@@ -183,20 +272,27 @@ export async function readTaskObservation(
 
 	const [{ workspace }, rawReport] = loaded;
 	const reportedFullName = `${task.evalSet} ${task.caseId}`;
-	const assertions = rawReport.testResults.flatMap(({ assertionResults }) => assertionResults);
+	const assertions = rawReport.testResults.flatMap(
+		({ assertionResults }) => assertionResults,
+	);
 	if (assertions.length !== 1) return { ...identity, outcome: "errored" };
 
 	const assertion = assertions[0];
-	if (assertion.fullName !== reportedFullName) return { ...identity, outcome: "errored" };
+	if (assertion.fullName !== reportedFullName)
+		return { ...identity, outcome: "errored" };
 
 	const statusOutcome = classifyCaseStatus(assertion.status);
 	if (statusOutcome === "skipped" || statusOutcome === "pending")
 		return { ...identity, outcome: statusOutcome };
-	if (workspace.cases.length !== 1) return { ...identity, outcome: "errored" };
+	if (workspace.cases.length !== 1) {
+		return { ...identity, outcome: "errored" };
+	}
 
 	const caseResult = workspace.cases[0];
-	if (caseResult.fullName !== reportedFullName) return { ...identity, outcome: "errored" };
-	if (caseResult.status !== assertion.status) return { ...identity, outcome: "errored" };
+	if (caseResult.fullName !== reportedFullName)
+		return { ...identity, outcome: "errored" };
+	if (caseResult.status !== assertion.status)
+		return { ...identity, outcome: "errored" };
 
 	const run = caseResult.harness?.run;
 	if (!run) return { ...identity, outcome: "errored" };
@@ -210,16 +306,7 @@ export async function readTaskObservation(
 
 	let metrics: EvalMetrics = {};
 	try {
-		metrics = {
-			inputTokens: optionalMetric(run.usage.inputTokens, "inputTokens"),
-			outputTokens: optionalMetric(run.usage.outputTokens, "outputTokens"),
-			cacheReadTokens: optionalMetric(run.usage.metadata?.cacheReadTokens, "cacheReadTokens"),
-			cacheWriteTokens: optionalMetric(run.usage.metadata?.cacheWriteTokens, "cacheWriteTokens"),
-			totalTokens: optionalMetric(run.usage.totalTokens, "totalTokens"),
-			toolCalls: optionalMetric(run.usage.toolCalls, "toolCalls"),
-			totalMs: optionalMetric(run.timings?.totalMs, "totalMs"),
-			estimatedCostUsd: optionalMetric(run.usage.metadata?.estimatedCostUsd, "estimatedCostUsd"),
-		};
+		metrics = readRunMetrics(run);
 	} catch {
 		return { ...identity, outcome: "errored" };
 	}
@@ -232,9 +319,12 @@ export async function readTaskObservation(
 	} catch {
 		return { ...identity, ...metrics, outcome: "errored" };
 	}
-	if (score === undefined) return { ...identity, ...metrics, outcome: "unscored" };
+	if (score === undefined)
+		return { ...identity, ...metrics, outcome: "unscored" };
 	return { ...identity, ...metrics, outcome: "scored", score };
 }
+
+// COMPARISON ------------------------------------------------------------------
 
 const CONTROL = "without_docs";
 
@@ -244,27 +334,44 @@ const VARIANTS = [CONTROL, TREATMENT] as const;
 
 const PASS_SCORE = 1;
 
+// MATH ------------------------------------------------------------------------
+
 function mean(values: readonly number[]): number | null {
 	return values.length === 0
 		? null
 		: values.reduce((sum, value) => sum + value, 0) / values.length;
 }
 
+// difference
+
 function difference(treatment: number, control: number): number {
 	return Number((treatment - control).toPrecision(15));
 }
+
+// percentage
 
 function percentage(value: number | null): string {
 	return value === null ? "unavailable" : `${(value * 100).toFixed(1)}%`;
 }
 
+// signed
+
 function signed(value: number, digits: number): string {
 	return `${value >= 0 ? "+" : ""}${value.toFixed(digits)}`;
 }
 
+// pair key
+
 function pairKey(identity: Omit<EvalRunIdentity, "variant">): string {
-	return JSON.stringify([identity.evalSet, identity.caseId, identity.model, identity.runNumber]);
+	return JSON.stringify([
+		identity.evalSet,
+		identity.caseId,
+		identity.model,
+		identity.runNumber,
+	]);
 }
+
+// PAIRING ---------------------------------------------------------------------
 
 function groupPairs(
 	expectedRuns: readonly ExpectedEvalRun[],
@@ -288,7 +395,10 @@ function groupPairs(
 	};
 	for (const expected of expectedRuns) {
 		const group = getGroup(expected);
-		group.expected.set(expected.variant, (group.expected.get(expected.variant) ?? 0) + 1);
+		group.expected.set(
+			expected.variant,
+			(group.expected.get(expected.variant) ?? 0) + 1,
+		);
 	}
 	for (const observation of observations) {
 		const group = getGroup(observation);
@@ -305,19 +415,32 @@ function groupPairs(
 	);
 }
 
+// resolve pair
+
 function resolvePair(group: PairGroup): { pair?: Pair; blocked?: BlockedPair } {
+	type Scored = EvalObservation & { outcome: "scored" };
+
 	const reasons: string[] = [];
 	for (const variant of VARIANTS) {
 		const expected = group.expected.get(variant) ?? 0;
 		const observed = group.observations.get(variant) ?? [];
-		if (expected !== 1) reasons.push(`${variant}: design expected 1 run, found ${expected}`);
+		if (expected !== 1) {
+			const message =
+				`${variant}: design expected 1 run, ` + `found ${expected}`;
+			reasons.push(message);
+		}
 		if (observed.length !== expected) {
 			const plural = expected === 1 ? "" : "s";
 			reasons.push(
-				`${variant}: expected ${expected} observation${plural}, found ${observed.length}`,
+				`${variant}: expected ${expected} ` +
+					`observation${plural}, found ${observed.length}`,
 			);
 		}
-		if (expected === 1 && observed.length === 1 && observed[0].outcome !== "scored") {
+		if (
+			expected === 1 &&
+			observed.length === 1 &&
+			observed[0].outcome !== "scored"
+		) {
 			reasons.push(`${variant}: ${observed[0].outcome}`);
 		}
 	}
@@ -335,13 +458,13 @@ function resolvePair(group: PairGroup): { pair?: Pair; blocked?: BlockedPair } {
 
 	return {
 		pair: {
-			control: group.observations.get(CONTROL)![0] as EvalObservation & { outcome: "scored" },
-			treatment: group.observations.get(TREATMENT)![0] as EvalObservation & {
-				outcome: "scored";
-			},
+			control: group.observations.get(CONTROL)![0] as Scored,
+			treatment: group.observations.get(TREATMENT)![0] as Scored,
 		},
 	};
 }
+
+// METRICS ---------------------------------------------------------------------
 
 function summarizeMetric(
 	pairs: readonly Pair[],
@@ -352,7 +475,9 @@ function summarizeMetric(
 	for (const pair of pairs) {
 		const controlValue = select(pair.control);
 		const treatmentValue = select(pair.treatment);
-		if (controlValue === undefined || treatmentValue === undefined) continue;
+		if (controlValue === undefined || treatmentValue === undefined) {
+			continue;
+		}
 		control.push(controlValue);
 		treatment.push(treatmentValue);
 	}
@@ -370,6 +495,8 @@ function summarizeMetric(
 	};
 }
 
+// operational total
+
 function operationalTotal(
 	runs: readonly EvalObservation[],
 	select: (observation: EvalObservation) => number | undefined,
@@ -380,7 +507,10 @@ function operationalTotal(
 	});
 	return {
 		availableRuns: values.length,
-		total: values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0),
+		total:
+			values.length === 0
+				? null
+				: values.reduce((sum, value) => sum + value, 0),
 	};
 }
 
@@ -395,12 +525,19 @@ const METRIC_KEYS = [
 	"estimatedCostUsd",
 ] as const;
 
+// variant totals
+
 function variantTotals(
 	observations: readonly EvalObservation[],
 	variant: DocumentationVariant,
 ): VariantTotals {
-	const runs = observations.filter((observation) => observation.variant === variant);
-	const totals = {} as Record<(typeof METRIC_KEYS)[number], OperationalMetricTotal>;
+	const runs = observations.filter(
+		(observation) => observation.variant === variant,
+	);
+	const totals = {} as Record<
+		(typeof METRIC_KEYS)[number],
+		OperationalMetricTotal
+	>;
 
 	for (const key of METRIC_KEYS) {
 		totals[key] = operationalTotal(runs, (run) => run[key]);
@@ -408,6 +545,8 @@ function variantTotals(
 
 	return { variant, runs: runs.length, ...totals };
 }
+
+// comparison flags
 
 function comparisonFlags(
 	pairs: readonly Pair[],
@@ -425,16 +564,20 @@ function comparisonFlags(
 
 	for (const pair of pairs) {
 		for (const observation of [pair.control, pair.treatment]) {
-			const key = JSON.stringify([observation.caseId, observation.variant]);
+			const parts = [observation.caseId, observation.variant];
+			const key = JSON.stringify(parts);
 			const seen = outcomes.get(key) ?? new Set<string>();
 			seen.add(String(observation.score >= PASS_SCORE));
 			outcomes.set(key, seen);
 		}
 	}
 
-	if ([...outcomes.values()].some((values) => values.size > 1)) flags.push("flaky");
+	if ([...outcomes.values()].some((values) => values.size > 1))
+		flags.push("flaky");
 	return flags;
 }
+
+// REPORTING -------------------------------------------------------------------
 
 export function summarizeEvalObservations(
 	protocolDigest: string,
@@ -446,11 +589,17 @@ export function summarizeEvalObservations(
 	const pairsByEvalSet = new Map<string, Pair[]>();
 	const totalsByEvalSet = new Map<string, number>();
 	for (const group of groups) {
-		totalsByEvalSet.set(group.evalSet, (totalsByEvalSet.get(group.evalSet) ?? 0) + 1);
+		totalsByEvalSet.set(
+			group.evalSet,
+			(totalsByEvalSet.get(group.evalSet) ?? 0) + 1,
+		);
 		const { pair, blocked } = resolvePair(group);
 		if (blocked) blockedPairs.push(blocked);
 		if (pair)
-			pairsByEvalSet.set(group.evalSet, [...(pairsByEvalSet.get(group.evalSet) ?? []), pair]);
+			pairsByEvalSet.set(group.evalSet, [
+				...(pairsByEvalSet.get(group.evalSet) ?? []),
+				pair,
+			]);
 	}
 	const comparisons = [...totalsByEvalSet]
 		.sort(([left], [right]) => left.localeCompare(right))
@@ -459,11 +608,18 @@ export function summarizeEvalObservations(
 			const blockedPairCount = totalPairs - pairs.length;
 			const publishHeadline = blockedPairCount === 0 && pairs.length > 0;
 			const controlPassRate = publishHeadline
-				? pairs.filter(({ control }) => control.score >= PASS_SCORE).length / pairs.length
+				? pairs.filter(({ control }) => control.score >= PASS_SCORE)
+						.length / pairs.length
 				: null;
 			const treatmentPassRate = publishHeadline
-				? pairs.filter(({ treatment }) => treatment.score >= PASS_SCORE).length / pairs.length
+				? pairs.filter(({ treatment }) => treatment.score >= PASS_SCORE)
+						.length / pairs.length
 				: null;
+			const flags = comparisonFlags(
+				pairs,
+				controlPassRate,
+				treatmentPassRate,
+			);
 			return {
 				evalSet,
 				totalPairs,
@@ -475,11 +631,17 @@ export function summarizeEvalObservations(
 					controlPassRate === null || treatmentPassRate === null
 						? null
 						: difference(treatmentPassRate, controlPassRate),
-				flags: comparisonFlags(pairs, controlPassRate, treatmentPassRate),
-				totalTokens: summarizeMetric(pairs, ({ totalTokens }) => totalTokens),
+				flags,
+				totalTokens: summarizeMetric(
+					pairs,
+					({ totalTokens }) => totalTokens,
+				),
 				toolCalls: summarizeMetric(pairs, ({ toolCalls }) => toolCalls),
 				totalMs: summarizeMetric(pairs, ({ totalMs }) => totalMs),
-				estimatedCostUsd: summarizeMetric(pairs, ({ estimatedCostUsd }) => estimatedCostUsd),
+				estimatedCostUsd: summarizeMetric(
+					pairs,
+					({ estimatedCostUsd }) => estimatedCostUsd,
+				),
 			};
 		});
 	return {
@@ -496,8 +658,18 @@ export function summarizeEvalObservations(
 	};
 }
 
-function pairedMetric(label: string, metric: PairedMetricSummary, unit = ""): string {
-	if (metric.meanDelta === null || metric.controlMean === null || metric.treatmentMean === null) {
+// RENDER ----------------------------------------------------------------------
+
+function pairedMetric(
+	label: string,
+	metric: PairedMetricSummary,
+	unit = "",
+): string {
+	if (
+		metric.meanDelta === null ||
+		metric.controlMean === null ||
+		metric.treatmentMean === null
+	) {
 		return `    ${label.padStart(10)}  unavailable`;
 	}
 	const withValue = metric.treatmentMean.toFixed(1);
@@ -510,6 +682,8 @@ function pairedMetric(label: string, metric: PairedMetricSummary, unit = ""): st
 	);
 }
 
+// operational metric
+
 function operationalMetric(
 	metric: OperationalMetricTotal,
 	runs: number,
@@ -517,17 +691,76 @@ function operationalMetric(
 ): string {
 	if (metric.total === null) return `unavailable (0/${runs} measured)`;
 	const coverage =
-		metric.availableRuns === runs ? "" : ` (${metric.availableRuns}/${runs} measured)`;
+		metric.availableRuns === runs
+			? ""
+			: ` (${metric.availableRuns}/${runs} measured)`;
 	return `${format(metric.total)}${coverage}`;
 }
 
-export function formatEvalComparisonReport(report: EvalComparisonReport): string {
+// totals
+
+function appendOperationalTotals(
+	lines: string[],
+	report: EvalComparisonReport,
+): void {
+	lines.push("  Operational totals");
+
+	for (const totals of report.operationalTotals) {
+		const tokens = operationalMetric(
+			totals.totalTokens,
+			totals.runs,
+			(total) => `${total} tokens`,
+		);
+		const tools = operationalMetric(
+			totals.toolCalls,
+			totals.runs,
+			(total) => `${total} tools`,
+		);
+		const latency = operationalMetric(
+			totals.totalMs,
+			totals.runs,
+			(total) => `${(total / 1000).toFixed(2)}s`,
+		);
+		const cost = operationalMetric(
+			totals.estimatedCostUsd,
+			totals.runs,
+			(total) => `$${total.toFixed(4)} cost`,
+		);
+
+		lines.push(
+			`    ${totals.variant}: ${totals.runs} runs, ` +
+				`${tokens}, ${tools}, ${latency}, ${cost}`,
+		);
+	}
+	if (report.blockedPairs.length > 0) {
+		lines.push("  Blocked pairs");
+
+		for (const blocked of report.blockedPairs) {
+			const pair = `${blocked.evalSet}/${blocked.caseId}`;
+			const reason = blocked.reasons.join("; ");
+
+			lines.push(
+				`    ${pair}/${blocked.model}/` +
+					`run-${blocked.runNumber}: ${reason}`,
+			);
+		}
+	}
+}
+
+// comparison report
+
+export function formatEvalComparisonReport(
+	report: EvalComparisonReport,
+): string {
 	if (report.comparisons.length === 0) return "";
 	const lines = [styleText("bold", "Documentation Eval Comparisons")];
 
 	for (const comparison of report.comparisons) {
 		lines.push(`  ${comparison.evalSet}`);
-		lines.push(`         Pairs  ${comparison.eligiblePairs}/${comparison.totalPairs} eligible`);
+		lines.push(
+			`         Pairs  ` +
+				`${comparison.eligiblePairs}/${comparison.totalPairs} eligible`,
+		);
 
 		if (comparison.lift === null) {
 			lines.push(
@@ -544,13 +777,18 @@ export function formatEvalComparisonReport(report: EvalComparisonReport): string
 					` (with ${treatmentRate}, without ${controlRate})`,
 			);
 		}
-		if (comparison.flags.length > 0) lines.push(`         Flags  ${comparison.flags.join(", ")}`);
+		if (comparison.flags.length > 0)
+			lines.push(`         Flags  ${comparison.flags.join(", ")}`);
 
 		lines.push(pairedMetric("Tokens", comparison.totalTokens));
 		lines.push(pairedMetric("Tools", comparison.toolCalls));
 		lines.push(pairedMetric("Latency", comparison.totalMs, "ms"));
 		const cost = comparison.estimatedCostUsd;
-		if (cost.meanDelta === null || cost.controlMean === null || cost.treatmentMean === null) {
+		if (
+			cost.meanDelta === null ||
+			cost.controlMean === null ||
+			cost.treatmentMean === null
+		) {
 			lines.push("     Est. cost  unavailable");
 		} else {
 			const sign = cost.meanDelta >= 0 ? "+" : "-";
@@ -565,39 +803,6 @@ export function formatEvalComparisonReport(report: EvalComparisonReport): string
 			);
 		}
 	}
-	lines.push("  Operational totals");
-
-	for (const totals of report.operationalTotals) {
-		const tokens = operationalMetric(
-			totals.totalTokens,
-			totals.runs,
-			(total) => `${total} tokens`,
-		);
-		const tools = operationalMetric(totals.toolCalls, totals.runs, (total) => `${total} tools`);
-		const latency = operationalMetric(
-			totals.totalMs,
-			totals.runs,
-			(total) => `${(total / 1000).toFixed(2)}s`,
-		);
-		const cost = operationalMetric(
-			totals.estimatedCostUsd,
-			totals.runs,
-			(total) => `$${total.toFixed(4)} cost`,
-		);
-
-		lines.push(
-			`    ${totals.variant}: ${totals.runs} runs, ${tokens}, ${tools}, ${latency}, ${cost}`,
-		);
-	}
-	if (report.blockedPairs.length > 0) {
-		lines.push("  Blocked pairs");
-
-		for (const blocked of report.blockedPairs) {
-			const pair = `${blocked.evalSet}/${blocked.caseId}`;
-			const reason = blocked.reasons.join("; ");
-
-			lines.push(`    ${pair}/${blocked.model}/run-${blocked.runNumber}: ${reason}`);
-		}
-	}
+	appendOperationalTotals(lines, report);
 	return lines.join("\n");
 }

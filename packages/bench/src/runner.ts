@@ -1,3 +1,5 @@
+// RUNNER ----------------------------------------------------------------------
+
 import { createHash } from "node:crypto";
 import type { Dirent } from "node:fs";
 import { existsSync } from "node:fs";
@@ -18,9 +20,11 @@ import { performance } from "node:perf_hooks";
 import { contentText, InMemoryCredentialStore } from "@huranth/gama-ai";
 import { getCurrentSystemPrompt } from "@huranth/gama-ai/utils/transcript";
 import {
+	CONFIG_DIR_NAME,
 	type CreateAgentSessionOptions,
 	createAgentSessionFromServices,
 	createAgentSessionServices,
+	ENV_AGENT_DIR,
 	getAgentDir,
 	type InlineExtension,
 	ModelHub,
@@ -41,8 +45,18 @@ import {
 	toJsonValue,
 	type UsageSummary,
 } from "vitest-evals/harness";
+import {
+	ENV_CONTAINER,
+	ENV_MODEL,
+	ENV_PROVIDER,
+	ENV_SANDBOX_GID,
+	ENV_SANDBOX_UID,
+	ENV_VARIANT,
+} from "./env.ts";
 import { GAMA_SESSION_SNAPSHOT_ARTIFACT } from "./output.ts";
 import type { DocumentationVariant } from "./plan.ts";
+
+// SHAPES ----------------------------------------------------------------------
 
 type GamaRunDiagnostics = {
 	events: TranscriptEvent[];
@@ -50,18 +64,25 @@ type GamaRunDiagnostics = {
 	usage: UsageSummary;
 };
 
+// agent input
+
 export type GamaCodingAgentInput =
 	| string
 	| Array<{ type: "prompt"; content: string } | { type: "reload" }>;
+
+// model selection
 
 export type GamaCodingAgentModelSelection = {
 	provider: string;
 	id: string;
 };
 
+// harness options
+
 export type GamaCodingAgentHarnessOptions = {
 	name?: string;
 	model?: GamaCodingAgentModelSelection;
+	thinkingLevel?: CreateAgentSessionOptions["thinkingLevel"];
 	noTools?: CreateAgentSessionOptions["noTools"];
 	tools?: CreateAgentSessionOptions["tools"];
 	customTools?: CreateAgentSessionOptions["customTools"];
@@ -69,6 +90,8 @@ export type GamaCodingAgentHarnessOptions = {
 	transformSystemPrompt?: (defaultPrompt: string) => string;
 	expectedGamaDocumentation?: boolean;
 };
+
+// harness output
 
 export type GamaCodingAgentHarnessWithOutput<TOutput extends JsonValue> =
 	GamaCodingAgentHarnessOptions & {
@@ -80,24 +103,34 @@ export type GamaCodingAgentHarnessWithOutput<TOutput extends JsonValue> =
 		}) => TOutput | Promise<TOutput>;
 	};
 
+// sandbox identity
+
 type SandboxIdentity = { uid: number; gid: number };
+
+// docs options
 
 type DocumentationHarnessOptions = Omit<
 	GamaCodingAgentHarnessOptions,
 	"name" | "transformSystemPrompt" | "expectedGamaDocumentation"
 >;
 
+// docs output
+
 type DocumentationHarnessWithOutput<TOutput extends JsonValue> = Omit<
 	GamaCodingAgentHarnessWithOutput<TOutput>,
 	"name" | "transformSystemPrompt" | "expectedGamaDocumentation"
 >;
 
+// MODEL -----------------------------------------------------------------------
+
 export function resolveModelSelection(
 	explicitModel: GamaCodingAgentModelSelection | undefined,
 	environment: { GAMA_PROVIDER?: string; GAMA_MODEL?: string } = process.env,
 ): GamaCodingAgentModelSelection {
-	const provider = (explicitModel?.provider ?? environment.GAMA_PROVIDER)?.trim();
-	const id = (explicitModel?.id ?? environment.GAMA_MODEL)?.trim();
+	const provider = (
+		explicitModel?.provider ?? environment[ENV_PROVIDER]
+	)?.trim();
+	const id = (explicitModel?.id ?? environment[ENV_MODEL])?.trim();
 
 	if (!provider || !id) {
 		throw new Error("Missing model selection");
@@ -105,12 +138,31 @@ export function resolveModelSelection(
 	return { provider, id };
 }
 
+// thinking level
+
+export function resolveThinkingLevel(
+	level: GamaCodingAgentHarnessOptions["thinkingLevel"],
+): NonNullable<GamaCodingAgentHarnessOptions["thinkingLevel"]> {
+	return level ?? "off";
+}
+
+// ENVIRONMENT -----------------------------------------------------------------
+
 export async function clearIsolatedCredential(agentDir: string): Promise<void> {
 	await rm(join(agentDir, "auth.json"), { force: true });
 }
 
-export function applyIsolatedEnvironment(home: string, agentDir: string): () => void {
-	const overrides = { HOME: home, USERPROFILE: home, GAMA_CODING_AGENT_DIR: agentDir };
+// ISOLATION -------------------------------------------------------------------
+
+export function applyIsolatedEnvironment(
+	home: string,
+	agentDir: string,
+): () => void {
+	const overrides = {
+		HOME: home,
+		USERPROFILE: home,
+		[ENV_AGENT_DIR]: agentDir,
+	};
 	const previous = new Map<string, string | undefined>();
 	for (const name of Object.keys(process.env)) {
 		if (!name.startsWith("GAMA_EVAL_")) continue;
@@ -131,6 +183,8 @@ export function applyIsolatedEnvironment(home: string, agentDir: string): () => 
 	};
 }
 
+// SANDBOX ---------------------------------------------------------------------
+
 function parseSandboxId(
 	name: "GAMA_EVAL_SANDBOX_UID" | "GAMA_EVAL_SANDBOX_GID",
 ): number | undefined {
@@ -138,13 +192,16 @@ function parseSandboxId(
 	if (value === undefined) return undefined;
 
 	const id = Number(value);
-	if (!Number.isSafeInteger(id) || id < 1) throw new Error(`Bad number: ${name}`);
+	if (!Number.isSafeInteger(id) || id < 1)
+		throw new Error(`Bad number: ${name}`);
 	return id;
 }
 
+// sandbox identity
+
 function resolveSandboxIdentity(): SandboxIdentity | undefined {
-	const uid = parseSandboxId("GAMA_EVAL_SANDBOX_UID");
-	const gid = parseSandboxId("GAMA_EVAL_SANDBOX_GID");
+	const uid = parseSandboxId(ENV_SANDBOX_UID);
+	const gid = parseSandboxId(ENV_SANDBOX_GID);
 	if (uid === undefined && gid === undefined) return undefined;
 
 	if (uid === undefined || gid === undefined) {
@@ -153,15 +210,24 @@ function resolveSandboxIdentity(): SandboxIdentity | undefined {
 	return { uid, gid };
 }
 
-async function chownTree(path: string, identity: SandboxIdentity): Promise<void> {
+// chown tree
+
+async function chownTree(
+	path: string,
+	identity: SandboxIdentity,
+): Promise<void> {
 	const stats = await lstat(path);
 	if (stats.isDirectory() && !stats.isSymbolicLink()) {
 		await Promise.all(
-			(await readdir(path)).map((entry) => chownTree(join(path, entry), identity)),
+			(await readdir(path)).map((entry) =>
+				chownTree(join(path, entry), identity),
+			),
 		);
 	}
 	await chown(path, identity.uid, identity.gid);
 }
+
+// transformed modules
 
 async function protectTransformedModules(): Promise<string[]> {
 	const protectedPaths: string[] = [];
@@ -173,7 +239,12 @@ async function protectTransformedModules(): Promise<string[]> {
 		try {
 			files = await readdir(ssrRoot, { withFileTypes: true });
 		} catch (error) {
-			if (error instanceof Error && "code" in error && error.code === "ENOENT") continue;
+			if (
+				error instanceof Error &&
+				"code" in error &&
+				error.code === "ENOENT"
+			)
+				continue;
 			throw error;
 		}
 		await Promise.all([chmod(cacheRoot, 0o755), chmod(ssrRoot, 0o755)]);
@@ -186,6 +257,8 @@ async function protectTransformedModules(): Promise<string[]> {
 	}
 	return protectedPaths;
 }
+
+// tool sandbox
 
 async function enterToolSandbox(
 	root: string,
@@ -210,7 +283,10 @@ async function enterToolSandbox(
 	process.setgroups([]);
 	process.setgid(identity.gid);
 	process.setuid(identity.uid);
-	if (process.getuid() !== identity.uid || process.geteuid() !== identity.uid) {
+	if (
+		process.getuid() !== identity.uid ||
+		process.geteuid() !== identity.uid
+	) {
 		throw new Error("Sandbox entry failed");
 	}
 	for (const path of protectedPaths) {
@@ -230,6 +306,8 @@ async function enterToolSandbox(
 	}
 }
 
+// TRANSCRIPT ------------------------------------------------------------------
+
 async function collect(run: () => unknown, errors: unknown[]): Promise<void> {
 	try {
 		await run();
@@ -238,16 +316,30 @@ async function collect(run: () => unknown, errors: unknown[]): Promise<void> {
 	}
 }
 
-function toTranscriptEvents(messages: RunSession["messages"]): TranscriptEvent[] {
+// transcript events
+
+function toTranscriptEvents(
+	messages: RunSession["messages"],
+): TranscriptEvent[] {
 	const events: TranscriptEvent[] = [];
 	for (const message of messages) {
 		if (message.role === "user") {
-			events.push({ type: "message", role: "user", content: contentText(message.content) });
+			events.push({
+				type: "message",
+				role: "user",
+				content: contentText(message.content),
+			});
 			continue;
 		}
 		if (message.role === "assistant") {
 			const text = contentText(message.content);
-			if (text) events.push({ type: "message", role: "assistant", content: text });
+			if (text) {
+				events.push({
+					type: "message",
+					role: "assistant",
+					content: text,
+				});
+			}
 			for (const part of message.content) {
 				if (part.type !== "toolCall") continue;
 				events.push({
@@ -268,19 +360,24 @@ function toTranscriptEvents(messages: RunSession["messages"]): TranscriptEvent[]
 				content: message.content.every((part) => part.type === "text")
 					? text
 					: toJsonValue(message.content),
-				...(message.isError ? { error: { message: text || "Tool failed" } } : {}),
+				...(message.isError
+					? { error: { message: text || "Tool failed" } }
+					: {}),
 			});
 		}
 	}
 	return events;
 }
 
+// WORKSPACE -------------------------------------------------------------------
+
 async function seedWorkspace(
 	workspace: string,
 	files: Readonly<Record<string, string>> | undefined,
 ): Promise<void> {
 	for (const [name, content] of Object.entries(files ?? {})) {
-		if (!name || isAbsolute(name)) throw new TypeError(`Invalid workspace fixture path: ${name}`);
+		if (!name || isAbsolute(name))
+			throw new TypeError(`Invalid workspace fixture path: ${name}`);
 
 		const path = resolve(workspace, name);
 		const pathFromWorkspace = relative(workspace, path);
@@ -289,13 +386,17 @@ async function seedWorkspace(
 			pathFromWorkspace.startsWith(`..${sep}`) ||
 			isAbsolute(pathFromWorkspace)
 		) {
-			throw new TypeError(`Workspace fixture escapes the workspace: ${name}`);
+			throw new TypeError(
+				`Workspace fixture escapes the workspace: ${name}`,
+			);
 		}
 
 		await mkdir(dirname(path), { recursive: true });
 		await writeFile(path, content, { mode: 0o600 });
 	}
 }
+
+// PROMPTS ---------------------------------------------------------------------
 
 async function promptAgent(
 	session: RunSession,
@@ -316,7 +417,8 @@ async function promptAgent(
 	if (assistant.stopReason !== "stop" && assistant.stopReason !== "toolUse") {
 		throw new Error(
 			assistant.errorMessage ??
-				`Agent run ended with unexpected stop reason: ${assistant.stopReason}.`,
+				`Agent run ended with unexpected stop reason: ` +
+					`${assistant.stopReason}`,
 		);
 	}
 
@@ -327,216 +429,433 @@ async function promptAgent(
 	return output ?? "";
 }
 
+// system prompt
+
 export function verifySystemPrompt(
 	systemPrompt: string,
-	options: Pick<GamaCodingAgentHarnessOptions, "name" | "expectedGamaDocumentation">,
+	options: Pick<
+		GamaCodingAgentHarnessOptions,
+		"name" | "expectedGamaDocumentation"
+	>,
 ): string {
 	if (options.expectedGamaDocumentation === undefined) return systemPrompt;
 	if (!systemPrompt.includes("\n<rules>\n")) {
 		throw new Error(`Rules missing: ${options.name}`);
 	}
 
-	const hasDocumentation = systemPrompt.includes("\n<docs>\nGama documentation (read only");
+	const hasDocumentation = systemPrompt.includes("\n<docs>\n");
 	if (hasDocumentation !== options.expectedGamaDocumentation) {
-		throw new Error(`Rules mismatch: ${options.name}`);
+		throw new Error(`Docs mismatch: ${options.name}`);
 	}
 	return systemPrompt;
 }
+
+// EXECUTION -------------------------------------------------------------------
+
+type HiddenCredential = { name: string; value: string };
+
+type EvalPaths = {
+	root: string;
+	workspace: string;
+	agentDir: string;
+	isolatedHome: string;
+};
+
+type EvalState = {
+	sessionManager?: SessionStore;
+	session?: RunSession;
+	runDiagnostics?: GamaRunDiagnostics;
+	hiddenCredentialEnvironment?: HiddenCredential;
+	cleanupErrors: unknown[];
+};
+
+type AgentStep = { type: "prompt"; content: string } | { type: "reload" };
+
+type EvalRuntime = Awaited<ReturnType<typeof ModelHub.create>>;
+
+type EvalModel = NonNullable<ReturnType<EvalRuntime["getModel"]>>;
+
+// eval paths
+
+async function createEvalPaths(): Promise<EvalPaths> {
+	const root = await mkdtemp(join(tmpdir(), "gama-eval-"));
+	const isolatedHome = join(root, "home");
+
+	return {
+		root,
+		workspace: join(root, "workspace"),
+		isolatedHome,
+		agentDir: join(isolatedHome, CONFIG_DIR_NAME, "agent"),
+	};
+}
+
+// prompt transform
+
+function createPromptTransform(
+	transform: GamaCodingAgentHarnessOptions["transformSystemPrompt"],
+): { extension?: InlineExtension; getPrompt: () => string | undefined } {
+	if (!transform) return { getPrompt: () => undefined };
+
+	let value: string | undefined;
+	return {
+		extension: {
+			name: "eval-system-prompt-transform",
+			hidden: true,
+			factory: (gama) => {
+				gama.on("before_agent_start", ({ systemPrompt }) => {
+					value = transform(systemPrompt);
+					return { systemPrompt: value };
+				});
+			},
+		},
+		getPrompt: () => value,
+	};
+}
+
+// eval model
+
+async function prepareEvalModel(
+	selection: GamaCodingAgentModelSelection,
+	hostAgentDir: string,
+	agentDir: string,
+	sandboxIdentity: SandboxIdentity | undefined,
+	state: EvalState,
+): Promise<{ modelRuntime: EvalRuntime; model: EvalModel }> {
+	const authPath = join(hostAgentDir, "auth.json");
+	const credentials = new InMemoryCredentialStore();
+	const storedCredential = readStoredCredential(selection.provider, authPath);
+	if (storedCredential) {
+		await credentials.modify(
+			selection.provider,
+			async () => storedCredential,
+		);
+	}
+
+	const modelRuntime = await ModelHub.create({ credentials });
+	const model = modelRuntime.getModel(selection.provider, selection.id);
+	if (!model) {
+		throw new Error(
+			`Eval model not found: ${selection.provider}/${selection.id}`,
+		);
+	}
+	const auth = await modelRuntime.getAuth(model);
+	if (!auth) {
+		throw new Error(
+			`Eval model has no configured authentication: ` +
+				`${selection.provider}/${selection.id}`,
+		);
+	}
+	if (!storedCredential && auth.auth.apiKey) {
+		await modelRuntime.setRuntimeApiKey(selection.provider, auth.auth.apiKey);
+	}
+	if (!sandboxIdentity) return { modelRuntime, model };
+
+	await clearIsolatedCredential(agentDir);
+	const credentialValue = auth.source ? process.env[auth.source] : undefined;
+	if (
+		auth.source &&
+		/^[A-Z][A-Z0-9_]*$/.test(auth.source) &&
+		credentialValue
+	) {
+		state.hiddenCredentialEnvironment = {
+			name: auth.source,
+			value: credentialValue,
+		};
+		delete process.env[auth.source];
+	}
+	return { modelRuntime, model };
+}
+
+// eval session
+
+async function openEvalSession<TOutput extends JsonValue>(
+	options:
+		| GamaCodingAgentHarnessOptions
+		| GamaCodingAgentHarnessWithOutput<TOutput>,
+	params: {
+		modelRuntime: EvalRuntime;
+		model: EvalModel;
+		workspace: string;
+		root: string;
+		extensionFactories: InlineExtension[];
+		signal: AbortSignal | undefined;
+		setArtifact: HarnessContext["setArtifact"];
+	},
+	state: EvalState,
+): Promise<RunSession> {
+	const services = await createAgentSessionServices({
+		cwd: params.workspace,
+		modelRuntime: params.modelRuntime,
+		resourceLoaderOptions: { extensionFactories: params.extensionFactories },
+	});
+	params.signal?.throwIfAborted();
+
+	state.sessionManager = SessionStore.create(
+		params.workspace,
+		join(params.root, "sessions"),
+	);
+	params.setArtifact("runId", state.sessionManager.getSessionId());
+	state.session = (
+		await createAgentSessionFromServices({
+			services,
+			sessionManager: state.sessionManager,
+			model: params.model,
+			thinkingLevel: resolveThinkingLevel(options.thinkingLevel),
+			tools: options.tools,
+			noTools: options.noTools,
+			customTools: options.customTools,
+		})
+	).session;
+
+	const expectedInlinePaths = new Set(
+		params.extensionFactories.map(({ name }) => `<inline:${name}>`),
+	);
+	const unexpected = state.session.extensionRunner
+		.getExtensionPaths()
+		.filter((path) => !expectedInlinePaths.has(path));
+	if (unexpected.length > 0) {
+		throw new Error(
+			`Isolated eval loaded unexpected extensions: ${unexpected.join(", ")}`,
+		);
+	}
+	return state.session;
+}
+
+// prompt steps
+
+async function runPromptSteps(
+	session: RunSession,
+	steps: readonly AgentStep[],
+	signal: AbortSignal | undefined,
+): Promise<string> {
+	let response: string | undefined;
+	let abortPromise: Promise<void> | undefined;
+	const abort = () => {
+		abortPromise ??= session.abort();
+	};
+	signal?.addEventListener("abort", abort, { once: true });
+	try {
+		for (const step of steps) {
+			if (step.type === "reload") {
+				await session.reload();
+				continue;
+			}
+			response = await promptAgent(session, step.content, signal);
+		}
+	} finally {
+		signal?.removeEventListener("abort", abort);
+		if (abortPromise) await abortPromise;
+	}
+	if (response === undefined) {
+		throw new Error("No prompt steps");
+	}
+	return response;
+}
+
+// run diagnostics
+
+function buildRunDiagnostics(
+	session: RunSession,
+	model: EvalModel,
+	systemPrompt: string,
+): GamaRunDiagnostics {
+	const stats = session.getSessionStats();
+	const hasPricing = [model.cost, ...(model.cost.tiers ?? [])].some((cost) => {
+		const { input, output, cacheRead, cacheWrite } = cost;
+		if (input > 0) return true;
+		if (output > 0) return true;
+		if (cacheRead > 0) return true;
+
+		return cacheWrite > 0;
+	});
+
+	return {
+		events: toTranscriptEvents(session.messages),
+		metadata: {
+			systemPromptSha256: createHash("sha256")
+				.update(systemPrompt)
+				.digest("hex"),
+		},
+		usage: {
+			provider: model.provider,
+			model: model.id,
+			inputTokens: stats.tokens.input,
+			outputTokens: stats.tokens.output,
+			totalTokens: stats.tokens.total,
+			toolCalls: stats.toolCalls,
+			metadata: {
+				cacheReadTokens: stats.tokens.cacheRead,
+				cacheWriteTokens: stats.tokens.cacheWrite,
+				...(hasPricing ? { estimatedCostUsd: stats.cost } : {}),
+			},
+		},
+	};
+}
+
+// run cleanup
+
+async function cleanupEvalRun(
+	state: EvalState,
+	paths: EvalPaths,
+	restoreEnvironment: () => void,
+	setArtifact: HarnessContext["setArtifact"],
+): Promise<void> {
+	const { sessionManager, session, cleanupErrors } = state;
+	if (sessionManager) {
+		const sessionPath = sessionManager.getSessionFile();
+
+		if (!sessionPath || !existsSync(sessionPath)) {
+			cleanupErrors.push(new Error("No session file"));
+		} else {
+			await collect(
+				() =>
+					readFile(sessionPath, "utf8").then((text) =>
+						setArtifact(GAMA_SESSION_SNAPSHOT_ARTIFACT, text),
+					),
+				cleanupErrors,
+			);
+		}
+	}
+
+	await collect(() => session?.dispose(), cleanupErrors);
+	await collect(
+		() => rm(paths.root, { recursive: true, force: true }),
+		cleanupErrors,
+	);
+
+	restoreEnvironment();
+	if (state.hiddenCredentialEnvironment) {
+		process.env[state.hiddenCredentialEnvironment.name] =
+			state.hiddenCredentialEnvironment.value;
+	}
+}
+
+// run failure
+
+function combineRunFailure(
+	runError: unknown,
+	cleanupErrors: unknown[],
+): unknown {
+	if (runError !== undefined && cleanupErrors.length > 0) {
+		return new AggregateError(
+			[runError, ...cleanupErrors],
+			"Agent run failed and cleanup also failed",
+		);
+	}
+	if (cleanupErrors.length === 1) return cleanupErrors[0];
+	if (cleanupErrors.length > 1) {
+		return new AggregateError(cleanupErrors, "Agent cleanup failed");
+	}
+	return runError;
+}
+
+// eval run
+
+async function executeEvalRun<TOutput extends JsonValue>(
+	input: GamaCodingAgentInput,
+	options:
+		| GamaCodingAgentHarnessOptions
+		| GamaCodingAgentHarnessWithOutput<TOutput>,
+	paths: EvalPaths,
+	state: EvalState,
+	signal: AbortSignal | undefined,
+	setArtifact: HarnessContext["setArtifact"],
+): Promise<SimpleHarnessResult<string | TOutput>> {
+	const selection = resolveModelSelection(options.model);
+	const sandboxIdentity = resolveSandboxIdentity();
+	const { modelRuntime, model } = await prepareEvalModel(
+		selection,
+		getAgentDir(),
+		paths.agentDir,
+		sandboxIdentity,
+		state,
+	);
+
+	await Promise.all([
+		mkdir(paths.workspace),
+		mkdir(paths.agentDir, { recursive: true }),
+	]);
+	await seedWorkspace(paths.workspace, options.workspaceFiles);
+
+	const transform = createPromptTransform(options.transformSystemPrompt);
+	const extensionFactories = transform.extension ? [transform.extension] : [];
+	const session = await openEvalSession(
+		options,
+		{
+			modelRuntime,
+			model,
+			workspace: paths.workspace,
+			root: paths.root,
+			extensionFactories,
+			signal,
+			setArtifact,
+		},
+		state,
+	);
+
+	await enterToolSandbox(paths.root, sandboxIdentity);
+	const steps: readonly AgentStep[] =
+		typeof input === "string" ? [{ type: "prompt", content: input }] : input;
+	const response = await runPromptSteps(session, steps, signal);
+	const systemPrompt =
+		transform.getPrompt() ?? getCurrentSystemPrompt(session.messages);
+	const diagnostics = buildRunDiagnostics(session, model, systemPrompt);
+	state.runDiagnostics = diagnostics;
+	verifySystemPrompt(systemPrompt, options);
+
+	const output =
+		"output" in options
+			? await options.output({
+					response,
+					session,
+					systemPrompt,
+					agentDir: paths.agentDir,
+				})
+			: response;
+	return { output, ...diagnostics };
+}
+
+// AGENT RUN -------------------------------------------------------------------
 
 async function runGamaCodingAgent<TOutput extends JsonValue>(
 	input: GamaCodingAgentInput,
 	signal: AbortSignal | undefined,
 	setArtifact: HarnessContext["setArtifact"],
-	options: GamaCodingAgentHarnessOptions | GamaCodingAgentHarnessWithOutput<TOutput>,
+	options:
+		| GamaCodingAgentHarnessOptions
+		| GamaCodingAgentHarnessWithOutput<TOutput>,
 ): Promise<SimpleHarnessResult<string | TOutput>> {
 	const startedAt = performance.now();
 	signal?.throwIfAborted();
-	const selection = resolveModelSelection(options.model);
-	const hostAgentDir = getAgentDir();
-	const sandboxIdentity = resolveSandboxIdentity();
-	const root = await mkdtemp(join(tmpdir(), "gama-eval-"));
-	const workspace = join(root, "workspace");
-	const isolatedHome = join(root, "home");
-	const agentDir = join(isolatedHome, ".gama", "agent");
-	const extensionFactories: InlineExtension[] = [];
-	let forcedSystemPrompt: string | undefined;
-	if (options.transformSystemPrompt) {
-		const transform = options.transformSystemPrompt;
-		extensionFactories.push({
-			name: "eval-system-prompt-transform",
-			hidden: true,
-			factory: (gama) => {
-				gama.on("before_agent_start", ({ systemPrompt }) => {
-					forcedSystemPrompt = transform(systemPrompt);
-					return { systemPrompt: forcedSystemPrompt };
-				});
-			},
-		});
-	}
-
-	let sessionManager: SessionStore | undefined;
-	let session: RunSession | undefined;
+	const paths = await createEvalPaths();
+	const state: EvalState = { cleanupErrors: [] };
+	const restoreEnvironment = applyIsolatedEnvironment(
+		paths.isolatedHome,
+		paths.agentDir,
+	);
 	let result: SimpleHarnessResult<string | TOutput> | undefined;
-	let runDiagnostics: GamaRunDiagnostics | undefined;
 	let runError: unknown;
-	const cleanupErrors: unknown[] = [];
-	let hiddenCredentialEnvironment: { name: string; value: string } | undefined;
-	const restoreEnvironment = applyIsolatedEnvironment(isolatedHome, agentDir);
+
 	try {
-		const authPath = join(hostAgentDir, "auth.json");
-		const credentials = new InMemoryCredentialStore();
-		const storedCredential = readStoredCredential(selection.provider, authPath);
-		if (storedCredential)
-			await credentials.modify(selection.provider, async () => storedCredential);
-		const modelRuntime = await ModelHub.create({ credentials });
-		await Promise.all([mkdir(workspace), mkdir(agentDir, { recursive: true })]);
-		await seedWorkspace(workspace, options.workspaceFiles);
-		const model = modelRuntime.getModel(selection.provider, selection.id);
-		if (!model) throw new Error(`Eval model not found: ${selection.provider}/${selection.id}`);
-		const auth = await modelRuntime.getAuth(model);
-		if (!auth) {
-			throw new Error(
-				`Eval model has no configured authentication: ${selection.provider}/${selection.id}`,
-			);
-		}
-		if (!storedCredential && auth.auth.apiKey) {
-			await modelRuntime.setRuntimeApiKey(selection.provider, auth.auth.apiKey);
-		}
-		if (sandboxIdentity) {
-			await clearIsolatedCredential(agentDir);
-			const credentialEnvironmentValue = auth.source ? process.env[auth.source] : undefined;
-			if (auth.source && /^[A-Z][A-Z0-9_]*$/.test(auth.source) && credentialEnvironmentValue) {
-				hiddenCredentialEnvironment = { name: auth.source, value: credentialEnvironmentValue };
-				delete process.env[auth.source];
-			}
-		}
-
-		const services = await createAgentSessionServices({
-			cwd: workspace,
-			modelRuntime,
-			resourceLoaderOptions: { extensionFactories },
-		});
-		signal?.throwIfAborted();
-		sessionManager = SessionStore.create(workspace, join(root, "sessions"));
-		setArtifact("runId", sessionManager.getSessionId());
-		session = (
-			await createAgentSessionFromServices({
-				services,
-				sessionManager,
-				model,
-				thinkingLevel: "off",
-				tools: options.tools,
-				noTools: options.noTools,
-				customTools: options.customTools,
-			})
-		).session;
-
-		const expectedInlinePaths = new Set(extensionFactories.map(({ name }) => `<inline:${name}>`));
-		const unexpectedExtensions = session.extensionRunner
-			.getExtensionPaths()
-			.filter((path) => !expectedInlinePaths.has(path));
-		if (unexpectedExtensions.length > 0) {
-			throw new Error(
-				`Isolated eval loaded unexpected extensions: ${unexpectedExtensions.join(", ")}`,
-			);
-		}
-
-		await enterToolSandbox(root, sandboxIdentity);
-		let response: string | undefined;
-		const steps =
-			typeof input === "string" ? [{ type: "prompt" as const, content: input }] : input;
-		let abortPromise: Promise<void> | undefined;
-		const abort = () => {
-			abortPromise ??= session!.abort();
-		};
-		signal?.addEventListener("abort", abort, { once: true });
-		try {
-			for (const step of steps) {
-				if (step.type === "reload") {
-					await session.reload();
-					continue;
-				}
-				response = await promptAgent(session, step.content, signal);
-			}
-		} finally {
-			signal?.removeEventListener("abort", abort);
-			if (abortPromise) await abortPromise;
-		}
-		if (response === undefined) {
-			throw new Error("No prompt steps");
-		}
-		const systemPrompt = forcedSystemPrompt ?? getCurrentSystemPrompt(session.messages);
-		const stats = session.getSessionStats();
-		const hasPricing = [model.cost, ...(model.cost.tiers ?? [])].some(
-			({ input: inputCost, output: outputCost, cacheRead, cacheWrite }) =>
-				inputCost > 0 || outputCost > 0 || cacheRead > 0 || cacheWrite > 0,
+		result = await executeEvalRun(
+			input,
+			options,
+			paths,
+			state,
+			signal,
+			setArtifact,
 		);
-		runDiagnostics = {
-			events: toTranscriptEvents(session.messages),
-			metadata: { systemPromptSha256: createHash("sha256").update(systemPrompt).digest("hex") },
-			usage: {
-				provider: model.provider,
-				model: model.id,
-				inputTokens: stats.tokens.input,
-				outputTokens: stats.tokens.output,
-				totalTokens: stats.tokens.total,
-				toolCalls: stats.toolCalls,
-				metadata: {
-					cacheReadTokens: stats.tokens.cacheRead,
-					cacheWriteTokens: stats.tokens.cacheWrite,
-					...(hasPricing ? { estimatedCostUsd: stats.cost } : {}),
-				},
-			},
-		};
-		verifySystemPrompt(systemPrompt, options);
-		const output =
-			"output" in options
-				? await options.output({ response, session, systemPrompt, agentDir })
-				: response;
-		result = { output, ...runDiagnostics };
 	} catch (error) {
 		runError = error;
 	} finally {
-		if (sessionManager) {
-			const sessionPath = sessionManager.getSessionFile();
-
-			if (!sessionPath || !existsSync(sessionPath)) {
-				cleanupErrors.push(new Error("No session file"));
-			} else {
-				await collect(
-					() =>
-						readFile(sessionPath, "utf8").then((text) =>
-							setArtifact(GAMA_SESSION_SNAPSHOT_ARTIFACT, text),
-						),
-					cleanupErrors,
-				);
-			}
-		}
-
-		await collect(() => session?.dispose(), cleanupErrors);
-		await collect(() => rm(root, { recursive: true, force: true }), cleanupErrors);
-
-		restoreEnvironment();
-		if (hiddenCredentialEnvironment) {
-			process.env[hiddenCredentialEnvironment.name] = hiddenCredentialEnvironment.value;
-		}
+		await cleanupEvalRun(state, paths, restoreEnvironment, setArtifact);
 	}
 
-	let failure = runError;
-	if (runError !== undefined && cleanupErrors.length > 0) {
-		failure = new AggregateError(
-			[runError, ...cleanupErrors],
-			"Agent run failed and cleanup also failed.",
-		);
-	} else if (cleanupErrors.length === 1) {
-		failure = cleanupErrors[0];
-	} else if (cleanupErrors.length > 1) {
-		failure = new AggregateError(cleanupErrors, "Agent cleanup failed.");
-	}
+	const failure = combineRunFailure(runError, state.cleanupErrors);
 	if (failure !== undefined) {
-		if (runDiagnostics) {
+		if (state.runDiagnostics) {
 			const partialRun = normalizeHarnessRun(input, {
-				...runDiagnostics,
+				...state.runDiagnostics,
 				errors: [failure],
 				timings: { totalMs: performance.now() - startedAt },
 			});
@@ -548,6 +867,8 @@ async function runGamaCodingAgent<TOutput extends JsonValue>(
 	return { ...result, timings: { totalMs: performance.now() - startedAt } };
 }
 
+// HARNESS ---------------------------------------------------------------------
+
 export function createGamaCodingAgentHarness<TOutput extends JsonValue>(
 	options: GamaCodingAgentHarnessWithOutput<TOutput>,
 ): Harness<GamaCodingAgentInput, TOutput>;
@@ -557,7 +878,9 @@ export function createGamaCodingAgentHarness(
 ): Harness<GamaCodingAgentInput, string>;
 
 export function createGamaCodingAgentHarness<TOutput extends JsonValue>(
-	options: GamaCodingAgentHarnessOptions | GamaCodingAgentHarnessWithOutput<TOutput> = {},
+	options:
+		| GamaCodingAgentHarnessOptions
+		| GamaCodingAgentHarnessWithOutput<TOutput> = {},
 ): Harness<GamaCodingAgentInput, string | TOutput> {
 	return createHarness<GamaCodingAgentInput, string | TOutput>({
 		name: options.name ?? "gama-harness",
@@ -566,21 +889,39 @@ export function createGamaCodingAgentHarness<TOutput extends JsonValue>(
 	});
 }
 
-export const DOCUMENTATION_EVAL_TOOLS = ["read", "write", "edit", "grep", "find", "ls"] as const;
+// CONSTANTS -------------------------------------------------------------------
+
+export const DOCUMENTATION_EVAL_TOOLS = [
+	"read",
+	"write",
+	"edit",
+	"grep",
+	"find",
+	"ls",
+] as const;
+
+// DOCUMENTATION ---------------------------------------------------------------
 
 export function resolveDocumentationVariant(
-	value: string | undefined = process.env.GAMA_EVAL_VARIANT,
+	value: string | undefined = process.env[ENV_VARIANT],
 ): DocumentationVariant {
 	if (value === "without_docs" || value === "with_docs") return value;
-	throw new TypeError('GAMA_EVAL_VARIANT must be "without_docs" or "with_docs".');
+	throw new TypeError(
+		'GAMA_EVAL_VARIANT must be "without_docs" or "with_docs"',
+	);
 }
+
+// gama documentation
 
 export function excludeGamaDocumentation(defaultPrompt: string): string {
 	const documentationStartMarker = "\n<docs>\n";
 	const documentationEndMarker = "\n</docs>";
 	const documentationStart = defaultPrompt.indexOf(documentationStartMarker);
 	if (documentationStart === -1) throw new Error("Missing docs section");
-	const documentationEnd = defaultPrompt.indexOf(documentationEndMarker, documentationStart);
+	const documentationEnd = defaultPrompt.indexOf(
+		documentationEndMarker,
+		documentationStart,
+	);
 	if (documentationEnd === -1) throw new Error("Incomplete docs section");
 	const cwdStart = defaultPrompt.lastIndexOf("\n<cwd>\n");
 	if (cwdStart < documentationEnd) throw new Error("Missing cwd section");
@@ -589,6 +930,8 @@ export function excludeGamaDocumentation(defaultPrompt: string): string {
 		defaultPrompt.slice(documentationEnd + documentationEndMarker.length)
 	);
 }
+
+// eval harness
 
 export function createGamaDocumentationEvalHarness<TOutput extends JsonValue>(
 	options: DocumentationHarnessWithOutput<TOutput>,
@@ -599,9 +942,11 @@ export function createGamaDocumentationEvalHarness(
 ): Harness<GamaCodingAgentInput, string>;
 
 export function createGamaDocumentationEvalHarness<TOutput extends JsonValue>(
-	options: DocumentationHarnessOptions | DocumentationHarnessWithOutput<TOutput> = {},
+	options:
+		| DocumentationHarnessOptions
+		| DocumentationHarnessWithOutput<TOutput> = {},
 ) {
-	if (process.env.GAMA_EVAL_CONTAINER !== "1" || !resolveSandboxIdentity()) {
+	if (process.env[ENV_CONTAINER] !== "1" || !resolveSandboxIdentity()) {
 		throw new Error("Container sandbox required");
 	}
 	const variant = resolveDocumentationVariant();
@@ -609,7 +954,9 @@ export function createGamaDocumentationEvalHarness<TOutput extends JsonValue>(
 		...options,
 		name: variant,
 		tools: options.tools ?? [...DOCUMENTATION_EVAL_TOOLS],
-		...(variant === "without_docs" ? { transformSystemPrompt: excludeGamaDocumentation } : {}),
+		...(variant === "without_docs"
+			? { transformSystemPrompt: excludeGamaDocumentation }
+			: {}),
 		expectedGamaDocumentation: variant === "with_docs",
 	});
 }

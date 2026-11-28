@@ -1,28 +1,67 @@
+// CONTAINER -------------------------------------------------------------------
+
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CONFIG_DIR_NAME, ENV_AGENT_DIR } from "@huranth/gama-harness";
+import {
+	ENV_ARTIFACT_DIR,
+	ENV_ARTIFACT_GID,
+	ENV_ARTIFACT_UID,
+	ENV_DOCKER,
+	ENV_MODEL,
+	ENV_PROVIDER,
+	ENV_RUNS,
+	ENV_SANDBOX_GID,
+	ENV_SANDBOX_UID,
+} from "./env.ts";
 import type { DocumentationVariant, EvalTask } from "./plan.ts";
 import { DOCUMENTATION_VARIANTS } from "./plan.ts";
 
-export const CONTAINER_EVALS_PREFIX = "/repo/packages/bench/";
+// CONSTANTS -------------------------------------------------------------------
 
-export type BuiltImages = Record<DocumentationVariant, { name: string; id: string }>;
+const CONTAINER_REPO = "/repo";
+
+const CONTAINER_PACKAGE = `${CONTAINER_REPO}/packages/bench`;
+
+const CONTAINER_AUTH = "/run/gama-eval-secrets/auth.json";
+
+const DEFAULT_SANDBOX_UID = 65532;
+
+const DEFAULT_SANDBOX_GID = 65532;
+
+export const CONTAINER_EVALS_PREFIX = `${CONTAINER_PACKAGE}/`;
+
+// TYPES -----------------------------------------------------------------------
+
+export type BuiltImages = Record<
+	DocumentationVariant,
+	{ name: string; id: string }
+>;
+
+// docker context
 
 type DockerContext = {
 	images: BuiltImages;
 	artifactDirectory: string;
 	authPath: string;
+	sandboxUid?: number;
+	sandboxGid?: number;
 	provider: string;
 	model: string;
 	runsPerVariant: number;
 };
 
+// PATHS -----------------------------------------------------------------------
+
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const repositoryRoot = resolve(packageRoot, "../..");
+
+// COMMANDS --------------------------------------------------------------------
 
 function execute(
 	command: string,
@@ -38,10 +77,20 @@ function execute(
 	return { status: result.status ?? 1, stdout: capture ? result.stdout : "" };
 }
 
+// require success
+
 function requireSuccess(command: string, args: readonly string[]): void {
 	const { status } = execute(command, args);
 	if (status !== 0) throw new Error(`Command failed: ${command}`);
 }
+
+// container runtime
+
+function containerRuntime(): string {
+	return process.env[ENV_DOCKER]?.trim() || "docker";
+}
+
+// BUILD -----------------------------------------------------------------------
 
 export function buildImages(): BuiltImages {
 	const hash = createHash("sha256").update(repositoryRoot).digest("hex");
@@ -51,7 +100,7 @@ export function buildImages(): BuiltImages {
 		with_docs: { name: `${prefix}-with-docs:local`, id: "" },
 	} satisfies BuiltImages;
 	for (const variant of DOCUMENTATION_VARIANTS) {
-		requireSuccess("docker", [
+		requireSuccess(containerRuntime(), [
 			"build",
 			"--target",
 			variant,
@@ -62,7 +111,7 @@ export function buildImages(): BuiltImages {
 			repositoryRoot,
 		]);
 		const inspected = execute(
-			"docker",
+			containerRuntime(),
 			["image", "inspect", "--format", "{{.Id}}", images[variant].name],
 			true,
 		);
@@ -76,14 +125,19 @@ export function buildImages(): BuiltImages {
 	return images;
 }
 
+// AUTH ------------------------------------------------------------------------
+
 function environment(name: string, value: string): string[] {
 	return ["--env", `${name}=${value}`];
 }
 
+// auth file
+
 export function requireEvalAuthFile(provider: string): string {
-	const agentDirectory = process.env.GAMA_CODING_AGENT_DIR
-		? resolve(process.env.GAMA_CODING_AGENT_DIR)
-		: join(homedir(), ".gama", "agent");
+	const configuredAgentDir = process.env[ENV_AGENT_DIR];
+	const agentDirectory = configuredAgentDir
+		? resolve(configuredAgentDir)
+		: join(homedir(), CONFIG_DIR_NAME, "agent");
 	const path = join(agentDirectory, "auth.json");
 
 	if (!existsSync(path) || !statSync(path).isFile()) {
@@ -108,6 +162,20 @@ export function requireEvalAuthFile(provider: string): string {
 	return path;
 }
 
+// sandbox id
+
+function sandboxId(name: string, fallback: number): number {
+	const value = process.env[name]?.trim();
+	if (!value) return fallback;
+
+	const id = Number(value);
+	if (!Number.isSafeInteger(id) || id < 1)
+		throw new Error(`Bad number: ${name}`);
+	return id;
+}
+
+// DOCKER ----------------------------------------------------------------------
+
 function dockerArgs(
 	context: DockerContext,
 	variant: DocumentationVariant,
@@ -122,29 +190,41 @@ function dockerArgs(
 		"--tmpfs",
 		"/tmp:rw,exec,mode=1777",
 		"--tmpfs",
-		"/repo/node_modules/.vite-temp:rw,exec,mode=1777",
+		`${CONTAINER_REPO}/node_modules/.vite-temp:rw,exec,mode=1777`,
 		"--mount",
 		`type=bind,source=${outputDirectory},target=/artifacts`,
-		...environment("GAMA_EVAL_ARTIFACT_DIR", "/artifacts"),
-		...environment("GAMA_EVAL_RUNS_PER_VARIANT", String(context.runsPerVariant)),
-		...environment("GAMA_EVAL_SANDBOX_UID", "65532"),
-		...environment("GAMA_EVAL_SANDBOX_GID", "65532"),
-		...environment("GAMA_PROVIDER", context.provider),
-		...environment("GAMA_MODEL", context.model),
+		...environment(ENV_ARTIFACT_DIR, "/artifacts"),
+		...environment(ENV_RUNS, String(context.runsPerVariant)),
+		...environment(
+			ENV_SANDBOX_UID,
+			String(context.sandboxUid ?? DEFAULT_SANDBOX_UID),
+		),
+		...environment(
+			ENV_SANDBOX_GID,
+			String(context.sandboxGid ?? DEFAULT_SANDBOX_GID),
+		),
+		...environment(ENV_PROVIDER, context.provider),
+		...environment(ENV_MODEL, context.model),
 	];
-	if (typeof process.getuid === "function" && typeof process.getgid === "function") {
+	if (
+		typeof process.getuid === "function" &&
+		typeof process.getgid === "function"
+	) {
 		args.push(
-			...environment("GAMA_EVAL_ARTIFACT_UID", String(process.getuid())),
-			...environment("GAMA_EVAL_ARTIFACT_GID", String(process.getgid())),
+			...environment(ENV_ARTIFACT_UID, String(process.getuid())),
+			...environment(ENV_ARTIFACT_GID, String(process.getgid())),
 		);
 	}
 	args.push(
 		"--mount",
-		`type=bind,source=${context.authPath},target=/run/gama-eval-secrets/auth.json,readonly`,
+		`type=bind,source=${context.authPath},` +
+			`target=${CONTAINER_AUTH},readonly`,
 	);
 	args.push(context.images[variant].name, ...entrypointArgs);
 	return args;
 }
+
+// docker context
 
 export function createDockerContext(
 	images: BuiltImages,
@@ -154,8 +234,19 @@ export function createDockerContext(
 	model: string,
 	runsPerVariant: number,
 ): DockerContext {
-	return { images, artifactDirectory, authPath, provider, model, runsPerVariant };
+	return {
+		images,
+		artifactDirectory,
+		authPath,
+		sandboxUid: sandboxId(ENV_SANDBOX_UID, DEFAULT_SANDBOX_UID),
+		sandboxGid: sandboxId(ENV_SANDBOX_GID, DEFAULT_SANDBOX_GID),
+		provider,
+		model,
+		runsPerVariant,
+	};
 }
+
+// RUN -------------------------------------------------------------------------
 
 export function discoverCases(
 	context: DockerContext,
@@ -163,7 +254,11 @@ export function discoverCases(
 	files: readonly string[],
 	vitestArgs: readonly string[],
 ): string {
-	const outputDirectory = join(context.artifactDirectory, "discovery", variant);
+	const outputDirectory = join(
+		context.artifactDirectory,
+		"discovery",
+		variant,
+	);
 	const args = dockerArgs(context, variant, outputDirectory, [
 		"--discover",
 		"--project",
@@ -171,10 +266,12 @@ export function discoverCases(
 		...files,
 		...vitestArgs,
 	]);
-	const { status } = execute("docker", args);
+	const { status } = execute(containerRuntime(), args);
 	if (status !== 0) throw new Error(`Discovery failed: ${variant}`);
 	return join(outputDirectory, "discovered-tests.json");
 }
+
+// TASKS -----------------------------------------------------------------------
 
 function taskDirectoryName(task: EvalTask): string {
 	const identity = JSON.stringify([
@@ -187,8 +284,17 @@ function taskDirectoryName(task: EvalTask): string {
 	return createHash("sha256").update(identity).digest("hex");
 }
 
-export function runTask(context: DockerContext, task: EvalTask): string | undefined {
-	const outputDirectory = join(context.artifactDirectory, "tasks", taskDirectoryName(task));
+// run task
+
+export function runTask(
+	context: DockerContext,
+	task: EvalTask,
+): string | undefined {
+	const outputDirectory = join(
+		context.artifactDirectory,
+		"tasks",
+		taskDirectoryName(task),
+	);
 	const testName = `${task.evalSet} ${task.caseId}`;
 	const exactName = `^${testName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`;
 	const args = dockerArgs(context, task.variant, outputDirectory, [
@@ -198,7 +304,7 @@ export function runTask(context: DockerContext, task: EvalTask): string | undefi
 		"--testNamePattern",
 		exactName,
 	]);
-	execute("docker", args);
+	execute(containerRuntime(), args);
 	const reportPath = join(outputDirectory, "vitest.json");
 	return existsSync(reportPath) ? reportPath : undefined;
 }
