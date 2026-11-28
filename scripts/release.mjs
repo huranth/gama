@@ -1,23 +1,35 @@
 #!/usr/bin/env node
 
+// RELEASE ---------------------------------------------------------------------
+
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { findPackageDirectories } from "./package-workspaces.mjs";
 import { getPublicWorkspacePackages } from "./release-packages.mjs";
+import { resolveBash } from "./bash.mjs";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const RELEASE_TARGET = process.argv[2];
 
 const BUMP_TYPES = new Set(["major", "minor", "patch"]);
 
-const cliPackageName = "@huranth/gama-harness";
+const cliPackageName = JSON.parse(
+	readFileSync(join("packages", "cli", "package.json"), "utf8"),
+).name;
 
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 
-if (!RELEASE_TARGET || (!BUMP_TYPES.has(RELEASE_TARGET) && !SEMVER_RE.test(RELEASE_TARGET))) {
+if (
+	!RELEASE_TARGET ||
+	(!BUMP_TYPES.has(RELEASE_TARGET) && !SEMVER_RE.test(RELEASE_TARGET))
+) {
 	console.error("Usage: node scripts/release.mjs <major|minor|patch|x.y.z>");
 	process.exit(1);
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 function commandForPlatform(command) {
 	if (process.platform !== "win32" || command.endsWith(".exe")) return command;
@@ -25,20 +37,11 @@ function commandForPlatform(command) {
 	return command;
 }
 
-function resolveBash() {
-	if (process.platform !== "win32") return "bash";
-	const candidates = [
-		process.env.BASH,
-		"C:\\Program Files\\Git\\bin\\bash.exe",
-		"C:\\Program Files\\Git\\usr\\bin\\bash.exe",
-		"C:\\msys64\\usr\\bin\\bash.exe",
-	];
-	return candidates.find((candidate) => candidate && existsSync(candidate)) ?? "bash";
-}
-
+// run
 function run(command, args, options = {}) {
 	console.log(`$ ${[command, ...args].join(" ")}`);
-	const useShell = process.platform === "win32" && (command === "npm" || command === "npx");
+	const useShell =
+		process.platform === "win32" && (command === "npm" || command === "npx");
 	const result = spawnSync(commandForPlatform(command), args, {
 		encoding: "utf8",
 		shell: useShell,
@@ -54,11 +57,15 @@ function run(command, args, options = {}) {
 	return result;
 }
 
+// VERSION ---------------------------------------------------------------------
+
 function getVersion() {
 	const versions = findPackageDirectories()
 		.map((directory) => {
 			try {
-				const pkg = JSON.parse(readFileSync(join(directory, "package.json"), "utf-8"));
+				const pkg = JSON.parse(
+					readFileSync(join(directory, "package.json"), "utf-8"),
+				);
 				return typeof pkg.version === "string" ? pkg.version : undefined;
 			} catch {
 				return undefined;
@@ -67,6 +74,9 @@ function getVersion() {
 		.filter((version) => version !== undefined);
 	return versions.sort(compareVersions).at(-1) ?? "0.0.0";
 }
+
+// registered npm
+// registered npm
 
 function assertPackagesAreRegisteredWithNpm() {
 	const packageNames = getPublicWorkspacePackages().map((pkg) => pkg.name);
@@ -87,7 +97,9 @@ function assertPackagesAreRegisteredWithNpm() {
 			continue;
 		}
 
-		const output = [result.stdout, result.stderr, result.error?.message].filter(Boolean).join("\n");
+		const output = [result.stdout, result.stderr, result.error?.message]
+			.filter(Boolean)
+			.join("\n");
 		if (output.includes("E404") || output.includes("404 Not Found")) {
 			unregisteredPackages.push(packageName);
 			continue;
@@ -98,9 +110,12 @@ function assertPackagesAreRegisteredWithNpm() {
 	}
 
 	if (unregisteredPackages.length > 0) {
-		const listing = unregisteredPackages.map((packageName) => `  ${packageName}`).join("\n");
+		const listing = unregisteredPackages
+			.map((packageName) => `  ${packageName}`)
+			.join("\n");
 		throw new Error(
-			"The following public workspace packages are not registered on npm:\n" +
+			"The following public workspace packages are not registered on " +
+				"npm:\n" +
 				`${listing}\nRegister them before running a release.`,
 		);
 	}
@@ -108,6 +123,7 @@ function assertPackagesAreRegisteredWithNpm() {
 	console.log("  All public workspace packages are registered on npm\n");
 }
 
+// compare versions
 function compareVersions(a, b) {
 	const aParts = a.split(".").map(Number);
 	const bParts = b.split(".").map(Number);
@@ -122,6 +138,7 @@ function compareVersions(a, b) {
 	return 0;
 }
 
+// lock entries
 function removeStaleWorkspaceLockEntries() {
 	const workspaceVersions = new Map(
 		getPublicWorkspacePackages().map((pkg) => [pkg.name, pkg.version]),
@@ -135,7 +152,10 @@ function removeStaleWorkspaceLockEntries() {
 			continue;
 		}
 		for (const [name, version] of workspaceVersions) {
-			if (path.endsWith(`/node_modules/${name}`) && pkg.version !== version) {
+			if (
+				path.endsWith(`/node_modules/${name}`) &&
+				pkg.version !== version
+			) {
 				delete lock.packages[path];
 				removed++;
 				break;
@@ -150,23 +170,36 @@ function removeStaleWorkspaceLockEntries() {
 	}
 }
 
+// STAGING ---------------------------------------------------------------------
+
 function stageChangedFiles() {
 	const output = run(
 		"git",
 		["ls-files", "-m", "-o", "-d", "--exclude-standard"],
-		{ capture: true }
+		{ capture: true },
 	).stdout;
-	const paths = [...new Set((output || "").split("\n").map((line) => line.trim()).filter(Boolean))];
+	const paths = [
+		...new Set(
+			(output || "")
+				.split("\n")
+				.map((line) => line.trim())
+				.filter(Boolean),
+		),
+	];
 	if (paths.length === 0) {
 		return;
 	}
 
-	const staged = spawnSync("git", ["add", "--", ...paths], { stdio: "inherit" });
+	const staged = spawnSync("git", ["add", "--", ...paths], {
+		stdio: "inherit",
+	});
 	if (staged.status !== 0) {
 		console.error("Command failed: git add");
 		process.exit(1);
 	}
 }
+
+// BUMP ------------------------------------------------------------------------
 
 function bumpOrSetVersion(target) {
 	const currentVersion = getVersion();
@@ -177,14 +210,22 @@ function bumpOrSetVersion(target) {
 	} else {
 		if (compareVersions(target, currentVersion) <= 0) {
 			console.error(
-				`Error: explicit version ${target} must be greater than current version ` +
+				`Error: explicit version ${target} must be greater than current ` +
+					`version ` +
 					`${currentVersion}.`,
 			);
 			process.exit(1);
 		}
 
 		console.log(`Setting explicit version (${target})...`);
-		run("npm", ["version", target, "-w", cliPackageName, "--no-git-tag-version", "--no-workspaces-update"]);
+		run("npm", [
+			"version",
+			target,
+			"-w",
+			cliPackageName,
+			"--no-git-tag-version",
+			"--no-workspaces-update",
+		]);
 		run(process.execPath, ["scripts/sync-versions.js"]);
 		run("npm", ["install", "--package-lock-only", "--ignore-scripts"]);
 	}
@@ -195,12 +236,15 @@ function bumpOrSetVersion(target) {
 	return getVersion();
 }
 
+// CHANGELOG -------------------------------------------------------------------
+
 function getChangelogs() {
 	return findPackageDirectories()
 		.map((directory) => join(directory, "CHANGELOG.md"))
 		.filter((path) => existsSync(path));
 }
 
+// for release
 function updateChangelogsForRelease(version) {
 	const date = new Date().toISOString().split("T")[0];
 	const changelogs = getChangelogs();
@@ -215,13 +259,14 @@ function updateChangelogsForRelease(version) {
 
 		const updated = content.replace(
 			"## [Unreleased]",
-			`## [${version}] - ${date}`
+			`## [${version}] - ${date}`,
 		);
 		writeFileSync(changelog, updated);
 		console.log(`  Updated ${changelog}`);
 	}
 }
 
+// unreleased section
 function addUnreleasedSection() {
 	const changelogs = getChangelogs();
 	const unreleasedSection = "## [Unreleased]\n\n";
@@ -231,14 +276,20 @@ function addUnreleasedSection() {
 
 		const updated = content.replace(
 			/^(# Changelog\n\n)/,
-			`$1${unreleasedSection}`
+			`$1${unreleasedSection}`,
 		);
 		writeFileSync(changelog, updated);
 		console.log(`  Added [Unreleased] to ${changelog}`);
 	}
 }
 
+// -----------------------------------------------------------------------------
+// RELEASE FLOW
+// -----------------------------------------------------------------------------
+
 console.log("\n=== Release Script ===\n");
+
+// GUARDS ----------------------------------------------------------------------
 
 console.log("Checking for uncommitted changes...");
 
@@ -259,6 +310,8 @@ console.log("Updating CHANGELOG.md files...");
 updateChangelogsForRelease(version);
 console.log();
 
+// ARTIFACTS -------------------------------------------------------------------
+
 console.log("Regenerating release artifacts...");
 run("npm", ["run", "install-lock"]);
 console.log();
@@ -275,7 +328,6 @@ console.log("Running tests...");
 run(resolveBash(), ["scripts/run-tests.sh"]);
 console.log();
 
-// Build once
 console.log("Building the public release...");
 run("npm", ["run", "build:public-release"]);
 console.log();
@@ -284,24 +336,37 @@ console.log("Checking the packed coding-agent consumer install...");
 run("npm", ["run", "check:package-install"]);
 console.log();
 
-// Commit first
 console.log("Committing and tagging...");
 stageChangedFiles();
 run("git", ["commit", "-m", `Release v${version}`]);
 run("git", ["tag", `v${version}`]);
 console.log();
 
+// PUBLISH ---------------------------------------------------------------------
+
 console.log("Publishing the public release...");
 
-const publish = spawnSync(process.execPath, ["scripts/publish.mjs"], { stdio: "inherit" });
+const publish = spawnSync(process.execPath, ["scripts/publish.mjs"], {
+	stdio: "inherit",
+});
 if (publish.status !== 0) {
-	console.error("\nPublish failed after the release commit and tag were created locally.");
-	console.error(`Recovery: commit and tag v${version} exist locally. Fix the cause, re-run`);
-	console.error("  node scripts/publish.mjs   (safe to repeat), then push the branch and tag.");
+	console.error(
+		"\nPublish failed after the release commit and tag were created locally.",
+	);
+	console.error(
+		`Recovery: commit and tag v${version} exist locally. Fix the cause, ` +
+			`re-run`,
+	);
+	console.error(
+		"  node scripts/publish.mjs   (safe to repeat), then push the branch " +
+			"and tag.",
+	);
 	console.error("Do not re-run release.mjs: it would bump the version again.");
 	process.exit(1);
 }
 console.log();
+
+// NEXT ------------------------------------------------------------------------
 
 console.log("Adding [Unreleased] sections for next cycle...");
 addUnreleasedSection();
@@ -312,11 +377,15 @@ stageChangedFiles();
 run("git", ["commit", "-m", "Add [Unreleased] section for next cycle"]);
 console.log();
 
+// PUSH ------------------------------------------------------------------------
+
 console.log("Pushing to remote...");
 
 const remotes = run("git", ["remote"], { capture: true }).stdout.trim();
 if (remotes) {
-	const branch = run("git", ["rev-parse", "--abbrev-ref", "HEAD"], { capture: true }).stdout.trim();
+	const branch = run("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+		capture: true,
+	}).stdout.trim();
 	run("git", ["push", "origin", branch]);
 	run("git", ["push", "origin", `v${version}`]);
 } else {

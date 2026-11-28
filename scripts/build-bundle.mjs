@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 
+// BUILD BUNDLE ----------------------------------------------------------------
+
 import {
 	chmodSync,
 	cpSync,
@@ -15,6 +17,8 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
+// STATE -----------------------------------------------------------------------
+
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 
 const repoRoot = resolve(scriptDir, "..");
@@ -26,6 +30,8 @@ const modelDistDir = join(repoRoot, "packages", "model", "dist");
 const cliDistDir = join(cliDir, "dist");
 
 const bundleDir = join(cliDistDir, "bundle");
+
+// CONSTANTS -------------------------------------------------------------------
 
 const banner = {
 	js:
@@ -42,6 +48,8 @@ const allowedExternalPackages = new Set([
 	"supports-color",
 ]);
 
+// PLUGINS ---------------------------------------------------------------------
+
 const lazyJitiPlugin = {
 	name: "lazy-jiti-transform",
 	setup(build) {
@@ -57,6 +65,8 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 
 let createJitiImpl;
+
+// create jiti
 
 export function createJiti(...args) {
 	createJitiImpl ??= require("jiti").createJiti;
@@ -92,6 +102,8 @@ const httpsProxyAgentNamedExportPlugin = {
 	},
 };
 
+// BUNDLE ----------------------------------------------------------------------
+
 function commonBuildOptions() {
 	return {
 		absWorkingDir: repoRoot,
@@ -113,12 +125,15 @@ function commonBuildOptions() {
 	};
 }
 
+// external imports
 function validateExternalImports(metafiles) {
 	const unexpected = new Set();
 	for (const metafile of metafiles) {
 		for (const input of Object.values(metafile.inputs)) {
 			for (const imported of input.imports) {
-				const allowed = isBuiltin(imported.path) || allowedExternalPackages.has(imported.path);
+				const allowed =
+					isBuiltin(imported.path) ||
+					allowedExternalPackages.has(imported.path);
 				if (!imported.external || allowed) {
 					continue;
 				}
@@ -132,10 +147,13 @@ function validateExternalImports(metafiles) {
 	}
 }
 
+// containing output
 function findContainingOutput(metafile, inputSuffix) {
 	const normalizedSuffix = inputSuffix.replaceAll("\\", "/");
 	for (const [outputPath, output] of Object.entries(metafile.outputs)) {
-		const inputs = Object.keys(output.inputs).map((inputPath) => inputPath.replaceAll("\\", "/"));
+		const inputs = Object.keys(output.inputs).map((inputPath) =>
+			inputPath.replaceAll("\\", "/"),
+		);
 		if (inputs.some((inputPath) => inputPath.endsWith(normalizedSuffix))) {
 			return resolve(repoRoot, outputPath);
 		}
@@ -143,15 +161,20 @@ function findContainingOutput(metafile, inputSuffix) {
 	throw new Error(`Could not locate bundled output containing ${inputSuffix}`);
 }
 
+// output bytes
 function outputBytes(metafiles) {
-	return metafiles.reduce(
-		(total, metafile) => {
-			const outputs = Object.values(metafile.outputs);
-			return total + outputs.reduce((subtotal, output) => subtotal + output.bytes, 0);
-		},
-		0,
-	);
+	return metafiles.reduce((total, metafile) => {
+		const outputs = Object.values(metafile.outputs);
+		return (
+			total +
+			outputs.reduce((subtotal, output) => subtotal + output.bytes, 0)
+		);
+	}, 0);
 }
+
+// -----------------------------------------------------------------------------
+// BUNDLE
+// -----------------------------------------------------------------------------
 
 for (const entry of [
 	join(cliDistDir, "cli.js"),
@@ -163,12 +186,17 @@ for (const entry of [
 ]) {
 	if (!existsSync(entry)) {
 		const missing = relative(repoRoot, entry);
-		throw new Error(`Bundle input is missing: ${missing}. Build the workspace packages first.`);
+		throw new Error(
+			`Bundle input is missing: ${missing}. Build the workspace packages ` +
+				`first.`,
+		);
 	}
 }
 
 rmSync(bundleDir, { force: true, recursive: true });
 mkdirSync(bundleDir, { recursive: true });
+
+// BUILD -----------------------------------------------------------------------
 
 const mainResult = await build({
 	...commonBuildOptions(),
@@ -198,10 +226,16 @@ const imageResizeOutput = findContainingOutput(mainMetafile, imageResizeDist);
 const configOutput = findContainingOutput(mainMetafile, configDist);
 
 const lazyEntryPoints = {
-	"bedrock-converse-stream": join(modelDistDir, "wire", "bedrock-converse-stream.js"),
+	"bedrock-converse-stream": join(
+		modelDistDir,
+		"wire",
+		"bedrock-converse-stream.js",
+	),
 	"codemode-worker": join(cliDistDir, "ext", "codemode", "worker.js"),
 	"image-resize-worker": join(cliDistDir, "utils", "image-resize-worker.js"),
 };
+
+// LAZY ------------------------------------------------------------------------
 
 const lazyResult = await build({
 	...commonBuildOptions(),
@@ -211,15 +245,26 @@ const lazyResult = await build({
 	splitting: false,
 });
 
-const imageResizeWorkerOutput = resolve(dirname(bedrockLoaderOutput), "image-resize-worker.js");
+const imageResizeWorkerOutput = resolve(
+	dirname(bedrockLoaderOutput),
+	"image-resize-worker.js",
+);
 if (dirname(imageResizeOutput) !== dirname(imageResizeWorkerOutput)) {
-	throw new Error("Image resize implementation and worker were emitted into different directories");
+	throw new Error(
+		"Image resize implementation and worker were emitted into different " +
+			"directories",
+	);
 }
 if (dirname(configOutput) !== dirname(bedrockLoaderOutput)) {
-	throw new Error("config.ts and the codemode worker were emitted into different directories");
+	throw new Error(
+		"config.ts and the codemode worker were emitted into different " +
+			"directories",
+	);
 }
 
 validateExternalImports([mainResult.metafile, lazyResult.metafile]);
+
+// LAUNCHER --------------------------------------------------------------------
 
 const cliLauncher = `#!/usr/bin/env node
 
@@ -243,12 +288,22 @@ const files = new Set(outputPaths).size + 1;
 const metafiles = [mainMetafile, lazyResult.metafile];
 
 const mib = (outputBytes(metafiles) + cliLauncher.length) / (1024 * 1024);
-console.log(`Built ${relative(repoRoot, bundleDir)} (${files} files, ${mib.toFixed(1)} MiB)`);
+console.log(
+	`Built ${relative(repoRoot, bundleDir)} (${files} files, ${mib.toFixed(1)} ` +
+		`MiB)`,
+);
+
+// -----------------------------------------------------------------------------
+// PUBLIC RELEASE
+// PUBLIC RELEASE --------------------------------------------------------------
 
 function preparePublicRelease() {
 	const releaseDir = join(cliDistDir, "public-release");
 	if (existsSync(releaseDir)) {
-		throw new Error("Public release output already exists. Rebuild before preparing it again.");
+		throw new Error(
+			"Public release output already exists. Rebuild before preparing it " +
+				"again.",
+		);
 	}
 	mkdirSync(join(releaseDir, "dist"), { recursive: true });
 	for (const entry of readdirSync(cliDistDir)) {
@@ -263,20 +318,33 @@ function preparePublicRelease() {
 		});
 	}
 
+	// manifests ------------------------------------------------------------------
+
 	const workspaceDirs = ["bus", "loop", "model", "script", "ui", "trace"];
 	const workspaces = new Map();
-	const packageJson = JSON.parse(readFileSync(join(cliDir, "package.json"), "utf8"));
+	const packageJson = JSON.parse(
+		readFileSync(join(cliDir, "package.json"), "utf8"),
+	);
 	const dependencies = {};
 
 	for (const directory of ["cli", ...workspaceDirs]) {
-		const manifestPath = join(repoRoot, "packages", directory, "package.json");
+		const manifestPath = join(
+			repoRoot,
+			"packages",
+			directory,
+			"package.json",
+		);
 		const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-		if (directory !== "cli") workspaces.set(manifest.name, { directory, manifest });
-		for (const [name, version] of Object.entries(manifest.dependencies ?? {})) {
+		if (directory !== "cli")
+			workspaces.set(manifest.name, { directory, manifest });
+		for (const [name, version] of Object.entries(
+			manifest.dependencies ?? {},
+		)) {
 			if (name.startsWith("@huranth/")) continue;
 			if (dependencies[name] && dependencies[name] !== version) {
 				throw new Error(
-					`Conflicting dependency versions for ${name}: ${dependencies[name]} and ${version}`,
+					`Conflicting dependency versions for ${name}: ` +
+						`${dependencies[name]} and ${version}`,
 				);
 			}
 			dependencies[name] = version;
@@ -285,11 +353,18 @@ function preparePublicRelease() {
 
 	const vendorDir = join(releaseDir, "dist", "vendor");
 	for (const { directory } of workspaces.values()) {
-		cpSync(join(repoRoot, "packages", directory, "dist"), join(vendorDir, directory), {
-			recursive: true,
-			filter: (source) => !source.endsWith(".js") && !source.endsWith(".map"),
-		});
+		cpSync(
+			join(repoRoot, "packages", directory, "dist"),
+			join(vendorDir, directory),
+			{
+				recursive: true,
+				filter: (source) =>
+					!source.endsWith(".js") && !source.endsWith(".map"),
+			},
+		);
 	}
+
+	// declarations ---------------------------------------------------------------
 
 	function rewriteDeclarations(directory) {
 		for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -301,34 +376,57 @@ function preparePublicRelease() {
 			if (!entry.name.endsWith(".d.ts")) continue;
 			const content = readFileSync(file, "utf8");
 			const internalImport = /(["'])(@huranth\/[\w-]+)(\/[^"']*)?\1/g;
-			const updated = content.replace(internalImport, (match, quote, name, subpath = "") => {
-				const workspace = workspaces.get(name);
-				if (!workspace) throw new Error(`Unknown internal declaration import: ${name}${subpath}`);
-				const exports = workspace.manifest.exports;
-				const key = subpath ? `.${subpath}` : ".";
-				let target = exports?.[key]?.types;
-				if (!target && subpath && exports) {
-					const wildcard = Object.keys(exports).find(
-						(item) => item.endsWith("/*") && key.startsWith(item.slice(0, -1)),
+			const updated = content.replace(
+				internalImport,
+				(match, quote, name, subpath = "") => {
+					const workspace = workspaces.get(name);
+					if (!workspace)
+						throw new Error(
+							`Unknown internal declaration import: ${name}${subpath}`,
+						);
+					const exports = workspace.manifest.exports;
+					const key = subpath ? `.${subpath}` : ".";
+					let target = exports?.[key]?.types;
+					if (!target && subpath && exports) {
+						const wildcard = Object.keys(exports).find(
+							(item) =>
+								item.endsWith("/*") &&
+								key.startsWith(item.slice(0, -1)),
+						);
+						if (wildcard)
+							target = exports[wildcard].types.replace(
+								"*",
+								key.slice(wildcard.length - 1),
+							);
+					}
+					target ??= subpath
+						? `./dist${subpath}.d.ts`
+						: workspace.manifest.types;
+					if (!target?.startsWith("./dist/")) {
+						throw new Error(
+							`Cannot resolve declaration import: ${name}${subpath}`,
+						);
+					}
+					const declaration = join(
+						vendorDir,
+						workspace.directory,
+						target.slice("./dist/".length),
 					);
-					if (wildcard) target = exports[wildcard].types.replace("*", key.slice(wildcard.length - 1));
-				}
-				target ??= subpath ? `./dist${subpath}.d.ts` : workspace.manifest.types;
-				if (!target?.startsWith("./dist/")) {
-					throw new Error(`Cannot resolve declaration import: ${name}${subpath}`);
-				}
-				const declaration = join(vendorDir, workspace.directory, target.slice("./dist/".length));
-				if (!existsSync(declaration)) throw new Error(`Missing declaration: ${declaration}`);
-				let specifier = relative(dirname(file), declaration)
-					.replaceAll("\\", "/")
-					.replace(/\.d\.ts$/, ".js");
-				if (!specifier.startsWith(".")) specifier = `./${specifier}`;
-				return `${quote}${specifier}${quote}`;
-			});
+					if (!existsSync(declaration))
+						throw new Error(`Missing declaration: ${declaration}`);
+					let specifier = relative(dirname(file), declaration)
+						.replaceAll("\\", "/")
+						.replace(/\.d\.ts$/, ".js");
+					if (!specifier.startsWith(".")) specifier = `./${specifier}`;
+					return `${quote}${specifier}${quote}`;
+				},
+			);
 			if (updated !== content) writeFileSync(file, updated);
 		}
 	}
 	rewriteDeclarations(join(releaseDir, "dist"));
+
+	// native ---------------------------------------------------------------------
 
 	const nativeDir = join(repoRoot, "packages", "ui", "native");
 	for (const platform of ["win32", "darwin", "linux"]) {
@@ -346,12 +444,21 @@ function preparePublicRelease() {
 	);
 	delete packageJson.devDependencies;
 	delete packageJson.scripts;
+	if (packageJson.gamaConfig) delete packageJson.gamaConfig.localVersion;
 	cpSync(join(cliDir, "CHANGELOG.md"), join(releaseDir, "CHANGELOG.md"));
 	cpSync(join(cliDir, "README.md"), join(releaseDir, "README.md"));
-	cpSync(join(cliDir, "LICENSE"), join(releaseDir, "LICENSE"));
-	writeFileSync(join(releaseDir, "package.json"), `${JSON.stringify(packageJson, null, "\t")}\n`);
+	const license = [join(cliDir, "LICENSE"), join(repoRoot, "LICENSE")].find(
+		existsSync,
+	);
+	if (license) cpSync(license, join(releaseDir, "LICENSE"));
+	writeFileSync(
+		join(releaseDir, "package.json"),
+		`${JSON.stringify(packageJson, null, "\t")}\n`,
+	);
 	console.log(`Prepared ${relative(repoRoot, releaseDir)}`);
 }
+
+// ENTRY -----------------------------------------------------------------------
 
 if (process.argv.includes("--public-release")) {
 	preparePublicRelease();

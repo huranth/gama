@@ -1,17 +1,45 @@
 #!/usr/bin/env node
 
+// RELEASE NOTES ---------------------------------------------------------------
+
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { commandForPlatform } from "./platform.mjs";
 
-const DEFAULT_REPO = "huranth/gama";
+// REPO ------------------------------------------------------------------------
+
+function repositorySlug() {
+	const manifest = JSON.parse(
+		readFileSync(
+			new URL("../packages/cli/package.json", import.meta.url),
+			"utf8",
+		),
+	);
+	const repository = manifest.repository;
+	const url = typeof repository === "string" ? repository : repository?.url;
+	const match =
+		typeof url === "string"
+			? /github\.com[/:]([^/]+\/[^/.]+?)(?:\.git)?$/.exec(url)
+			: null;
+	if (!match) throw new Error("Repository is not configured");
+	return match[1];
+}
+
+// CONSTANTS -------------------------------------------------------------------
+
+const DEFAULT_REPO = process.env.GITHUB_REPOSITORY || repositorySlug();
 
 const DEFAULT_BASE_PATH = "packages/cli";
 
 const DEFAULT_CHANGELOG = "packages/cli/CHANGELOG.md";
-
-const DEFAULT_FIX_SINCE_TAG = "v0.74.0";
 
 const URL_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
 
@@ -27,6 +55,8 @@ const OPTION_NAMES = new Set([
 	"--version",
 ]);
 
+// CLI -------------------------------------------------------------------------
+
 function printUsage() {
 	console.log(`Usage: node scripts/release-notes.mjs <command> [options]
 
@@ -36,7 +66,7 @@ Commands:
 
 extract options:
   --version <x.y.z>    Version to extract
-  --tag <vX.Y.Z>       Release tag used for repository links (defaults to v<version>)
+  --tag <vX.Y.Z>       Release tag used for repository links (default: v<version>)
   --changelog <path>   Changelog path (default: ${DEFAULT_CHANGELOG})
   --out <path>         Output file (default: stdout)
   --repo <owner/repo>  GitHub repository for generated links (default: ${DEFAULT_REPO})
@@ -45,16 +75,14 @@ extract options:
 fix-github-releases options:
   --repo <owner/repo>     GitHub repository to patch (default: ${DEFAULT_REPO})
   --tag <vX.Y.Z>          Patch only one release tag
-  --since-tag <vX.Y.Z>    Oldest release tag to patch (default: ${DEFAULT_FIX_SINCE_TAG})
+  --since-tag <vX.Y.Z>    Oldest release tag to patch (default: oldest local tag)
   --base-path <path>      Base path for relative changelog links (default: ${DEFAULT_BASE_PATH})
   --dry-run               Print releases that would change without updating GitHub
 `);
 }
 
-function commandForPlatform(command) {
-	return process.platform === "win32" ? `${command}.cmd` : command;
-}
-
+// for platform
+// run
 function run(command, args, options = {}) {
 	const result = spawnSync(commandForPlatform(command), args, {
 		cwd: options.cwd,
@@ -73,6 +101,8 @@ function run(command, args, options = {}) {
 	return result.stdout ?? "";
 }
 
+// PARSE -----------------------------------------------------------------------
+
 function parseOptions(args) {
 	const options = {
 		basePath: DEFAULT_BASE_PATH,
@@ -80,7 +110,7 @@ function parseOptions(args) {
 		dryRun: false,
 		out: undefined,
 		repo: DEFAULT_REPO,
-		sinceTag: DEFAULT_FIX_SINCE_TAG,
+		sinceTag: undefined,
 		tag: undefined,
 		version: undefined,
 	};
@@ -117,6 +147,7 @@ function parseOptions(args) {
 	return options;
 }
 
+// normalize tag
 function normalizeTag(tagOrVersion) {
 	if (!tagOrVersion) {
 		return undefined;
@@ -124,19 +155,24 @@ function normalizeTag(tagOrVersion) {
 	return tagOrVersion.startsWith("v") ? tagOrVersion : `v${tagOrVersion}`;
 }
 
+// version tag
 function versionFromTag(tag) {
 	return tag.startsWith("v") ? tag.slice(1) : tag;
 }
 
+// parse version
 function parseVersion(value) {
 	const text = versionFromTag(value).split("+")[0];
 	const dash = text.indexOf("-");
-	const core = (dash === -1 ? text : text.slice(0, dash)).split(".").map(Number);
+	const core = (dash === -1 ? text : text.slice(0, dash))
+		.split(".")
+		.map(Number);
 	const pre = dash === -1 ? [] : text.slice(dash + 1).split(".");
 
 	return { core, pre };
 }
 
+// compare prerelease
 function comparePrerelease(a, b) {
 	for (let i = 0; i < Math.max(a.length, b.length); i++) {
 		const left = a[i];
@@ -161,6 +197,7 @@ function comparePrerelease(a, b) {
 	return 0;
 }
 
+// compare versions
 function compareVersions(a, b) {
 	const left = parseVersion(a);
 	const right = parseVersion(b);
@@ -177,13 +214,19 @@ function compareVersions(a, b) {
 	return comparePrerelease(left.pre, right.pre);
 }
 
+// EXTRACT ---------------------------------------------------------------------
+
 function escapeRegExp(value) {
 	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+// changelog section
+// EXTRACT ---------------------------------------------------------------------
+
 function extractChangelogSection(changelog, version) {
 	const escaped = escapeRegExp(version);
-	const headingPattern = `^##\\s+(?:\\[${escaped}\\]|${escaped})(?:\\s+-\\s+\\d{4}-\\d{2}-\\d{2})?` +
+	const headingPattern =
+		`^##\\s+(?:\\[${escaped}\\]|${escaped})(?:\\s+-\\s+\\d{4}-\\d{2}-\\d{2})?` +
 		`\\s*$`;
 	const headingRe = new RegExp(headingPattern, "m");
 	const heading = headingRe.exec(changelog);
@@ -198,6 +241,10 @@ function extractChangelogSection(changelog, version) {
 	const section = nextHeading === -1 ? rest : rest.slice(0, nextHeading);
 	return section.trim();
 }
+
+// -----------------------------------------------------------------------------
+// LINKS
+// -----------------------------------------------------------------------------
 
 function splitLocalTarget(target) {
 	const hashIndex = target.indexOf("#");
@@ -216,20 +263,28 @@ function splitLocalTarget(target) {
 	};
 }
 
+// PATHS -----------------------------------------------------------------------
+
 function normalizePathPart(value) {
 	return value.replaceAll("\\", "/");
 }
 
+// base path
 function normalizeBasePath(basePath) {
-	const normalized = path.posix.normalize(normalizePathPart(basePath)).replace(/\/+$/, "");
+	const normalized = path.posix
+		.normalize(normalizePathPart(basePath))
+		.replace(/\/+$/, "");
 	return normalized === "." ? "" : normalized;
 }
 
+// repository path
 function resolveRepositoryPath(targetPath, basePath) {
 	const normalizedTarget = normalizePathPart(targetPath);
 	const joined = normalizedTarget.startsWith("/")
 		? path.posix.normalize(normalizedTarget.replace(/^\/+/, ""))
-		: path.posix.normalize(path.posix.join(normalizeBasePath(basePath), normalizedTarget));
+		: path.posix.normalize(
+				path.posix.join(normalizeBasePath(basePath), normalizedTarget),
+			);
 
 	if (joined === "." || joined.startsWith("../") || joined === "..") {
 		return undefined;
@@ -238,9 +293,12 @@ function resolveRepositoryPath(targetPath, basePath) {
 	return joined;
 }
 
+// directory target
 function isDirectoryTarget(originalPath) {
 	return originalPath.endsWith("/");
 }
+
+// LINKS -----------------------------------------------------------------------
 
 function normalizeLinkTarget(target, options) {
 	let canonicalTarget = target;
@@ -256,7 +314,8 @@ function normalizeLinkTarget(target, options) {
 		}
 	}
 
-	const isAnchor = canonicalTarget.startsWith("#") || canonicalTarget.startsWith("//");
+	const isAnchor =
+		canonicalTarget.startsWith("#") || canonicalTarget.startsWith("//");
 	if (isAnchor || URL_SCHEME_RE.test(canonicalTarget)) {
 		return canonicalTarget;
 	}
@@ -272,23 +331,32 @@ function normalizeLinkTarget(target, options) {
 	}
 
 	const route = isDirectoryTarget(pathPart) ? "tree" : "blob";
-	const encodedPath = encodeURI(repositoryPath).replace(/%25([0-9A-Fa-f]{2})/g, "%$1");
+	const encodedPath = encodeURI(repositoryPath).replace(
+		/%25([0-9A-Fa-f]{2})/g,
+		"%$1",
+	);
 	const base = `https://github.com/${options.repo}/${route}`;
 	return `${base}/${options.tag}/${encodedPath}${query}${fragment}`;
 }
 
+// note links
 function normalizeReleaseNoteLinks(markdown, options) {
 	const changes = [];
-	const normalized = markdown.replace(INLINE_MARKDOWN_LINK_RE, (match, prefix, target, suffix) => {
-		const normalizedTarget = normalizeLinkTarget(target, options);
-		if (normalizedTarget !== target) {
-			changes.push({ from: target, to: normalizedTarget });
-		}
-		return `${prefix}${normalizedTarget}${suffix}`;
-	});
+	const normalized = markdown.replace(
+		INLINE_MARKDOWN_LINK_RE,
+		(match, prefix, target, suffix) => {
+			const normalizedTarget = normalizeLinkTarget(target, options);
+			if (normalizedTarget !== target) {
+				changes.push({ from: target, to: normalizedTarget });
+			}
+			return `${prefix}${normalizedTarget}${suffix}`;
+		},
+	);
 
 	return { changes, markdown: normalized };
 }
+
+// OUTPUT ----------------------------------------------------------------------
 
 function writeOutput(content, outPath) {
 	if (outPath) {
@@ -299,8 +367,11 @@ function writeOutput(content, outPath) {
 	process.stdout.write(content);
 }
 
+// release notes
 function extractReleaseNotes(options) {
-	const version = options.version ?? (options.tag ? versionFromTag(options.tag) : undefined);
+	const version =
+		options.version ??
+		(options.tag ? versionFromTag(options.tag) : undefined);
 	if (!version) {
 		throw new Error("extract requires --version or --tag");
 	}
@@ -318,6 +389,10 @@ function extractReleaseNotes(options) {
 	writeOutput(markdown, options.out);
 }
 
+// -----------------------------------------------------------------------------
+// GITHUB
+// GITHUB ----------------------------------------------------------------------
+
 function listGithubReleases(repo) {
 	const jq = ".[] | {id, tag_name, body} | @json";
 	const args = ["api", `repos/${repo}/releases`, "--paginate", "--jq", jq];
@@ -328,6 +403,8 @@ function listGithubReleases(repo) {
 		.filter(Boolean)
 		.map((line) => JSON.parse(line));
 }
+
+// CHANGES ---------------------------------------------------------------------
 
 function uniqueChanges(changes) {
 	const seen = new Set();
@@ -343,20 +420,36 @@ function uniqueChanges(changes) {
 	return unique;
 }
 
+// github release
 function updateGithubRelease(repo, tag, body) {
 	const tempDir = mkdtempSync(path.join(tmpdir(), "gama-release-notes-"));
 	try {
 		const notesPath = path.join(tempDir, "notes.md");
 		writeFileSync(notesPath, body);
-		run("gh", ["release", "edit", tag, "--repo", repo, "--notes-file", notesPath], { capture: true });
+		run(
+			"gh",
+			["release", "edit", tag, "--repo", repo, "--notes-file", notesPath],
+			{ capture: true },
+		);
 	} finally {
 		rmSync(tempDir, { force: true, recursive: true });
 	}
 }
 
+// oldest tag
+function oldestTag() {
+	const result = spawnSync("git", ["tag", "--sort=version:refname"], {
+		encoding: "utf8",
+	});
+	const tags = (result.stdout ?? "").split("\n").map((tag) => tag.trim());
+	return tags.find((tag) => /^v\d+\.\d+\.\d+$/.test(tag)) ?? "v0.0.0";
+}
+
+// FIX -------------------------------------------------------------------------
+
 function fixGithubReleases(options) {
 	const tagFilter = normalizeTag(options.tag);
-	const sinceTag = normalizeTag(options.sinceTag);
+	const sinceTag = normalizeTag(options.sinceTag ?? oldestTag());
 	const allReleases = listGithubReleases(options.repo);
 	const matchingReleases = allReleases.filter(
 		(release) => !tagFilter || release.tag_name === tagFilter,
@@ -370,8 +463,8 @@ function fixGithubReleases(options) {
 		return compareVersions(release.tag_name, sinceTag) >= 0;
 	});
 	if (tagFilter && releases.length === 0) {
-		console.log(`Skipping ${tagFilter}: older than ${sinceTag}.`);
-		console.log(`${options.dryRun ? "Would update" : "Updated"} 0 releases.`);
+		console.log(`Skipping ${tagFilter}: older than ${sinceTag}`);
+		console.log(`${options.dryRun ? "Would update" : "Updated"} 0 releases`);
 		return;
 	}
 
@@ -401,10 +494,14 @@ function fixGithubReleases(options) {
 	}
 
 	const prefix = options.dryRun ? "Would update" : "Updated";
-	console.log(`${prefix} ${changedCount} release${changedCount === 1 ? "" : "s"}.`);
+	console.log(
+		`${prefix} ${changedCount} release${changedCount === 1 ? "" : "s"}`,
+	);
 }
 
 try {
+	// main -----------------------------------------------------------------------
+
 	const [command, ...args] = process.argv.slice(2);
 	if (!command || command === "--help") {
 		printUsage();

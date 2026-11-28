@@ -1,29 +1,47 @@
 #!/usr/bin/env node
 
+// PUBLISH ---------------------------------------------------------------------
+
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { commandForPlatform } from "./platform.mjs";
+
+// SETUP -----------------------------------------------------------------------
 
 const directory = "packages/cli/dist/public-release";
 
 const manifestPath = join(directory, "package.json");
 if (!existsSync(manifestPath)) {
-	throw new Error("Public release missing. Run npm run build:public-release first.");
+	throw new Error(
+		"Public release missing. Run npm run build:public-release first.",
+	);
 }
 
 const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-if (manifest.name !== "@huranth/gama-harness") {
+const cliPackageName = JSON.parse(
+	readFileSync(join("packages", "cli", "package.json"), "utf8"),
+).name;
+if (manifest.name !== cliPackageName) {
 	throw new Error(`Unexpected public release package: ${manifest.name}`);
 }
 
-const internalDependencies = Object.keys(manifest.dependencies ?? {}).filter((name) =>
-	name.startsWith("@huranth/"),
+const internalPrefix = `${cliPackageName.split("/")[0]}/`;
+const internalDependencies = Object.keys(manifest.dependencies ?? {}).filter(
+	(name) => name.startsWith(internalPrefix),
 );
 if (internalDependencies.length > 0) {
-	throw new Error(`Public release depends on internal packages: ${internalDependencies.join(", ")}`);
+	throw new Error(
+		`Public release depends on internal packages: ` +
+			`${internalDependencies.join(", ")}`,
+	);
 }
 
-const packages = [{ directory, name: manifest.name, version: manifest.version }];
+// STATE -----------------------------------------------------------------------
+
+const packages = [
+	{ directory, name: manifest.name, version: manifest.version },
+];
 
 const args = process.argv.slice(2);
 
@@ -40,7 +58,9 @@ if (tag?.startsWith("-")) {
 
 const unknownArgs = args.filter(
 	(arg, index) =>
-		arg !== "--dry-run" && arg !== "--tag" && !(tagIndex !== -1 && index === tagIndex + 1),
+		arg !== "--dry-run" &&
+		arg !== "--tag" &&
+		!(tagIndex !== -1 && index === tagIndex + 1),
 );
 
 if (unknownArgs.length > 0 || (tagIndex !== -1 && !tag)) {
@@ -48,9 +68,10 @@ if (unknownArgs.length > 0 || (tagIndex !== -1 && !tag)) {
 	process.exit(1);
 }
 
-function commandForPlatform(command) {
-	return process.platform === "win32" ? `${command}.cmd` : command;
-}
+// VALIDATE --------------------------------------------------------------------
+
+// run
+// run
 
 function run(command, args, options = {}) {
 	console.log(`$ ${[command, ...args].join(" ")}`);
@@ -70,22 +91,30 @@ function run(command, args, options = {}) {
 	return result;
 }
 
+// VALIDATE --------------------------------------------------------------------
+
 function assertBuildOutputExists(packageDir) {
 	if (!existsSync(join(packageDir, "dist"))) {
-		throw new Error(`${packageDir}/dist does not exist. Run npm run build before publishing.`);
+		throw new Error(
+			`${packageDir}/dist does not exist. Run npm run build before ` +
+				`publishing.`,
+		);
 	}
 }
 
+// validate pack
 function validatePack(packageDir) {
 	const packArgs = ["pack", "--dry-run", "--ignore-scripts", "--json"];
 	const result = run("npm", packArgs, { capture: true, cwd: packageDir });
 	const packed = JSON.parse(result.stdout)[0];
 	console.log(
-		`  ${packed.filename}: ${packed.files.length} files, ${packed.size} bytes packed, ` +
+		`  ${packed.filename}: ${packed.files.length} files, ${packed.size} ` +
+			`bytes packed, ` +
 			`${packed.unpackedSize} bytes unpacked`,
 	);
 }
 
+// is published
 function isPublished(name, version) {
 	const viewArgs = ["view", `${name}@${version}`, "version", "--json"];
 	const result = spawnSync(commandForPlatform("npm"), viewArgs, {
@@ -99,7 +128,10 @@ function isPublished(name, version) {
 	}
 
 	const output = [result.stdout, result.stderr].filter(Boolean).join("\n");
-	if (result.status !== 0 && (output.includes("E404") || output.includes("404 Not Found"))) {
+	if (
+		result.status !== 0 &&
+		(output.includes("E404") || output.includes("404 Not Found"))
+	) {
 		return false;
 	}
 
@@ -107,14 +139,15 @@ function isPublished(name, version) {
 	throw new Error(output ? `${reason}\n${output}` : reason);
 }
 
-const canAttestProvenance = Boolean(
-	process.env.ACTIONS_ID_TOKEN_REQUEST_URL || process.env.GITHUB_ACTIONS === "true",
-);
+// PUBLISH ---------------------------------------------------------------------
+
+const canAttestProvenance = Boolean(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);
 
 const packageStates = packages.map((pkg) => {
 	if (pkg.version.includes("-") && !tag) {
 		throw new Error(
-			`Prerelease ${pkg.name}@${pkg.version} needs an explicit --tag (for example --tag next).`,
+			`Prerelease ${pkg.name}@${pkg.version} needs an explicit --tag (for ` +
+				`example --tag next).`,
 		);
 	}
 	return { ...pkg, published: false };
@@ -130,10 +163,14 @@ for (const pkg of packageStates) {
 	pkg.published = isPublished(pkg.name, pkg.version);
 
 	if (pkg.published) {
-		console.log(`${pkg.name}@${pkg.version} is already published; validating package contents only.`);
+		console.log(
+			`${pkg.name}@${pkg.version} is already published; validating package ` +
+				`contents only.`,
+		);
 	} else {
 		console.log(
-			`${pkg.name}@${pkg.version} is not published; validating package contents ` +
+			`${pkg.name}@${pkg.version} is not published; validating package ` +
+				`contents ` +
 				"before publish.",
 		);
 	}
@@ -160,7 +197,9 @@ for (const pkg of packageStates) {
 	if (canAttestProvenance) {
 		publishArgs.push("--provenance");
 	} else {
-		console.log("Skipping provenance attestation: no CI OIDC token available.\n");
+		console.log(
+			"Skipping provenance attestation: no CI OIDC token available.\n",
+		);
 	}
 	run("npm", publishArgs, { cwd: pkg.directory });
 	console.log();

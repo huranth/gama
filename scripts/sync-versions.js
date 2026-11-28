@@ -1,14 +1,20 @@
 #!/usr/bin/env node
 
+// SYNC VERSIONS ---------------------------------------------------------------
+
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { findPackageDirectories } from "./package-workspaces.mjs";
 
+// SETUP -----------------------------------------------------------------------
+
 const generatedSuffixes = [join("cli", "install-lock")];
 
-const cliPackageName = "@huranth/gama-harness";
-
 const packageRoot = process.argv[2] ?? "packages";
+
+const cliPackageName = JSON.parse(
+	readFileSync(join(packageRoot, "cli", "package.json"), "utf8"),
+).name;
 
 const workspacePackages = findPackageDirectories(packageRoot)
 	.filter((directory) => !generatedSuffixes.some((suffix) => directory.endsWith(suffix)))
@@ -31,7 +37,8 @@ const internalPackages = publishedPackages.filter((pkg) => pkg.data.name !== cli
 const versions = new Set(internalPackages.map((pkg) => pkg.data.version));
 if (versions.size > 1) {
 	console.error("\nERROR: Internal packages do not have the same version.");
-	console.error("Run one of: npm run version:patch, version:minor, version:major");
+	console.error("Run one of: npm run version:patch, version:minor, " +
+		"version:major");
 	process.exit(1);
 }
 

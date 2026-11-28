@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Build binaries.
-# Usage flags.
-# Output: packages/cli/binaries/
+# BUILD BINARIES ---------------------------------------------------------------
 
 set -euo pipefail
 
@@ -12,6 +10,11 @@ SKIP_BUILD=false
 OFFLINE_MODEL_DATA=false
 PLATFORM=""
 OUTPUT_DIR=""
+
+PLATFORMS=(
+    darwin-arm64 darwin-x64 linux-x64
+    linux-arm64 windows-x64 windows-arm64
+)
 
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -43,16 +46,18 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ -n "$PLATFORM" ]]; then
-    case "$PLATFORM" in
-        darwin-arm64|darwin-x64|linux-x64|linux-arm64|windows-x64|windows-arm64)
-            ;;
-        *)
-            echo "Invalid platform: $PLATFORM"
-            echo "Valid platforms: darwin-arm64, darwin-x64, linux-x64, linux-arm64," \
-                 "windows-x64, windows-arm64"
-            exit 1
-            ;;
-    esac
+    supported=false
+    for candidate in "${PLATFORMS[@]}"; do
+        if [[ "$candidate" == "$PLATFORM" ]]; then
+            supported=true
+            break
+        fi
+    done
+    if [[ "$supported" == "false" ]]; then
+        echo "Invalid platform: $PLATFORM" >&2
+        echo "Valid platforms: ${PLATFORMS[*]}" >&2
+        exit 1
+    fi
 fi
 
 if [[ -z "$OUTPUT_DIR" ]]; then
@@ -62,7 +67,6 @@ if [[ "$OUTPUT_DIR" != /* ]]; then
     OUTPUT_DIR="$(pwd)/$OUTPUT_DIR"
 fi
 
-# Path canonical.
 REPO_ROOT="$(pwd -P)"
 if [[ -d "$OUTPUT_DIR" ]]; then
     OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd -P)"
@@ -76,7 +80,6 @@ else
     OUTPUT_DIR="$(cd "$OUTPUT_PARENT" && pwd -P)/$OUTPUT_NAME"
 fi
 
-# Protect repo.
 if [[ "$OUTPUT_DIR" == "/" || "$REPO_ROOT/" == "$OUTPUT_DIR/"* ]]; then
     echo "Refusing to use $OUTPUT_DIR as output directory." >&2
     exit 1
@@ -110,15 +113,15 @@ fi
 echo "Building binaries..."
 cd packages/cli
 
-rm -rf "$OUTPUT_DIR"
-mkdir -p "$OUTPUT_DIR"/{darwin-arm64,darwin-x64,linux-x64,linux-arm64,windows-x64,windows-arm64}
-touch "$OUTPUT_DIR/.gama-binaries"
-
 if [[ -n "$PLATFORM" ]]; then
     PLATFORMS=("$PLATFORM")
-else
-    PLATFORMS=(darwin-arm64 darwin-x64 linux-x64 linux-arm64 windows-x64 windows-arm64)
 fi
+
+rm -rf "$OUTPUT_DIR"
+for platform in "${PLATFORMS[@]}"; do
+    mkdir -p "$OUTPUT_DIR/$platform"
+done
+touch "$OUTPUT_DIR/.gama-binaries"
 
 for platform in "${PLATFORMS[@]}"; do
     echo "Building for $platform..."
@@ -145,7 +148,8 @@ for platform in "${PLATFORMS[@]}"; do
     cp package.json "$OUTPUT_DIR/$platform/"
     cp README.md "$OUTPUT_DIR/$platform/"
     cp CHANGELOG.md "$OUTPUT_DIR/$platform/"
-    cp ../../node_modules/@silvia-odwyer/photon-node/photon_rs_bg.wasm "$OUTPUT_DIR/$platform/"
+    cp ../../node_modules/@silvia-odwyer/photon-node/photon_rs_bg.wasm \
+        "$OUTPUT_DIR/$platform/"
     mkdir -p "$OUTPUT_DIR/$platform/theme"
     cp dist/term/theme/*.json "$OUTPUT_DIR/$platform/theme/"
     cp -r dist/core/html "$OUTPUT_DIR/$platform/"
@@ -154,20 +158,21 @@ for platform in "${PLATFORMS[@]}"; do
     native_platform="${platform/windows-/win32-}"
     native_path="native/${native_platform%-*}/prebuilds"
     mkdir -p "$OUTPUT_DIR/$platform/$native_path"
-    cp -R "../ui/$native_path/$native_platform" "$OUTPUT_DIR/$platform/$native_path/"
+    cp -R "../ui/$native_path/$native_platform" \
+        "$OUTPUT_DIR/$platform/$native_path/"
 done
 
-# Create archives
 cd "$OUTPUT_DIR"
 
 for platform in "${PLATFORMS[@]}"; do
     if [[ "$platform" == windows-* ]]; then
-        # Windows (zip)
         echo "Creating gama-$platform.zip..."
         (cd "$platform" && zip -r ../gama-$platform.zip .)
     else
         echo "Creating gama-$platform.tar.gz..."
-        mv "$platform" gama && tar -czf gama-$platform.tar.gz gama && mv gama "$platform"
+        mv "$platform" gama &&
+            tar -czf gama-$platform.tar.gz gama &&
+            mv gama "$platform"
     fi
 done
 
@@ -175,7 +180,8 @@ echo "Extracting archives for testing..."
 for platform in "${PLATFORMS[@]}"; do
     rm -rf "$platform"
     if [[ "$platform" == windows-* ]]; then
-        mkdir -p "$platform" && (cd "$platform" && unzip -q ../gama-$platform.zip)
+        mkdir -p "$platform" &&
+            (cd "$platform" && unzip -q ../gama-$platform.zip)
     else
         tar -xzf gama-$platform.tar.gz && mv gama "$platform"
     fi

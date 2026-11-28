@@ -1,7 +1,10 @@
+// RELEASE PACKAGES ------------------------------------------------------------
+
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { findPackageDirectories } from "./package-workspaces.mjs";
 
+// workspace packages
 export function getPublicWorkspacePackages() {
 	return findPackageDirectories()
 		.map((directory) => ({

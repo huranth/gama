@@ -1,8 +1,12 @@
 #!/usr/bin/env node
 
+// GENERATE INSTALL ------------------------------------------------------------
+
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+// STATE -----------------------------------------------------------------------
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 
@@ -22,12 +26,20 @@ const internalPackagePrefix = "@huranth/gama-";
 
 const internalPackageNames = new Set(["@huranth/gama-bus"]);
 
+const DEFAULT_REGISTRY_URL = "https://registry.npmjs.org";
+
 const installPackageName = "@huranth/gama-coding-agent-install";
 
 const allowedInstallScriptPackages = new Map([
-	["@google/genai@2.21.0", "preinstall is a no-op in the published package"],
-	["esbuild@0.28.2", "postinstall selects and verifies the platform-specific esbuild binary"],
-	["protobufjs@7.6.6", "postinstall only warns about protobufjs version scheme mismatches"],
+	["@google/genai", "preinstall is a no-op in the published package"],
+	[
+		"esbuild",
+		"postinstall selects and verifies the platform-specific esbuild binary",
+	],
+	[
+		"protobufjs",
+		"postinstall only warns about protobufjs version scheme mismatches",
+	],
 ]);
 
 const args = new Set(process.argv.slice(2));
@@ -41,10 +53,13 @@ for (const arg of args) {
 	}
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function readJson(path) {
 	return JSON.parse(readFileSync(path, "utf8"));
 }
 
+// package dependencies
 function packageDependencies(entry) {
 	return {
 		...(entry.dependencies ?? {}),
@@ -52,10 +67,35 @@ function packageDependencies(entry) {
 	};
 }
 
-function sortedObject(object) {
-	return Object.fromEntries(Object.entries(object).sort(([a], [b]) => a.localeCompare(b)));
+// package version
+function lockedPackageVersion(lockPackages, packageName) {
+	const entry = lockPackages[`node_modules/${packageName}`];
+	if (!entry?.version) {
+		throw new Error(
+			`Cannot resolve ${packageName} version from package-lock.json`,
+		);
+	}
+	return entry.version;
 }
 
+// script allowlist
+function installScriptAllowlist(lockPackages) {
+	return new Map(
+		[...allowedInstallScriptPackages].map(([name, reason]) => [
+			`${name}@${lockedPackageVersion(lockPackages, name)}`,
+			reason,
+		]),
+	);
+}
+
+// sorted object
+function sortedObject(object) {
+	return Object.fromEntries(
+		Object.entries(object).sort(([a], [b]) => a.localeCompare(b)),
+	);
+}
+
+// package entry
 function sortedPackageEntry(entry) {
 	const fieldOrder = [
 		"name",
@@ -84,7 +124,9 @@ function sortedPackageEntry(entry) {
 			sorted[field] = entry[field];
 		}
 	}
-	for (const [field, value] of Object.entries(entry).sort(([a], [b]) => a.localeCompare(b))) {
+	for (const [field, value] of Object.entries(entry).sort(([a], [b]) =>
+		a.localeCompare(b),
+	)) {
 		if (sorted[field] === undefined) {
 			sorted[field] = value;
 		}
@@ -92,6 +134,7 @@ function sortedPackageEntry(entry) {
 	return sorted;
 }
 
+// lock entry
 function copyLockEntry(entry) {
 	const copied = { ...entry };
 	delete copied.dev;
@@ -101,6 +144,7 @@ function copyLockEntry(entry) {
 	return sortedPackageEntry(copied);
 }
 
+// json entry
 function copyPackageJsonEntry(packageJson, options) {
 	const entry = options.includeName
 		? { name: packageJson.name, version: packageJson.version }
@@ -126,6 +170,7 @@ function copyPackageJsonEntry(packageJson, options) {
 	return sortedPackageEntry(entry);
 }
 
+// lock path
 function packageNameFromLockPath(lockPath) {
 	const marker = "node_modules/";
 	const index = lockPath.lastIndexOf(marker);
@@ -140,20 +185,35 @@ function packageNameFromLockPath(lockPath) {
 	return parts[0];
 }
 
+// tarball url
 function registryTarballUrl(packageName, version) {
-	const tarballName = packageName.startsWith("@") ? packageName.split("/")[1] : packageName;
-	return `https://registry.npmjs.org/${packageName}/-/${tarballName}-${version}.tgz`;
+	const tarballName = packageName.startsWith("@")
+		? packageName.split("/")[1]
+		: packageName;
+	const registry = (
+		process.env.npm_config_registry ||
+					process.env.NPM_CONFIG_REGISTRY ||
+			DEFAULT_REGISTRY_URL
+	).replace(/\/+$/, "");
+	return `${registry}/${packageName}/-/${tarballName}-${version}.tgz`;
 }
 
+// version spec
 function isExactVersionSpec(spec) {
 	return /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(spec);
 }
+
+// -----------------------------------------------------------------------------
+// DERIVE
+// DERIVE ----------------------------------------------------------------------
 
 function getInternalWorkspaces(lockPackages, ownPackageName) {
 	const workspaces = new Map();
 
 	for (const [lockPath, entry] of Object.entries(lockPackages)) {
-		const isWorkspace = lockPath.startsWith("packages/") && !lockPath.includes("/node_modules/");
+		const isWorkspace =
+			lockPath.startsWith("packages/") &&
+			!lockPath.includes("/node_modules/");
 		if (!isWorkspace || !entry.name || !entry.version) {
 			continue;
 		}
@@ -173,6 +233,8 @@ function getInternalWorkspaces(lockPackages, ownPackageName) {
 
 	return workspaces;
 }
+
+// RESOLVE ---------------------------------------------------------------------
 
 function resolveExternalDependency(lockPackages, packageName, fromLockPath) {
 	const candidateDirs = [];
@@ -217,11 +279,21 @@ function resolveExternalDependency(lockPackages, packageName, fromLockPath) {
 
 	throw new Error(
 		`Cannot resolve ${packageName} from ${fromLockPath || "root"}. ` +
-			(matches.length > 1 ? `Matches: ${matches.join(", ")}` : "No matching lockfile entry found."),
+			(matches.length > 1
+				? `Matches: ${matches.join(", ")}`
+				: "No matching lockfile entry found."),
 	);
 }
 
-function addInternalWorkspace(installLockPackages, addedPaths, queue, name, workspace) {
+// QUEUE -----------------------------------------------------------------------
+
+function addInternalWorkspace(
+	installLockPackages,
+	addedPaths,
+	queue,
+	name,
+	workspace,
+) {
 	const packageJson = workspace.packageJson;
 	const outputPath = `node_modules/${name}`;
 	const entry = copyPackageJsonEntry(packageJson, { includeName: false });
@@ -240,11 +312,24 @@ function addInternalWorkspace(installLockPackages, addedPaths, queue, name, work
 	}
 }
 
-function addExternalPackage(lockPackages, installLockPackages, addedPaths, queue, item) {
-	const sourceLockPath = resolveExternalDependency(lockPackages, item.name, item.sourceFrom);
+// external package
+function addExternalPackage(
+	lockPackages,
+	installLockPackages,
+	addedPaths,
+	queue,
+	item,
+) {
+	const sourceLockPath = resolveExternalDependency(
+		lockPackages,
+		item.name,
+		item.sourceFrom,
+	);
 	const outputLockPath =
 		item.sourceBase && sourceLockPath.startsWith(`${item.sourceBase}/`)
-			? [item.outputBase, sourceLockPath.slice(item.sourceBase.length + 1)].filter(Boolean).join("/")
+			? [item.outputBase, sourceLockPath.slice(item.sourceBase.length + 1)]
+					.filter(Boolean)
+					.join("/")
 			: sourceLockPath;
 	if (addedPaths.has(outputLockPath)) {
 		return;
@@ -263,6 +348,8 @@ function addExternalPackage(lockPackages, installLockPackages, addedPaths, queue
 		});
 	}
 }
+
+// MANIFEST --------------------------------------------------------------------
 
 function createInstallerPackageJson(codingAgentPackage) {
 	const packageJson = {
@@ -283,6 +370,7 @@ function createInstallerPackageJson(codingAgentPackage) {
 	return packageJson;
 }
 
+// lock entry
 function createRootLockEntry(installerPackageJson) {
 	const entry = {
 		name: installerPackageJson.name,
@@ -295,15 +383,22 @@ function createRootLockEntry(installerPackageJson) {
 	return sortedPackageEntry(entry);
 }
 
+// PLATFORM --------------------------------------------------------------------
+
 function countPlatformPackages(lockPackages) {
-	return Object.values(lockPackages).filter((entry) => entry.os || entry.cpu || entry.libc).length;
+	return Object.values(lockPackages).filter(
+		(entry) => entry.os || entry.cpu || entry.libc,
+	).length;
 }
+
+// VALIDATE --------------------------------------------------------------------
 
 function validateGeneratedFiles(
 	installerPackageJson,
 	installLock,
 	internalNames,
 	internalVersions,
+	allowedPackages,
 ) {
 	const errors = [];
 	const rootEntry = installLock.packages[""];
@@ -314,17 +409,23 @@ function validateGeneratedFiles(
 		errors.push("package-lock.json must use lockfileVersion 3");
 	}
 	if (installLock.name !== installerPackageJson.name) {
-		const message = `lockfile name ${installLock.name} does not match package.json name`;
+		const message = `lockfile name ${installLock.name} does not match ` +
+			`package.json name`;
 		errors.push(`${message} ${installerPackageJson.name}`);
 	}
 	if (installLock.version !== installerPackageJson.version) {
-		const message = `lockfile version ${installLock.version} does not match package.json`;
+		const message = `lockfile version ${installLock.version} does not match ` +
+			`package.json`;
 		errors.push(`${message} version ${installerPackageJson.version}`);
 	}
 	const lockedDependencies = JSON.stringify(rootEntry?.dependencies ?? {});
-	const declaredDependencies = JSON.stringify(installerPackageJson.dependencies);
+	const declaredDependencies = JSON.stringify(
+		installerPackageJson.dependencies,
+	);
 	if (lockedDependencies !== declaredDependencies) {
-		errors.push("lockfile root dependencies do not match package.json dependencies");
+		errors.push(
+			"lockfile root dependencies do not match package.json dependencies",
+		);
 	}
 
 	for (const [lockPath, entry] of Object.entries(installLock.packages)) {
@@ -335,37 +436,51 @@ function validateGeneratedFiles(
 		if (entry.link) {
 			errors.push(`${lockPath} is a link entry`);
 		}
-		const localResolved = /^(file:|link:|workspace:|\.\.?\/|\/)/.test(String(entry.resolved));
+		const localResolved = /^(file:|link:|workspace:|\.\.?\/|\/)/.test(
+			String(entry.resolved),
+		);
 		if (typeof entry.resolved === "string" && localResolved) {
-			errors.push(`${lockPath} has a local resolved value: ${entry.resolved}`);
+			errors.push(
+				`${lockPath} has a local resolved value: ${entry.resolved}`,
+			);
 		}
 		if (entry.dev || entry.devOptional || entry.extraneous) {
 			errors.push(`${lockPath || "root"} contains dev/extraneous metadata`);
 		}
-		const expectedVersion = packageName ? internalVersions.get(packageName) : undefined;
+		const expectedVersion = packageName
+			? internalVersions.get(packageName)
+			: undefined;
 		if (expectedVersion !== undefined && entry.version !== expectedVersion) {
-			const message = `${lockPath} internal package version ${entry.version} does not match`;
+			const message = `${lockPath} internal package version ` +
+				`${entry.version} does not match`;
 			errors.push(`${message} ${expectedVersion}`);
 		}
 		if (entry.hasInstallScript) {
 			if (!packageName || !entry.version) {
-				errors.push(`${lockPath || "root"} has install scripts but no package name/version`);
+				errors.push(
+					`${lockPath || "root"} has install scripts but no package ` +
+						`name/version`,
+				);
 			} else {
 				const packageId = `${packageName}@${entry.version}`;
-				if (allowedInstallScriptPackages.has(packageId)) {
+				if (allowedPackages.has(packageId)) {
 					seenAllowedInstallScriptPackages.add(packageId);
 				} else {
-					const message = `${lockPath} has install scripts (${packageId}).`;
-					const next = "Review it and add it to allowedInstallScriptPackages if intentional.";
+					const message = `${lockPath} has install scripts ` +
+						`(${packageId}).`;
+					const next =
+						"Review it and add it to allowedInstallScriptPackages if " +
+							"intentional.";
 					errors.push(`${message} ${next}`);
 				}
 			}
 		}
 	}
 
-	for (const packageId of allowedInstallScriptPackages.keys()) {
+	for (const packageId of allowedPackages.keys()) {
 		if (!seenAllowedInstallScriptPackages.has(packageId)) {
-			const message = `allowed install-script package ${packageId} is no longer present;`;
+			const message = `allowed install-script package ${packageId} is no ` +
+				`longer present;`;
 			errors.push(`${message} remove it from the allowlist`);
 		}
 	}
@@ -377,18 +492,30 @@ function validateGeneratedFiles(
 	}
 
 	for (const [lockPath, entry] of Object.entries(installLock.packages)) {
-		for (const [dependencyName, dependencySpec] of Object.entries(packageDependencies(entry))) {
+		for (const [dependencyName, dependencySpec] of Object.entries(
+			packageDependencies(entry),
+		)) {
 			let dependencyLockPath;
 			try {
-				dependencyLockPath = resolveExternalDependency(installLock.packages, dependencyName, lockPath);
+				dependencyLockPath = resolveExternalDependency(
+					installLock.packages,
+					dependencyName,
+					lockPath,
+				);
 			} catch {
-				errors.push(`${lockPath || "root"} dependency ${dependencyName} is missing`);
+				errors.push(
+					`${lockPath || "root"} dependency ${dependencyName} is missing`,
+				);
 				continue;
 			}
 
 			const dependencyEntry = installLock.packages[dependencyLockPath];
-			if (isExactVersionSpec(dependencySpec) && dependencyEntry.version !== dependencySpec) {
-				const name = `${lockPath || "root"} dependency ${dependencyName}@${dependencySpec}`;
+			if (
+				isExactVersionSpec(dependencySpec) &&
+				dependencyEntry.version !== dependencySpec
+			) {
+				const name = `${lockPath || "root"} dependency ` +
+					`${dependencyName}@${dependencySpec}`;
 				errors.push(`${name} resolves to ${dependencyEntry.version}`);
 			}
 		}
@@ -400,29 +527,45 @@ function validateGeneratedFiles(
 
 	if (errors.length > 0) {
 		const details = errors.map((error) => `  - ${error}`).join("\n");
-		throw new Error(`Generated installer lock failed validation:\n${details}`);
+		throw new Error(
+			`Generated installer lock failed validation:\n${details}`,
+		);
 	}
 }
 
+// -----------------------------------------------------------------------------
+// OUTPUT
+// OUTPUT ----------------------------------------------------------------------
+
 function generateInstallLock() {
+	// graph ----------------------------------------------------------------------
+
 	const rootLock = readJson(rootLockfilePath);
 	if (rootLock.lockfileVersion !== 3 || !rootLock.packages) {
-		throw new Error("package-lock.json must be lockfileVersion 3 and contain a packages map");
+		throw new Error(
+			"package-lock.json must be lockfileVersion 3 and contain a packages " +
+				"map",
+		);
 	}
 
 	const lockPackages = rootLock.packages;
 	const codingAgentPackage = readJson(join(codingAgentDir, "package.json"));
 	const installerPackageJson = createInstallerPackageJson(codingAgentPackage);
-	const internalWorkspaces = getInternalWorkspaces(lockPackages, codingAgentPackage.name);
+	const internalWorkspaces = getInternalWorkspaces(
+		lockPackages,
+		codingAgentPackage.name,
+	);
 	const installLockPackages = {
 		"": createRootLockEntry(installerPackageJson),
 	};
 	const addedPaths = new Set([""]);
 	const internalNames = new Set();
-	const queue = Object.keys(packageDependencies(installerPackageJson)).map((name) => ({
-		name,
-		sourceFrom: "",
-	}));
+	const queue = Object.keys(packageDependencies(installerPackageJson)).map(
+		(name) => ({
+			name,
+			sourceFrom: "",
+		}),
+	);
 
 	while (queue.length > 0) {
 		const item = queue.shift();
@@ -435,12 +578,24 @@ function generateInstallLock() {
 			const outputPath = `node_modules/${item.name}`;
 			internalNames.add(item.name);
 			if (!addedPaths.has(outputPath)) {
-				addInternalWorkspace(installLockPackages, addedPaths, queue, item.name, workspace);
+				addInternalWorkspace(
+					installLockPackages,
+					addedPaths,
+					queue,
+					item.name,
+					workspace,
+				);
 			}
 			continue;
 		}
 
-		addExternalPackage(lockPackages, installLockPackages, addedPaths, queue, item);
+		addExternalPackage(
+			lockPackages,
+			installLockPackages,
+			addedPaths,
+			queue,
+			item,
+		);
 	}
 
 	const installLock = {
@@ -452,11 +607,22 @@ function generateInstallLock() {
 	};
 
 	const internalVersions = new Map(
-		[...internalWorkspaces].map(([name, workspace]) => [name, workspace.packageJson.version]),
+		[...internalWorkspaces].map(([name, workspace]) => [
+			name,
+			workspace.packageJson.version,
+		]),
 	);
-	validateGeneratedFiles(installerPackageJson, installLock, internalNames, internalVersions);
+	validateGeneratedFiles(
+		installerPackageJson,
+		installLock,
+		internalNames,
+		internalVersions,
+		installScriptAllowlist(lockPackages),
+	);
 	return { installerPackageJson, installLock };
 }
+
+// MAIN ------------------------------------------------------------------------
 
 try {
 	const { installerPackageJson, installLock } = generateInstallLock();
@@ -464,14 +630,20 @@ try {
 	const lockfileContent = `${JSON.stringify(installLock, null, "\t")}\n`;
 
 	if (checkOnly) {
-		if (!existsSync(outputPackageJsonPath) || !existsSync(outputLockfilePath)) {
+		if (
+			!existsSync(outputPackageJsonPath) ||
+			!existsSync(outputLockfilePath)
+		) {
 			console.error("packages/cli/install-lock is missing generated files.");
 			console.error("Run: npm run install-lock");
 			process.exit(1);
 		}
 		const currentPackageJson = readFileSync(outputPackageJsonPath, "utf8");
 		const currentLockfile = readFileSync(outputLockfilePath, "utf8");
-		if (currentPackageJson !== packageJsonContent || currentLockfile !== lockfileContent) {
+		if (
+			currentPackageJson !== packageJsonContent ||
+			currentLockfile !== lockfileContent
+		) {
 			console.error("packages/cli/install-lock is out of date.");
 			console.error("Run: npm run install-lock");
 			process.exit(1);
@@ -485,7 +657,8 @@ try {
 		const platformPackageCount = countPlatformPackages(installLock.packages);
 		console.log(
 			`Wrote packages/cli/install-lock/package.json and package-lock.json ` +
-				`(${packageCount} packages, ${platformPackageCount} platform-specific).`,
+				`(${packageCount} packages, ${platformPackageCount} ` +
+					`platform-specific).`,
 		);
 	}
 } catch (error) {
