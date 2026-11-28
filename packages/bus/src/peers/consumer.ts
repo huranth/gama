@@ -1,3 +1,5 @@
+// CONSUMER --------------------------------------------------------------------
+
 import type { Op } from "../patch/index.ts";
 import { awaitWithContext, BACKGROUND_CONTEXT } from "../scope/index.ts";
 import type {
@@ -15,14 +17,22 @@ import type {
 	ServiceSubscription,
 	ServiceSubscriptionSnapshot,
 } from "../types.ts";
-import { RemoteServiceError, toError } from "./errors.ts";
+
+import { assertRemotable, RemoteServiceError, toError } from "./errors.ts";
 import { ServiceSlot } from "./handle.ts";
 import { InstanceDirectory, type InstanceDirectoryEntry } from "./instances.ts";
 import { ReplicatedStateReplica, serviceDeliveryContext } from "./state.ts";
+import { sameAddress } from "./wire.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 type ErrorReporter = (error: Error) => void;
 
+// member kind
+
 type ServiceMemberKind = ServiceMemberSnapshot["kind"];
+
+// singleton binding
 
 interface SingletonBinding {
 	facade: ServiceFacade;
@@ -32,23 +42,24 @@ interface SingletonBinding {
 	revision: number;
 }
 
+// keyed instance
+
 interface KeyedInstance extends InstanceDirectoryEntry {
 	readonly facade: ServiceFacade;
 }
 
-function sameAddress(
-	left: ServiceInstanceAddress | undefined,
-	right: ServiceInstanceAddress | undefined,
-): boolean {
-	if (left === undefined || right === undefined) return left === right;
-	return left.key === right.key && left.generation === right.generation;
-}
+// GUARDS ----------------------------------------------------------------------
 
 function isContext(value: unknown): value is Context {
 	if (typeof value !== "object" || value === null) return false;
 	const candidate = value as Partial<Context>;
-	return typeof candidate.value === "function" && typeof candidate.toString === "function";
+	return (
+		typeof candidate.value === "function" &&
+		typeof candidate.toString === "function"
+	);
 }
+
+// VALIDATION ------------------------------------------------------------------
 
 function validateMembers(
 	members: readonly ServiceMemberSnapshot[],
@@ -62,6 +73,8 @@ function validateMembers(
 	}
 	return result;
 }
+
+// reset snapshot
 
 function validateResetSnapshot(
 	snapshot: ServiceSubscriptionSnapshot,
@@ -78,7 +91,9 @@ function validateResetSnapshot(
 	const keys = new Set<string>();
 	for (const instance of snapshot.instances) {
 		if (
-			mode === "singleton" ? instance.instance !== undefined : instance.instance === undefined
+			mode === "singleton"
+				? instance.instance !== undefined
+				: instance.instance === undefined
 		) {
 			throw new Error("Invalid address");
 		}
@@ -87,12 +102,17 @@ function validateResetSnapshot(
 			keys.add(instance.instance.key);
 		}
 		for (const member of instance.members) {
-			if (member.kind === "state" && (member.ops.length !== 1 || member.ops[0]?.[0] !== "r")) {
+			if (
+				member.kind === "state" &&
+				(member.ops.length !== 1 || member.ops[0]?.[0] !== "r")
+			) {
 				throw new Error("Full reset required");
 			}
 		}
 	}
 }
+
+// MEMBER SLOTS ----------------------------------------------------------------
 
 class MemberSlot {
 	readonly #serviceId: string;
@@ -111,7 +131,10 @@ class MemberSlot {
 	constructor(
 		serviceId: string,
 		member: string,
-		invoke: (args: readonly JsonValue[], context: Context) => Promise<JsonValue | undefined>,
+		invoke: (
+			args: readonly JsonValue[],
+			context: Context,
+		) => Promise<JsonValue | undefined>,
 		isActive: () => boolean,
 		assertAccess: () => void,
 		reportError: ErrorReporter,
@@ -172,10 +195,14 @@ class MemberSlot {
 		return this.#kind !== undefined || this.#expectedKind !== undefined;
 	}
 
-	#subscribe(listener: Parameters<ReplicatedState<JsonValue>["subscribe"]>[0]): () => void {
+	#subscribe(
+		listener: Parameters<ReplicatedState<JsonValue>["subscribe"]>[0],
+	): () => void {
 		this.#assertAccess();
 		if (typeof listener !== "function") {
-			throw new TypeError("Replicated state subscription listener must be a function");
+			throw new TypeError(
+				"Replicated state subscription listener must be a function",
+			);
 		}
 		this.#expect("state");
 		return this.#state.subscribe(listener);
@@ -185,14 +212,16 @@ class MemberSlot {
 		if (this.#expectedKind !== undefined && this.#expectedKind !== kind) {
 			throw new RemoteServiceError(
 				"service_member_mismatch",
-				`Remote service member ${this.#serviceId}.${this.#member} was used as two different kinds`,
+				`Remote service member ${this.#serviceId}.${this.#member} was ` +
+					`used as two different kinds`,
 			);
 		}
 		this.#expectedKind = kind;
 		if (this.#kind !== undefined && this.#kind !== kind) {
 			throw new RemoteServiceError(
 				"service_member_mismatch",
-				`Remote service member ${this.#serviceId}.${this.#member} is ${this.#kind}, not ${kind}`,
+				`Remote service member ${this.#serviceId}.${this.#member} is ` +
+					`${this.#kind}, not ${kind}`,
 			);
 		}
 	}
@@ -213,7 +242,8 @@ class MemberSlot {
 			return Promise.reject(
 				new RemoteServiceError(
 					"service_invalid_value",
-					`Remote service method ${this.#serviceId}.${this.#member} requires a trailing Context`,
+					`Remote service method ${this.#serviceId}.${this.#member} ` +
+						`requires a trailing Context`,
 				),
 			);
 		}
@@ -221,6 +251,8 @@ class MemberSlot {
 		return this.#invoke(businessArgs, context);
 	}
 }
+
+// FACADES ---------------------------------------------------------------------
 
 class ServiceFacade {
 	readonly #serviceId: string;
@@ -276,14 +308,23 @@ class ServiceFacade {
 		for (const member of members.values()) {
 			const slot = this.#slots.get(member.name);
 			if (member.kind === "state") {
-				(slot ?? this.#slot(member.name)).hydrate(member.sequence, member.ops, context);
+				(slot ?? this.#slot(member.name)).hydrate(
+					member.sequence,
+					member.ops,
+					context,
+				);
 			} else {
 				slot?.setDescription(member.kind);
 			}
 		}
 	}
 
-	update(member: string, sequence: number, ops: readonly Op[], context: Context): void {
+	update(
+		member: string,
+		sequence: number,
+		ops: readonly Op[],
+		context: Context,
+	): void {
 		if (this.#descriptions.get(member) !== "state") {
 			throw new Error(`Non-state member: ${this.#serviceId}.${member}`);
 		}
@@ -306,7 +347,9 @@ class ServiceFacade {
 				this.#transport.invoke(
 					{
 						serviceId: this.#serviceId,
-						...(this.#address === undefined ? {} : { instance: this.#address }),
+						...(this.#address === undefined
+							? {}
+							: { instance: this.#address }),
 						member,
 						args,
 					},
@@ -322,6 +365,8 @@ class ServiceFacade {
 		return slot;
 	}
 }
+
+// KEYED BINDINGS --------------------------------------------------------------
 
 class KeyedBinding<T> {
 	readonly #service: Service<T>;
@@ -350,10 +395,15 @@ class KeyedBinding<T> {
 		this.#assertAccess = assertAccess;
 		this.#onEmpty = onEmpty;
 		this.#bound = bound;
-		this.#instances = new InstanceDirectory({ ready: false, onError: reportError });
+		this.#instances = new InstanceDirectory({
+			ready: false,
+			onError: reportError,
+		});
 	}
 
-	observe(handler: (service: T, context: Context) => void | Promise<void>): () => void {
+	observe(
+		handler: (service: T, context: Context) => void | Promise<void>,
+	): () => void {
 		if (this.#closed) throw new Error("Binding closed");
 		let stopped = false;
 		const stop = this.#instances.observe<T>((service, context) => {
@@ -393,7 +443,8 @@ class KeyedBinding<T> {
 		this.#bound = bound;
 		const revision = ++this.#revision;
 		await this.#reset(context, false);
-		if (this.#closed || this.#revision !== revision || this.#bound !== bound) return;
+		if (this.#closed || this.#revision !== revision || this.#bound !== bound)
+			return;
 		if (bound && this.#instances.observerCount > 0) {
 			await this.#beginStart(revision);
 		}
@@ -453,8 +504,14 @@ class KeyedBinding<T> {
 			throw new Error(`Wrong snapshot: ${this.#service.id}`);
 		}
 		this.#subscription = subscription;
-		for (const snapshot of subscription.snapshot.instances)
-			this.#spawn(snapshot, serviceDeliveryContext());
+		try {
+			for (const snapshot of subscription.snapshot.instances)
+				this.#spawn(snapshot, serviceDeliveryContext());
+		} catch (error) {
+			this.#subscription = undefined;
+			await subscription.close(BACKGROUND_CONTEXT);
+			throw error;
+		}
 		subscription.activate();
 		this.#instances.ready();
 	}
@@ -464,12 +521,22 @@ class KeyedBinding<T> {
 		try {
 			switch (update.type) {
 				case "reset": {
-					validateResetSnapshot(update.snapshot, this.#service.id, "keyed");
+					validateResetSnapshot(
+						update.snapshot,
+						this.#service.id,
+						"keyed",
+					);
 					const snapshots = new Map(
-						update.snapshot.instances.map((snapshot) => [snapshot.instance!.key, snapshot]),
+						update.snapshot.instances.map((snapshot) => [
+							snapshot.instance!.key,
+							snapshot,
+						]),
 					);
 					for (const instance of [...this.#instances.values()]) {
-						if (snapshots.get(instance.key)?.instance?.generation !== instance.generation) {
+						if (
+							snapshots.get(instance.key)?.instance?.generation !==
+							instance.generation
+						) {
 							this.#instances.remove(instance);
 						}
 					}
@@ -493,10 +560,16 @@ class KeyedBinding<T> {
 					break;
 				}
 				case "state": {
-					if (update.instance === undefined) throw new Error("Missing address");
+					if (update.instance === undefined)
+						throw new Error("Missing address");
 					const instance = this.#instances.get(update.instance.key);
 					if (instance?.generation !== update.instance.generation) return;
-					instance.facade.update(update.member, update.sequence, update.ops, context);
+					instance.facade.update(
+						update.member,
+						update.sequence,
+						update.ops,
+						context,
+					);
 					break;
 				}
 			}
@@ -531,6 +604,8 @@ class KeyedBinding<T> {
 	}
 }
 
+// SERVICE BINDING -------------------------------------------------------------
+
 export class RemoteServiceBindingImpl implements RemoteServiceBinding {
 	readonly #transport: RemoteServiceTransport;
 	readonly #allowlist = new Set<string>();
@@ -548,7 +623,9 @@ export class RemoteServiceBindingImpl implements RemoteServiceBinding {
 		this.#transport = options.transport;
 		const ids = options.services.map(({ id }) => id);
 		if (new Set(ids).size !== ids.length)
-			throw new TypeError("Remote service binding has duplicate service IDs");
+			throw new TypeError(
+				"Remote service binding has duplicate service IDs",
+			);
 		for (const id of ids) {
 			this.#allowlist.add(id);
 		}
@@ -558,11 +635,15 @@ export class RemoteServiceBindingImpl implements RemoteServiceBinding {
 	}
 
 	use<T>(service: Service<T>): T {
-		this.#assertRemotable(service);
+		assertRemotable(service);
 		this.#assertAvailable(service.id, "singleton");
 		let binding = this.#singletons.get(service.id);
 		if (binding !== undefined) return binding.facade.proxy as T;
-		binding = { facade: undefined as unknown as ServiceFacade, active: true, revision: 0 };
+		binding = {
+			facade: undefined as unknown as ServiceFacade,
+			active: true,
+			revision: 0,
+		};
 		binding.facade = new ServiceFacade(
 			service.id,
 			undefined,
@@ -578,7 +659,13 @@ export class RemoteServiceBindingImpl implements RemoteServiceBinding {
 			const starting = this.#startSingleton(service.id, binding, revision);
 			binding.starting = starting;
 			void starting.catch((error: unknown) => {
-				if (binding.active && binding.revision === revision && !this.#disposed && this.#bound) {
+				if (binding.starting === starting) binding.starting = undefined;
+				if (
+					binding.active &&
+					binding.revision === revision &&
+					!this.#disposed &&
+					this.#bound
+				) {
 					this.#reportError(toError(error));
 				}
 			});
@@ -590,7 +677,7 @@ export class RemoteServiceBindingImpl implements RemoteServiceBinding {
 		service: Service<T>,
 		handler: (service: T, context: Context) => void | Promise<void>,
 	): () => void {
-		this.#assertRemotable(service);
+		assertRemotable(service);
 		this.#assertAvailable(service.id, "keyed");
 		let binding = this.#keyed.get(service.id) as KeyedBinding<T> | undefined;
 		if (binding === undefined) {
@@ -657,7 +744,8 @@ export class RemoteServiceBindingImpl implements RemoteServiceBinding {
 		const completion = (async () => {
 			const results = await Promise.allSettled(transitions);
 			const errors = results.filter(
-				(result): result is PromiseRejectedResult => result.status === "rejected",
+				(result): result is PromiseRejectedResult =>
+					result.status === "rejected",
 			);
 			if (errors.length > 0)
 				throw new AggregateError(
@@ -687,7 +775,8 @@ export class RemoteServiceBindingImpl implements RemoteServiceBinding {
 		this.#keyed.clear();
 		const results = await Promise.allSettled(closes);
 		const errors = results.filter(
-			(result): result is PromiseRejectedResult => result.status === "rejected",
+			(result): result is PromiseRejectedResult =>
+				result.status === "rejected",
 		);
 		if (errors.length > 0)
 			throw new AggregateError(
@@ -708,7 +797,11 @@ export class RemoteServiceBindingImpl implements RemoteServiceBinding {
 				if (!binding.active || binding.revision !== revision) return;
 				try {
 					if (update.type === "reset") {
-						validateResetSnapshot(update.snapshot, serviceId, "singleton");
+						validateResetSnapshot(
+							update.snapshot,
+							serviceId,
+							"singleton",
+						);
 						const snapshot = update.snapshot.instances[0];
 						if (snapshot === undefined) binding.facade.clear();
 						else binding.facade.install(snapshot, context);
@@ -719,8 +812,16 @@ export class RemoteServiceBindingImpl implements RemoteServiceBinding {
 							throw new Error("Unexpected address");
 						}
 						binding.facade.install(update.snapshot, context);
-					} else if (update.type === "state" && update.instance === undefined) {
-						binding.facade.update(update.member, update.sequence, update.ops, context);
+					} else if (
+						update.type === "state" &&
+						update.instance === undefined
+					) {
+						binding.facade.update(
+							update.member,
+							update.sequence,
+							update.ops,
+							context,
+						);
 					}
 				} catch (error) {
 					this.#reportError(toError(error));
@@ -728,7 +829,12 @@ export class RemoteServiceBindingImpl implements RemoteServiceBinding {
 			},
 			BACKGROUND_CONTEXT,
 		);
-		if (!binding.active || this.#disposed || !this.#bound || binding.revision !== revision) {
+		if (
+			!binding.active ||
+			this.#disposed ||
+			!this.#bound ||
+			binding.revision !== revision
+		) {
 			await subscription.close(BACKGROUND_CONTEXT);
 			return;
 		}
@@ -742,21 +848,22 @@ export class RemoteServiceBindingImpl implements RemoteServiceBinding {
 			throw new Error(`Invalid snapshot: ${serviceId}`);
 		}
 		binding.subscription = subscription;
-		binding.facade.install(snapshot.instances[0]!, serviceDeliveryContext());
+		try {
+			binding.facade.install(
+				snapshot.instances[0]!,
+				serviceDeliveryContext(),
+			);
+		} catch (error) {
+			delete binding.subscription;
+			await subscription.close(BACKGROUND_CONTEXT);
+			throw error;
+		}
 		subscription.activate();
 	}
 
 	#assertHandleAccess(): void {
 		if (this.#disposed) throw new Error("Binding disposed");
 		this.#assertAccess();
-	}
-
-	#assertRemotable(service: { readonly id: string; readonly local: boolean }): void {
-		if (service.local)
-			throw new RemoteServiceError(
-				"service_not_allowed",
-				`Service ${service.id} is process-local`,
-			);
 	}
 
 	#assertAvailable(serviceId: string, mode: "singleton" | "keyed"): void {

@@ -1,3 +1,5 @@
+// REPLICATED STATE ------------------------------------------------------------
+
 import {
 	applyImmutable,
 	isBase,
@@ -20,10 +22,23 @@ import type {
 	ReplicatedStateSourceFrame,
 	ReplicatedStateSourceOptions,
 } from "../types.ts";
-import { throwCollectedErrors, toError } from "./errors.ts";
+import {
+	reportErrorAsync,
+	reportSafely,
+	throwCollectedErrors,
+	toError,
+} from "./errors.ts";
 import { registerReplicatedStateInternals } from "./state-internals.ts";
 
-type StateListener<T> = (value: T, context: Context, delivery: ReplicatedStateDelivery) => void;
+// TYPES -----------------------------------------------------------------------
+
+type StateListener<T> = (
+	value: T,
+	context: Context,
+	delivery: ReplicatedStateDelivery,
+) => void;
+
+// state delivery
 
 type StateDelivery<T> = {
 	readonly value: T;
@@ -31,7 +46,15 @@ type StateDelivery<T> = {
 	readonly delivery: ReplicatedStateDelivery;
 };
 
-type SourceListener = (ops: readonly Op[], sequence: number, context: Context) => void;
+// source listener
+
+type SourceListener = (
+	ops: readonly Op[],
+	sequence: number,
+	context: Context,
+) => void;
+
+// publication
 
 type Publication<T> = {
 	readonly value: T;
@@ -40,29 +63,38 @@ type Publication<T> = {
 	readonly context: Context;
 };
 
+// CONSTANTS -------------------------------------------------------------------
+
 export const MAX_PENDING = 100;
+
+const LISTENER_FAILURE = "Replicated state listeners failed";
+
+// CONTEXT ---------------------------------------------------------------------
 
 export function serviceDeliveryContext(): Context {
 	return BACKGROUND_CONTEXT;
 }
 
+// GUARDS ----------------------------------------------------------------------
+
 function assertCursor(cursor: number, kind: "snapshot" | "frame"): void {
 	if (!Number.isSafeInteger(cursor))
-		throw new TypeError(`Replicated state source ${kind} cursor must be a safe integer`);
+		throw new TypeError(
+			`Replicated state source ${kind} cursor must be a safe integer`,
+		);
 }
+
+// promise like
 
 function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
 	return (
-		((typeof value === "object" && value !== null) || typeof value === "function") &&
+		((typeof value === "object" && value !== null) ||
+			typeof value === "function") &&
 		typeof (value as { then?: unknown }).then === "function"
 	);
 }
 
-function reportErrorAsync(error: Error): void {
-	queueMicrotask(() => {
-		throw error;
-	});
-}
+// ATTACHMENT ------------------------------------------------------------------
 
 export function attachReplicatedStateSource<T>(
 	source: ReplicatedStateSource<T>,
@@ -86,6 +118,8 @@ export function attachReplicatedStateSource<T>(
 	}
 }
 
+// STATE SUBSCRIBER ------------------------------------------------------------
+
 class StateSubscriber<T> {
 	readonly #listener: StateListener<T>;
 	readonly #reportError: (error: Error) => void;
@@ -94,7 +128,10 @@ class StateSubscriber<T> {
 	#started = false;
 	#closed = false;
 
-	constructor(listener: StateListener<T>, reportError: (error: Error) => void) {
+	constructor(
+		listener: StateListener<T>,
+		reportError: (error: Error) => void,
+	) {
 		this.#listener = listener;
 		this.#reportError = reportError;
 	}
@@ -112,10 +149,18 @@ class StateSubscriber<T> {
 	drain(): void {
 		if (this.#running || this.#closed) return;
 		this.#running = true;
-		for (let frame = this.#pending.shift(); frame !== undefined; frame = this.#pending.shift()) {
+		for (
+			let frame = this.#pending.shift();
+			frame !== undefined;
+			frame = this.#pending.shift()
+		) {
 			this.#started = true;
 			try {
-				const result: unknown = this.#listener(frame.value, frame.context, frame.delivery);
+				const result: unknown = this.#listener(
+					frame.value,
+					frame.context,
+					frame.delivery,
+				);
 				if (isPromiseLike(result)) {
 					void Promise.resolve(result).then(
 						() => this.#resume(),
@@ -148,13 +193,11 @@ class StateSubscriber<T> {
 	}
 
 	#report(error: unknown): void {
-		try {
-			this.#reportError(toError(error));
-		} catch (reportError) {
-			reportErrorAsync(toError(reportError));
-		}
+		reportSafely(this.#reportError, error);
 	}
 }
+
+// STATE PUBLISHER -------------------------------------------------------------
 
 class ReplicatedStatePublisher<T> {
 	readonly #listeners = new Map<StateSubscriber<T>, number>();
@@ -165,7 +208,10 @@ class ReplicatedStatePublisher<T> {
 	#sequence = 0;
 	#delivering = false;
 
-	constructor(initial: T, reportError: (error: Error) => void = reportErrorAsync) {
+	constructor(
+		initial: T,
+		reportError: (error: Error) => void = reportErrorAsync,
+	) {
 		this.#value = initial;
 		this.#reportError = reportError;
 	}
@@ -202,7 +248,12 @@ class ReplicatedStatePublisher<T> {
 	publish(value: T, ops: readonly Op[], context: Context): unknown[] {
 		this.#value = value;
 		this.#sequence += 1;
-		this.#publications.push({ value, ops, sequence: this.#sequence, context });
+		this.#publications.push({
+			value,
+			ops,
+			sequence: this.#sequence,
+			context,
+		});
 		if (this.#delivering) return [];
 
 		this.#delivering = true;
@@ -215,12 +266,19 @@ class ReplicatedStatePublisher<T> {
 			) {
 				for (const listener of [...this.#sourceListeners]) {
 					try {
-						listener(publication.ops, publication.sequence, publication.context);
+						listener(
+							publication.ops,
+							publication.sequence,
+							publication.context,
+						);
 					} catch (error) {
 						errors.push(error);
 					}
 				}
-				const delivery = { kind: "update", sequence: publication.sequence } as const;
+				const delivery = {
+					kind: "update",
+					sequence: publication.sequence,
+				} as const;
 				for (const [subscriber, hydratedSequence] of [...this.#listeners]) {
 					if (publication.sequence <= hydratedSequence) continue;
 					subscriber.push({
@@ -238,16 +296,26 @@ class ReplicatedStatePublisher<T> {
 	}
 }
 
-export class MutableReplicatedStateImpl<T extends object> implements MutableReplicatedState<T> {
+// API -------------------------------------------------------------------------
+
+export class MutableReplicatedStateImpl<T extends object>
+	implements MutableReplicatedState<T>
+{
 	readonly #tracker: Tracker<T>;
 	readonly #publisher: ReplicatedStatePublisher<T>;
 	readonly #reportError: (error: Error) => void;
 	#changing = false;
 
-	constructor(initial: T, reportError: (error: Error) => void = reportErrorAsync) {
+	constructor(
+		initial: T,
+		reportError: (error: Error) => void = reportErrorAsync,
+	) {
 		this.#tracker = track(initial);
 		this.#reportError = reportError;
-		this.#publisher = new ReplicatedStatePublisher(this.#tracker.value, reportError);
+		this.#publisher = new ReplicatedStatePublisher(
+			this.#tracker.value,
+			reportError,
+		);
 		registerReplicatedStateInternals(this, {
 			snapshot: () => this.#publisher.snapshot(),
 			subscribe: (listener) => this.#publisher.subscribeSource(listener),
@@ -258,23 +326,26 @@ export class MutableReplicatedStateImpl<T extends object> implements MutableRepl
 		return this.#tracker.value;
 	}
 
-	change(context: Context, mutate: Parameters<MutableReplicatedState<T>["change"]>[1]): void {
+	change(
+		context: Context,
+		mutate: Parameters<MutableReplicatedState<T>["change"]>[1],
+	): void {
 		if (this.#changing) throw new Error("Reentrant change");
 		this.#changing = true;
 		let prepared: Prepared<T>;
 		try {
 			const change = this.#tracker.beginChange();
 			try {
-				const outcome = (mutate as (draft: typeof change.state) => unknown)(change.state);
+				const outcome = (mutate as (draft: typeof change.state) => unknown)(
+					change.state,
+				);
 				if (isPromiseLike(outcome)) {
 					void Promise.resolve(outcome).catch((error: unknown) => {
-						try {
-							this.#reportError(toError(error));
-						} catch (reportError) {
-							reportErrorAsync(toError(reportError));
-						}
+						reportSafely(this.#reportError, error);
 					});
-					throw new TypeError("Replicated state change callbacks must be synchronous");
+					throw new TypeError(
+						"Replicated state change callbacks must be synchronous",
+					);
 				}
 				prepared = change.prepare();
 			} catch (error) {
@@ -289,7 +360,7 @@ export class MutableReplicatedStateImpl<T extends object> implements MutableRepl
 		if (prepared.ops.length === 0) return;
 		throwCollectedErrors(
 			this.#publisher.publish(prepared.value, prepared.ops, context),
-			"Replicated state listeners failed",
+			LISTENER_FAILURE,
 		);
 	}
 
@@ -300,7 +371,7 @@ export class MutableReplicatedStateImpl<T extends object> implements MutableRepl
 		if (prepared.ops.length === 0) return;
 		throwCollectedErrors(
 			this.#publisher.publish(prepared.value, prepared.ops, context),
-			"Replicated state listeners failed",
+			LISTENER_FAILURE,
 		);
 	}
 
@@ -308,6 +379,8 @@ export class MutableReplicatedStateImpl<T extends object> implements MutableRepl
 		return this.#publisher.subscribe(listener);
 	}
 }
+
+// ATTACHED STATE --------------------------------------------------------------
 
 class AttachedReplicatedStateImpl<T> implements AttachedReplicatedState<T> {
 	readonly #publisher: ReplicatedStatePublisher<T>;
@@ -361,13 +434,17 @@ class AttachedReplicatedStateImpl<T> implements AttachedReplicatedState<T> {
 				throw new Error(`Cursor gap: ${frame.cursor}`);
 			}
 			this.#cursor = frame.cursor;
-			const errors = this.#publisher.publish(frame.value, frame.ops, frame.context);
+			const errors = this.#publisher.publish(
+				frame.value,
+				frame.ops,
+				frame.context,
+			);
 			if (errors.length === 1) {
 				this.#report(errors[0]);
 			}
 
 			if (errors.length > 1) {
-				this.#report(new AggregateError(errors, "Replicated state listeners failed"));
+				this.#report(new AggregateError(errors, LISTENER_FAILURE));
 			}
 		} catch (error) {
 			this.#fail(toError(error));
@@ -381,7 +458,10 @@ class AttachedReplicatedStateImpl<T> implements AttachedReplicatedState<T> {
 			this.#attachment.dispose();
 		} catch (disposeError) {
 			this.#report(
-				new AggregateError([error, disposeError], "Replicated state source contract failed"),
+				new AggregateError(
+					[error, disposeError],
+					"Replicated state source contract failed",
+				),
 			);
 			return;
 		}
@@ -389,15 +469,15 @@ class AttachedReplicatedStateImpl<T> implements AttachedReplicatedState<T> {
 	}
 
 	#report(error: unknown): void {
-		try {
-			this.#reportError(toError(error));
-		} catch (reportError) {
-			reportErrorAsync(toError(reportError));
-		}
+		reportSafely(this.#reportError, error);
 	}
 }
 
-export class ReplicatedStateReplica<T extends JsonValue = JsonValue> implements ReplicatedState<T> {
+// REPLICA ---------------------------------------------------------------------
+
+export class ReplicatedStateReplica<T extends JsonValue = JsonValue>
+	implements ReplicatedState<T>
+{
 	readonly #listeners = new Set<StateSubscriber<T>>();
 	readonly #reportError: (error: Error) => void;
 	readonly #validator = new JsonRevisionValidator();

@@ -1,12 +1,22 @@
+// STATE INTERNALS -------------------------------------------------------------
+
 import type { Op } from "../patch/index.ts";
 import type { Context } from "../types.ts";
+
+// contract
 
 export interface ReplicatedStateInternals {
 	snapshot(): { readonly value: unknown; readonly sequence: number };
 	subscribe(
-		listener: (ops: readonly Op[], sequence: number, context: Context) => void,
+		listener: (
+			ops: readonly Op[],
+			sequence: number,
+			context: Context,
+		) => void,
 	): () => void;
 }
+
+// internals global
 
 type InternalsGlobal = {
 	__gamaChordStateInternals?: WeakMap<object, ReplicatedStateInternals>;
@@ -15,8 +25,11 @@ type InternalsGlobal = {
 const globalStore = globalThis as InternalsGlobal;
 
 const sources =
-	globalStore.__gamaChordStateInternals ?? new WeakMap<object, ReplicatedStateInternals>();
+	globalStore.__gamaChordStateInternals ??
+	new WeakMap<object, ReplicatedStateInternals>();
 globalStore.__gamaChordStateInternals = sources;
+
+// register
 
 export function registerReplicatedStateInternals(
 	value: object,
@@ -25,7 +38,11 @@ export function registerReplicatedStateInternals(
 	sources.set(value, internals);
 }
 
-export function getReplicatedStateInternals(value: unknown): ReplicatedStateInternals | undefined {
+// lookup
+
+export function getReplicatedStateInternals(
+	value: unknown,
+): ReplicatedStateInternals | undefined {
 	if (typeof value !== "object" || value === null) return undefined;
 	return sources.get(value);
 }

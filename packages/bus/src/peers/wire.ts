@@ -1,5 +1,11 @@
+// WIRE ------------------------------------------------------------------------
+
 import { isJsonValue } from "../json.ts";
-import { assertValidOp, assertValidWireOp, type WireOp } from "../patch/index.ts";
+import {
+	assertValidOp,
+	assertValidWireOp,
+	type WireOp,
+} from "../patch/index.ts";
 import type {
 	ServiceCall,
 	ServiceCatalogueEntry,
@@ -8,6 +14,8 @@ import type {
 	ServiceProviderUpdate,
 	ServiceSubscriptionSnapshot,
 } from "../types.ts";
+
+// WIRE TYPES ------------------------------------------------------------------
 
 export type WireServiceMemberSnapshot =
 	| { readonly name: string; readonly kind: "method" }
@@ -18,16 +26,22 @@ export type WireServiceMemberSnapshot =
 			readonly ops: readonly WireOp[];
 	  };
 
+// instance snapshot
+
 export type WireServiceInstanceSnapshot = {
 	readonly instance?: ServiceInstanceAddress;
 	readonly members: readonly WireServiceMemberSnapshot[];
 };
+
+// subscription snapshot
 
 export type WireServiceSubscriptionSnapshot = {
 	readonly serviceId: string;
 	readonly mode: ServiceMode;
 	readonly instances: readonly WireServiceInstanceSnapshot[];
 };
+
+// update shape
 
 export type WireServiceProviderUpdate =
 	| {
@@ -37,11 +51,22 @@ export type WireServiceProviderUpdate =
 			readonly sequence: number;
 			readonly ops: readonly WireOp[];
 	  }
-	| { readonly type: "reset"; readonly snapshot: WireServiceSubscriptionSnapshot }
+	| {
+			readonly type: "reset";
+			readonly snapshot: WireServiceSubscriptionSnapshot;
+	  }
 	| { readonly type: "unavailable" }
-	| { readonly type: "replaced"; readonly snapshot: WireServiceInstanceSnapshot }
-	| { readonly type: "spawned"; readonly instance: WireServiceInstanceSnapshot }
+	| {
+			readonly type: "replaced";
+			readonly snapshot: WireServiceInstanceSnapshot;
+	  }
+	| {
+			readonly type: "spawned";
+			readonly instance: WireServiceInstanceSnapshot;
+	  }
 	| { readonly type: "closed"; readonly instance: ServiceInstanceAddress };
+
+// control call
 
 export type ServiceControlCall =
 	| { readonly type: "catalogue" }
@@ -53,6 +78,20 @@ export type ServiceControlCall =
 	  }
 	| { readonly type: "unsubscribe"; readonly subscriptionId: string };
 
+// ADDRESSES -------------------------------------------------------------------
+
+// same address
+
+export function sameAddress(
+	left: ServiceInstanceAddress | undefined,
+	right: ServiceInstanceAddress | undefined,
+): boolean {
+	if (left === undefined || right === undefined) return left === right;
+	return left.key === right.key && left.generation === right.generation;
+}
+
+// CONSTANTS -------------------------------------------------------------------
+
 const SERVICE_CONTROL_ID = "$chord.service";
 
 const SERVICE_CATALOGUE_MEMBER = "catalogue";
@@ -61,9 +100,17 @@ const SERVICE_SUBSCRIBE_MEMBER = "subscribe";
 
 const SERVICE_UNSUBSCRIBE_MEMBER = "unsubscribe";
 
+// CONTROL CALLS ---------------------------------------------------------------
+
 export function createServiceCatalogueCall(): ServiceCall {
-	return { serviceId: SERVICE_CONTROL_ID, member: SERVICE_CATALOGUE_MEMBER, args: [] };
+	return {
+		serviceId: SERVICE_CONTROL_ID,
+		member: SERVICE_CATALOGUE_MEMBER,
+		args: [],
+	};
 }
+
+// subscribe call
 
 export function createServiceSubscribeCall(
 	subscriptionId: string,
@@ -77,7 +124,11 @@ export function createServiceSubscribeCall(
 	};
 }
 
-export function createServiceUnsubscribeCall(subscriptionId: string): ServiceCall {
+// unsubscribe call
+
+export function createServiceUnsubscribeCall(
+	subscriptionId: string,
+): ServiceCall {
 	return {
 		serviceId: SERVICE_CONTROL_ID,
 		member: SERVICE_UNSUBSCRIBE_MEMBER,
@@ -85,10 +136,16 @@ export function createServiceUnsubscribeCall(subscriptionId: string): ServiceCal
 	};
 }
 
-export function parseServiceSubscriptionSnapshot(value: unknown): ServiceSubscriptionSnapshot {
+// PARSERS ---------------------------------------------------------------------
+
+export function parseServiceSubscriptionSnapshot(
+	value: unknown,
+): ServiceSubscriptionSnapshot {
 	assertSubscriptionSnapshot(value, assertValidOp);
 	return value as ServiceSubscriptionSnapshot;
 }
+
+// subscription snapshot
 
 export function parseWireServiceSubscriptionSnapshot(
 	value: unknown,
@@ -97,27 +154,45 @@ export function parseWireServiceSubscriptionSnapshot(
 	return value as WireServiceSubscriptionSnapshot;
 }
 
-export function parseServiceProviderUpdate(value: unknown): ServiceProviderUpdate {
+// provider update
+
+export function parseServiceProviderUpdate(
+	value: unknown,
+): ServiceProviderUpdate {
 	assertProviderUpdate(value, assertValidOp);
 	return value as ServiceProviderUpdate;
 }
 
-export function parseWireServiceProviderUpdate(value: unknown): WireServiceProviderUpdate {
+// wire update
+
+export function parseWireServiceProviderUpdate(
+	value: unknown,
+): WireServiceProviderUpdate {
 	assertProviderUpdate(value, assertValidWireOp);
 	return value as WireServiceProviderUpdate;
 }
+
+// VALIDATION ------------------------------------------------------------------
 
 function isId(value: unknown): value is string {
 	return typeof value === "string" && value.length > 0;
 }
 
+// is mode
+
 function isMode(value: unknown): value is ServiceMode {
 	return value === "singleton" || value === "keyed";
 }
 
+// is integer
+
 function isInteger(value: unknown, minimum: number): value is number {
-	return typeof value === "number" && Number.isInteger(value) && value >= minimum;
+	return (
+		typeof value === "number" && Number.isInteger(value) && value >= minimum
+	);
 }
+
+// record
 
 function record(value: unknown, description: string): Record<string, unknown> {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -125,6 +200,8 @@ function record(value: unknown, description: string): Record<string, unknown> {
 	}
 	return value as Record<string, unknown>;
 }
+
+// assert keys
 
 function assertKeys(
 	value: Record<string, unknown>,
@@ -141,7 +218,11 @@ function assertKeys(
 	}
 }
 
-function assertAddress(value: unknown): asserts value is ServiceInstanceAddress {
+// assert address
+
+function assertAddress(
+	value: unknown,
+): asserts value is ServiceInstanceAddress {
 	const address = record(value, "service instance address");
 	assertKeys(address, ["key", "generation"], [], "service instance address");
 	if (!isId(address.key) || !isInteger(address.generation, 1)) {
@@ -149,10 +230,21 @@ function assertAddress(value: unknown): asserts value is ServiceInstanceAddress 
 	}
 }
 
+// CALL PARSER -----------------------------------------------------------------
+
 export function parseServiceCall(value: unknown): ServiceCall {
 	const call = record(value, "service call");
-	assertKeys(call, ["serviceId", "member", "args"], ["instance"], "service call");
-	if (!isId(call.serviceId) || !isId(call.member) || !Array.isArray(call.args)) {
+	assertKeys(
+		call,
+		["serviceId", "member", "args"],
+		["instance"],
+		"service call",
+	);
+	if (
+		!isId(call.serviceId) ||
+		!isId(call.member) ||
+		!Array.isArray(call.args)
+	) {
 		throw new TypeError("Invalid service call");
 	}
 	if (!call.args.every((argument) => isJsonValue(argument))) {
@@ -162,10 +254,24 @@ export function parseServiceCall(value: unknown): ServiceCall {
 	return value as ServiceCall;
 }
 
-function assertSubscriptionSnapshot(value: unknown, assertOp: (value: unknown) => void): void {
+// SNAPSHOTS -------------------------------------------------------------------
+
+function assertSubscriptionSnapshot(
+	value: unknown,
+	assertOp: (value: unknown) => void,
+): void {
 	const snapshot = record(value, "service subscription snapshot");
-	assertKeys(snapshot, ["serviceId", "mode", "instances"], [], "service subscription snapshot");
-	if (!isId(snapshot.serviceId) || !isMode(snapshot.mode) || !Array.isArray(snapshot.instances)) {
+	assertKeys(
+		snapshot,
+		["serviceId", "mode", "instances"],
+		[],
+		"service subscription snapshot",
+	);
+	if (
+		!isId(snapshot.serviceId) ||
+		!isMode(snapshot.mode) ||
+		!Array.isArray(snapshot.instances)
+	) {
 		throw new TypeError("Invalid service subscription snapshot");
 	}
 	for (const instance of snapshot.instances) {
@@ -173,13 +279,21 @@ function assertSubscriptionSnapshot(value: unknown, assertOp: (value: unknown) =
 	}
 }
 
-export function parseServiceCatalogue(value: unknown): readonly ServiceCatalogueEntry[] {
+// service catalogue
+
+export function parseServiceCatalogue(
+	value: unknown,
+): readonly ServiceCatalogueEntry[] {
 	if (!Array.isArray(value)) throw new TypeError("Invalid service catalogue");
 	const ids = new Set<string>();
 	for (const candidate of value) {
 		const entry = record(candidate, "service catalogue entry");
 		assertKeys(entry, ["serviceId", "mode"], [], "service catalogue entry");
-		if (!isId(entry.serviceId) || !isMode(entry.mode) || ids.has(entry.serviceId)) {
+		if (
+			!isId(entry.serviceId) ||
+			!isMode(entry.mode) ||
+			ids.has(entry.serviceId)
+		) {
 			throw new TypeError("Invalid service catalogue");
 		}
 		ids.add(entry.serviceId);
@@ -187,8 +301,13 @@ export function parseServiceCatalogue(value: unknown): readonly ServiceCatalogue
 	return value as unknown as readonly ServiceCatalogueEntry[];
 }
 
-export function decodeServiceControlCall(call: ServiceCall): ServiceControlCall | undefined {
-	if (call.serviceId !== SERVICE_CONTROL_ID || call.instance !== undefined) return undefined;
+// CONTROL ---------------------------------------------------------------------
+
+export function decodeServiceControlCall(
+	call: ServiceCall,
+): ServiceControlCall | undefined {
+	if (call.serviceId !== SERVICE_CONTROL_ID || call.instance !== undefined)
+		return undefined;
 	if (call.member === SERVICE_CATALOGUE_MEMBER && call.args.length === 0)
 		return { type: "catalogue" };
 	if (
@@ -205,18 +324,36 @@ export function decodeServiceControlCall(call: ServiceCall): ServiceControlCall 
 			mode: call.args[2],
 		};
 	}
-	if (call.member === SERVICE_UNSUBSCRIBE_MEMBER && call.args.length === 1 && isId(call.args[0])) {
+	if (
+		call.member === SERVICE_UNSUBSCRIBE_MEMBER &&
+		call.args.length === 1 &&
+		isId(call.args[0])
+	) {
 		return { type: "unsubscribe", subscriptionId: call.args[0] };
 	}
 	return undefined;
 }
 
-function assertProviderUpdate(value: unknown, assertOp: (value: unknown) => void): void {
+// UPDATES ---------------------------------------------------------------------
+
+function assertProviderUpdate(
+	value: unknown,
+	assertOp: (value: unknown) => void,
+): void {
 	const update = record(value, "service provider update");
 	switch (update.type) {
 		case "state":
-			assertKeys(update, ["type", "member", "sequence", "ops"], ["instance"], "state update");
-			if (!isId(update.member) || !isInteger(update.sequence, 1) || !Array.isArray(update.ops)) {
+			assertKeys(
+				update,
+				["type", "member", "sequence", "ops"],
+				["instance"],
+				"state update",
+			);
+			if (
+				!isId(update.member) ||
+				!isInteger(update.sequence, 1) ||
+				!Array.isArray(update.ops)
+			) {
 				throw new TypeError("Invalid service state update");
 			}
 			if (update.instance !== undefined) assertAddress(update.instance);
@@ -234,7 +371,9 @@ function assertProviderUpdate(value: unknown, assertOp: (value: unknown) => void
 						member.kind === "state" &&
 						(member.ops.length !== 1 || member.ops[0]?.[0] !== "r")
 					) {
-						throw new TypeError("Service reset must contain full root replacements");
+						throw new TypeError(
+							"Service reset must contain full root replacements",
+						);
 					}
 				}
 			}
@@ -260,21 +399,37 @@ function assertProviderUpdate(value: unknown, assertOp: (value: unknown) => void
 	}
 }
 
-function assertInstance(value: unknown, assertOp: (value: unknown) => void): void {
+// assert instance
+
+function assertInstance(
+	value: unknown,
+	assertOp: (value: unknown) => void,
+): void {
 	const instance = record(value, "service instance snapshot");
 	assertKeys(instance, ["members"], ["instance"], "service instance snapshot");
 	if (instance.instance !== undefined) assertAddress(instance.instance);
-	if (!Array.isArray(instance.members)) throw new TypeError("Invalid service instance snapshot");
+	if (!Array.isArray(instance.members))
+		throw new TypeError("Invalid service instance snapshot");
 	for (const candidate of instance.members) {
 		const member = record(candidate, "service member snapshot");
 		if (member.kind === "method") {
 			assertKeys(member, ["name", "kind"], [], "service method snapshot");
-			if (!isId(member.name)) throw new TypeError("Invalid service method snapshot");
+			if (!isId(member.name))
+				throw new TypeError("Invalid service method snapshot");
 			continue;
 		}
 		if (member.kind === "state") {
-			assertKeys(member, ["name", "kind", "sequence", "ops"], [], "service state snapshot");
-			if (!isId(member.name) || !isInteger(member.sequence, 0) || !Array.isArray(member.ops)) {
+			assertKeys(
+				member,
+				["name", "kind", "sequence", "ops"],
+				[],
+				"service state snapshot",
+			);
+			if (
+				!isId(member.name) ||
+				!isInteger(member.sequence, 0) ||
+				!Array.isArray(member.ops)
+			) {
 				throw new TypeError("Invalid service state snapshot");
 			}
 			for (const op of member.ops) {

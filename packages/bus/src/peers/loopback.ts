@@ -1,11 +1,16 @@
+// LOOPBACK --------------------------------------------------------------------
+
 import type { RemoteServiceTransport } from "../types.ts";
 import type { RemoteServiceProvider } from "./provider.ts";
+
+// service transport
 
 export function createLoopbackServiceTransport(
 	provider: RemoteServiceProvider,
 ): RemoteServiceTransport {
 	return {
 		invoke: (call, context) => provider.invoke(call, context),
+
 		subscribe: async (serviceId, mode, listener) => {
 			const subscription = provider.subscribe(serviceId, mode, listener);
 			return {

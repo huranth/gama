@@ -1,6 +1,10 @@
+// INSTANCES -------------------------------------------------------------------
+
 import { BACKGROUND_CONTEXT, withCancel } from "../scope/index.ts";
 import type { Context } from "../types.ts";
 import { toError } from "./errors.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 export interface InstanceDirectoryEntry {
 	readonly key: string;
@@ -9,11 +13,21 @@ export interface InstanceDirectoryEntry {
 	deactivate(): void;
 }
 
+// observer
+
 interface Observer {
-	readonly handler: (service: object, context: Context) => void | Promise<void>;
-	readonly tasks: Map<InstanceDirectoryEntry, { readonly cancel: (reason?: unknown) => void }>;
+	readonly handler: (
+		service: object,
+		context: Context,
+	) => void | Promise<void>;
+	readonly tasks: Map<
+		InstanceDirectoryEntry,
+		{ readonly cancel: (reason?: unknown) => void }
+	>;
 	closed: boolean;
 }
+
+// INSTANCE DIRECTORY ----------------------------------------------------------
 
 export class InstanceDirectory<TEntry extends InstanceDirectoryEntry> {
 	readonly #entries = new Map<string, TEntry>();
@@ -22,10 +36,15 @@ export class InstanceDirectory<TEntry extends InstanceDirectoryEntry> {
 	#ready: boolean;
 	#disposed = false;
 
-	constructor(options: { readonly ready: boolean; readonly onError: (error: Error) => void }) {
+	constructor(options: {
+		readonly ready: boolean;
+		readonly onError: (error: Error) => void;
+	}) {
 		this.#ready = options.ready;
 		this.#reportError = options.onError;
 	}
+
+	// readers --------------------------------------------------------------------
 
 	get observerCount(): number {
 		return this.#observers.size;
@@ -38,6 +57,8 @@ export class InstanceDirectory<TEntry extends InstanceDirectoryEntry> {
 	get(key: string): TEntry | undefined {
 		return this.#entries.get(key);
 	}
+
+	// mutations ------------------------------------------------------------------
 
 	insert(entry: TEntry): void {
 		this.#assertActive();
@@ -77,6 +98,8 @@ export class InstanceDirectory<TEntry extends InstanceDirectoryEntry> {
 		this.#remove(entry);
 	}
 
+	// lifecycle ------------------------------------------------------------------
+
 	ready(): void {
 		this.#assertActive();
 		if (this.#ready) {
@@ -100,7 +123,11 @@ export class InstanceDirectory<TEntry extends InstanceDirectoryEntry> {
 		}
 	}
 
-	observe<T>(handler: (service: T, context: Context) => void | Promise<void>): () => void {
+	// observers ------------------------------------------------------------------
+
+	observe<T>(
+		handler: (service: T, context: Context) => void | Promise<void>,
+	): () => void {
 		this.#assertActive();
 		const observer: Observer = {
 			handler: handler as Observer["handler"],
@@ -152,6 +179,8 @@ export class InstanceDirectory<TEntry extends InstanceDirectoryEntry> {
 
 		this.#entries.clear();
 	}
+
+	// internals ------------------------------------------------------------------
 
 	#remove(entry: TEntry): void {
 		if (this.#entries.get(entry.key) !== entry) {

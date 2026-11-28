@@ -1,3 +1,5 @@
+// PROVIDER --------------------------------------------------------------------
+
 import type {
 	Context,
 	JsonValue,
@@ -13,23 +15,41 @@ import type {
 	ServiceSubscription,
 	ServiceSubscriptionSnapshot,
 } from "../types.ts";
-import { RemoteServiceError, throwCollectedErrors, toError } from "./errors.ts";
+import {
+	assertRemotable,
+	RemoteServiceError,
+	throwCollectedErrors,
+	toError,
+} from "./errors.ts";
 import { MAX_PENDING, serviceDeliveryContext } from "./state.ts";
-import { getReplicatedStateInternals, type ReplicatedStateInternals } from "./state-internals.ts";
+import {
+	getReplicatedStateInternals,
+	type ReplicatedStateInternals,
+} from "./state-internals.ts";
 import { decodeServiceControlCall } from "./wire.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 type RemoteMethod = (...args: unknown[]) => unknown;
+
+// instance member
 
 type InstanceMember =
 	| { readonly kind: "method"; readonly method: RemoteMethod }
 	| { readonly kind: "state"; readonly state: ReplicatedStateInternals };
 
+// member kind
+
 type ServiceMemberKind = InstanceMember["kind"];
+
+// service implementation
 
 interface ClassifiedRemoteServiceImplementation {
 	readonly implementation: object;
 	readonly members: Map<string, InstanceMember>;
 }
+
+// provider instance
 
 interface ProviderInstance {
 	readonly address?: ServiceInstanceAddress;
@@ -39,9 +59,14 @@ interface ProviderInstance {
 	active: boolean;
 }
 
+// provider subscriber
+
 interface ProviderSubscriber {
 	readonly listener: (update: ServiceProviderUpdate, context: Context) => void;
-	readonly buffer: { readonly update: ServiceProviderUpdate; readonly context: Context }[];
+	readonly buffer: {
+		readonly update: ServiceProviderUpdate;
+		readonly context: Context;
+	}[];
 	readonly snapshotSequences: Map<string, number>;
 	active: boolean;
 	draining: boolean;
@@ -49,10 +74,14 @@ interface ProviderSubscriber {
 	closed: boolean;
 }
 
+// provider definition
+
 interface ServiceProviderDefinition {
 	readonly service: { readonly id: string; readonly local?: boolean };
 	readonly mode: ServiceMode;
 }
+
+// service registration
 
 interface ServiceRegistration {
 	readonly serviceId: string;
@@ -64,11 +93,15 @@ interface ServiceRegistration {
 	readonly subscribers: Set<ProviderSubscriber>;
 }
 
+// PUBLISHERS ------------------------------------------------------------------
+
 export type ServiceUpdatePublisher = (
 	subscriptionId: string,
 	update: ServiceProviderUpdate,
 	context: Context,
 ) => void | Promise<void>;
+
+// ENDPOINTS -------------------------------------------------------------------
 
 export interface RemoteServiceEndpoint {
 	invoke(
@@ -79,10 +112,30 @@ export interface RemoteServiceEndpoint {
 	dispose(): void;
 }
 
-function stateMemberKey(instance: ServiceInstanceAddress | undefined, member: string): string {
+// KEYS ------------------------------------------------------------------------
+
+function stateMemberKey(
+	instance: ServiceInstanceAddress | undefined,
+	member: string,
+): string {
 	return JSON.stringify(
-		instance === undefined ? [member] : [instance.key, instance.generation, member],
+		instance === undefined
+			? [member]
+			: [instance.key, instance.generation, member],
 	);
+}
+
+// VALIDATION ------------------------------------------------------------------
+
+// object check
+
+export function assertServiceObject(
+	value: unknown,
+	label: string,
+): asserts value is object {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		throw new TypeError(`${label} must be an object`);
+	}
 }
 
 export function validateRemoteServiceImplementation(
@@ -92,11 +145,15 @@ export function validateRemoteServiceImplementation(
 	void classifyRemoteServiceImplementation(serviceId, implementation);
 }
 
+// SHAPE HELPERS ---------------------------------------------------------------
+
 function serviceMemberShape(
 	members: ReadonlyMap<string, InstanceMember>,
 ): ReadonlyMap<string, ServiceMemberKind> {
 	return new Map([...members].map(([name, member]) => [name, member.kind]));
 }
+
+// member shape
 
 function sameServiceMemberShape(
 	left: ReadonlyMap<string, ServiceMemberKind>,
@@ -108,6 +165,8 @@ function sameServiceMemberShape(
 
 	return [...left].every(([name, kind]) => right.get(name) === kind);
 }
+
+// SNAPSHOTS -------------------------------------------------------------------
 
 function recordSnapshotSequences(
 	sequences: Map<string, number>,
@@ -122,6 +181,8 @@ function recordSnapshotSequences(
 		}
 	}
 }
+
+// covered snapshot
 
 function updateCoveredBySnapshot(
 	sequences: Map<string, number>,
@@ -151,7 +212,10 @@ function updateCoveredBySnapshot(
 			sequences.clear();
 			return false;
 		case "closed": {
-			const instancePrefix = [update.instance.key, update.instance.generation];
+			const instancePrefix = [
+				update.instance.key,
+				update.instance.generation,
+			];
 			const prefix = `${JSON.stringify(instancePrefix).slice(0, -1)},`;
 			for (const key of sequences.keys()) {
 				if (key.startsWith(prefix)) sequences.delete(key);
@@ -161,8 +225,11 @@ function updateCoveredBySnapshot(
 	}
 }
 
+// SUBSCRIBERS -----------------------------------------------------------------
+
 function drainSubscriber(subscriber: ProviderSubscriber): unknown[] {
-	if (!subscriber.active || subscriber.closed || subscriber.draining) return [];
+	if (!subscriber.active || subscriber.closed || subscriber.draining)
+		return [];
 	const errors: unknown[] = [];
 	subscriber.draining = true;
 	try {
@@ -182,25 +249,30 @@ function drainSubscriber(subscriber: ProviderSubscriber): unknown[] {
 	return errors;
 }
 
+// CLASSIFICATION --------------------------------------------------------------
+
 function classifyRemoteServiceImplementation(
 	serviceId: string,
 	implementation: unknown,
 ): ClassifiedRemoteServiceImplementation {
-	if (
-		typeof implementation !== "object" ||
-		implementation === null ||
-		Array.isArray(implementation)
-	) {
-		throw new TypeError(`Remote service ${serviceId} implementation must be an object`);
-	}
+	assertServiceObject(
+		implementation,
+		`Remote service ${serviceId} implementation`,
+	);
 	const members = new Map<string, InstanceMember>();
 	for (const name of Object.keys(implementation).sort()) {
 		const descriptor = Object.getOwnPropertyDescriptor(implementation, name);
 		if (descriptor === undefined || !("value" in descriptor)) {
-			throw new TypeError(`Remote service member ${serviceId}.${name} must be a data property`);
+			throw new TypeError(
+				`Remote service member ${serviceId}.${name} must be a data ` +
+					`property`,
+			);
 		}
 		if (typeof descriptor.value === "function") {
-			members.set(name, { kind: "method", method: descriptor.value as RemoteMethod });
+			members.set(name, {
+				kind: "method",
+				method: descriptor.value as RemoteMethod,
+			});
 			continue;
 		}
 		const state = getReplicatedStateInternals(descriptor.value);
@@ -208,32 +280,43 @@ function classifyRemoteServiceImplementation(
 			members.set(name, { kind: "state", state });
 			continue;
 		}
-		throw new TypeError(`Remote service member ${serviceId}.${name} is not remotely exposable`);
+		throw new TypeError(
+			`Remote service member ${serviceId}.${name} is not remotely exposable`,
+		);
 	}
-	if (members.size === 0) throw new TypeError(`Remote service ${serviceId} has no members`);
+	if (members.size === 0)
+		throw new TypeError(`Remote service ${serviceId} has no members`);
 	return { implementation, members };
 }
+
+// REMOTE SERVICE PROVIDER -----------------------------------------------------
 
 export class RemoteServiceProvider {
 	readonly #catalogue: readonly ServiceCatalogueEntry[];
 	readonly #registrations = new Map<string, ServiceRegistration>();
 	#disposed = false;
 
-	constructor(entries: readonly (ServiceProviderDefinition | { readonly id: string })[]) {
+	constructor(
+		entries: readonly (ServiceProviderDefinition | { readonly id: string })[],
+	) {
 		const definitions = entries.map(
 			(entry): ServiceProviderDefinition =>
 				"service" in entry ? entry : { service: entry, mode: "singleton" },
 		);
 		for (const { service } of definitions) {
 			if ("local" in service && service.local === true) {
-				throw new TypeError(`Local service ${service.id} cannot be published remotely`);
+				throw new TypeError(
+					`Local service ${service.id} cannot be published remotely`,
+				);
 			}
 		}
 		const ids = definitions.map(({ service }) => service.id);
 		if (new Set(ids).size !== ids.length)
 			throw new TypeError("Remote service catalogue contains duplicate IDs");
 		this.#catalogue = Object.freeze(
-			definitions.map(({ service, mode }) => Object.freeze({ serviceId: service.id, mode })),
+			definitions.map(({ service, mode }) =>
+				Object.freeze({ serviceId: service.id, mode }),
+			),
 		);
 		for (const { service, mode } of definitions) {
 			this.#registrations.set(service.id, {
@@ -250,9 +333,12 @@ export class RemoteServiceProvider {
 		return this.#catalogue;
 	}
 
-	provide<T>(service: Service<T>, implementation: NoInfer<RemoteServiceContract<T>>): void {
+	provide<T>(
+		service: Service<T>,
+		implementation: NoInfer<RemoteServiceContract<T>>,
+	): void {
 		this.#assertActive();
-		this.#assertRemotable(service);
+		assertRemotable(service);
 		this.#assertAllowed(service.id);
 		const registration = this.#registration(service.id, "singleton");
 		if (registration.singleton !== undefined) {
@@ -267,13 +353,17 @@ export class RemoteServiceProvider {
 		);
 		const shape = serviceMemberShape(classified.members);
 		this.#assertSingletonShape(registration, shape);
-		registration.singleton = this.#createInstance(registration, classified, undefined);
+		registration.singleton = this.#createInstance(
+			registration,
+			classified,
+			undefined,
+		);
 		registration.singletonShape = shape;
 	}
 
 	withdraw<T>(service: Service<T>): void {
 		this.#assertActive();
-		this.#assertRemotable(service);
+		assertRemotable(service);
 		this.#assertAllowed(service.id);
 		const registration = this.#registration(service.id, "singleton");
 		const previous = registration.singleton;
@@ -291,19 +381,25 @@ export class RemoteServiceProvider {
 		implementation: NoInfer<RemoteServiceContract<T>>,
 	): void {
 		this.#assertActive();
-		this.#assertRemotable(service);
+		assertRemotable(service);
 		this.#assertAllowed(service.id);
 		const registration = this.#registration(service.id, "singleton");
 		const classified = classifyRemoteServiceImplementation(
 			registration.serviceId,
 			implementation,
 		);
-		this.#assertSingletonShape(registration, serviceMemberShape(classified.members));
+		this.#assertSingletonShape(
+			registration,
+			serviceMemberShape(classified.members),
+		);
 	}
 
-	replace<T>(service: Service<T>, implementation: NoInfer<RemoteServiceContract<T>>): void {
+	replace<T>(
+		service: Service<T>,
+		implementation: NoInfer<RemoteServiceContract<T>>,
+	): void {
 		this.#assertActive();
-		this.#assertRemotable(service);
+		assertRemotable(service);
 		this.#assertAllowed(service.id);
 		const registration = this.#registration(service.id, "singleton");
 		const classified = classifyRemoteServiceImplementation(
@@ -312,7 +408,11 @@ export class RemoteServiceProvider {
 		);
 		const shape = serviceMemberShape(classified.members);
 		this.#assertSingletonShape(registration, shape);
-		const replacement = this.#createInstance(registration, classified, undefined);
+		const replacement = this.#createInstance(
+			registration,
+			classified,
+			undefined,
+		);
 		const previous = registration.singleton;
 		if (previous !== undefined) {
 			previous.active = false;
@@ -322,15 +422,21 @@ export class RemoteServiceProvider {
 		}
 		registration.singleton = replacement;
 		registration.singletonShape = shape;
-		this.#emit(registration, { type: "replaced", snapshot: this.#snapshotInstance(replacement) });
+		this.#emit(registration, {
+			type: "replaced",
+			snapshot: this.#snapshotInstance(replacement),
+		});
 	}
 
 	use<T>(service: Service<T>): T {
 		this.#assertActive();
-		this.#assertRemotable(service);
+		assertRemotable(service);
 		this.#assertAllowed(service.id);
 		const registration = this.#registrations.get(service.id);
-		if (registration?.mode !== "singleton" || registration.singleton === undefined) {
+		if (
+			registration?.mode !== "singleton" ||
+			registration.singleton === undefined
+		) {
 			throw new RemoteServiceError(
 				"service_not_found",
 				`Remote service ${service.id} has no local provider`,
@@ -345,14 +451,16 @@ export class RemoteServiceProvider {
 		implementation: NoInfer<RemoteServiceContract<T>>,
 	): () => void {
 		this.#assertActive();
-		this.#assertRemotable(service);
+		assertRemotable(service);
 		this.#assertAllowed(service.id);
-		if (key.length === 0) throw new TypeError("Remote service instance key must not be empty");
+		if (key.length === 0)
+			throw new TypeError("Remote service instance key must not be empty");
 		const registration = this.#registration(service.id, "keyed");
 		if (registration.instances.has(key)) {
 			throw new RemoteServiceError(
 				"service_mode_mismatch",
-				`Remote service ${service.id} already has a live instance with key ${key}`,
+				`Remote service ${service.id} already has a live instance with ` +
+					`key ${key}`,
 			);
 		}
 		const generation = (registration.generations.get(key) ?? 0) + 1;
@@ -364,7 +472,10 @@ export class RemoteServiceProvider {
 		);
 		const instance = this.#createInstance(registration, classified, address);
 		registration.instances.set(key, instance);
-		this.#emit(registration, { type: "spawned", instance: this.#snapshotInstance(instance) });
+		this.#emit(registration, {
+			type: "spawned",
+			instance: this.#snapshotInstance(instance),
+		});
 		let closed = false;
 		return () => {
 			if (closed) return;
@@ -379,7 +490,10 @@ export class RemoteServiceProvider {
 		};
 	}
 
-	async invoke(call: ServiceCall, context: Context): Promise<JsonValue | undefined> {
+	async invoke(
+		call: ServiceCall,
+		context: Context,
+	): Promise<JsonValue | undefined> {
 		this.#assertActive();
 		this.#assertAllowed(call.serviceId);
 		const registration = this.#registrations.get(call.serviceId);
@@ -400,13 +514,15 @@ export class RemoteServiceProvider {
 		if (member.kind !== "method") {
 			throw new RemoteServiceError(
 				"service_member_mismatch",
-				`Remote service member ${call.serviceId}.${call.member} is not a method`,
+				`Remote service member ${call.serviceId}.${call.member} is not a ` +
+					`method`,
 			);
 		}
-		const result: unknown = await Reflect.apply(member.method, instance.implementation, [
-			...call.args,
-			context,
-		]);
+		const result: unknown = await Reflect.apply(
+			member.method,
+			instance.implementation,
+			[...call.args, context],
+		);
 		return result as JsonValue | undefined;
 	}
 
@@ -418,7 +534,10 @@ export class RemoteServiceProvider {
 		this.#assertActive();
 		this.#assertAllowed(serviceId);
 		const registration = this.#registration(serviceId, mode);
-		if (registration.mode === "singleton" && registration.singleton === undefined) {
+		if (
+			registration.mode === "singleton" &&
+			registration.singleton === undefined
+		) {
 			throw new RemoteServiceError(
 				"service_not_found",
 				`Remote service ${serviceId} has no provider`,
@@ -487,7 +606,10 @@ export class RemoteServiceProvider {
 				}
 				registration.instances.delete(key);
 				try {
-					this.#emit(registration, { type: "closed", instance: instance.address! });
+					this.#emit(registration, {
+						type: "closed",
+						instance: instance.address!,
+					});
 				} catch (error) {
 					errors.push(error);
 				}
@@ -510,7 +632,10 @@ export class RemoteServiceProvider {
 	#registration(serviceId: string, mode: ServiceMode): ServiceRegistration {
 		const registration = this.#registrations.get(serviceId);
 		if (registration === undefined) {
-			throw new RemoteServiceError("service_not_found", `Unknown remote service ${serviceId}`);
+			throw new RemoteServiceError(
+				"service_not_found",
+				`Unknown remote service ${serviceId}`,
+			);
 		}
 		if (registration.mode !== mode) {
 			throw new RemoteServiceError(
@@ -564,10 +689,12 @@ export class RemoteServiceProvider {
 		replacement: ReadonlyMap<string, ServiceMemberKind>,
 	): void {
 		const current = registration.singletonShape;
-		if (current === undefined || sameServiceMemberShape(current, replacement)) return;
+		if (current === undefined || sameServiceMemberShape(current, replacement))
+			return;
 		throw new RemoteServiceError(
 			"service_member_mismatch",
-			`Remote service ${registration.serviceId} replacement must preserve its member shape`,
+			`Remote service ${registration.serviceId} replacement must preserve ` +
+				`its member shape`,
 		);
 	}
 
@@ -600,13 +727,15 @@ export class RemoteServiceProvider {
 		if (instance === undefined) {
 			throw new RemoteServiceError(
 				"service_instance_not_found",
-				`Remote service ${registration.serviceId} has no instance ${address.key}`,
+				`Remote service ${registration.serviceId} has no instance ` +
+					`${address.key}`,
 			);
 		}
 		if (instance.address?.generation !== address.generation) {
 			throw new RemoteServiceError(
 				"service_stale_instance",
-				`Remote service ${registration.serviceId} instance ${address.key} is stale`,
+				`Remote service ${registration.serviceId} instance ${address.key} ` +
+					`is stale`,
 			);
 		}
 		return instance;
@@ -619,9 +748,15 @@ export class RemoteServiceProvider {
 					? [this.#snapshotInstance(registration.singleton)]
 					: []
 				: [...registration.instances.values()]
-						.sort((left, right) => left.address!.key.localeCompare(right.address!.key))
+						.sort((left, right) =>
+							left.address!.key.localeCompare(right.address!.key),
+						)
 						.map((instance) => this.#snapshotInstance(instance));
-		return { serviceId: registration.serviceId, mode: registration.mode, instances };
+		return {
+			serviceId: registration.serviceId,
+			mode: registration.mode,
+			instances,
+		};
 	}
 
 	#snapshotInstance(instance: ProviderInstance): ServiceInstanceSnapshot {
@@ -640,7 +775,9 @@ export class RemoteServiceProvider {
 			}
 		}
 		return {
-			...(instance.address === undefined ? {} : { instance: instance.address }),
+			...(instance.address === undefined
+				? {}
+				: { instance: instance.address }),
 			members,
 		};
 	}
@@ -658,13 +795,19 @@ export class RemoteServiceProvider {
 		const errors: unknown[] = [];
 		const subscribers = [...registration.subscribers];
 		for (const subscriber of subscribers) {
-			if (subscriber.closed || updateCoveredBySnapshot(subscriber.snapshotSequences, update))
+			if (
+				subscriber.closed ||
+				updateCoveredBySnapshot(subscriber.snapshotSequences, update)
+			)
 				continue;
 			if (subscriber.buffer.length === MAX_PENDING) {
 				const snapshot = this.#snapshot(registration);
 				subscriber.buffer.length = 0;
 				subscriber.snapshotSequences.clear();
-				recordSnapshotSequences(subscriber.snapshotSequences, snapshot.instances);
+				recordSnapshotSequences(
+					subscriber.snapshotSequences,
+					snapshot.instances,
+				);
 				subscriber.buffer.push({
 					update: { type: "reset", snapshot },
 					context: deliveryContext,
@@ -680,12 +823,6 @@ export class RemoteServiceProvider {
 			errors,
 			`Failed to publish remote service ${registration.serviceId} update`,
 		);
-	}
-
-	#assertRemotable(service: { readonly id: string; readonly local: boolean }): void {
-		if (!service.local) return;
-
-		throw new RemoteServiceError("service_not_allowed", `Service ${service.id} is process-local`);
 	}
 
 	#assertAllowed(serviceId: string): void {
@@ -704,6 +841,8 @@ export class RemoteServiceProvider {
 	}
 }
 
+// ENDPOINT FACTORY ------------------------------------------------------------
+
 export function createRemoteServiceEndpoint(
 	provider: RemoteServiceProvider,
 	onError: (error: Error) => void = console.error,
@@ -715,7 +854,8 @@ export function createRemoteServiceEndpoint(
 		async invoke(call, publish, context) {
 			if (disposed) throw new Error("Endpoint disposed");
 			const control = decodeServiceControlCall(call);
-			if (control?.type === "catalogue") return provider.catalogue as unknown as JsonValue;
+			if (control?.type === "catalogue")
+				return provider.catalogue as unknown as JsonValue;
 			if (control?.type === "subscribe") {
 				if (subscriptions.has(control.subscriptionId)) {
 					throw new Error("Subscription active");
@@ -741,7 +881,8 @@ export function createRemoteServiceEndpoint(
 			}
 			if (control?.type === "unsubscribe") {
 				const subscription = subscriptions.get(control.subscriptionId);
-				if (subscription === undefined) throw new Error("Unknown subscription");
+				if (subscription === undefined)
+					throw new Error("Unknown subscription");
 				subscription.close();
 				subscriptions.delete(control.subscriptionId);
 				return undefined;

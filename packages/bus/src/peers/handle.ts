@@ -1,13 +1,26 @@
+// HANDLE ----------------------------------------------------------------------
+
+// TYPES -----------------------------------------------------------------------
+
 interface ResolvedValue {
 	readonly value: unknown;
 	readonly receiver: object;
 }
 
+// value resolver
+
 type ValueResolver = () => ResolvedValue;
 
+// GUARDS ----------------------------------------------------------------------
+
 function isObject(value: unknown): value is object {
-	return (typeof value === "object" && value !== null) || typeof value === "function";
+	return (
+		(typeof value === "object" && value !== null) ||
+		typeof value === "function"
+	);
 }
+
+// API -------------------------------------------------------------------------
 
 export class ServiceSlot {
 	readonly #serviceId: string;
@@ -44,6 +57,8 @@ export class ServiceSlot {
 	}
 }
 
+// VIEWS -----------------------------------------------------------------------
+
 class ServiceView {
 	readonly #slot: ServiceSlot;
 	readonly #assertAccess: () => void;
@@ -51,7 +66,11 @@ class ServiceView {
 	readonly #members = new Map<PropertyKey, ValueView>();
 	readonly proxy: object;
 
-	constructor(slot: ServiceSlot, assertAccess: () => void, wrapObjects: boolean) {
+	constructor(
+		slot: ServiceSlot,
+		assertAccess: () => void,
+		wrapObjects: boolean,
+	) {
 		this.#slot = slot;
 		this.#assertAccess = assertAccess;
 		this.#wrapObjects = wrapObjects;
@@ -61,7 +80,8 @@ class ServiceView {
 	}
 
 	#getMember(property: PropertyKey): unknown {
-		const resolve = (): ResolvedValue => this.#slot.resolve(property, this.#assertAccess);
+		const resolve = (): ResolvedValue =>
+			this.#slot.resolve(property, this.#assertAccess);
 		const current = resolve().value;
 		const wrap = typeof current === "function" || this.#wrapObjects;
 		if (!isObject(current) || !wrap) return current;
@@ -73,6 +93,8 @@ class ServiceView {
 		return member.proxy;
 	}
 }
+
+// VALUES ----------------------------------------------------------------------
 
 class ValueView {
 	readonly #resolve: ValueResolver;
@@ -90,7 +112,8 @@ class ValueView {
 
 	#invoke(args: unknown[]): unknown {
 		const { value, receiver } = this.#resolve();
-		if (typeof value !== "function") throw new TypeError("Service member is not callable");
+		if (typeof value !== "function")
+			throw new TypeError("Service member is not callable");
 		return Reflect.apply(value, receiver, args);
 	}
 
