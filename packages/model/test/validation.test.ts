@@ -1,8 +1,12 @@
+// VALIDATION ------------------------------------------------------------------
+
 import { Type } from "typebox";
 import { Compile } from "typebox/compile";
 import { describe, expect, it } from "vitest";
 import type { JsonValue, Tool, ToolCall } from "../src/types.ts";
 import { validateToolArguments } from "../src/utils/validation.ts";
+
+// plain schema
 
 function createToolCallWithPlainSchema(
 	schema: Tool["parameters"],
@@ -51,7 +55,9 @@ describe("validateToolArguments", () => {
 		};
 
 		globalThis.Function = (() => {
-			throw new EvalError("Code generation from strings disallowed for this context");
+			throw new EvalError(
+				"Code generation from strings disallowed for this context",
+			);
 		}) as unknown as FunctionConstructor;
 
 		try {
@@ -61,42 +67,103 @@ describe("validateToolArguments", () => {
 		}
 	});
 
-	it("coerces serialized plain JSON schemas with AJV-compatible primitive rules", () => {
-		const passingCases: Array<{
-			schema: Tool["parameters"];
-			input: unknown;
-			expected: unknown;
-		}> = [
-			{ schema: { type: "number" } as Tool["parameters"], input: "42", expected: 42 },
-			{ schema: { type: "number" } as Tool["parameters"], input: true, expected: 1 },
-			{ schema: { type: "number" } as Tool["parameters"], input: null, expected: 0 },
-			{ schema: { type: "integer" } as Tool["parameters"], input: "42", expected: 42 },
-			{ schema: { type: "boolean" } as Tool["parameters"], input: "true", expected: true },
-			{ schema: { type: "boolean" } as Tool["parameters"], input: "false", expected: false },
-			{ schema: { type: "boolean" } as Tool["parameters"], input: 1, expected: true },
-			{ schema: { type: "boolean" } as Tool["parameters"], input: 0, expected: false },
-			{ schema: { type: "string" } as Tool["parameters"], input: null, expected: "" },
-			{ schema: { type: "string" } as Tool["parameters"], input: true, expected: "true" },
-			{ schema: { type: "null" } as Tool["parameters"], input: "", expected: null },
-			{ schema: { type: "null" } as Tool["parameters"], input: 0, expected: null },
-			{ schema: { type: "null" } as Tool["parameters"], input: false, expected: null },
-			{
-				schema: { type: ["number", "string"] } as Tool["parameters"],
-				input: "1",
-				expected: "1",
-			},
-			{
-				schema: { type: ["boolean", "number"] } as Tool["parameters"],
-				input: "1",
-				expected: 1,
-			},
-		];
+	it(
+		"coerces serialized plain JSON schemas with AJV-compatible primitive " +
+			"rules",
+		() => {
+			const passingCases: Array<{
+				schema: Tool["parameters"];
+				input: unknown;
+				expected: unknown;
+			}> = [
+				{
+					schema: { type: "number" } as Tool["parameters"],
+					input: "42",
+					expected: 42,
+				},
+				{
+					schema: { type: "number" } as Tool["parameters"],
+					input: true,
+					expected: 1,
+				},
+				{
+					schema: { type: "number" } as Tool["parameters"],
+					input: null,
+					expected: 0,
+				},
+				{
+					schema: { type: "integer" } as Tool["parameters"],
+					input: "42",
+					expected: 42,
+				},
+				{
+					schema: { type: "boolean" } as Tool["parameters"],
+					input: "true",
+					expected: true,
+				},
+				{
+					schema: { type: "boolean" } as Tool["parameters"],
+					input: "false",
+					expected: false,
+				},
+				{
+					schema: { type: "boolean" } as Tool["parameters"],
+					input: 1,
+					expected: true,
+				},
+				{
+					schema: { type: "boolean" } as Tool["parameters"],
+					input: 0,
+					expected: false,
+				},
+				{
+					schema: { type: "string" } as Tool["parameters"],
+					input: null,
+					expected: "",
+				},
+				{
+					schema: { type: "string" } as Tool["parameters"],
+					input: true,
+					expected: "true",
+				},
+				{
+					schema: { type: "null" } as Tool["parameters"],
+					input: "",
+					expected: null,
+				},
+				{
+					schema: { type: "null" } as Tool["parameters"],
+					input: 0,
+					expected: null,
+				},
+				{
+					schema: { type: "null" } as Tool["parameters"],
+					input: false,
+					expected: null,
+				},
+				{
+					schema: { type: ["number", "string"] } as Tool["parameters"],
+					input: "1",
+					expected: "1",
+				},
+				{
+					schema: { type: ["boolean", "number"] } as Tool["parameters"],
+					input: "1",
+					expected: 1,
+				},
+			];
 
-		for (const testCase of passingCases) {
-			const { tool, toolCall } = createToolCallWithPlainSchema(testCase.schema, testCase.input);
-			expect(validateToolArguments(tool, toolCall)).toEqual({ value: testCase.expected });
-		}
-	});
+			for (const testCase of passingCases) {
+				const { tool, toolCall } = createToolCallWithPlainSchema(
+					testCase.schema,
+					testCase.input,
+				);
+				expect(validateToolArguments(tool, toolCall)).toEqual({
+					value: testCase.expected,
+				});
+			}
+		},
+	);
 
 	it("treats null as omission for optional non-nullable properties", () => {
 		const tool: Tool = {
@@ -113,7 +180,12 @@ describe("validateToolArguments", () => {
 			type: "toolCall",
 			id: "tool-1",
 			name: "echo",
-			arguments: { path: "file.txt", offset: null, nullable: null, metadata: { enabled: null } },
+			arguments: {
+				path: "file.txt",
+				offset: null,
+				nullable: null,
+				metadata: { enabled: null },
+			},
 		};
 
 		expect(validateToolArguments(tool, toolCall)).toEqual({
@@ -161,32 +233,46 @@ describe("validateToolArguments", () => {
 		expect(validateToolArguments(tool, toolCall)).toEqual({ value: null });
 	});
 
-	it("preserves a value that already matches a oneOf nullable union arm", () => {
-		const { tool, toolCall } = createToolCallWithPlainSchema(
-			{ oneOf: [{ type: "number" }, { type: "null" }] } as Tool["parameters"],
-			null,
-		);
+	it(
+		"preserves a value that already " + "matches a oneOf nullable union arm",
+		() => {
+			const { tool, toolCall } = createToolCallWithPlainSchema(
+				{
+					oneOf: [{ type: "number" }, { type: "null" }],
+				} as Tool["parameters"],
+				null,
+			);
 
-		expect(validateToolArguments(tool, toolCall)).toEqual({ value: null });
-	});
+			expect(validateToolArguments(tool, toolCall)).toEqual({ value: null });
+		},
+	);
 
-	it("still coerces nullable unions when the original value does not match any arm", () => {
-		const { tool, toolCall } = createToolCallWithPlainSchema(
-			{ anyOf: [{ type: "number" }, { type: "null" }] } as Tool["parameters"],
-			"42",
-		);
+	it(
+		"still coerces nullable unions when the original value does not match " +
+			"any arm",
+		() => {
+			const { tool, toolCall } = createToolCallWithPlainSchema(
+				{
+					anyOf: [{ type: "number" }, { type: "null" }],
+				} as Tool["parameters"],
+				"42",
+			);
 
-		expect(validateToolArguments(tool, toolCall)).toEqual({ value: 42 });
-	});
+			expect(validateToolArguments(tool, toolCall)).toEqual({ value: 42 });
+		},
+	);
 
 	it("accepts null for nullable array schemas with items", () => {
 		const { tool, toolCall } = createToolCallWithPlainSchema(
-			{ type: ["array", "null"], items: { type: "string" } } as Tool["parameters"],
+			{
+				type: ["array", "null"],
+				items: { type: "string" },
+			} as Tool["parameters"],
 			null,
 		);
-		const generatedCheck = new Function(Compile(tool.parameters).Code())() as (
-			value: unknown,
-		) => boolean;
+		const generatedCheck = new Function(
+			Compile(tool.parameters).Code(),
+		)() as (value: unknown) => boolean;
 
 		expect(generatedCheck(toolCall.arguments)).toBe(true);
 		expect(validateToolArguments(tool, toolCall)).toEqual({ value: null });
@@ -204,8 +290,47 @@ describe("validateToolArguments", () => {
 		];
 
 		for (const testCase of failingCases) {
-			const { tool, toolCall } = createToolCallWithPlainSchema(testCase.schema, testCase.input);
-			expect(() => validateToolArguments(tool, toolCall)).toThrow("Validation failed");
+			const { tool, toolCall } = createToolCallWithPlainSchema(
+				testCase.schema,
+				testCase.input,
+			);
+			expect(() => validateToolArguments(tool, toolCall)).toThrow(
+				"Validation failed",
+			);
 		}
+	});
+
+	it("keeps invalid arguments and large payloads out of the error", () => {
+		const tool: Tool = {
+			name: "echo",
+			description: "Echo tool",
+			parameters: Type.Object({
+				count: Type.Number(),
+				secret: Type.Optional(Type.String()),
+			}),
+		};
+		const secret = "sk-live-123456789";
+		const toolCall: ToolCall = {
+			type: "toolCall",
+			id: "tool-secret",
+			name: "echo",
+			arguments: {
+				count: "not-a-number",
+				secret,
+				padding: "x".repeat(5_000),
+			} as ToolCall["arguments"],
+		};
+
+		let message = "";
+		try {
+			validateToolArguments(tool, toolCall);
+		} catch (error) {
+			message = error instanceof Error ? error.message : String(error);
+		}
+
+		expect(message).toContain("Validation failed: echo");
+		expect(message).not.toContain(secret);
+		expect(message).not.toContain("Received arguments");
+		expect(message.length).toBeLessThan(1_500);
 	});
 });
