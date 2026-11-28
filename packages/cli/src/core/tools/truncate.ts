@@ -1,3 +1,14 @@
+// TRUNCATE --------------------------------------------------------------------
+
+import {
+	formatSize,
+	splitLinesForCounting,
+} from "@huranth/gama-ai/utils/bytes";
+
+export { formatSize };
+
+// TYPES -----------------------------------------------------------------------
+
 export interface TruncationResult {
 	content: string;
 	truncated: boolean;
@@ -12,10 +23,14 @@ export interface TruncationResult {
 	maxBytes: number;
 }
 
+// truncation options
+
 export interface TruncationOptions {
 	maxLines?: number;
 	maxBytes?: number;
 }
+
+// truncation result
 
 export interface MiddleTruncationResult {
 	content: string;
@@ -25,15 +40,20 @@ export interface MiddleTruncationResult {
 	totalLines: number;
 }
 
+// LIMITS ----------------------------------------------------------------------
+
 export const DEFAULT_MAX_LINES = 2000;
 
-export const DEFAULT_MAX_BYTES = 50 * 1024;
+const BYTES_PER_KB = 1024;
+
+export const DEFAULT_MAX_BYTES = 50 * BYTES_PER_KB;
 
 export const GREP_MAX_LINE_LENGTH = 500;
 
-const bytesPerKb = 1024;
-
-const mbBytes = 1024 * 1024;
+export const NO_TRUNCATION: TruncationOptions = {
+	maxLines: Number.POSITIVE_INFINITY,
+	maxBytes: Number.POSITIVE_INFINITY,
+};
 
 const continuationMask = 0xc0;
 
@@ -43,22 +63,18 @@ const truncatedSuffix = "... [truncated]";
 
 const loneSurrogate = /[\uD800-\uDBFF]$/;
 
-function splitLinesForCounting(content: string): string[] {
-	if (content.length === 0) return [];
+// HELPERS ---------------------------------------------------------------------
 
-	const lines = content.split("\n");
+// truncation reason
 
-	if (content.endsWith("\n")) lines.pop();
+export function formatTruncationReason(truncation: TruncationResult): string {
+	if (truncation.truncatedBy === "lines")
+		return `${truncation.maxLines} line limit reached`;
 
-	return lines;
+	return `${formatSize(truncation.maxBytes)} limit reached`;
 }
 
-export function formatSize(bytes: number): string {
-	if (bytes < bytesPerKb) return `${bytes}B`;
-	if (bytes < mbBytes) return `${(bytes / bytesPerKb).toFixed(1)}KB`;
-
-	return `${(bytes / mbBytes).toFixed(1)}MB`;
-}
+// bytes end
 
 function truncateStringToBytesFromEnd(str: string, maxBytes: number): string {
 	const buf = Buffer.from(str, "utf-8");
@@ -66,12 +82,17 @@ function truncateStringToBytesFromEnd(str: string, maxBytes: number): string {
 
 	let start = buf.length - maxBytes;
 
-	while (start < buf.length && (buf[start] & continuationMask) === continuationBits) {
+	while (
+		start < buf.length &&
+		(buf[start] & continuationMask) === continuationBits
+	) {
 		start++;
 	}
 
 	return buf.slice(start).toString("utf-8");
 }
+
+// CUTTING ---------------------------------------------------------------------
 
 export function truncateLine(
 	line: string,
@@ -85,13 +106,41 @@ export function truncateLine(
 
 	let text = line.slice(0, maxChars - truncatedSuffix.length);
 
-	// Surrogate safe
 	if (loneSurrogate.test(text)) text = text.slice(0, -1);
 
 	return { text: `${text}${truncatedSuffix}`, wasTruncated: true };
 }
 
-export function truncateHead(content: string, options: TruncationOptions = {}): TruncationResult {
+// TRUNCATION ------------------------------------------------------------------
+
+// unchanged result
+
+function unchangedResult(
+	content: string,
+	totalLines: number,
+	totalBytes: number,
+	maxLines: number,
+	maxBytes: number,
+): TruncationResult {
+	return {
+		content,
+		truncated: false,
+		truncatedBy: null,
+		totalLines,
+		totalBytes,
+		outputLines: totalLines,
+		outputBytes: totalBytes,
+		lastLinePartial: false,
+		firstLineExceedsLimit: false,
+		maxLines,
+		maxBytes,
+	};
+}
+
+export function truncateHead(
+	content: string,
+	options: TruncationOptions = {},
+): TruncationResult {
 	const maxLines = options.maxLines ?? DEFAULT_MAX_LINES;
 	const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
 
@@ -100,19 +149,13 @@ export function truncateHead(content: string, options: TruncationOptions = {}): 
 	const totalLines = lines.length;
 
 	if (totalLines <= maxLines && totalBytes <= maxBytes) {
-		return {
+		return unchangedResult(
 			content,
-			truncated: false,
-			truncatedBy: null,
 			totalLines,
 			totalBytes,
-			outputLines: totalLines,
-			outputBytes: totalBytes,
-			lastLinePartial: false,
-			firstLineExceedsLimit: false,
 			maxLines,
 			maxBytes,
-		};
+		);
 	}
 
 	const firstLineBytes = Buffer.byteLength(lines[0], "utf-8");
@@ -169,7 +212,12 @@ export function truncateHead(content: string, options: TruncationOptions = {}): 
 	};
 }
 
-export function truncateTail(content: string, options: TruncationOptions = {}): TruncationResult {
+// TAIL ------------------------------------------------------------------------
+
+export function truncateTail(
+	content: string,
+	options: TruncationOptions = {},
+): TruncationResult {
 	const maxLines = options.maxLines ?? DEFAULT_MAX_LINES;
 	const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
 
@@ -178,19 +226,13 @@ export function truncateTail(content: string, options: TruncationOptions = {}): 
 	const totalLines = lines.length;
 
 	if (totalLines <= maxLines && totalBytes <= maxBytes) {
-		return {
+		return unchangedResult(
 			content,
-			truncated: false,
-			truncatedBy: null,
 			totalLines,
 			totalBytes,
-			outputLines: totalLines,
-			outputBytes: totalBytes,
-			lastLinePartial: false,
-			firstLineExceedsLimit: false,
 			maxLines,
 			maxBytes,
-		};
+		);
 	}
 
 	const kept: string[] = [];
@@ -200,7 +242,8 @@ export function truncateTail(content: string, options: TruncationOptions = {}): 
 
 	for (let i = lines.length - 1; i >= 0 && kept.length < maxLines; i--) {
 		const line = lines[i];
-		const lineBytes = Buffer.byteLength(line, "utf-8") + (kept.length > 0 ? 1 : 0);
+		const lineBytes =
+			Buffer.byteLength(line, "utf-8") + (kept.length > 0 ? 1 : 0);
 
 		if (keptBytes + lineBytes > maxBytes) {
 			truncatedBy = "bytes";
@@ -238,16 +281,28 @@ export function truncateTail(content: string, options: TruncationOptions = {}): 
 	};
 }
 
-export function truncateMiddle(content: string, maxBytes: number): MiddleTruncationResult {
+// MIDDLE ----------------------------------------------------------------------
+
+export function truncateMiddle(
+	content: string,
+	maxBytes: number,
+): MiddleTruncationResult {
 	const buf = Buffer.from(content, "utf-8");
 	const totalLines = splitLinesForCounting(content).length;
 
 	if (buf.length <= maxBytes) {
-		return { content, truncated: false, removedChars: 0, totalBytes: buf.length, totalLines };
+		return {
+			content,
+			truncated: false,
+			removedChars: 0,
+			totalBytes: buf.length,
+			totalLines,
+		};
 	}
 
 	const isBoundary = (index: number) =>
-		index >= buf.length || (buf[index] & continuationMask) !== continuationBits;
+		index >= buf.length ||
+		(buf[index] & continuationMask) !== continuationBits;
 
 	const headBudget = Math.floor(maxBytes / 2);
 
@@ -259,7 +314,9 @@ export function truncateMiddle(content: string, maxBytes: number): MiddleTruncat
 
 	const head = buf.subarray(0, headEnd).toString("utf-8");
 	const tail = buf.subarray(tailStart).toString("utf-8");
-	const removedChars = Array.from(buf.subarray(headEnd, tailStart).toString("utf-8")).length;
+	const removedChars = Array.from(
+		buf.subarray(headEnd, tailStart).toString("utf-8"),
+	).length;
 
 	return {
 		content: `${head}...${removedChars} chars truncated...${tail}`,

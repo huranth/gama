@@ -1,8 +1,12 @@
+// OUTPUT ACCUMULATOR ----------------------------------------------------------
+
 import { randomBytes } from "node:crypto";
 import { createWriteStream, type WriteStream } from "node:fs";
 import { type FileHandle, open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { BRAND } from "../../config.ts";
+import { PRIVATE_FILE_MODE } from "../../utils/mode.ts";
 import { pruneTempFiles } from "../../utils/temp-cleanup.ts";
 import {
 	DEFAULT_MAX_BYTES,
@@ -11,11 +15,15 @@ import {
 	truncateTail,
 } from "./truncate.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 export interface OutputAccumulatorOptions {
 	maxLines?: number;
 	maxBytes?: number;
 	tempFilePrefix?: string;
 }
+
+// output snapshot
 
 export interface OutputSnapshot {
 	content: string;
@@ -23,37 +31,50 @@ export interface OutputSnapshot {
 	fullOutputPath?: string;
 }
 
+// full output
+
 export interface FullOutput {
 	content: string;
 	truncated: boolean;
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 const TEMP_FILE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+const TEMP_FILE_MODE = PRIVATE_FILE_MODE;
+
+// HELPERS ---------------------------------------------------------------------
 
 function defaultTempFilePath(prefix: string): string {
 	const id = randomBytes(8).toString("hex");
 	return join(tmpdir(), `${prefix}-${id}.log`);
 }
 
+// UTF8 ------------------------------------------------------------------------
+
 function byteLength(text: string): number {
 	return Buffer.byteLength(text, "utf-8");
 }
 
+// OUTPUT ACCUMULATOR ----------------------------------------------------------
+
 export class OutputAccumulator {
-	// Config
+	// ----------------------------------------------------------------------------
 	private readonly maxLines: number;
 	private readonly maxBytes: number;
 	private readonly maxTailBytes: number;
 	private readonly tempFilePrefix: string;
 	private readonly decoder = new TextDecoder();
 
-	// Buffers
+	// ----------------------------------------------------------------------------
 	private rawChunks: Buffer[] = [];
+	private rawBytes = 0;
 	private tailText = "";
 	private tailBytes = 0;
 	private tailStartsAtLineBoundary = true;
 
-	// Counters
+	// ----------------------------------------------------------------------------
 	private totalRawBytes = 0;
 	private totalDecodedBytes = 0;
 	private completedLines = 0;
@@ -62,7 +83,7 @@ export class OutputAccumulator {
 	private hasOpenLine = false;
 	private finished = false;
 
-	// Temp file
+	// ----------------------------------------------------------------------------
 	private tempFilePath: string | undefined;
 	private tempFileStream: WriteStream | undefined;
 	private tempFileError: Error | undefined;
@@ -72,7 +93,7 @@ export class OutputAccumulator {
 		this.maxLines = options.maxLines ?? DEFAULT_MAX_LINES;
 		this.maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
 		this.maxTailBytes = Math.max(this.maxBytes * 2, 1);
-		this.tempFilePrefix = options.tempFilePrefix ?? "gama-output";
+		this.tempFilePrefix = options.tempFilePrefix ?? `${BRAND.slug}-output`;
 	}
 
 	append(data: Buffer): void {
@@ -84,7 +105,7 @@ export class OutputAccumulator {
 		this.appendDecodedText(this.decoder.decode(data, { stream: true }));
 
 		if (this.tempFileFailed) {
-			if (data.length > 0) this.rawChunks.push(data);
+			this.pushRawChunk(data);
 			return;
 		}
 
@@ -95,7 +116,7 @@ export class OutputAccumulator {
 			return;
 		}
 
-		if (data.length > 0) this.rawChunks.push(data);
+		this.pushRawChunk(data);
 	}
 
 	finish(): void {
@@ -113,7 +134,9 @@ export class OutputAccumulator {
 			maxBytes: this.maxBytes,
 		});
 		const truncated = this.isTruncated();
-		const truncatedBy = truncated ? this.truncatedReason(tailTruncation) : null;
+		const truncatedBy = truncated
+			? this.truncatedReason(tailTruncation)
+			: null;
 		const truncation: TruncationResult = {
 			...tailTruncation,
 			truncated,
@@ -169,13 +192,17 @@ export class OutputAccumulator {
 		try {
 			file = await open(this.tempFilePath, "r");
 		} catch {
+			// best effort
 			return this.inMemoryFullOutput();
 		}
 
 		try {
 			const size = (await file.stat()).size;
 			if (size <= maxBytes) {
-				return { content: new TextDecoder().decode(await file.readFile()), truncated: false };
+				return {
+					content: new TextDecoder().decode(await file.readFile()),
+					truncated: false,
+				};
 			}
 
 			return await this.readHeadAndTail(file, size, maxBytes);
@@ -194,7 +221,8 @@ export class OutputAccumulator {
 		const head = Buffer.alloc(headBytes);
 		const tail = Buffer.alloc(tailBytes);
 		const headRead = (await file.read(head, 0, headBytes, 0)).bytesRead;
-		const tailRead = (await file.read(tail, 0, tailBytes, size - tailBytes)).bytesRead;
+		const tailRead = (await file.read(tail, 0, tailBytes, size - tailBytes))
+			.bytesRead;
 		const headEnd = completeUtf8End(head, headRead);
 		const headText = new TextDecoder().decode(head.subarray(0, headEnd));
 
@@ -203,11 +231,15 @@ export class OutputAccumulator {
 			tailStart += 1;
 		}
 
-		const tailText = new TextDecoder().decode(tail.subarray(tailStart, tailRead));
+		const tailText = new TextDecoder().decode(
+			tail.subarray(tailStart, tailRead),
+		);
 		const omitted = size - tailBytes + tailStart - headEnd;
 
 		return {
-			content: `${headText}\n\n[... ${omitted} bytes omitted ...]\n\n${tailText}`,
+			content:
+				`${headText}\n\n[... ${omitted} bytes omitted ` +
+				`...]\n\n${tailText}`,
 			truncated: true,
 		};
 	}
@@ -231,13 +263,11 @@ export class OutputAccumulator {
 		this.tailText += text;
 		this.tailBytes += bytes;
 
-		// Trim tail
 		if (this.tailBytes > this.maxTailBytes * 2) this.trimTail();
 
 		this.countLines(text, bytes);
 	}
 
-	// Line counters
 	private countLines(text: string, bytes: number): void {
 		const parts = text.split("\n");
 
@@ -255,11 +285,36 @@ export class OutputAccumulator {
 		this.totalLines = this.completedLines + (this.hasOpenLine ? 1 : 0);
 	}
 
-	private isTruncated(): boolean {
-		return this.totalLines > this.maxLines || this.totalDecodedBytes > this.maxBytes;
+	private pushRawChunk(data: Buffer): void {
+		if (data.length === 0) return;
+
+		this.rawChunks.push(data);
+		this.rawBytes += data.length;
+
+		while (this.rawBytes > this.maxTailBytes) {
+			const first = this.rawChunks[0]!;
+			const excess = this.rawBytes - this.maxTailBytes;
+
+			if (first.length <= excess) {
+				this.rawChunks.shift();
+				this.rawBytes -= first.length;
+			} else {
+				this.rawChunks[0] = first.subarray(excess);
+				this.rawBytes -= excess;
+			}
+		}
 	}
 
-	private truncatedReason(tailTruncation: TruncationResult): "bytes" | "lines" {
+	private isTruncated(): boolean {
+		return (
+			this.totalLines > this.maxLines ||
+			this.totalDecodedBytes > this.maxBytes
+		);
+	}
+
+	private truncatedReason(
+		tailTruncation: TruncationResult,
+	): "bytes" | "lines" {
 		if (tailTruncation.truncatedBy) return tailTruncation.truncatedBy;
 
 		return this.totalDecodedBytes > this.maxBytes ? "bytes" : "lines";
@@ -278,7 +333,9 @@ export class OutputAccumulator {
 		}
 
 		this.tailStartsAtLineBoundary =
-			start === 0 ? this.tailStartsAtLineBoundary : buffer[start - 1] === 0x0a;
+			start === 0
+				? this.tailStartsAtLineBoundary
+				: buffer[start - 1] === 0x0a;
 		this.tailText = buffer.subarray(start).toString("utf-8");
 		this.tailBytes = byteLength(this.tailText);
 	}
@@ -289,7 +346,9 @@ export class OutputAccumulator {
 		}
 
 		const firstNewline = this.tailText.indexOf("\n");
-		return firstNewline === -1 ? this.tailText : this.tailText.slice(firstNewline + 1);
+		return firstNewline === -1
+			? this.tailText
+			: this.tailText.slice(firstNewline + 1);
 	}
 
 	private shouldUseTempFile(): boolean {
@@ -307,32 +366,40 @@ export class OutputAccumulator {
 
 		this.tempFilePath = defaultTempFilePath(this.tempFilePrefix);
 
-		const stream = createWriteStream(this.tempFilePath, { mode: 0o600 });
+		const stream = createWriteStream(this.tempFilePath, {
+			mode: TEMP_FILE_MODE,
+		});
 		stream.on("error", (error) => {
 			this.tempFileError = error;
 			this.tempFileFailed = true;
 			this.tempFilePath = undefined;
-			this.rawChunks = this.tailText ? [Buffer.from(this.tailText, "utf8")] : [];
+			this.rawChunks = this.tailText
+				? [Buffer.from(this.tailText, "utf8")]
+				: [];
+			this.rawBytes = this.rawChunks[0]?.length ?? 0;
 
 			if (this.tempFileStream === stream) this.tempFileStream = undefined;
 		});
 
 		this.tempFileStream = stream;
 
-		// Replay chunks
 		for (const chunk of this.rawChunks) stream.write(chunk);
 
 		this.rawChunks = [];
+		this.rawBytes = 0;
 	}
 }
 
-// Bounds
+// UNICODE ---------------------------------------------------------------------
+
 function utf8SequenceLength(lead: number): number {
 	if (lead >= 0xf0) return 4;
 	if (lead >= 0xe0) return 3;
 	if (lead >= 0xc0) return 2;
 	return 1;
 }
+
+// utf8 end
 
 function completeUtf8End(buffer: Buffer, length: number): number {
 	let end = length;
