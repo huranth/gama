@@ -1,15 +1,26 @@
+// CRASH LOG -------------------------------------------------------------------
+
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAgentDir, VERSION } from "../config.ts";
 import { writeFileAtomicSync } from "../utils/atomic-write.ts";
+import { PRIVATE_DIR_MODE, PRIVATE_FILE_MODE } from "../utils/mode.ts";
 import type { Extension } from "./ext/types.ts";
 import { isSyntheticPath } from "./origin.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const MAX_CRASH_RECORDS = 5;
 
 const MAX_AGE_MS = 7 * DAY_MS;
+
+const CRASH_DIR_MODE = PRIVATE_DIR_MODE;
+
+const CRASH_FILE_MODE = PRIVATE_FILE_MODE;
+
+// LOG -------------------------------------------------------------------------
 
 export interface CrashRecord {
 	timestamp: string;
@@ -22,35 +33,59 @@ export interface CrashRecord {
 	notified?: boolean;
 }
 
-type ExtensionStackMetadata = Pick<Extension, "path" | "resolvedPath" | "sourceInfo">;
+// stack metadata
+
+type ExtensionStackMetadata = Pick<
+	Extension,
+	"path" | "resolvedPath" | "sourceInfo"
+>;
+
+// log path
 
 function crashLogPath(agentDir = getAgentDir()): string {
 	return join(agentDir, "crashes.json");
 }
 
+// crash log
+
 function writeCrashLog(records: readonly CrashRecord[], path: string): void {
-	mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-	writeFileAtomicSync(path, `${JSON.stringify(records, null, 2)}\n`, 0o600);
+	mkdirSync(dirname(path), { recursive: true, mode: CRASH_DIR_MODE });
+	writeFileAtomicSync(
+		path,
+		`${JSON.stringify(records, null, 2)}\n`,
+		CRASH_FILE_MODE,
+	);
 }
+
+// stack path
 
 function normalizeStackPath(value: string): string {
 	return value.replace(/\\/g, "/").replace(/\/+$/u, "");
 }
 
+// crash record
+
 function isCrashRecord(record: unknown): record is CrashRecord {
 	if (typeof record !== "object" || record === null) return false;
 
 	const candidate = record as CrashRecord;
-	return typeof candidate.timestamp === "string" && typeof candidate.message === "string";
+	return (
+		typeof candidate.timestamp === "string" &&
+		typeof candidate.message === "string"
+	);
 }
+
+// crash log
 
 export function clearCrashLog(path = crashLogPath()): void {
 	try {
 		rmSync(path, { force: true });
 	} catch {
-		// Already gone
+		// cleanup
 	}
 }
+
+// crash log
 
 export function readCrashLog(path = crashLogPath()): CrashRecord[] {
 	try {
@@ -59,13 +94,20 @@ export function readCrashLog(path = crashLogPath()): CrashRecord[] {
 
 		return records.filter(isCrashRecord);
 	} catch {
-		// Unreadable log
+		// no log
 		return [];
 	}
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 export function recordCrash(
-	crash: { kind: CrashRecord["kind"]; error: unknown; sessionFile?: string; cwd: string },
+	crash: {
+		kind: CrashRecord["kind"];
+		error: unknown;
+		sessionFile?: string;
+		cwd: string;
+	},
 	path = crashLogPath(),
 ): CrashRecord | undefined {
 	try {
@@ -74,17 +116,26 @@ export function recordCrash(
 			timestamp: new Date().toISOString(),
 			version: VERSION,
 			kind: crash.kind,
-			message: error instanceof Error ? error.message || error.name : String(error),
+			message:
+				error instanceof Error
+					? error.message || error.name
+					: String(error),
 			stack: error instanceof Error && error.stack ? error.stack : null,
 			sessionFile: crash.sessionFile ?? null,
 			cwd: crash.cwd,
 		};
-		writeCrashLog([...readCrashLog(path), record].slice(-MAX_CRASH_RECORDS), path);
+		writeCrashLog(
+			[...readCrashLog(path), record].slice(-MAX_CRASH_RECORDS),
+			path,
+		);
 		return record;
 	} catch {
+		// best effort
 		return undefined;
 	}
 }
+
+// NOTIFICATION ----------------------------------------------------------------
 
 export function takeUnnotifiedCrash(
 	path = crashLogPath(),
@@ -93,7 +144,11 @@ export function takeUnnotifiedCrash(
 	const records = readCrashLog(path);
 	const crash = [...records]
 		.reverse()
-		.find((record) => !record.notified && now - Date.parse(record.timestamp) <= MAX_AGE_MS);
+		.find(
+			(record) =>
+				!record.notified &&
+				now - Date.parse(record.timestamp) <= MAX_AGE_MS,
+		);
 	if (!crash) return undefined;
 
 	try {
@@ -102,11 +157,13 @@ export function takeUnnotifiedCrash(
 		);
 		writeCrashLog(marked, path);
 	} catch {
-		// Write failed
+		// best effort
 	}
 
 	return crash;
 }
+
+// contains path
 
 function stackContainsPath(
 	stack: string,
@@ -123,11 +180,19 @@ function stackContainsPath(
 	let index = haystack.indexOf(needle);
 	while (index !== -1) {
 		const next = haystack[index + needle.length];
-		if (next === undefined || next === ":" || next === ")" || /\s/u.test(next)) return true;
+		if (
+			next === undefined ||
+			next === ":" ||
+			next === ")" ||
+			/\s/u.test(next)
+		)
+			return true;
 		index = haystack.indexOf(needle, index + needle.length);
 	}
 	return false;
 }
+
+// MATH ------------------------------------------------------------------------
 
 function normalizeStack(stack: string): string {
 	return stack
@@ -138,6 +203,7 @@ function normalizeStack(stack: string): string {
 			try {
 				return decodeURI(line);
 			} catch {
+				// bad uri
 				return line;
 			}
 		})
@@ -145,12 +211,17 @@ function normalizeStack(stack: string): string {
 		.replace(/\\/g, "/");
 }
 
+// file package
+
 function isSingleFilePackage(extension: ExtensionStackMetadata): boolean {
 	if (extension.sourceInfo.origin !== "package") return false;
-	if (/^(?:npm:|git:|https?:\/\/|ssh:\/\/)/u.test(extension.sourceInfo.source)) return false;
+	if (/^(?:npm:|git:|https?:\/\/|ssh:\/\/)/u.test(extension.sourceInfo.source))
+		return false;
 
 	return /\.[cm]?[jt]s$/u.test(extension.sourceInfo.source);
 }
+
+// package root
 
 function getPackageRoot(extension: ExtensionStackMetadata): string | undefined {
 	if (extension.sourceInfo.origin !== "package") return undefined;
@@ -159,7 +230,12 @@ function getPackageRoot(extension: ExtensionStackMetadata): string | undefined {
 	return extension.sourceInfo.baseDir;
 }
 
-function matchesExtension(stack: string, extension: ExtensionStackMetadata): boolean {
+// matches extension
+
+function matchesExtension(
+	stack: string,
+	extension: ExtensionStackMetadata,
+): boolean {
 	const resolvedPath = normalizeStackPath(extension.resolvedPath);
 	const packageRoot = getPackageRoot(extension);
 	if (packageRoot) return stackContainsPath(stack, packageRoot, true);
@@ -173,11 +249,15 @@ function matchesExtension(stack: string, extension: ExtensionStackMetadata): boo
 	return stackContainsPath(stack, resolvedPath, false);
 }
 
+// extension label
+
 function extensionLabel(extension: ExtensionStackMetadata): string {
 	if (extension.sourceInfo.origin !== "package") return extension.path;
 
 	return extension.sourceInfo.source || extension.path;
 }
+
+// stack matches
 
 export function findExtensionStackMatches(
 	stack: string | undefined,

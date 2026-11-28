@@ -1,26 +1,36 @@
+// BASH EXECUTOR ---------------------------------------------------------------
+
 import { randomBytes } from "node:crypto";
 import { createWriteStream, type WriteStream } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { finished } from "node:stream/promises";
+import { BRAND } from "../config.ts";
 import { stripAnsi } from "../utils/ansi.ts";
+import { PRIVATE_FILE_MODE } from "../utils/mode.ts";
 import { sanitizeBinaryOutput } from "../utils/shell.ts";
 import { pruneTempFiles } from "../utils/temp-cleanup.ts";
 import type { BashOperations } from "./tools/bash.ts";
-import { DEFAULT_MAX_BYTES, truncateTail } from "./tools/truncate.ts";
+import { truncateTail } from "./tools/truncate.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const TEMP_FILE_ID_BYTES = 8;
 
-const TEMP_FILE_MODE = 0o600;
+const TEMP_FILE_MODE = PRIVATE_FILE_MODE;
 
 const TEMP_FILE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
-const OUTPUT_WINDOW_MULTIPLIER = 2;
+const MAX_CAPTURED_OUTPUT_BYTES = 4 * 1024 * 1024;
+
+// EXECUTION -------------------------------------------------------------------
 
 export interface BashExecutorOptions {
 	onChunk?: (chunk: string) => void;
 	signal?: AbortSignal;
 }
+
+// bash result
 
 export interface BashResult {
 	output: string;
@@ -30,13 +40,19 @@ export interface BashResult {
 	fullOutputPath?: string;
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function cleanText(text: string): string {
 	return text.replace(/\r/g, "");
 }
 
+// clean chunk
+
 function cleanChunk(text: string): string {
 	return cleanText(sanitizeBinaryOutput(stripAnsi(text)));
 }
+
+// close stream
 
 async function closeStream(stream: WriteStream): Promise<void> {
 	stream.end();
@@ -44,17 +60,18 @@ async function closeStream(stream: WriteStream): Promise<void> {
 	try {
 		await finished(stream);
 	} catch {
-		// Ignore errors
+		// cleanup
 	}
 }
 
-// Output window
+// SETUP -----------------------------------------------------------------------
+
 function createOutputSink(onChunk: ((chunk: string) => void) | undefined) {
 	const chunks: string[] = [];
-	const maxWindowBytes = DEFAULT_MAX_BYTES * OUTPUT_WINDOW_MULTIPLIER;
+	const maxWindowBytes = MAX_CAPTURED_OUTPUT_BYTES;
 	const decoder = new TextDecoder();
 	let windowBytes = 0;
-	let totalBytes = 0;
+	let overflowed = false;
 	let tempFilePath: string | undefined;
 	let tempFileStream: WriteStream | undefined;
 
@@ -62,14 +79,16 @@ function createOutputSink(onChunk: ((chunk: string) => void) | undefined) {
 		if (tempFilePath) return;
 
 		pruneTempFiles({
-			prefix: "gama-bash-",
+			prefix: `${BRAND.slug}-bash-`,
 			maxAgeMs: TEMP_FILE_MAX_AGE_MS,
 			isTarget: (name) => name.endsWith(".log"),
 		});
 
 		const id = randomBytes(TEMP_FILE_ID_BYTES).toString("hex");
-		tempFilePath = join(tmpdir(), `gama-bash-${id}.log`);
-		tempFileStream = createWriteStream(tempFilePath, { mode: TEMP_FILE_MODE });
+		tempFilePath = join(tmpdir(), `${BRAND.slug}-bash-${id}.log`);
+		tempFileStream = createWriteStream(tempFilePath, {
+			mode: TEMP_FILE_MODE,
+		});
 		tempFileStream.on("error", () => {
 			tempFileStream = undefined;
 			tempFilePath = undefined;
@@ -93,17 +112,19 @@ function createOutputSink(onChunk: ((chunk: string) => void) | undefined) {
 
 		chunks.push(text);
 		windowBytes += text.length;
+
+		if (!tempFileStream && windowBytes > maxWindowBytes) {
+			overflowed = true;
+			openTempFile();
+		}
+
 		trimWindow();
 
 		if (onChunk) onChunk(text);
 	}
 
 	function onData(data: Buffer): void {
-		totalBytes += data.length;
-
 		const text = cleanChunk(decoder.decode(data, { stream: true }));
-
-		if (totalBytes > DEFAULT_MAX_BYTES) openTempFile();
 
 		push(text);
 	}
@@ -113,18 +134,20 @@ function createOutputSink(onChunk: ((chunk: string) => void) | undefined) {
 		truncated: boolean;
 		fullOutputPath: string | undefined;
 	}> {
-		// Flush tail
 		push(cleanChunk(decoder.decode()));
 
 		const fullOutput = chunks.join("");
-		const truncation = truncateTail(fullOutput);
+		const truncation = truncateTail(fullOutput, {
+			maxLines: Number.POSITIVE_INFINITY,
+			maxBytes: MAX_CAPTURED_OUTPUT_BYTES,
+		});
 
 		if (truncation.truncated) openTempFile();
 		if (tempFileStream) await closeStream(tempFileStream);
 
 		return {
 			output: truncation.truncated ? truncation.content : fullOutput,
-			truncated: truncation.truncated,
+			truncated: truncation.truncated || overflowed,
 			fullOutputPath: tempFilePath,
 		};
 	}
@@ -137,6 +160,8 @@ function createOutputSink(onChunk: ((chunk: string) => void) | undefined) {
 
 	return { onData, finish, close };
 }
+
+// bash operations
 
 export async function executeBashWithOperations(
 	command: string,

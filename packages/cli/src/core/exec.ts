@@ -1,18 +1,26 @@
+// EXEC ------------------------------------------------------------------------
+
 import { type ChildProcess, spawn } from "node:child_process";
 import { constants as osConstants } from "node:os";
 import { StringDecoder } from "node:string_decoder";
 import { waitForChildProcess } from "../utils/child-process.ts";
 import { killProcessTree } from "../utils/shell.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const KILL_GRACE_MS = 5000;
 
 const SIGNAL_EXIT_BASE = 128;
+
+// TYPES -----------------------------------------------------------------------
 
 export interface ExecOptions {
 	signal?: AbortSignal;
 	timeout?: number;
 	cwd?: string;
 }
+
+// exec result
 
 export interface ExecResult {
 	stdout: string;
@@ -21,10 +29,13 @@ export interface ExecResult {
 	killed: boolean;
 }
 
-// Signal code
+// HELPERS ---------------------------------------------------------------------
+
 function signalExitCode(signal: NodeJS.Signals | null): number {
 	return signal ? SIGNAL_EXIT_BASE + (osConstants.signals[signal] ?? 0) : 1;
 }
+
+// kill tree
 
 function killTree(proc: ChildProcess): void {
 	if (process.platform === "win32") {
@@ -37,11 +48,13 @@ function killTree(proc: ChildProcess): void {
 			process.kill(-proc.pid, "SIGTERM");
 			return;
 		} catch {
-			// Group gone.
+			// cleanup
 		}
 	}
 	proc.kill("SIGTERM");
 }
+
+// hard kill
 
 function hardKill(proc: ChildProcess, hasExited: boolean): void {
 	if (hasExited) return;
@@ -57,11 +70,13 @@ function hardKill(proc: ChildProcess, hasExited: boolean): void {
 			process.kill(-proc.pid, "SIGKILL");
 			return;
 		} catch {
-			// Group gone.
+			// cleanup
 		}
 	}
 	proc.kill("SIGKILL");
 }
+
+// RUN -------------------------------------------------------------------------
 
 export async function execCommand(
 	command: string,
@@ -73,7 +88,6 @@ export async function execCommand(
 		const proc = spawn(command, args, {
 			cwd,
 			shell: false,
-			// Kill group.
 			detached: process.platform !== "win32",
 			stdio: ["ignore", "pipe", "pipe"],
 		});
@@ -122,7 +136,9 @@ export async function execCommand(
 			if (options.signal.aborted) {
 				killProcess();
 			} else {
-				options.signal.addEventListener("abort", killProcess, { once: true });
+				options.signal.addEventListener("abort", killProcess, {
+					once: true,
+				});
 			}
 		}
 
@@ -140,6 +156,9 @@ export async function execCommand(
 
 		waitForChildProcess(proc)
 			.then((code) => finish(code ?? signalExitCode(proc.signalCode)))
-			.catch(() => finish(1));
+			.catch((error: unknown) => {
+				stderr += `${error instanceof Error ? error.message : String(error)}\n`;
+				finish(1);
+			});
 	});
 }
