@@ -1,3 +1,5 @@
+// 00 CONVERSATION -------------------------------------------------------------
+
 import { BACKGROUND_CONTEXT } from "@huranth/gama-bus/context";
 import { createSession, MemoryStorage } from "../../src/index.ts";
 

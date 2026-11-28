@@ -1,3 +1,5 @@
+// 05 WATCHES ------------------------------------------------------------------
+
 import { BACKGROUND_CONTEXT } from "@huranth/gama-bus/context";
 import { createSession, defineDoc, MemoryStorage } from "../../src/index.ts";
 
@@ -14,7 +16,9 @@ const Notes = defineDoc<{ text: string }>({
 });
 
 const chat = await session.commit(async (tx) => {
-	const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
+	const conversation = await tx.createConversation({
+		ownership: { kind: "ownerless" },
+	});
 	(await tx.doc(Notes, conversation.id)).text = "first";
 	return conversation;
 }, context);

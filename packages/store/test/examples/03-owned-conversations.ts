@@ -1,3 +1,5 @@
+// 03 OWNED --------------------------------------------------------------------
+
 import { BACKGROUND_CONTEXT } from "@huranth/gama-bus/context";
 import {
 	type ConversationId,
@@ -19,7 +21,10 @@ const Supervisor = defineTask<null, { phase: "ready" }, null>({
 });
 
 const AgentRegistry = defineDoc<{
-	agents: Record<string, { conversationId: ConversationId; requestId: string }>;
+	agents: Record<
+		string,
+		{ conversationId: ConversationId; requestId: string }
+	>;
 }>({
 	kind: "example.agent-registry",
 	version: 1,
@@ -41,7 +46,9 @@ const setup = await session.commit(async (tx) => {
 		background: true,
 	});
 
-	const child = await tx.createConversation({ ownership: { kind: "task", taskId: supervisorId } });
+	const child = await tx.createConversation({
+		ownership: { kind: "task", taskId: supervisorId },
+	});
 
 	(await tx.doc(AgentRegistry, main.id)).agents.researcher = {
 		conversationId: child.id,
@@ -52,6 +59,9 @@ const setup = await session.commit(async (tx) => {
 
 console.log("supervisor task:", setup.supervisorId);
 console.log("child conversation:", setup.child);
-console.log("registry:", await session.snapshot(AgentRegistry, main.id, context));
+console.log(
+	"registry:",
+	await session.snapshot(AgentRegistry, main.id, context),
+);
 
 await session.close(context);

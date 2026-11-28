@@ -1,3 +1,5 @@
+// 01 DOCUMENTS ----------------------------------------------------------------
+
 import { BACKGROUND_CONTEXT } from "@huranth/gama-bus/context";
 import { createSession, defineDoc, MemoryStorage } from "../../src/index.ts";
 
@@ -25,7 +27,10 @@ const firstEntry = await session.commit(async (tx) => {
 }, context);
 
 const secondEntry = await session.commit(async (tx) => {
-	const entry = await tx.appendEntry(chat.id, { kind: "note", data: "goodbye" });
+	const entry = await tx.appendEntry(chat.id, {
+		kind: "note",
+		data: "goodbye",
+	});
 	(await tx.doc(Notes, chat.id)).text = "after goodbye";
 	return entry;
 }, context);

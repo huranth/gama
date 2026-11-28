@@ -1,3 +1,5 @@
+// 06 HARNESS ------------------------------------------------------------------
+
 import { Type } from "@huranth/gama-ai";
 import { createModels } from "@huranth/gama-ai/models";
 import { BACKGROUND_CONTEXT } from "@huranth/gama-bus/context";
@@ -17,7 +19,9 @@ const read = defineTool({
 	name: "read",
 	description: "Read a file",
 	parameters: Type.Object({ path: Type.String() }),
-	execute: async (args) => ({ content: [{ type: "text", text: `contents of ${args.path}` }] }),
+	execute: async (args) => ({
+		content: [{ type: "text", text: `contents of ${args.path}` }],
+	}),
 });
 const Files = defineExtension({ name: "files", tools: [read] });
 const registry = createRegistry();
@@ -45,7 +49,10 @@ const root = await harness.root(context, {
 	},
 });
 console.log("root:", root.id, await harness.snapshot(Notes, root.id, context));
-console.log("stored agent:", await harness.snapshot(AgentDoc, root.id, context));
+console.log(
+	"stored agent:",
+	await harness.snapshot(AgentDoc, root.id, context),
+);
 const agent = await root.agent(context);
 console.log(
 	"resolved:",

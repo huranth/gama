@@ -1,6 +1,13 @@
+// 08 HARNESS ------------------------------------------------------------------
+
 import { createModels } from "@huranth/gama-ai/models";
 import { BACKGROUND_CONTEXT } from "@huranth/gama-bus/context";
-import { createRegistry, defineEntry, Harness, MemoryStorage } from "../../src/index.ts";
+import {
+	createRegistry,
+	defineEntry,
+	Harness,
+	MemoryStorage,
+} from "../../src/index.ts";
 
 const context = BACKGROUND_CONTEXT;
 const harness = await Harness.open(
@@ -26,9 +33,16 @@ const helper = await harness.createConversation(
 	{ ownership: { kind: "ownerless" }, agent: { thinkingLevel: "minimal" } },
 	context,
 );
-const retry = await root.fork(hello.id, { ownership: { kind: "ownerless" } }, context);
+const retry = await root.fork(
+	hello.id,
+	{ ownership: { kind: "ownerless" } },
+	context,
+);
 console.log("helper thinking:", (await helper.agent(context)).thinkingLevel);
 console.log("fork thinking:", (await retry.agent(context)).thinkingLevel);
-console.log("lookup:", (await harness.conversation(retry.id, context))?.id === retry.id);
+console.log(
+	"lookup:",
+	(await harness.conversation(retry.id, context))?.id === retry.id,
+);
 
 await harness.close(context);

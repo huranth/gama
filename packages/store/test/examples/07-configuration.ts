@@ -1,3 +1,5 @@
+// 07 CONFIGURATION ------------------------------------------------------------
+
 import { Type } from "@huranth/gama-ai";
 import { createModels } from "@huranth/gama-ai/models";
 import { BACKGROUND_CONTEXT } from "@huranth/gama-bus/context";
@@ -15,14 +17,20 @@ import {
 
 const context = BACKGROUND_CONTEXT;
 
+// app tool
+
 type AppTool = ToolRegistration & { readonly snippet?: string };
+
+// example tool
 
 function exampleTool(name: string, description: string): AppTool {
 	const tool = defineTool({
 		name,
 		description,
 		parameters: Type.Object({ path: Type.String() }),
-		execute: async (args) => ({ content: [{ type: "text", text: `${name} ${args.path}` }] }),
+		execute: async (args) => ({
+			content: [{ type: "text", text: `${name} ${args.path}` }],
+		}),
 	});
 	return { ...tool, snippet: `Use ${name} for files.` };
 }
@@ -35,7 +43,9 @@ const Search = defineExtension<AppTool>({ name: "search", tools: [grep] });
 const Snippets = defineExtension<AppTool>({
 	name: "snippets",
 	sections: [
-		section("tool_snippets", (input) => input.agent.tools.map((tool) => tool.snippet).join("\n")),
+		section("tool_snippets", (input) =>
+			input.agent.tools.map((tool) => tool.snippet).join("\n"),
+		),
 	],
 });
 
@@ -59,7 +69,10 @@ const harness = await Harness.open(
 );
 const root = await harness.root(context);
 
-const tools = async () => (await root.agent(context)).tools.map((tool) => tool.name);
+// tools
+
+const tools = async () =>
+	(await root.agent(context)).tools.map((tool) => tool.name);
 console.log("default tools:", await tools());
 
 await root.configure(
@@ -72,9 +85,19 @@ await root.configure(
 );
 console.log("stored:", await harness.snapshot(AgentDoc, root.id, context));
 const agent = await root.agent(context);
-console.log("model:", agent.model, "thinking:", agent.thinkingLevel, "tools:", await tools());
+console.log(
+	"model:",
+	agent.model,
+	"thinking:",
+	agent.thinkingLevel,
+	"tools:",
+	await tools(),
+);
 
-await root.configure({ extensions: { remove: [Search] }, tools: null }, context);
+await root.configure(
+	{ extensions: { remove: [Search] }, tools: null },
+	context,
+);
 console.log("without search:", await tools());
 
 await root.configure({ extensions: [Files, Search] }, context);

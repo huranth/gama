@@ -1,7 +1,16 @@
-import type { AssistantMessage, Message, StopReason, ToolResultMessage } from "@huranth/gama-ai";
+// 09 CONTEXT ------------------------------------------------------------------
+
+import type {
+	AssistantMessage,
+	Message,
+	StopReason,
+	ToolResultMessage,
+} from "@huranth/gama-ai";
 import { createModels } from "@huranth/gama-ai/models";
 import { BACKGROUND_CONTEXT } from "@huranth/gama-bus/context";
 import { createRegistry, Harness, MemoryStorage } from "../../src/index.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const context = BACKGROUND_CONTEXT;
 const harness = await Harness.open(
@@ -9,6 +18,8 @@ const harness = await Harness.open(
 	{ models: createModels(), registry: createRegistry() },
 	context,
 );
+
+// assistant message
 
 function assistantMessage(
 	text: string,
@@ -19,7 +30,12 @@ function assistantMessage(
 		role: "assistant",
 		content: [
 			{ type: "text", text },
-			...calls.map((id) => ({ type: "toolCall" as const, id, name: "read", arguments: {} })),
+			...calls.map((id) => ({
+				type: "toolCall" as const,
+				id,
+				name: "read",
+				arguments: {},
+			})),
 		],
 		api: "example",
 		provider: "example",
@@ -37,6 +53,8 @@ function assistantMessage(
 	};
 }
 
+// result message
+
 function toolResultMessage(id: string): ToolResultMessage {
 	return {
 		role: "toolResult",
@@ -47,6 +65,8 @@ function toolResultMessage(id: string): ToolResultMessage {
 		timestamp: 3,
 	};
 }
+
+// show
 
 function show(message: Message): string {
 	switch (message.role) {
@@ -69,11 +89,24 @@ function show(message: Message): string {
 	}
 }
 
-const transcript = await harness.createConversation({ ownership: { kind: "ownerless" } }, context);
-const say = (kind: string, ...model: Message[]) =>
-	transcript.commit((tx) => tx.appendEntry(transcript.id, { kind, model }), context);
+const transcript = await harness.createConversation(
+	{ ownership: { kind: "ownerless" } },
+	context,
+);
 
-const question = await say("message", { role: "user", content: "read a and b", timestamp: 1 });
+// say
+
+const say = (kind: string, ...model: Message[]) =>
+	transcript.commit(
+		(tx) => tx.appendEntry(transcript.id, { kind, model }),
+		context,
+	);
+
+const question = await say("message", {
+	role: "user",
+	content: "read a and b",
+	timestamp: 1,
+});
 await say("message", assistantMessage("I crashed", [], "aborted"));
 const calls = await say("message", assistantMessage("reading", ["a", "b"]));
 await say("message", toolResultMessage("b"));
@@ -94,14 +127,17 @@ await transcript.commit(
 				{
 					target: question.id,
 					action: "replace",
-					messages: [{ role: "user", content: "read files a and b", timestamp: 1 }],
+					messages: [
+						{ role: "user", content: "read files a and b", timestamp: 1 },
+					],
 				},
 			],
 		}),
 	context,
 );
 await transcript.commit(
-	(tx) => tx.appendEntry(transcript.id, { kind: "note", data: "display only" }),
+	(tx) =>
+		tx.appendEntry(transcript.id, { kind: "note", data: "display only" }),
 	context,
 );
 
@@ -112,7 +148,11 @@ console.log(
 );
 console.log("request messages:", view.messages.map(show));
 
-const cut = await transcript.fork(calls.id, { ownership: { kind: "ownerless" } }, context);
+const cut = await transcript.fork(
+	calls.id,
+	{ ownership: { kind: "ownerless" } },
+	context,
+);
 console.log("fork messages:", (await cut.context(context)).messages.map(show));
 
 await transcript.commit(
@@ -120,7 +160,13 @@ await transcript.commit(
 		tx.appendEntry(transcript.id, {
 			kind: "summary",
 			head: "self",
-			model: [{ role: "user", content: "Summary: a and b are fine.", timestamp: 5 }],
+			model: [
+				{
+					role: "user",
+					content: "Summary: a and b are fine.",
+					timestamp: 5,
+				},
+			],
 		}),
 	context,
 );

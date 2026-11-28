@@ -1,3 +1,5 @@
+// 02 FORKS --------------------------------------------------------------------
+
 import { BACKGROUND_CONTEXT } from "@huranth/gama-bus/context";
 import { createSession, defineDoc, MemoryStorage } from "../../src/index.ts";
 
@@ -28,7 +30,10 @@ await session.commit(async (tx) => {
 }, context);
 
 const branch = await session.commit(
-	(tx) => tx.forkConversation(chat.id, firstEntry.id, { ownership: { kind: "ownerless" } }),
+	(tx) =>
+		tx.forkConversation(chat.id, firstEntry.id, {
+			ownership: { kind: "ownerless" },
+		}),
 	context,
 );
 
@@ -45,7 +50,13 @@ console.log("fork notes:", await session.snapshot(Notes, branch.id, context));
 await session.commit(async (tx) => {
 	(await tx.doc(Notes, branch.id)).text = "changed only in the fork";
 }, context);
-console.log("fork notes after edit:", await session.snapshot(Notes, branch.id, context));
-console.log("parent notes after edit:", await session.snapshot(Notes, chat.id, context));
+console.log(
+	"fork notes after edit:",
+	await session.snapshot(Notes, branch.id, context),
+);
+console.log(
+	"parent notes after edit:",
+	await session.snapshot(Notes, chat.id, context),
+);
 
 await session.close(context);
