@@ -1,10 +1,17 @@
+// BASH ------------------------------------------------------------------------
+
 import { type ChildProcess, spawn } from "node:child_process";
 import { constants } from "node:fs";
 import { access as fsAccess, stat as fsStat } from "node:fs/promises";
 import { constants as osConstants } from "node:os";
-import type { AgentTool, AgentToolUpdateCallback } from "@huranth/gama-agent-core";
+import type {
+	AgentTool,
+	AgentToolUpdateCallback,
+} from "@huranth/gama-agent-core";
 import { type Static, Type } from "typebox";
+import { BRAND } from "../../config.ts";
 import { waitForChildProcess } from "../../utils/child-process.ts";
+import { errorCode } from "../../utils/errors.ts";
 import {
 	getShellConfig,
 	getShellEnv,
@@ -13,29 +20,23 @@ import {
 	trackDetachedChildPid,
 	untrackDetachedChildPid,
 } from "../../utils/shell.ts";
+import { MS_PER_SECOND } from "../../utils/time.ts";
 import type { ExtensionContext, ToolDefinition } from "../ext/types.ts";
-import { describeCommandFailure, formatCommandFailure, formatFailure } from "./command-failure.ts";
+import {
+	describeCommandFailure,
+	formatCommandFailure,
+	formatFailure,
+} from "./command-failure.ts";
 import { OutputAccumulator } from "./output-accumulator.ts";
 import { wrapToolDefinition } from "./tool-definition-wrapper.ts";
-import {
-	DEFAULT_MAX_BYTES,
-	DEFAULT_MAX_LINES,
-	formatSize,
-	type TruncationResult,
-} from "./truncate.ts";
+import { formatSize, type TruncationResult } from "./truncate.ts";
 import { BASH_UPDATE_THROTTLE_MS, createShellRenderers } from "./ui/bash.ts";
 
-const MS_PER_SECOND = 1000;
+// CONSTANTS -------------------------------------------------------------------
 
 const TENTHS_PER_SECOND = 10;
 
 const MS_PER_TENTH_SECOND = MS_PER_SECOND / TENTHS_PER_SECOND;
-
-const BYTES_PER_KB = 1024;
-
-const BYTES_PER_MB = BYTES_PER_KB * BYTES_PER_KB;
-
-const DEFAULT_TIMEOUT_SECONDS = 120;
 
 const KILL_FALLBACK_MS = 2_000;
 
@@ -43,32 +44,42 @@ const FALLBACK_EXIT_CODE = 1;
 
 const SIGNAL_EXIT_OFFSET = 128;
 
-const STRUCTURED_OUTPUT_MAX_BYTES = BYTES_PER_MB;
+const BYTES_PER_MB = 1024 * 1024;
 
-// Internal signals
+const MAX_CAPTURED_OUTPUT_BYTES = 4 * BYTES_PER_MB;
+
+const STRUCTURED_OUTPUT_MAX_BYTES = MAX_CAPTURED_OUTPUT_BYTES;
+
 const ABORTED_MESSAGE = "aborted";
 
 const TIMEOUT_PREFIX = "timeout:";
 
-// Timer limit
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
 const SESSION_ENV_NAMES = [
-	"GAMA_SESSION_ID",
-	"GAMA_SESSION_FILE",
-	"GAMA_PROVIDER",
-	"GAMA_MODEL",
-	"GAMA_REASONING_LEVEL",
+	BRAND.env.sessionId,
+	BRAND.env.sessionFile,
+	BRAND.env.provider,
+	BRAND.env.model,
+	BRAND.env.reasoningLevel,
 ];
+
+// TYPES -----------------------------------------------------------------------
 
 export type BashToolInput = Static<typeof bashSchema>;
 
+// tool output
+
 export type BashToolOutput = Static<typeof bashOutputSchema>;
+
+// tool details
 
 export interface BashToolDetails {
 	truncation?: TruncationResult;
 	fullOutputPath?: string;
 }
+
+// bash operations
 
 export interface BashOperations {
 	exec: (
@@ -83,13 +94,19 @@ export interface BashOperations {
 	) => Promise<{ exitCode: number | null }>;
 }
 
+// spawn context
+
 export interface BashSpawnContext {
 	command: string;
 	cwd: string;
 	env: NodeJS.ProcessEnv;
 }
 
+// spawn hook
+
 export type BashSpawnHook = (context: BashSpawnContext) => BashSpawnContext;
+
+// tool options
 
 export interface BashToolOptions {
 	operations?: BashOperations;
@@ -99,11 +116,15 @@ export interface BashToolOptions {
 	spawnHook?: BashSpawnHook;
 }
 
+// bash state
+
 export type BashRenderState = {
 	startedAt: number | undefined;
 	endedAt: number | undefined;
 	interval: NodeJS.Timeout | undefined;
 };
+
+// tool config
 
 export interface ShellToolConfig {
 	name: string;
@@ -117,30 +138,63 @@ export interface ShellToolConfig {
 
 const bashSchema = Type.Object({
 	command: Type.String({ description: "Shell command to execute" }),
-	timeout: Type.Optional(
-		Type.Number({ description: `Timeout in seconds (default: ${DEFAULT_TIMEOUT_SECONDS})` }),
+	timeout: Type.Number({
+		description:
+			"Seconds the command may run before it is killed. Always set it from " +
+			"what the command needs",
+	}),
+	pipefail: Type.Optional(
+		Type.Boolean({
+			description:
+				"Bash only: fail when any pipeline stage fails instead of " +
+				"returning the last stage's code",
+		}),
 	),
 });
 
 const bashOutputSchema = Type.Object({
-	output: Type.String({ description: "Combined stdout and stderr, possibly truncated" }),
+	output: Type.String({
+		description: "Combined stdout and stderr, capped when large",
+	}),
 	truncated: Type.Boolean(),
-	full_output_path: Type.Optional(Type.String({ description: "Full output, when truncated" })),
+	full_output_path: Type.Optional(
+		Type.String({ description: "Full output, when truncated" }),
+	),
 	exit_code: Type.Number(),
 	error: Type.Optional(Type.String({ description: "Short failure reason" })),
 	hint: Type.Optional(Type.String({ description: "Suggested next step" })),
 	wall_time_seconds: Type.Number(),
 });
 
+// PROMPT ----------------------------------------------------------------------
+
 export const sessionEnvGuideline =
-	"You can inspect GAMA_* environment variables for current model and session details.";
+	"You can inspect GAMA_* environment variables for current model and " +
+	"session details.";
+
+export const shellTimeoutGuideline =
+	"Always pass timeout, in seconds, sized to what the command needs";
+
+export const shellPipelineGuideline =
+	"If a pipeline's earlier failure matters, set pipefail true; otherwise the " +
+	"exit code is the last stage's";
+
+export const fileToolGuideline =
+	"Reach for read, grep, find, ls, outline, edit, and write first for file " +
+	"work. Bash is for " +
+	"builds, tests, git, package managers, and commands that need a shell. If " +
+	"bash is the better " +
+	"fit for a file job, say why";
 
 export const bashToolSystemPromptContribution = {
-	snippet: "Execute bash commands (ls, grep, find, etc.)",
+	snippet:
+		"Run a shell command; use the file tools for reading, searching, and " +
+		"editing",
 	guidelines: [
 		sessionEnvGuideline,
-		`Set a timeout when a command could hang; it defaults to ` +
-			`${DEFAULT_TIMEOUT_SECONDS} seconds when omitted.`,
+		shellTimeoutGuideline,
+		shellPipelineGuideline,
+		fileToolGuideline,
 	],
 } as const;
 
@@ -151,19 +205,31 @@ const bashToolConfig: ShellToolConfig = {
 	prompt: "$",
 	promptSnippet: bashToolSystemPromptContribution.snippet,
 	promptGuidelines: bashToolSystemPromptContribution.guidelines,
-	tempFilePrefix: "gama-bash",
+	tempFilePrefix: `${BRAND.slug}-bash`,
 };
 
-export function createLocalBashOperations(options?: { shellPath?: string }): BashOperations {
+// API -------------------------------------------------------------------------
+
+export function createLocalBashOperations(options?: {
+	shellPath?: string;
+}): BashOperations {
 	return createLocalShellOperations(() => getShellConfig(options?.shellPath));
 }
+
+// tool definition
 
 export function createBashToolDefinition(
 	cwd: string,
 	options?: BashToolOptions,
-): ToolDefinition<typeof bashSchema, BashToolDetails | undefined, BashRenderState> {
+): ToolDefinition<
+	typeof bashSchema,
+	BashToolDetails | undefined,
+	BashRenderState
+> {
 	return createShellToolDefinition(cwd, bashToolConfig, options);
 }
+
+// TOOL ------------------------------------------------------------------------
 
 export function createBashTool(
 	cwd: string,
@@ -172,8 +238,14 @@ export function createBashTool(
 	return buildShellTool(createBashToolDefinition(cwd, options));
 }
 
+// SHARED SHELL ----------------------------------------------------------------
+
 export function buildShellTool(
-	definition: ToolDefinition<typeof bashSchema, BashToolDetails | undefined, BashRenderState>,
+	definition: ToolDefinition<
+		typeof bashSchema,
+		BashToolDetails | undefined,
+		BashRenderState
+	>,
 ): AgentTool<typeof bashSchema> {
 	const tool = wrapToolDefinition(definition);
 
@@ -185,14 +257,16 @@ export function buildShellTool(
 	return tool;
 }
 
-function resolveTimeoutMs(timeout: number | undefined): number | undefined {
-	const resolved = timeout ?? DEFAULT_TIMEOUT_SECONDS;
+// HELPERS ---------------------------------------------------------------------
 
-	if (!Number.isFinite(resolved) || resolved <= 0) {
+function resolveTimeoutMs(timeout: number | undefined): number | undefined {
+	if (timeout === undefined) return undefined;
+
+	if (!Number.isFinite(timeout) || timeout <= 0) {
 		throw new Error("Bad timeout");
 	}
 
-	const timeoutMs = resolved * MS_PER_SECOND;
+	const timeoutMs = timeout * MS_PER_SECOND;
 
 	if (timeoutMs > MAX_TIMEOUT_MS) {
 		throw new Error("Timeout high");
@@ -201,9 +275,13 @@ function resolveTimeoutMs(timeout: number | undefined): number | undefined {
 	return timeoutMs;
 }
 
+// with status
+
 function withStatus(text: string, status: string): string {
 	return text ? `${text}\n\n${status}` : status;
 }
+
+// EXECUTION -------------------------------------------------------------------
 
 function resolveSpawnContext(
 	command: string,
@@ -218,6 +296,8 @@ function resolveSpawnContext(
 	return spawnHook ? spawnHook(baseContext) : baseContext;
 }
 
+// session env
+
 function buildSessionEnv(ctx: ExtensionContext | undefined): NodeJS.ProcessEnv {
 	const env = { ...getShellEnv() };
 
@@ -227,32 +307,42 @@ function buildSessionEnv(ctx: ExtensionContext | undefined): NodeJS.ProcessEnv {
 
 	if (!ctx) return env;
 
-	env.GAMA_SESSION_ID = ctx.sessionManager.getSessionId();
+	env[BRAND.env.sessionId] = ctx.sessionManager.getSessionId();
 
 	const sessionFile = ctx.sessionManager.getSessionFile();
-	if (sessionFile) env.GAMA_SESSION_FILE = sessionFile;
+	if (sessionFile) env[BRAND.env.sessionFile] = sessionFile;
 
 	const model = ctx.model;
 	if (model) {
-		env.GAMA_PROVIDER = model.provider;
-		env.GAMA_MODEL = model.id;
+		env[BRAND.env.provider] = model.provider;
+		env[BRAND.env.model] = model.id;
 	}
 
-	if (ctx.thinkingLevel) env.GAMA_REASONING_LEVEL = ctx.thinkingLevel;
+	if (ctx.thinkingLevel) env[BRAND.env.reasoningLevel] = ctx.thinkingLevel;
 
 	return env;
 }
 
+// GUARDS ----------------------------------------------------------------------
+
 async function assertDirectory(cwd: string): Promise<void> {
 	try {
 		await fsAccess(cwd, constants.F_OK);
-
-		const stats = await fsStat(cwd);
-		if (!stats.isDirectory()) throw new Error("Bad path");
 	} catch {
 		throw new Error("Cwd missing");
 	}
+
+	let stats: Awaited<ReturnType<typeof fsStat>>;
+	try {
+		stats = await fsStat(cwd);
+	} catch {
+		throw new Error("Cwd missing");
+	}
+
+	if (!stats.isDirectory()) throw new Error("Bad path");
 }
+
+// for exit
 
 async function waitForExit(child: ChildProcess): Promise<number | null> {
 	try {
@@ -262,8 +352,10 @@ async function waitForExit(child: ChildProcess): Promise<number | null> {
 	}
 }
 
+// spawn error
+
 function describeSpawnError(error: unknown): Error {
-	const code = error instanceof Error && "code" in error ? error.code : undefined;
+	const code = errorCode(error);
 
 	if (code === "ENOENT") {
 		return new Error("Shell missing");
@@ -276,16 +368,21 @@ function describeSpawnError(error: unknown): Error {
 	return new Error("Shell failed");
 }
 
+const BAD_TIMEOUT_FAILURES = new Set(["Bad timeout", "Timeout high"]);
+
 const SHORT_FAILURES = new Set([
 	"Bad timeout",
 	"Timeout high",
 	"Cwd missing",
+	"Bad path",
 	"Shell missing",
 	"Permission denied",
 	"Shell failed",
 	"Command aborted",
 	"Cancelled",
 ]);
+
+// ERRORS ----------------------------------------------------------------------
 
 function describeExecError(error: unknown, text: string): unknown {
 	if (error instanceof Error && error.message === ABORTED_MESSAGE) {
@@ -308,14 +405,21 @@ function describeExecError(error: unknown, text: string): unknown {
 	}
 
 	const reason = error instanceof Error ? error.message.trim() : "";
-	const label = SHORT_FAILURES.has(reason) ? reason : reason || "Command start failed";
+	const label = SHORT_FAILURES.has(reason)
+		? reason
+		: reason || "Command start failed";
+	const hint = BAD_TIMEOUT_FAILURES.has(label)
+		? "Pass timeout in seconds"
+		: "Check command";
 	const status = formatFailure({
 		error: label,
-		hint: "Check command",
+		hint,
 	});
 
 	return new Error(withStatus(text, status));
 }
+
+// truncation notice
 
 function truncationNotice(
 	truncation: TruncationResult,
@@ -330,13 +434,17 @@ function truncationNotice(
 		const lastLineSize = formatSize(lastLineBytes);
 
 		return (
-			`\n\n[Showing last ${formatSize(truncation.outputBytes)} of line ${endLine} ` +
+			`\n\n[Showing last ${formatSize(truncation.outputBytes)} of line ` +
+			`${endLine} ` +
 			`(line is ${lastLineSize})${fullOutput}]`
 		);
 	}
 
 	if (truncation.truncatedBy === "lines") {
-		return `\n\n[Showing lines ${startLine}-${endLine} of ${truncation.totalLines}${fullOutput}]`;
+		return (
+			`\n\n[Showing lines ${startLine}-${endLine} of ` +
+			`${truncation.totalLines}${fullOutput}]`
+		);
 	}
 
 	return (
@@ -345,9 +453,15 @@ function truncationNotice(
 	);
 }
 
+// OUTPUT ----------------------------------------------------------------------
+
 type BashSnapshot = ReturnType<OutputAccumulator["snapshot"]>;
 
+// output update
+
 type OutputUpdate = AgentToolUpdateCallback<BashToolDetails | undefined>;
+
+// bash output
 
 function formatBashOutput(
 	snapshot: BashSnapshot,
@@ -363,13 +477,21 @@ function formatBashOutput(
 		truncation,
 		fullOutputPath: snapshot.fullOutputPath,
 	};
-	const notice = truncationNotice(truncation, snapshot.fullOutputPath, lastLineBytes);
+	const notice = truncationNotice(
+		truncation,
+		snapshot.fullOutputPath,
+		lastLineBytes,
+	);
 
 	return { text: `${text}${notice}`, details };
 }
 
-// Update throttle
-function createOutputThrottle(output: OutputAccumulator, onUpdate: OutputUpdate | undefined) {
+// THROTTLE --------------------------------------------------------------------
+
+function createOutputThrottle(
+	output: OutputAccumulator,
+	onUpdate: OutputUpdate | undefined,
+) {
 	let timer: NodeJS.Timeout | undefined;
 	let dirty = false;
 	let lastAt = 0;
@@ -385,7 +507,9 @@ function createOutputThrottle(output: OutputAccumulator, onUpdate: OutputUpdate 
 		onUpdate({
 			content: [{ type: "text", text: snapshot.content || "" }],
 			details: {
-				truncation: snapshot.truncation.truncated ? snapshot.truncation : undefined,
+				truncation: snapshot.truncation.truncated
+					? snapshot.truncation
+					: undefined,
 				fullOutputPath: snapshot.fullOutputPath,
 			},
 		});
@@ -419,7 +543,11 @@ function createOutputThrottle(output: OutputAccumulator, onUpdate: OutputUpdate 
 	return { emit, clear, schedule };
 }
 
-export function createLocalShellOperations(resolveShellConfig: () => ShellConfig): BashOperations {
+// SHELL -----------------------------------------------------------------------
+
+export function createLocalShellOperations(
+	resolveShellConfig: () => ShellConfig,
+): BashOperations {
 	return {
 		exec: async (command, cwd, { onData, signal, timeout, env }) => {
 			const timeoutMs = resolveTimeoutMs(timeout);
@@ -432,7 +560,9 @@ export function createLocalShellOperations(resolveShellConfig: () => ShellConfig
 			const commandFromStdin = shellConfig.commandTransport === "stdin";
 			const child = spawn(
 				shellConfig.shell,
-				commandFromStdin ? shellConfig.args : [...shellConfig.args, command],
+				commandFromStdin
+					? shellConfig.args
+					: [...shellConfig.args, command],
 				{
 					cwd,
 					detached: process.platform !== "win32",
@@ -443,7 +573,9 @@ export function createLocalShellOperations(resolveShellConfig: () => ShellConfig
 			);
 
 			if (commandFromStdin) {
-				child.stdin?.on("error", () => {});
+				child.stdin?.on("error", () => {
+					// closed
+				});
 				child.stdin?.end(command);
 			}
 
@@ -454,21 +586,21 @@ export function createLocalShellOperations(resolveShellConfig: () => ShellConfig
 			let killFallbackHandle: NodeJS.Timeout | undefined;
 			let killRequested = false;
 
-			// Kill tree
 			const killChild = () => {
 				if (killRequested) return;
 				killRequested = true;
 
 				if (child.pid) killProcessTree(child.pid);
 
-				// Fallback kill
 				killFallbackHandle = setTimeout(() => {
 					killFallbackHandle = undefined;
 					if (child.exitCode !== null || child.signalCode !== null) return;
 
 					try {
 						child.kill("SIGKILL");
-					} catch {}
+					} catch {
+						// cleanup
+					}
 				}, KILL_FALLBACK_MS);
 
 				killFallbackHandle.unref();
@@ -516,42 +648,69 @@ export function createLocalShellOperations(resolveShellConfig: () => ShellConfig
 	};
 }
 
+// DEFINITION ------------------------------------------------------------------
+
 export function createShellToolDefinition(
 	cwd: string,
 	config: ShellToolConfig,
 	options?: BashToolOptions,
-): ToolDefinition<typeof bashSchema, BashToolDetails | undefined, BashRenderState> {
-	const ops = options?.operations ?? createLocalBashOperations({ shellPath: options?.shellPath });
+): ToolDefinition<
+	typeof bashSchema,
+	BashToolDetails | undefined,
+	BashRenderState
+> {
+	const ops =
+		options?.operations ??
+		createLocalBashOperations({ shellPath: options?.shellPath });
 	const commandPrefix = options?.commandPrefix;
 	const exposeSessionEnvironment = options?.exposeSessionEnvironment ?? true;
 	const spawnHook = options?.spawnHook;
+	const guidelines = (config.promptGuidelines ?? []).filter(
+		(rule) => exposeSessionEnvironment || rule !== sessionEnvGuideline,
+	);
 
 	return {
 		name: config.name,
 		label: config.label,
 		description:
-			`Execute a ${config.shellName} command in the current working directory. ` +
-			`Returns stdout and stderr. Output is truncated to last ${DEFAULT_MAX_LINES} ` +
-			`lines or ${DEFAULT_MAX_BYTES / BYTES_PER_KB}KB (whichever is hit first). ` +
-			"If truncated, full output is saved to a temp file. " +
+			`Execute a ${config.shellName} command in the current working ` +
+			`directory. ` +
+			"Returns stdout and stderr, capped when large enough to spill to a " +
+			"temp file. " +
 			"Failed commands include a reason and a next step. " +
-			"Set a timeout in seconds when a command could hang.",
+			"Always pass timeout, in seconds, sized to what the command needs",
 		promptSnippet: config.promptSnippet,
-		promptGuidelines:
-			exposeSessionEnvironment && config.promptGuidelines
-				? [...config.promptGuidelines]
-				: undefined,
+		promptGuidelines: guidelines.length > 0 ? guidelines : undefined,
 		parameters: bashSchema,
 		outputSchema: bashOutputSchema,
 		constrainedSampling: { type: "json_schema", strict: "prefer" },
 		async execute(
 			_toolCallId,
-			{ command, timeout }: { command: string; timeout?: number },
+			{
+				command,
+				timeout,
+				pipefail,
+			}: { command: string; timeout?: number; pipefail?: boolean },
 			signal?: AbortSignal,
 			onUpdate?,
 			ctx?: ExtensionContext,
 		) {
-			const resolvedCommand = commandPrefix ? `${commandPrefix}\n${command}` : command;
+			if (timeout === undefined) {
+				const status = formatFailure({
+					error: "No timeout",
+					hint: "Pass timeout in seconds",
+				});
+
+				throw new Error(status);
+			}
+
+			const prefixedCommand = commandPrefix
+				? `${commandPrefix}\n${command}`
+				: command;
+			const resolvedCommand =
+				pipefail === true && config.name === "bash"
+					? `set -o pipefail\n${prefixedCommand}`
+					: prefixedCommand;
 			const spawnContext = resolveSpawnContext(
 				resolvedCommand,
 				ctx?.cwd || cwd,
@@ -560,7 +719,11 @@ export function createShellToolDefinition(
 				ctx,
 			);
 
-			const output = new OutputAccumulator({ tempFilePrefix: config.tempFilePrefix });
+			const output = new OutputAccumulator({
+				maxBytes: MAX_CAPTURED_OUTPUT_BYTES,
+				maxLines: Number.POSITIVE_INFINITY,
+				tempFilePrefix: config.tempFilePrefix,
+			});
 			const throttle = createOutputThrottle(output, onUpdate);
 			let acceptingOutput = true;
 
@@ -593,24 +756,35 @@ export function createShellToolDefinition(
 				let exitCode: number | null;
 
 				try {
-					const result = await ops.exec(spawnContext.command, spawnContext.cwd, {
-						onData: handleData,
-						signal,
-						timeout,
-						env: spawnContext.env,
-					});
+					const result = await ops.exec(
+						spawnContext.command,
+						spawnContext.cwd,
+						{
+							onData: handleData,
+							signal,
+							timeout,
+							env: spawnContext.env,
+						},
+					);
 
 					exitCode = result.exitCode;
 				} catch (error) {
 					const snapshot = await finishOutput();
-					const { text } = formatBashOutput(snapshot, output.getLastLineBytes(), "");
+					const { text } = formatBashOutput(
+						snapshot,
+						output.getLastLineBytes(),
+						"",
+					);
 
 					throw describeExecError(error, text);
 				}
 
 				const snapshot = await finishOutput();
 				const lastLineBytes = output.getLastLineBytes();
-				const { text: outputText, details } = formatBashOutput(snapshot, lastLineBytes);
+				const { text: outputText, details } = formatBashOutput(
+					snapshot,
+					lastLineBytes,
+				);
 
 				if (exitCode === null) {
 					const status = formatFailure({
@@ -622,9 +796,16 @@ export function createShellToolDefinition(
 				}
 
 				const elapsedMs = performance.now() - startedAt;
-				const wallTimeSeconds = Math.round(elapsedMs / MS_PER_TENTH_SECOND) / TENTHS_PER_SECOND;
-				const fullOutput = await output.readFullOutput(STRUCTURED_OUTPUT_MAX_BYTES);
-				const failure = describeCommandFailure(outputText, exitCode, command);
+				const wallTimeSeconds =
+					Math.round(elapsedMs / MS_PER_TENTH_SECOND) / TENTHS_PER_SECOND;
+				const fullOutput = await output.readFullOutput(
+					STRUCTURED_OUTPUT_MAX_BYTES,
+				);
+				const failure = describeCommandFailure(
+					outputText,
+					exitCode,
+					command,
+				);
 
 				const structuredContent: BashToolOutput = {
 					output: fullOutput.content,
@@ -638,10 +819,16 @@ export function createShellToolDefinition(
 				};
 
 				if (exitCode !== 0) {
-					const status = formatCommandFailure(outputText, exitCode, command);
+					const status = formatCommandFailure(
+						outputText,
+						exitCode,
+						command,
+					);
 
 					return {
-						content: [{ type: "text", text: withStatus(outputText, status) }],
+						content: [
+							{ type: "text", text: withStatus(outputText, status) },
+						],
 						details,
 						structuredContent,
 						isError: true,

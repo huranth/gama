@@ -1,7 +1,13 @@
+// COMMAND FAILURE -------------------------------------------------------------
+
+// TYPES -----------------------------------------------------------------------
+
 export interface CommandFailure {
 	error: string;
 	hint: string;
 }
+
+// rule
 
 type Rule = {
 	pattern: RegExp;
@@ -9,10 +15,14 @@ type Rule = {
 	hint: string;
 };
 
+// hint rule
+
 type HintRule = {
 	pattern: RegExp;
 	hint: string;
 };
+
+// CONSTANTS -------------------------------------------------------------------
 
 const MAX_REASON_CHARS = 140;
 
@@ -26,11 +36,13 @@ const STACK_FRAME = /^\s+at\s/m;
 
 const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g;
 
-// Named alternatives
-// Exact joining
+// HELPERS ---------------------------------------------------------------------
+
 const anyOf = (...parts: string[]): string => parts.join("|");
 
 const insensitive = (source: string): RegExp => new RegExp(source, "i");
+
+// PATTERNS --------------------------------------------------------------------
 
 const ERROR_WORDS = [
 	"error",
@@ -78,9 +90,13 @@ const ERROR_WORD = insensitive(`\\b(${ERROR_WORDS.join("|")})\\b`);
 const NOISE =
 	/^\s*(?:at\s|file\s+".*",\s+line\s+\d+|>|\d+\s*\||\^+\s*$|[-=]{3,}\s*$|npm ERR! A complete log)/i;
 
+// API -------------------------------------------------------------------------
+
 export function formatFailure(failure: CommandFailure): string {
 	return `Command failed\nReason: ${failure.error}\nNext: ${failure.hint}`;
 }
+
+// DESCRIBE --------------------------------------------------------------------
 
 export function describeCommandFailure(
 	output: string,
@@ -99,7 +115,13 @@ export function describeCommandFailure(
 	return fallbackFailure(output, exitCode, command);
 }
 
-export function formatCommandFailure(output: string, exitCode: number, command?: string): string {
+// command failure
+
+export function formatCommandFailure(
+	output: string,
+	exitCode: number,
+	command?: string,
+): string {
 	const failure = describeCommandFailure(output, exitCode, command) ?? {
 		error: `Exit ${exitCode}`,
 		hint: exitHint(exitCode, command),
@@ -107,6 +129,8 @@ export function formatCommandFailure(output: string, exitCode: number, command?:
 
 	return formatFailure(failure);
 }
+
+// SCAN ------------------------------------------------------------------------
 
 function outputScan(output: string): string {
 	const text = cleanOutput(output);
@@ -117,9 +141,13 @@ function outputScan(output: string): string {
 	return [...lines.slice(0, HEAD_LINES), tail].join("\n");
 }
 
+// clean output
+
 function cleanOutput(output: string): string {
 	return output.replace(ANSI, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 }
+
+// MATCH -----------------------------------------------------------------------
 
 function matchRule(text: string): CommandFailure | undefined {
 	for (const rule of FAILURE_RULES) {
@@ -131,7 +159,12 @@ function matchRule(text: string): CommandFailure | undefined {
 	return undefined;
 }
 
-function exitFailure(exitCode: number, command?: string): CommandFailure | undefined {
+// exit failure
+
+function exitFailure(
+	exitCode: number,
+	command?: string,
+): CommandFailure | undefined {
 	if (exitCode === 128) {
 		return commandName(command) === "git"
 			? { error: "Git fatal", hint: "Check repo" }
@@ -141,7 +174,13 @@ function exitFailure(exitCode: number, command?: string): CommandFailure | undef
 	return EXIT_FAILURES[exitCode];
 }
 
-function fallbackFailure(output: string, exitCode: number, command?: string): CommandFailure {
+// fallback failure
+
+function fallbackFailure(
+	output: string,
+	exitCode: number,
+	command?: string,
+): CommandFailure {
 	const line = findErrorLine(output);
 	if (line) {
 		return { error: line, hint: hintFor(line, exitCode, command) };
@@ -152,6 +191,8 @@ function fallbackFailure(output: string, exitCode: number, command?: string): Co
 		hint: exitHint(exitCode, command),
 	};
 }
+
+// ERRORS ----------------------------------------------------------------------
 
 function findErrorLine(output: string): string | undefined {
 	const lines = cleanOutput(output)
@@ -169,15 +210,21 @@ function findErrorLine(output: string): string | undefined {
 	return undefined;
 }
 
+// clean line
+
 function cleanLine(line: string): string {
 	return line.replace(/\t/g, " ").replace(/\s+/g, " ").trim();
 }
+
+// clip reason
 
 function clipReason(line: string): string {
 	if (line.length <= MAX_REASON_CHARS) return line;
 
 	return `${line.slice(0, MAX_REASON_CHARS - 3)}...`;
 }
+
+// HINTS -----------------------------------------------------------------------
 
 function hintFor(line: string, exitCode: number, command?: string): string {
 	for (const rule of HINT_RULES) {
@@ -186,6 +233,8 @@ function hintFor(line: string, exitCode: number, command?: string): string {
 
 	return exitHint(exitCode, command);
 }
+
+// exit hint
 
 function exitHint(exitCode: number, command?: string): string {
 	if (exitCode === 128) {
@@ -201,15 +250,24 @@ function exitHint(exitCode: number, command?: string): string {
 	return "Check command";
 }
 
+// command name
+
 function commandName(command?: string): string | undefined {
 	if (!command) return undefined;
 
 	const parts = command.trim().split(/\s+/);
-	const start = parts.findIndex((part) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(part));
+	const start = parts.findIndex(
+		(part) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(part),
+	);
 	if (start === -1) return undefined;
 
 	let name = parts[start] ?? "";
-	if (name === "sudo" || name === "env" || name === "command" || name === "npx") {
+	if (
+		name === "sudo" ||
+		name === "env" ||
+		name === "command" ||
+		name === "npx"
+	) {
 		name = parts[start + 1] ?? name;
 	}
 
@@ -220,16 +278,17 @@ function commandName(command?: string): string | undefined {
 	return name || undefined;
 }
 
-// shortcut: 232 hint rules, split per language when a rule needs real parsing
+// FAILURE RULES ---------------------------------------------------------------
+
 const FAILURE_RULES: Rule[] = [
-	// Git specifics
 	{
 		pattern: /permission denied \(publickey\)/i,
 		error: "SSH key denied",
 		hint: "Add SSH key",
 	},
 	{
-		pattern: /host key verification failed|remote host identification has changed/i,
+		pattern:
+			/host key verification failed|remote host identification has changed/i,
 		error: "Host key changed",
 		hint: "Check known_hosts",
 	},
@@ -255,7 +314,8 @@ const FAILURE_RULES: Rule[] = [
 		hint: "Check git help",
 	},
 	{
-		pattern: /could not auto-detect email address|please tell me who you are/i,
+		pattern:
+			/could not auto-detect email address|please tell me who you are/i,
 		error: "Git identity missing",
 		hint: "Set user email",
 	},
@@ -265,7 +325,8 @@ const FAILURE_RULES: Rule[] = [
 		hint: "Check GPG key",
 	},
 	{
-		pattern: /index\.lock.*(?:exists|obtained)|unable to create .*index\.lock/i,
+		pattern:
+			/index\.lock.*(?:exists|obtained)|unable to create .*index\.lock/i,
 		error: "Git lock",
 		hint: "Remove lock",
 	},
@@ -285,12 +346,14 @@ const FAILURE_RULES: Rule[] = [
 		hint: "Move or remove",
 	},
 	{
-		pattern: /local changes.*would be overwritten|please commit your changes or stash them/i,
+		pattern:
+			/local changes.*would be overwritten|please commit your changes or stash them/i,
 		error: "Local changes",
 		hint: "Stash or commit",
 	},
 	{
-		pattern: /merge conflict|CONFLICT \(content\)|automatic merge failed|fix conflicts/i,
+		pattern:
+			/merge conflict|CONFLICT \(content\)|automatic merge failed|fix conflicts/i,
 		error: "Merge conflict",
 		hint: "Resolve files",
 	},
@@ -325,7 +388,8 @@ const FAILURE_RULES: Rule[] = [
 		hint: "Create branch",
 	},
 	{
-		pattern: /no upstream branch|no tracking information for the current branch/i,
+		pattern:
+			/no upstream branch|no tracking information for the current branch/i,
 		error: "No upstream",
 		hint: "Set upstream",
 	},
@@ -368,7 +432,8 @@ const FAILURE_RULES: Rule[] = [
 		hint: "Check remote",
 	},
 	{
-		pattern: /authentication failed|could not read username|invalid username or password/i,
+		pattern:
+			/authentication failed|could not read username|invalid username or password/i,
 		error: "Git auth failed",
 		hint: "Fix credentials",
 	},
@@ -378,17 +443,20 @@ const FAILURE_RULES: Rule[] = [
 		hint: "No action needed",
 	},
 	{
-		pattern: /nothing added to commit but untracked files present|no changes added to commit/i,
+		pattern:
+			/nothing added to commit but untracked files present|no changes added to commit/i,
 		error: "Nothing staged",
 		hint: "Git add",
 	},
 	{
-		pattern: /pathspec .* did not match any file|did not match any file\(s\) known to git/i,
+		pattern:
+			/pathspec .* did not match any file|did not match any file\(s\) known to git/i,
 		error: "No matching path",
 		hint: "Check path",
 	},
 	{
-		pattern: /unknown revision|bad revision|ambiguous argument|invalid reference/i,
+		pattern:
+			/unknown revision|bad revision|ambiguous argument|invalid reference/i,
 		error: "Bad revision",
 		hint: "Check ref",
 	},
@@ -403,7 +471,8 @@ const FAILURE_RULES: Rule[] = [
 		hint: "Use another name",
 	},
 	{
-		pattern: /destination path .* already exists and is not an empty directory/i,
+		pattern:
+			/destination path .* already exists and is not an empty directory/i,
 		error: "Target exists",
 		hint: "Use empty dir",
 	},
@@ -443,12 +512,12 @@ const FAILURE_RULES: Rule[] = [
 		hint: "Check Git install",
 	},
 	{
-		pattern: /could not resolve host|failed to connect to|unable to access .*could not resolve/i,
+		pattern:
+			/could not resolve host|failed to connect to|unable to access .*could not resolve/i,
 		error: "Network failed",
 		hint: "Check network",
 	},
 
-	// Shell
 	{
 		pattern: insensitive(
 			anyOf(
@@ -519,7 +588,8 @@ const FAILURE_RULES: Rule[] = [
 		hint: "Pass a file",
 	},
 	{
-		pattern: /cannot allocate memory|out of memory|heap out of memory|ENOMEM|bad_alloc/i,
+		pattern:
+			/cannot allocate memory|out of memory|heap out of memory|ENOMEM|bad_alloc/i,
 		error: "Out of memory",
 		hint: "Free memory",
 	},
@@ -600,7 +670,8 @@ const FAILURE_RULES: Rule[] = [
 		hint: "Fix command",
 	},
 	{
-		pattern: /unexpected EOF while looking for matching|unexpected end of file/i,
+		pattern:
+			/unexpected EOF while looking for matching|unexpected end of file/i,
 		error: "Unclosed quote",
 		hint: "Fix command",
 	},
@@ -648,7 +719,8 @@ const FAILURE_RULES: Rule[] = [
 	{
 		pattern: insensitive(
 			anyOf(
-				"the process cannot access the file because it is being used by another process",
+				"the process cannot access the file because it is being used by " +
+					"another process",
 				"EBUSY",
 				"resource busy",
 			),
@@ -662,7 +734,8 @@ const FAILURE_RULES: Rule[] = [
 		hint: "Run as admin",
 	},
 	{
-		pattern: /the system cannot execute the specified program|not a valid win32 application/i,
+		pattern:
+			/the system cannot execute the specified program|not a valid win32 application/i,
 		error: "Cannot run",
 		hint: "Check binary",
 	},
@@ -722,7 +795,6 @@ const FAILURE_RULES: Rule[] = [
 		hint: "Run again",
 	},
 
-	// Node
 	{
 		pattern: /missing script:/i,
 		error: "Script missing",
@@ -834,7 +906,6 @@ const FAILURE_RULES: Rule[] = [
 		hint: "Raise heap size",
 	},
 
-	// Python
 	{
 		pattern: /ModuleNotFoundError|No module named/i,
 		error: "Module missing",
@@ -926,7 +997,6 @@ const FAILURE_RULES: Rule[] = [
 		hint: "Check path",
 	},
 
-	// Tests
 	{
 		pattern: /tests?:.*\d+ failed|test suites:.*failed|\d+ failed/i,
 		error: "Tests failed",
@@ -973,7 +1043,6 @@ const FAILURE_RULES: Rule[] = [
 		hint: "Fix errors",
 	},
 
-	// Compile
 	{
 		pattern: /error TS2307/i,
 		error: "Module missing",
@@ -1010,7 +1079,8 @@ const FAILURE_RULES: Rule[] = [
 		hint: "Install @types",
 	},
 	{
-		pattern: /unexpected end of json input|unexpected token.*json|EJSONPARSE/i,
+		pattern:
+			/unexpected end of json input|unexpected token.*json|EJSONPARSE/i,
 		error: "Bad JSON",
 		hint: "Fix JSON",
 	},
@@ -1135,7 +1205,6 @@ const FAILURE_RULES: Rule[] = [
 		hint: "Fix errors",
 	},
 
-	// Infra
 	{
 		pattern: /cannot connect to the docker daemon/i,
 		error: "Docker down",
@@ -1227,7 +1296,6 @@ const FAILURE_RULES: Rule[] = [
 		hint: "Check keys",
 	},
 
-	// Network
 	{
 		pattern: /ECONNREFUSED|connection refused/i,
 		error: "Connection refused",
@@ -1264,12 +1332,14 @@ const FAILURE_RULES: Rule[] = [
 		hint: "Check network",
 	},
 	{
-		pattern: /tls handshake|certificate (?:verify|error|expired|invalid)|x509/i,
+		pattern:
+			/tls handshake|certificate (?:verify|error|expired|invalid)|x509/i,
 		error: "TLS failed",
 		hint: "Check certificate",
 	},
 	{
-		pattern: /proxy (?:error|failed)|cannot connect to proxy|proxy.*(?:refused|timed out)/i,
+		pattern:
+			/proxy (?:error|failed)|cannot connect to proxy|proxy.*(?:refused|timed out)/i,
 		error: "Proxy failed",
 		hint: "Check proxy",
 	},
@@ -1279,17 +1349,20 @@ const FAILURE_RULES: Rule[] = [
 		hint: "Check URL",
 	},
 	{
-		pattern: /http(?:\/\d(?:\.\d)?)?\s*401|status(?: code)?:?\s*401|\bunauthorized\b/i,
+		pattern:
+			/http(?:\/\d(?:\.\d)?)?\s*401|status(?: code)?:?\s*401|\bunauthorized\b/i,
 		error: "HTTP 401",
 		hint: "Fix credentials",
 	},
 	{
-		pattern: /http(?:\/\d(?:\.\d)?)?\s*403|status(?: code)?:?\s*403|\bforbidden\b/i,
+		pattern:
+			/http(?:\/\d(?:\.\d)?)?\s*403|status(?: code)?:?\s*403|\bforbidden\b/i,
 		error: "HTTP 403",
 		hint: "Check access",
 	},
 	{
-		pattern: /http(?:\/\d(?:\.\d)?)?\s*404|status(?: code)?:?\s*404|\b404\b.*\bnot found\b/i,
+		pattern:
+			/http(?:\/\d(?:\.\d)?)?\s*404|status(?: code)?:?\s*404|\b404\b.*\bnot found\b/i,
 		error: "HTTP 404",
 		hint: "Check URL",
 	},
@@ -1299,7 +1372,8 @@ const FAILURE_RULES: Rule[] = [
 		hint: "Resolve state",
 	},
 	{
-		pattern: /http(?:\/\d(?:\.\d)?)?\s*422|status(?: code)?:?\s*422|\bunprocessable\b/i,
+		pattern:
+			/http(?:\/\d(?:\.\d)?)?\s*422|status(?: code)?:?\s*422|\bunprocessable\b/i,
 		error: "HTTP 422",
 		hint: "Check input",
 	},
@@ -1364,7 +1438,6 @@ const FAILURE_RULES: Rule[] = [
 		hint: "Fix URL",
 	},
 
-	// Windows
 	{
 		pattern: /the application was unable to start correctly/i,
 		error: "App start failed",
@@ -1386,7 +1459,6 @@ const FAILURE_RULES: Rule[] = [
 		hint: "Fix command",
 	},
 
-	// Database
 	{
 		pattern: /authentication failed for user/i,
 		error: "DB auth failed",
@@ -1459,10 +1531,18 @@ const FAILURE_RULES: Rule[] = [
 	},
 ];
 
+// HINT RULES ------------------------------------------------------------------
+
 const HINT_RULES: HintRule[] = [
 	{ pattern: /permission|denied|EACCES|EPERM/i, hint: "Fix permissions" },
-	{ pattern: /not found|missing|no such|cannot find|ENOENT/i, hint: "Check path" },
-	{ pattern: /network|connect|host|dns|resolve|refused|unreachable/i, hint: "Check network" },
+	{
+		pattern: /not found|missing|no such|cannot find|ENOENT/i,
+		hint: "Check path",
+	},
+	{
+		pattern: /network|connect|host|dns|resolve|refused|unreachable/i,
+		hint: "Check network",
+	},
 	{ pattern: /timed? out|timeout/i, hint: "Raise timeout" },
 	{ pattern: /syntax|unexpected|invalid|parse/i, hint: "Fix syntax" },
 	{ pattern: /type|assignable|property|undefined/i, hint: "Fix type" },
@@ -1475,11 +1555,16 @@ const HINT_RULES: HintRule[] = [
 	{ pattern: /disk|space|quota/i, hint: "Free disk space" },
 	{ pattern: /conflict|merge|rebase|cherry-pick/i, hint: "Resolve conflict" },
 	{ pattern: /auth|credential|token|login/i, hint: "Fix credentials" },
-	{ pattern: /database|relation|table|column|redis|sql/i, hint: "Check database" },
+	{
+		pattern: /database|relation|table|column|redis|sql/i,
+		hint: "Check database",
+	},
 	{ pattern: /docker|image|container/i, hint: "Check Docker" },
 	{ pattern: /lock/i, hint: "Clear lock" },
 	{ pattern: /version|engine/i, hint: "Check version" },
 ];
+
+// EXITS -----------------------------------------------------------------------
 
 const EXIT_FAILURES: Readonly<Record<number, CommandFailure>> = {
 	2: { error: "Usage error", hint: "Check arguments" },

@@ -1,3 +1,6 @@
+// POWERSHELL ------------------------------------------------------------------
+
+import { BRAND } from "../../config.ts";
 import { getPowerShellConfig } from "../../utils/shell.ts";
 import {
 	type BashOperations,
@@ -10,32 +13,50 @@ import {
 	type createBashTool,
 	createLocalShellOperations,
 	createShellToolDefinition,
+	fileToolGuideline,
 	type ShellToolConfig,
 	sessionEnvGuideline,
+	shellTimeoutGuideline,
 } from "./bash.ts";
 
-// UTF-8
 const UTF8_OUTPUT_PREFIX =
-	"try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 } catch {}\n";
+	"try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 } " +
+	"catch { # ignore\n}\n";
+
+// shell operations
 
 export type PowerShellOperations = BashOperations;
 
+// spawn context
+
 export type PowerShellSpawnContext = BashSpawnContext;
+
+// spawn hook
 
 export type PowerShellSpawnHook = BashSpawnHook;
 
+// tool details
+
 export type PowerShellToolDetails = BashToolDetails;
 
+// tool input
+
 export type PowerShellToolInput = BashToolInput;
+
+// tool options
 
 export type PowerShellToolOptions = Pick<
 	BashToolOptions,
 	"operations" | "exposeSessionEnvironment" | "spawnHook"
 >;
 
+// PROMPT ----------------------------------------------------------------------
+
 export const powershellToolSystemPromptContribution = {
-	snippet: "Execute PowerShell commands",
-	guidelines: [sessionEnvGuideline],
+	snippet:
+		"Run a PowerShell command; use the file tools for reading, searching, " +
+		"and editing",
+	guidelines: [sessionEnvGuideline, shellTimeoutGuideline, fileToolGuideline],
 } as const;
 
 const powershellToolConfig: ShellToolConfig = {
@@ -45,8 +66,10 @@ const powershellToolConfig: ShellToolConfig = {
 	prompt: "PS>",
 	promptSnippet: powershellToolSystemPromptContribution.snippet,
 	promptGuidelines: powershellToolSystemPromptContribution.guidelines,
-	tempFilePrefix: "gama-powershell",
+	tempFilePrefix: `${BRAND.slug}-powershell`,
 };
+
+// operations
 
 export function createLocalPowerShellOperations(): PowerShellOperations {
 	const operations = createLocalShellOperations(getPowerShellConfig);
@@ -57,6 +80,8 @@ export function createLocalPowerShellOperations(): PowerShellOperations {
 	};
 }
 
+// tool definition
+
 export function createPowerShellToolDefinition(
 	cwd: string,
 	options?: PowerShellToolOptions,
@@ -66,6 +91,8 @@ export function createPowerShellToolDefinition(
 		operations: options?.operations ?? createLocalPowerShellOperations(),
 	});
 }
+
+// shell tool
 
 export function createPowerShellTool(
 	cwd: string,
