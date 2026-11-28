@@ -1,3 +1,5 @@
+// FAKE EXTERNAL ---------------------------------------------------------------
+
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
