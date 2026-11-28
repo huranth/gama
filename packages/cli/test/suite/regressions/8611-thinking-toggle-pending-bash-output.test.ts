@@ -1,3 +1,5 @@
+// 8611 THINKING ---------------------------------------------------------------
+
 import { Container, type TUI } from "@huranth/gama-tui";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { TermApp } from "../../../src/term/app.ts";
@@ -5,7 +7,14 @@ import { ActivityLineComponent } from "../../../src/term/parts/activity.ts";
 import { initTheme } from "../../../src/term/theme/theme.ts";
 import { stripAnsi } from "../../../src/utils/ansi.ts";
 
-type UpdateThinkingBlockVisibility = (this: { chatContainer: Container; ui: TUI }) => void;
+// block visibility
+
+type UpdateThinkingBlockVisibility = (this: {
+	chatContainer: Container;
+	ui: TUI;
+}) => void;
+
+// block visibility
 
 type ToggleThinkingBlockVisibility = (this: {
 	hideThinkingBlock: boolean;
@@ -13,6 +22,8 @@ type ToggleThinkingBlockVisibility = (this: {
 	updateThinkingBlockVisibility(): void;
 	showStatus(message: string): void;
 }) => void;
+
+// render chat
 
 function renderChat(container: Container): string {
 	return stripAnsi(container.render(120).join("\n"));
@@ -32,7 +43,9 @@ describe("thinking visibility while a bash tool is running (#8611)", () => {
 				name: "bash",
 				args: { command: "echo partial; sleep 10" },
 				status: "running",
-				result: { content: [{ type: "text", text: "PARTIAL_OUTPUT_8611" }] },
+				result: {
+					content: [{ type: "text", text: "PARTIAL_OUTPUT_8611" }],
+				},
 				timestamp: Date.now(),
 			},
 			cwd: () => process.cwd(),
@@ -62,7 +75,9 @@ describe("thinking visibility while a bash tool is running (#8611)", () => {
 		expect(renderChat(chatContainer)).toContain("PARTIAL_OUTPUT_8611");
 		toggleThinkingBlockVisibility.call(fakeThis);
 
-		expect(fakeThis.settingsManager.setHideThinkingBlock).toHaveBeenCalledWith(true);
+		expect(
+			fakeThis.settingsManager.setHideThinkingBlock,
+		).toHaveBeenCalledWith(true);
 		expect(chatContainer.children).toContain(component);
 		expect(renderChat(chatContainer)).toContain("PARTIAL_OUTPUT_8611");
 	});

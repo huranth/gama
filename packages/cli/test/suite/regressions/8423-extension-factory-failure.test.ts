@@ -1,7 +1,15 @@
+// 8423 EXTENSION --------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import { createEventBus } from "../../../src/core/event-bus.ts";
-import { createExtensionRuntime, loadExtensionFromFactory } from "../../../src/core/ext/loader.ts";
-import type { ExtensionAPI, ProviderConfig } from "../../../src/core/ext/types.ts";
+import {
+	createExtensionRuntime,
+	loadExtensionFromFactory,
+} from "../../../src/core/ext/loader.ts";
+import type {
+	ExtensionAPI,
+	ProviderConfig,
+} from "../../../src/core/ext/types.ts";
 
 const providerConfig = {
 	baseUrl: "https://provider.test/v1",
@@ -30,7 +38,10 @@ describe("issue #8423 extension factory failure", () => {
 					gama.events.on("factory-failure", () => {
 						eventCalls++;
 					});
-					gama.registerFlag("failed-flag", { type: "boolean", default: true });
+					gama.registerFlag("failed-flag", {
+						type: "boolean",
+						default: true,
+					});
 					flagDuringLoad = gama.getFlag("failed-flag");
 					gama.unregisterProvider("working-provider");
 					gama.registerProvider("failed-provider", providerConfig);
@@ -46,13 +57,16 @@ describe("issue #8423 extension factory failure", () => {
 		eventBus.emit("factory-failure", undefined);
 		expect(flagDuringLoad).toBe(true);
 		expect(runtime.flagValues.has("failed-flag")).toBe(false);
-		expect(runtime.pendingProviderRegistrations.map(({ name }) => name)).toEqual([
-			"working-provider",
-		]);
+		expect(
+			runtime.pendingProviderRegistrations.map(({ name }) => name),
+		).toEqual(["working-provider"]);
 		expect(eventCalls).toBe(0);
 		expect(capturedApi).toBeDefined();
 		expect(() =>
-			capturedApi?.registerFlag("late-flag", { type: "boolean", default: true }),
+			capturedApi?.registerFlag("late-flag", {
+				type: "boolean",
+				default: true,
+			}),
 		).toThrow("Extension load failed: <failing>");
 	});
 
@@ -85,8 +99,8 @@ describe("issue #8423 extension factory failure", () => {
 		releaseFailure();
 
 		await expect(failingLoad).rejects.toThrow("factory failed");
-		expect(runtime.pendingProviderRegistrations.map(({ name }) => name)).toEqual([
-			"working-provider",
-		]);
+		expect(
+			runtime.pendingProviderRegistrations.map(({ name }) => name),
+		).toEqual(["working-provider"]);
 	});
 });

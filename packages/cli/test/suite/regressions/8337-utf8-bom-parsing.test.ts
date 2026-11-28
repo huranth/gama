@@ -1,10 +1,19 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// 8337 UTF8 -------------------------------------------------------------------
+
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { splitBom } from "@huranth/gama-ai/utils/edit-match";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SettingsStore } from "../../../src/core/settings.ts";
 import { parseFrontmatter } from "../../../src/utils/frontmatter.ts";
-import { splitBom } from "../../../src/utils/text.ts";
 
 describe("issue #8337 UTF-8 BOM parsing", () => {
 	let testDir: string;
@@ -20,7 +29,10 @@ describe("issue #8337 UTF-8 BOM parsing", () => {
 	});
 
 	it("loads frontmatter and settings with a leading BOM", async () => {
-		expect(splitBom("\uFEFFcontent")).toEqual({ bom: "\uFEFF", text: "content" });
+		expect(splitBom("\uFEFFcontent")).toEqual({
+			bom: "\uFEFF",
+			text: "content",
+		});
 		const document = "---\nname: demo\ndescription: Test\n---\nBody";
 		expect(parseFrontmatter(`\uFEFF${document}`)).toEqual({
 			frontmatter: { name: "demo", description: "Test" },

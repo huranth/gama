@@ -1,11 +1,20 @@
+// 8328 ZERO -------------------------------------------------------------------
+
 import type { AssistantMessage } from "@huranth/gama-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHarness, type Harness } from "../harness.ts";
 
+// compaction internals
+
 type SessionWithCompactionInternals = {
 	_checkCompaction: (assistantMessage: AssistantMessage) => Promise<boolean>;
-	_runAutoCompaction: (reason: "overflow" | "threshold", willRetry: boolean) => Promise<boolean>;
+	_runAutoCompaction: (
+		reason: "overflow" | "threshold",
+		willRetry: boolean,
+	) => Promise<boolean>;
 };
+
+// usage assistant
 
 function createZeroUsageAssistant(harness: Harness): AssistantMessage {
 	const model = harness.getModel();
@@ -47,42 +56,55 @@ describe("issue #8328 zero-usage auto-compaction", () => {
 		return harness;
 	}
 
-	it("uses the message estimate when no assistant has reported usage", async () => {
-		const harness = await createCompactionHarness();
-		const assistant = createZeroUsageAssistant(harness);
-		harness.session.agent.state.messages = [
-			{
-				role: "user",
-				content: [{ type: "text", text: "x".repeat(400) }],
-				timestamp: Date.now() - 1,
-			},
-			assistant,
-		];
-		const sessionInternals = harness.session as unknown as SessionWithCompactionInternals;
-		const runAutoCompactionSpy = vi
-			.spyOn(sessionInternals, "_runAutoCompaction")
-			.mockResolvedValue(false);
+	it(
+		"uses the message estimate when " + "no assistant has reported usage",
+		async () => {
+			const harness = await createCompactionHarness();
+			const assistant = createZeroUsageAssistant(harness);
+			harness.session.agent.state.messages = [
+				{
+					role: "user",
+					content: [{ type: "text", text: "x".repeat(400) }],
+					timestamp: Date.now() - 1,
+				},
+				assistant,
+			];
+			const sessionInternals =
+				harness.session as unknown as SessionWithCompactionInternals;
+			const runAutoCompactionSpy = vi
+				.spyOn(sessionInternals, "_runAutoCompaction")
+				.mockResolvedValue(false);
 
-		await sessionInternals._checkCompaction(assistant);
+			await sessionInternals._checkCompaction(assistant);
 
-		expect(runAutoCompactionSpy).toHaveBeenCalledOnce();
-		expect(runAutoCompactionSpy).toHaveBeenCalledWith("threshold", false);
-	});
+			expect(runAutoCompactionSpy).toHaveBeenCalledOnce();
+			expect(runAutoCompactionSpy).toHaveBeenCalledWith("threshold", false);
+		},
+	);
 
-	it("does not compact when the zero-usage message estimate is below the threshold", async () => {
-		const harness = await createCompactionHarness();
-		const assistant = createZeroUsageAssistant(harness);
-		harness.session.agent.state.messages = [
-			{ role: "user", content: [{ type: "text", text: "short" }], timestamp: Date.now() - 1 },
-			assistant,
-		];
-		const sessionInternals = harness.session as unknown as SessionWithCompactionInternals;
-		const runAutoCompactionSpy = vi
-			.spyOn(sessionInternals, "_runAutoCompaction")
-			.mockResolvedValue(false);
+	it(
+		"does not compact when the zero-usage message estimate is below the " +
+			"threshold",
+		async () => {
+			const harness = await createCompactionHarness();
+			const assistant = createZeroUsageAssistant(harness);
+			harness.session.agent.state.messages = [
+				{
+					role: "user",
+					content: [{ type: "text", text: "short" }],
+					timestamp: Date.now() - 1,
+				},
+				assistant,
+			];
+			const sessionInternals =
+				harness.session as unknown as SessionWithCompactionInternals;
+			const runAutoCompactionSpy = vi
+				.spyOn(sessionInternals, "_runAutoCompaction")
+				.mockResolvedValue(false);
 
-		await sessionInternals._checkCompaction(assistant);
+			await sessionInternals._checkCompaction(assistant);
 
-		expect(runAutoCompactionSpy).not.toHaveBeenCalled();
-	});
+			expect(runAutoCompactionSpy).not.toHaveBeenCalled();
+		},
+	);
 });

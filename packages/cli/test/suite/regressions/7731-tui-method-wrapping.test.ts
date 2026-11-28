@@ -1,3 +1,5 @@
+// 7731 TUI --------------------------------------------------------------------
+
 import type { TUI } from "@huranth/gama-tui";
 import { describe, expect, it, vi } from "vitest";
 import { createInteractiveTuiReference } from "../../../src/term/app.ts";

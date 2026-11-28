@@ -1,3 +1,5 @@
+// 8935 PARALLEL ---------------------------------------------------------------
+
 import type { AgentTool } from "@huranth/gama-agent-core";
 import { fauxAssistantMessage, fauxToolCall } from "@huranth/gama-ai";
 import { Type } from "typebox";
@@ -13,71 +15,83 @@ describe("#8935 parallel preflight abort", () => {
 		}
 	});
 
-	it("does not start prepared tools after a later preflight aborts", async () => {
-		const executions: string[] = [];
-		const preflights: string[] = [];
-		const resultHooks: string[] = [];
-		const externalWrite: AgentTool = {
-			name: "external_write",
-			label: "External write",
-			description: "Perform an external write",
-			parameters: Type.Object({ value: Type.String() }),
-			execute: async (_toolCallId, params) => {
-				const value =
-					typeof params === "object" && params !== null && "value" in params
-						? String(params.value)
-						: "";
-				executions.push(value);
-				return { content: [{ type: "text", text: value }], details: { value } };
-			},
-		};
-		const harness = await createHarness({
-			tools: [externalWrite],
-			extensionFactories: [
-				(gama) => {
-					gama.on("tool_call", async (event, ctx) => {
-						const value = "value" in event.input ? String(event.input.value) : "";
-						preflights.push(value);
-						if (value === "second") ctx.abort();
-					});
-					gama.on("tool_result", async (event) => {
-						resultHooks.push(event.toolCallId);
-					});
+	it(
+		"does not start prepared tools " + "after a later preflight aborts",
+		async () => {
+			const executions: string[] = [];
+			const preflights: string[] = [];
+			const resultHooks: string[] = [];
+			const externalWrite: AgentTool = {
+				name: "external_write",
+				label: "External write",
+				description: "Perform an external write",
+				parameters: Type.Object({ value: Type.String() }),
+				execute: async (_toolCallId, params) => {
+					const value =
+						typeof params === "object" &&
+						params !== null &&
+						"value" in params
+							? String(params.value)
+							: "";
+					executions.push(value);
+					return {
+						content: [{ type: "text", text: value }],
+						details: { value },
+					};
 				},
-			],
-		});
-		harnesses.push(harness);
-		harness.setResponses([
-			fauxAssistantMessage(
-				[
-					fauxToolCall("external_write", { value: "first" }),
-					fauxToolCall("external_write", { value: "second" }),
+			};
+			const harness = await createHarness({
+				tools: [externalWrite],
+				extensionFactories: [
+					(gama) => {
+						gama.on("tool_call", async (event, ctx) => {
+							const value =
+								"value" in event.input ? String(event.input.value) : "";
+							preflights.push(value);
+							if (value === "second") ctx.abort();
+						});
+						gama.on("tool_result", async (event) => {
+							resultHooks.push(event.toolCallId);
+						});
+					},
 				],
-				{ stopReason: "toolUse" },
-			),
-		]);
+			});
+			harnesses.push(harness);
+			harness.setResponses([
+				fauxAssistantMessage(
+					[
+						fauxToolCall("external_write", { value: "first" }),
+						fauxToolCall("external_write", { value: "second" }),
+					],
+					{ stopReason: "toolUse" },
+				),
+			]);
 
-		await harness.session.prompt("run both writes");
+			await harness.session.prompt("run both writes");
 
-		expect(preflights).toEqual(["first", "second"]);
-		expect(executions).toEqual([]);
-		expect(resultHooks).toEqual([]);
+			expect(preflights).toEqual(["first", "second"]);
+			expect(executions).toEqual([]);
+			expect(resultHooks).toEqual([]);
 
-		const starts = harness.eventsOfType("tool_execution_start");
-		const ends = harness.eventsOfType("tool_execution_end");
-		expect(starts).toHaveLength(2);
-		expect(ends).toHaveLength(2);
-		expect(new Set(ends.map((event) => event.toolCallId))).toEqual(
-			new Set(starts.map((event) => event.toolCallId)),
-		);
-		expect(ends.every((event) => event.isError)).toBe(true);
+			const starts = harness.eventsOfType("tool_execution_start");
+			const ends = harness.eventsOfType("tool_execution_end");
+			expect(starts).toHaveLength(2);
+			expect(ends).toHaveLength(2);
+			expect(new Set(ends.map((event) => event.toolCallId))).toEqual(
+				new Set(starts.map((event) => event.toolCallId)),
+			);
+			expect(ends.every((event) => event.isError)).toBe(true);
 
-		const toolResults = harness.session.messages.filter(
-			(message) => message.role === "toolResult",
-		);
-		expect(toolResults.map((message) => message.toolCallId)).toEqual(
-			starts.map((event) => event.toolCallId),
-		);
-		expect(toolResults.map(getMessageText)).toEqual(["Operation aborted", "Operation aborted"]);
-	});
+			const toolResults = harness.session.messages.filter(
+				(message) => message.role === "toolResult",
+			);
+			expect(toolResults.map((message) => message.toolCallId)).toEqual(
+				starts.map((event) => event.toolCallId),
+			);
+			expect(toolResults.map(getMessageText)).toEqual([
+				"Operation aborted",
+				"Operation aborted",
+			]);
+		},
+	);
 });

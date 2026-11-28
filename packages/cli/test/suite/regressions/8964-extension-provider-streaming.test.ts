@@ -1,4 +1,10 @@
-import { type AssistantMessage, fauxAssistantMessage, fauxProvider } from "@huranth/gama-ai";
+// 8964 EXTENSION --------------------------------------------------------------
+
+import {
+	type AssistantMessage,
+	fauxAssistantMessage,
+	fauxProvider,
+} from "@huranth/gama-ai";
 import { getApiProvider } from "@huranth/gama-ai/compat";
 import { expect, it } from "vitest";
 import { createHarness } from "../harness.ts";
@@ -34,12 +40,22 @@ it.each(["stream", "streamSimple"] as const)(
 					gama.registerCommand("stream-custom", {
 						description: "Stream a response from the custom provider",
 						handler: async (_args, ctx) => {
-							const model = ctx.modelRegistry.find(faux.provider.id, faux.getModel().id)!;
+							const model = ctx.modelRegistry.find(
+								faux.provider.id,
+								faux.getModel().id,
+							)!;
 							const stream = ctx.modelRegistry[method](model, {
-								messages: [{ role: "user", content: "Hello", timestamp: Date.now() }],
+								messages: [
+									{
+										role: "user",
+										content: "Hello",
+										timestamp: Date.now(),
+									},
+								],
 							});
 							for await (const event of stream) {
-								if (event.type === "text_delta") streamedText += event.delta;
+								if (event.type === "text_delta")
+									streamedText += event.delta;
 							}
 							result = await stream.result();
 						},

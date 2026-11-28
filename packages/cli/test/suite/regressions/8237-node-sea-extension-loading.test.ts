@@ -1,11 +1,17 @@
+// 8237 NODE -------------------------------------------------------------------
+
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => {
-	const originalGetBuiltinModule = Object.getOwnPropertyDescriptor(process, "getBuiltinModule");
+	const originalGetBuiltinModule = Object.getOwnPropertyDescriptor(
+		process,
+		"getBuiltinModule",
+	);
 	const getBuiltinModule = process.getBuiltinModule.bind(process);
 	Object.defineProperty(process, "getBuiltinModule", {
 		configurable: true,
-		value: (id: string) => (id === "node:sea" ? { isSea: () => true } : getBuiltinModule(id)),
+		value: (id: string) =>
+			id === "node:sea" ? { isSea: () => true } : getBuiltinModule(id),
 	});
 	return {
 		originalGetBuiltinModule,
@@ -34,6 +40,8 @@ vi.mock("../../../src/core/ext/virtual-modules.ts", () => {
 
 import { loadExtensions } from "../../../src/core/ext/loader.ts";
 
+// options probe
+
 interface JitiOptionsProbe {
 	alias?: unknown;
 	tryNative?: boolean;
@@ -42,27 +50,37 @@ interface JitiOptionsProbe {
 
 afterAll(() => {
 	if (state.originalGetBuiltinModule) {
-		Object.defineProperty(process, "getBuiltinModule", state.originalGetBuiltinModule);
+		Object.defineProperty(
+			process,
+			"getBuiltinModule",
+			state.originalGetBuiltinModule,
+		);
 	}
 });
 
 describe("Node SEA extension loading", () => {
-	it("loads jiti and bundled virtual modules only when importing an extension", async () => {
-		expect(state.jitiModuleLoads).toBe(0);
-		expect(state.virtualModulesLoads).toBe(0);
+	it(
+		"loads jiti and bundled virtual modules only when importing an " +
+			"extension",
+		async () => {
+			expect(state.jitiModuleLoads).toBe(0);
+			expect(state.virtualModulesLoads).toBe(0);
 
-		const result = await loadExtensions(["/extension.ts"], "/");
+			const result = await loadExtensions(["/extension.ts"], "/");
 
-		expect(result.errors).toEqual([]);
-		expect(state.jitiModuleLoads).toBe(1);
-		expect(state.virtualModulesLoads).toBe(1);
-		expect(result.extensions).toHaveLength(1);
-		expect(state.createJiti).toHaveBeenCalledOnce();
+			expect(result.errors).toEqual([]);
+			expect(state.jitiModuleLoads).toBe(1);
+			expect(state.virtualModulesLoads).toBe(1);
+			expect(result.extensions).toHaveLength(1);
+			expect(state.createJiti).toHaveBeenCalledOnce();
 
-		const options = state.createJiti.mock.calls[0][1] as JitiOptionsProbe;
-		expect(options.tryNative).toBe(false);
-		expect(options.alias).toBeUndefined();
-		expect(options.virtualModules?.typebox).toBeDefined();
-		expect(options.virtualModules?.["@huranth/gama-coding-agent"]).toBeDefined();
-	});
+			const options = state.createJiti.mock.calls[0][1] as JitiOptionsProbe;
+			expect(options.tryNative).toBe(false);
+			expect(options.alias).toBeUndefined();
+			expect(options.virtualModules?.typebox).toBeDefined();
+			expect(
+				options.virtualModules?.["@huranth/gama-coding-agent"],
+			).toBeDefined();
+		},
+	);
 });
