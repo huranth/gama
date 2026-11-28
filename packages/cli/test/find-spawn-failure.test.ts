@@ -1,7 +1,8 @@
+// FIND SPAWN ------------------------------------------------------------------
+
 import { describe, expect, it, vi } from "vitest";
 import type { FindOperations } from "../src/core/tools/find.ts";
 
-// Fake path
 const fake = vi.hoisted(() => ({ path: "/missing/fd" }));
 
 vi.mock("../src/utils/tools-manager.ts", () => ({
@@ -10,8 +11,9 @@ vi.mock("../src/utils/tools-manager.ts", () => ({
 
 const { createFindToolDefinition } = await import("../src/core/tools/find.ts");
 
-// No glob
 const operations = { exists: () => true } as unknown as FindOperations;
+
+// run
 
 function run() {
 	const tool = createFindToolDefinition(process.cwd(), { operations });
@@ -33,7 +35,6 @@ describe("find spawn failure", () => {
 	});
 
 	it("reports fd stderr", async () => {
-		// Node rejects
 		fake.path = process.execPath;
 
 		await expect(run()).rejects.toThrow(/Find failed: .*bad option/);

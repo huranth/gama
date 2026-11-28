@@ -1,11 +1,18 @@
+// FOOTER WIDTH ----------------------------------------------------------------
+
 import { visibleWidth } from "@huranth/gama-tui";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { CacheSnapshot } from "../src/core/cache/index.ts";
 import type { ReadonlyFooterDataProvider } from "../src/core/footer-data-provider.ts";
 import type { RunSession } from "../src/core/session/session.ts";
-import { FooterComponent, formatCwdForFooter } from "../src/term/parts/footer.ts";
+import {
+	FooterComponent,
+	formatCwdForFooter,
+} from "../src/term/parts/footer.ts";
 import { initTheme } from "../src/term/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 type AssistantUsage = {
 	input: number;
@@ -14,6 +21,8 @@ type AssistantUsage = {
 	cacheWrite: number;
 	cost: { total: number };
 };
+
+// create snapshot
 
 function createSnapshot(options: {
 	cacheRates?: number[];
@@ -53,6 +62,8 @@ function createSnapshot(options: {
 		warmRequests: 0,
 	};
 }
+
+// create session
 
 function createSession(options: {
 	sessionName: string;
@@ -130,7 +141,10 @@ function createSession(options: {
 		},
 		getContextUsage: () => ({
 			contextWindow: 200_000,
-			percent: options.contextPercent === undefined ? 12.3 : options.contextPercent,
+			percent:
+				options.contextPercent === undefined
+					? 12.3
+					: options.contextPercent,
 		}),
 		cacheSnapshot: () => createSnapshot(options),
 		routedModel: options.routedModel,
@@ -139,6 +153,8 @@ function createSession(options: {
 
 	return session as unknown as RunSession;
 }
+
+// footer data
 
 function createFooterData(providerCount: number): ReadonlyFooterDataProvider {
 	const provider = {
@@ -162,7 +178,9 @@ describe("formatCwdForFooter", () => {
 	});
 
 	it("handles windows separators, trailing slashes, and roots", () => {
-		expect(formatCwdForFooter("C:\\Users\\example\\Downloads\\demo-main")).toBe("demo-main");
+		expect(
+			formatCwdForFooter("C:\\Users\\example\\Downloads\\demo-main"),
+		).toBe("demo-main");
 		expect(formatCwdForFooter("/home/user/project/")).toBe("project");
 		expect(formatCwdForFooter("/")).toBe("/");
 	});
@@ -214,7 +232,10 @@ describe("FooterComponent width handling", () => {
 			modelId: "auto",
 			reasoning: true,
 			thinkingLevel: "high",
-			routedModel: { model: { id: "gpt-5.6-luna" }, thinkingLevel: "medium" },
+			routedModel: {
+				model: { id: "gpt-5.6-luna" },
+				thinkingLevel: "medium",
+			},
 		});
 		const footer = new FooterComponent(session, createFooterData(1));
 
@@ -265,14 +286,21 @@ describe("FooterComponent width handling", () => {
 	});
 
 	it("updates cached usage totals after an entry is appended", () => {
-		const usage = { input: 10, output: 1, cacheRead: 0, cacheWrite: 0, cost: { total: 0.5 } };
+		const usage = {
+			input: 10,
+			output: 1,
+			cacheRead: 0,
+			cacheWrite: 0,
+			cost: { total: 0.5 },
+		};
 		const session = createSession({ sessionName: "", usage });
 		const footer = new FooterComponent(session, createFooterData(1));
 		expect(stripAnsi(footer.render(120)[0])).toContain("$0.500");
 
-		session.sessionManager
-			.getEntries()
-			.push({ type: "message", message: { role: "assistant", usage } } as never);
+		session.sessionManager.getEntries().push({
+			type: "message",
+			message: { role: "assistant", usage },
+		} as never);
 		expect(stripAnsi(footer.render(120)[0])).toContain("$1.000");
 	});
 
@@ -293,23 +321,33 @@ describe("FooterComponent width handling", () => {
 		expect(statsLine).toContain("$0.041");
 	});
 
-	it("renders one calm line with the model and no cwd, branch, or session name", () => {
-		const session = createSession({ sessionName: "" });
-		const footer = new FooterComponent(session, createFooterData(1));
+	it(
+		"renders one calm line with the model and no cwd, branch, or session " +
+			"name",
+		() => {
+			const session = createSession({ sessionName: "" });
+			const footer = new FooterComponent(session, createFooterData(1));
 
-		const lines = footer.render(120);
-		expect(lines).toHaveLength(1);
-		const line = stripAnsi(lines[0]);
-		expect(line).not.toContain("─");
-		expect(line).not.toContain("project");
-		expect(line).not.toContain("main");
-		expect(line).toContain("test-model");
-	});
+			const lines = footer.render(120);
+			expect(lines).toHaveLength(1);
+			const line = stripAnsi(lines[0]);
+			expect(line).not.toContain("─");
+			expect(line).not.toContain("project");
+			expect(line).not.toContain("main");
+			expect(line).toContain("test-model");
+		},
+	);
 
 	it("keeps the model visible on narrow terminals", () => {
 		const session = createSession({
 			sessionName: "named",
-			usage: { input: 6000, output: 10, cacheRead: 2000, cacheWrite: 0, cost: { total: 0.02 } },
+			usage: {
+				input: 6000,
+				output: 10,
+				cacheRead: 2000,
+				cacheWrite: 0,
+				cost: { total: 0.02 },
+			},
 		});
 		const footer = new FooterComponent(session, createFooterData(1));
 
@@ -323,7 +361,10 @@ describe("FooterComponent width handling", () => {
 	});
 
 	it("shows the labeled hit rate on narrow terminals", () => {
-		const session = createSession({ sessionName: "", cacheRates: [0.5, 0.973] });
+		const session = createSession({
+			sessionName: "",
+			cacheRates: [0.5, 0.973],
+		});
 		const footer = new FooterComponent(session, createFooterData(1));
 
 		const line = stripAnsi(footer.render(60)[0]);
@@ -333,32 +374,31 @@ describe("FooterComponent width handling", () => {
 		expect(line).toContain("test-model");
 	});
 
-	it("shows the context chip only once compaction pressure is high", () => {
-		const calm = createSession({ sessionName: "", contextPercent: 42 });
-		const calmLine = stripAnsi(new FooterComponent(calm, createFooterData(1)).render(120)[0]);
-		expect(calmLine).not.toContain("ctx");
+	it("never advertises context pressure or automatic compaction", () => {
+		const session = createSession({ sessionName: "", contextPercent: 82 });
+		const line = stripAnsi(
+			new FooterComponent(session, createFooterData(1)).render(120)[0],
+		);
 
-		const warm = createSession({ sessionName: "", contextPercent: 82 });
-		const footer = new FooterComponent(warm, createFooterData(1));
-		expect(stripAnsi(footer.render(120)[0])).toContain("ctx 82% auto");
-
-		footer.setAutoCompactEnabled(false);
-		const manual = stripAnsi(footer.render(120)[0]);
-		expect(manual).toContain("ctx 82%");
-		expect(manual).not.toContain("auto");
+		expect(line).not.toContain("ctx");
+		expect(line).not.toContain("auto");
 	});
 
-	it("shows the selected reasoning level for a model without reasoning support", () => {
-		const session = createSession({
-			sessionName: "",
-			reasoning: false,
-			thinkingLevel: "off",
-		});
-		const footer = new FooterComponent(session, createFooterData(1));
+	it(
+		"shows the selected reasoning level for a model without reasoning " +
+			"support",
+		() => {
+			const session = createSession({
+				sessionName: "",
+				reasoning: false,
+				thinkingLevel: "off",
+			});
+			const footer = new FooterComponent(session, createFooterData(1));
 
-		const line = stripAnsi(footer.render(120)[0]);
-		expect(line).toContain("parked");
-	});
+			const line = stripAnsi(footer.render(120)[0]);
+			expect(line).toContain("parked");
+		},
+	);
 
 	it("shows no-model for the placeholder unknown model", () => {
 		const session = createSession({
@@ -375,7 +415,10 @@ describe("FooterComponent width handling", () => {
 	});
 
 	it("shows the model without a provider prefix", () => {
-		const session = createSession({ sessionName: "named", provider: "tokenharbor" });
+		const session = createSession({
+			sessionName: "named",
+			provider: "tokenharbor",
+		});
 		const footer = new FooterComponent(session, createFooterData(1));
 
 		const line = stripAnsi(footer.render(120)[0]);
@@ -410,7 +453,13 @@ describe("FooterComponent streaming cost", () => {
 	it("tracks cost while a stream is in flight", () => {
 		const session = createSession({
 			sessionName: "",
-			usage: { input: 260, output: 45, cacheRead: 2000, cacheWrite: 0, cost: { total: 0.2 } },
+			usage: {
+				input: 260,
+				output: 45,
+				cacheRead: 2000,
+				cacheWrite: 0,
+				cost: { total: 0.2 },
+			},
 		});
 		const footer = new FooterComponent(session, createFooterData(1));
 		expect(stripAnsi(footer.render(120)[0])).toContain("$0.200");
@@ -418,14 +467,19 @@ describe("FooterComponent streaming cost", () => {
 		footer.setStreamingUsage(undefined, 1000);
 		expect(stripAnsi(footer.render(120)[0])).toContain("$0.400");
 
-		// Real usage
 		footer.setStreamingUsage({
 			input: 300,
 			output: 60,
 			cacheRead: 2100,
 			cacheWrite: 0,
 			totalTokens: 2460,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.21 },
+			cost: {
+				input: 0,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				total: 0.21,
+			},
 		});
 		expect(stripAnsi(footer.render(120)[0])).toContain("$0.410");
 
@@ -433,31 +487,35 @@ describe("FooterComponent streaming cost", () => {
 		expect(stripAnsi(footer.render(120)[0])).toContain("$0.200");
 	});
 
-	it("drops the in-flight estimate once the completed entry is appended", () => {
-		const usage = {
-			input: 260,
-			output: 45,
-			cacheRead: 2000,
-			cacheWrite: 0,
-			cost: { total: 0.2 },
-		};
-		const session = createSession({ sessionName: "", usage });
-		const footer = new FooterComponent(session, createFooterData(1));
+	it(
+		"drops the in-flight estimate once " + "the completed entry is appended",
+		() => {
+			const usage = {
+				input: 260,
+				output: 45,
+				cacheRead: 2000,
+				cacheWrite: 0,
+				cost: { total: 0.2 },
+			};
+			const session = createSession({ sessionName: "", usage });
+			const footer = new FooterComponent(session, createFooterData(1));
 
-		footer.setStreamingUsage(undefined, 1000);
-		expect(stripAnsi(footer.render(120)[0])).toContain("$0.400");
+			footer.setStreamingUsage(undefined, 1000);
+			expect(stripAnsi(footer.render(120)[0])).toContain("$0.400");
 
-		const settled = {
-			input: 999,
-			output: 100,
-			cacheRead: 0,
-			cacheWrite: 0,
-			cost: { total: 0.1 },
-		};
-		session.sessionManager
-			.getEntries()
-			.push({ type: "message", message: { role: "assistant", usage: settled } } as never);
+			const settled = {
+				input: 999,
+				output: 100,
+				cacheRead: 0,
+				cacheWrite: 0,
+				cost: { total: 0.1 },
+			};
+			session.sessionManager.getEntries().push({
+				type: "message",
+				message: { role: "assistant", usage: settled },
+			} as never);
 
-		expect(stripAnsi(footer.render(120)[0])).toContain("$0.300");
-	});
+			expect(stripAnsi(footer.render(120)[0])).toContain("$0.300");
+		},
+	);
 });

@@ -1,3 +1,5 @@
+// FILE MUTATION ---------------------------------------------------------------
+
 import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,9 +8,13 @@ import { createEditTool } from "../src/core/tools/edit.ts";
 import { withFileMutationQueue } from "../src/core/tools/file-mutation-queue.ts";
 import { createWriteTool } from "../src/core/tools/write.ts";
 
+// delay
+
 function delay(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
+
+// create deferred
 
 function createDeferred(): { promise: Promise<void>; resolve: () => void } {
 	let resolve!: () => void;
@@ -18,11 +24,20 @@ function createDeferred(): { promise: Promise<void>; resolve: () => void } {
 	return { promise, resolve };
 }
 
-async function resolvesWithin(promise: Promise<unknown>, ms: number): Promise<boolean> {
+// resolves within
+
+async function resolvesWithin(
+	promise: Promise<unknown>,
+	ms: number,
+): Promise<boolean> {
 	return Promise.race([promise.then(() => true), delay(ms).then(() => false)]);
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 const tempDirs: string[] = [];
+
+// temp dir
 
 async function createTempDir(): Promise<string> {
 	const dir = await mkdtemp(join(tmpdir(), "gama-file-mutation-queue-"));
@@ -32,7 +47,9 @@ async function createTempDir(): Promise<string> {
 
 afterEach(async () => {
 	await Promise.all(
-		tempDirs.splice(0, tempDirs.length).map((dir) => rm(dir, { recursive: true, force: true })),
+		tempDirs
+			.splice(0, tempDirs.length)
+			.map((dir) => rm(dir, { recursive: true, force: true })),
 	);
 });
 
@@ -52,7 +69,12 @@ describe("withFileMutationQueue", () => {
 		});
 
 		await Promise.all([first, second]);
-		expect(order).toEqual(["first:start", "first:end", "second:start", "second:end"]);
+		expect(order).toEqual([
+			"first:start",
+			"first:end",
+			"second:start",
+			"second:end",
+		]);
 	});
 
 	it("allows different files to proceed in parallel", async () => {
@@ -76,40 +98,51 @@ describe("withFileMutationQueue", () => {
 		expect(order.indexOf("b:start")).toBeLessThan(order.indexOf("a:end"));
 	});
 
-	it.runIf(process.platform === "win32")("folds case when a file does not exist yet", async () => {
-		const dir = await createTempDir();
-		const lowerPath = join(dir, "new-file.txt");
-		const upperPath = join(dir, "NEW-FILE.TXT");
-		const order: string[] = [];
+	it.runIf(process.platform === "win32")(
+		"folds case when a file does not exist yet",
+		async () => {
+			const dir = await createTempDir();
+			const lowerPath = join(dir, "new-file.txt");
+			const upperPath = join(dir, "NEW-FILE.TXT");
+			const order: string[] = [];
 
-		await Promise.all([
-			withFileMutationQueue(lowerPath, async () => {
-				order.push("lower:start");
-				await delay(30);
-				order.push("lower:end");
-			}),
-			withFileMutationQueue(upperPath, async () => {
-				order.push("upper:start");
-				order.push("upper:end");
-			}),
-		]);
+			await Promise.all([
+				withFileMutationQueue(lowerPath, async () => {
+					order.push("lower:start");
+					await delay(30);
+					order.push("lower:end");
+				}),
+				withFileMutationQueue(upperPath, async () => {
+					order.push("upper:start");
+					order.push("upper:end");
+				}),
+			]);
 
-		expect(order).toEqual(["lower:start", "lower:end", "upper:start", "upper:end"]);
-	});
+			expect(order).toEqual([
+				"lower:start",
+				"lower:end",
+				"upper:start",
+				"upper:end",
+			]);
+		},
+	);
 
-	it("does not deadlock when a nested call mutates the same file", async () => {
-		const path = "/tmp/file-mutation-queue-reentrant";
-		let nestedRan = false;
+	it(
+		"does not deadlock when a nested " + "call mutates the same file",
+		async () => {
+			const path = "/tmp/file-mutation-queue-reentrant";
+			let nestedRan = false;
 
-		const outer = withFileMutationQueue(path, async () => {
-			await withFileMutationQueue(path, async () => {
-				nestedRan = true;
+			const outer = withFileMutationQueue(path, async () => {
+				await withFileMutationQueue(path, async () => {
+					nestedRan = true;
+				});
 			});
-		});
 
-		expect(await resolvesWithin(outer, 500)).toBe(true);
-		expect(nestedRan).toBe(true);
-	});
+			expect(await resolvesWithin(outer, 500)).toBe(true);
+			expect(nestedRan).toBe(true);
+		},
+	);
 });
 
 describe("built-in edit and write tools", () => {
@@ -231,7 +264,10 @@ describe("built-in edit and write tools", () => {
 		await firstWriteStarted.promise;
 		controller.abort();
 
-		const secondWrite = writeTool.execute("call-2", { path: filePath, content: "second\n" });
+		const secondWrite = writeTool.execute("call-2", {
+			path: filePath,
+			content: "second\n",
+		});
 		expect(await resolvesWithin(secondWriteStarted.promise, 20)).toBe(false);
 
 		finishFirstWrite.resolve();

@@ -1,3 +1,5 @@
+// EXTENSIONS INPUT ------------------------------------------------------------
+
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -33,31 +35,55 @@ describe("Input Event", () => {
 		return new PluginHost(result.extensions, result.runtime, tempDir, sm, mr);
 	}
 
-	it("returns continue when no handlers, undefined return, or explicit continue", async () => {
-		expect((await (await createRunner()).emitInput("x", undefined, "interactive")).action).toBe(
+	it(
+		"returns continue when no handlers, undefined return, or explicit " +
 			"continue",
-		);
-		let r = await createRunner(`export default p => p.on("input", async () => {});`);
-		expect((await r.emitInput("x", undefined, "interactive")).action).toBe("continue");
-		r = await createRunner(
-			`export default p => p.on("input", async () => ({ action: "continue" }));`,
-		);
-		expect((await r.emitInput("x", undefined, "interactive")).action).toBe("continue");
-	});
+		async () => {
+			expect(
+				(
+					await (
+						await createRunner()
+					).emitInput("x", undefined, "interactive")
+				).action,
+			).toBe("continue");
+			let r = await createRunner(
+				`export default p => p.on("input", async () => {});`,
+			);
+			expect((await r.emitInput("x", undefined, "interactive")).action).toBe(
+				"continue",
+			);
+			r = await createRunner(
+				`export default p => p.on("input", async () => ({ action: "continue" ` +
+					`}));`,
+			);
+			expect((await r.emitInput("x", undefined, "interactive")).action).toBe(
+				"continue",
+			);
+		},
+	);
 
 	it("transforms text and preserves images when omitted", async () => {
 		const r = await createRunner(
-			`export default p => p.on("input", async e => ({ action: "transform", text: "T:" + e.text }));`,
+			`export default p => p.on("input", async e => ({ action: ` +
+				`"transform", text: "T:" + e.text }));`,
 		);
-		const imgs = [{ type: "image" as const, data: "orig", mimeType: "image/png" }];
+		const imgs = [
+			{ type: "image" as const, data: "orig", mimeType: "image/png" },
+		];
 		const result = await r.emitInput("hi", imgs, "interactive");
-		expect(result).toEqual({ action: "transform", text: "T:hi", images: imgs });
+		expect(result).toEqual({
+			action: "transform",
+			text: "T:hi",
+			images: imgs,
+		});
 	});
 
 	it("transforms and replaces images when provided", async () => {
 		const r = await createRunner(
-			`export default p => p.on("input", async () => ({ action: "transform", ` +
-				`text: "X", images: [{ type: "image", data: "new", mimeType: "image/jpeg" }] }));`,
+			`export default p => p.on("input", async () => ({ action: ` +
+				`"transform", ` +
+				`text: "X", images: [{ type: "image", data: "new", mimeType: ` +
+				`"image/jpeg" }] }));`,
 		);
 		const result = await r.emitInput(
 			"hi",
@@ -73,26 +99,37 @@ describe("Input Event", () => {
 
 	it("chains transforms across multiple handlers", async () => {
 		const r = await createRunner(
-			`export default p => p.on("input", async e => ({ action: "transform", text: e.text + "[1]" }));`,
-			`export default p => p.on("input", async e => ({ action: "transform", text: e.text + "[2]" }));`,
+			`export default p => p.on("input", async e => ({ action: ` +
+				`"transform", text: e.text + "[1]" }));`,
+			`export default p => p.on("input", async e => ({ action: ` +
+				`"transform", text: e.text + "[2]" }));`,
 		);
 		const result = await r.emitInput("X", undefined, "interactive");
-		expect(result).toEqual({ action: "transform", text: "X[1][2]", images: undefined });
+		expect(result).toEqual({
+			action: "transform",
+			text: "X[1][2]",
+			images: undefined,
+		});
 	});
 
 	it("short-circuits on handled and skips subsequent handlers", async () => {
 		(globalThis as any).testVar = false;
 		const r = await createRunner(
-			`export default p => p.on("input", async () => ({ action: "handled" }));`,
-			`export default p => p.on("input", async () => { globalThis.testVar = true; });`,
+			`export default p => p.on("input", async () => ({ action: "handled" ` +
+				`}));`,
+			`export default p => p.on("input", async () => { globalThis.testVar ` +
+				`= true; });`,
 		);
-		expect(await r.emitInput("X", undefined, "interactive")).toEqual({ action: "handled" });
+		expect(await r.emitInput("X", undefined, "interactive")).toEqual({
+			action: "handled",
+		});
 		expect((globalThis as any).testVar).toBe(false);
 	});
 
 	it("passes source correctly for all source types", async () => {
 		const r = await createRunner(
-			`export default p => p.on("input", async e => { globalThis.testVar = e.source; ` +
+			`export default p => p.on("input", async e => { globalThis.testVar = ` +
+				`e.source; ` +
 				`return { action: "continue" }; });`,
 		);
 		for (const source of ["interactive", "rpc", "extension"] as const) {
@@ -103,7 +140,8 @@ describe("Input Event", () => {
 
 	it("passes streamingBehavior correctly", async () => {
 		const r = await createRunner(
-			`export default p => p.on("input", async e => { globalThis.testVar = e.streamingBehavior; ` +
+			`export default p => p.on("input", async e => { globalThis.testVar = ` +
+				`e.streamingBehavior; ` +
 				`return { action: "continue" }; });`,
 		);
 		await r.emitInput("x", undefined, "interactive", "steer");
@@ -116,7 +154,8 @@ describe("Input Event", () => {
 
 	it("catches handler errors and continues", async () => {
 		const r = await createRunner(
-			`export default p => p.on("input", async () => { throw new Error("boom"); });`,
+			`export default p => p.on("input", async () => { throw new ` +
+				`Error("boom"); });`,
 		);
 		const errs: string[] = [];
 		r.onError((e) => errs.push(e.error));
@@ -128,7 +167,9 @@ describe("Input Event", () => {
 	it("hasHandlers returns correct value", async () => {
 		let r = await createRunner();
 		expect(r.hasHandlers("input")).toBe(false);
-		r = await createRunner(`export default p => p.on("input", async () => {});`);
+		r = await createRunner(
+			`export default p => p.on("input", async () => {});`,
+		);
 		expect(r.hasHandlers("input")).toBe(true);
 	});
 });

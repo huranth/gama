@@ -1,9 +1,13 @@
+// EXTENSIONS DISCOVERY --------------------------------------------------------
+
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { discoverAndLoadExtensions } from "../src/core/ext/loader.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -48,14 +52,14 @@ describe("extensions discovery", () => {
 
 		expect(result.errors).toHaveLength(0);
 		expect(result.extensions).toHaveLength(2);
-		expect(result.extensions.map((e) => path.basename(e.path)).sort()).toEqual([
-			"bar.ts",
-			"foo.ts",
-		]);
+		expect(
+			result.extensions.map((e) => path.basename(e.path)).sort(),
+		).toEqual(["bar.ts", "foo.ts"]);
 	});
 
 	it(
-		"loads the coding-agent entrypoint without rewriting " + "gama-ai provider subpaths",
+		"loads the coding-agent entrypoint without rewriting " +
+			"gama-ai provider subpaths",
 		async () => {
 			fs.writeFileSync(
 				path.join(extensionsDir, "coding-agent-import.ts"),
@@ -76,7 +80,12 @@ describe("extensions discovery", () => {
 	);
 
 	it("does not infer package ownership from ancestor manifests", async () => {
-		const dependencyDir = path.join(tempDir, "node_modules", "@huranth", "gama-coding-agent");
+		const dependencyDir = path.join(
+			tempDir,
+			"node_modules",
+			"@huranth",
+			"gama-coding-agent",
+		);
 		fs.mkdirSync(dependencyDir, { recursive: true });
 		fs.writeFileSync(
 			path.join(tempDir, "package.json"),
@@ -114,7 +123,9 @@ describe("extensions discovery", () => {
 
 		expect(result.errors).toEqual([]);
 		expect(result.extensions).toHaveLength(1);
-		expect(result.extensions[0].commands.has("physical-dependency")).toBe(true);
+		expect(result.extensions[0].commands.has("physical-dependency")).toBe(
+			true,
+		);
 		expect(result.warnings).toEqual([]);
 	});
 
@@ -191,7 +202,8 @@ describe("extensions discovery", () => {
 	});
 
 	it(
-		"keeps package.json gama extension entries with leading " + "tilde package-relative",
+		"keeps package.json gama extension entries with leading " +
+			"tilde package-relative",
 		async () => {
 			const subdir = path.join(extensionsDir, "tilde-package");
 			const directExtensionPath = path.join(subdir, "~entry.ts");
@@ -212,9 +224,9 @@ describe("extensions discovery", () => {
 			const result = await discoverAndLoadExtensions([], tempDir, tempDir);
 
 			expect(result.errors).toHaveLength(0);
-			expect(result.extensions.map((extension) => extension.path).sort()).toEqual(
-				[directExtensionPath, slashExtensionPath].sort(),
-			);
+			expect(
+				result.extensions.map((extension) => extension.path).sort(),
+			).toEqual([directExtensionPath, slashExtensionPath].sort());
 		},
 	);
 
@@ -239,48 +251,60 @@ describe("extensions discovery", () => {
 		expect(result.extensions).toHaveLength(2);
 	});
 
-	it("package.json with gama field takes precedence over index.ts", async () => {
-		const subdir = path.join(extensionsDir, "my-package");
-		fs.mkdirSync(subdir);
-		fs.writeFileSync(path.join(subdir, "index.ts"), extensionCodeWithTool("from-index"));
-		fs.writeFileSync(path.join(subdir, "custom.ts"), extensionCodeWithTool("from-custom"));
-		fs.writeFileSync(
-			path.join(subdir, "package.json"),
-			JSON.stringify({
-				name: "my-package",
-				gama: {
-					extensions: ["./custom.ts"],
-				},
-			}),
-		);
+	it(
+		"package.json with gama field " + "takes precedence over index.ts",
+		async () => {
+			const subdir = path.join(extensionsDir, "my-package");
+			fs.mkdirSync(subdir);
+			fs.writeFileSync(
+				path.join(subdir, "index.ts"),
+				extensionCodeWithTool("from-index"),
+			);
+			fs.writeFileSync(
+				path.join(subdir, "custom.ts"),
+				extensionCodeWithTool("from-custom"),
+			);
+			fs.writeFileSync(
+				path.join(subdir, "package.json"),
+				JSON.stringify({
+					name: "my-package",
+					gama: {
+						extensions: ["./custom.ts"],
+					},
+				}),
+			);
 
-		const result = await discoverAndLoadExtensions([], tempDir, tempDir);
+			const result = await discoverAndLoadExtensions([], tempDir, tempDir);
 
-		expect(result.errors).toHaveLength(0);
-		expect(result.extensions).toHaveLength(1);
-		expect(result.extensions[0].path).toContain("custom.ts");
-		expect(result.extensions[0].tools.has("from-custom")).toBe(true);
-		expect(result.extensions[0].tools.has("from-index")).toBe(false);
-	});
+			expect(result.errors).toHaveLength(0);
+			expect(result.extensions).toHaveLength(1);
+			expect(result.extensions[0].path).toContain("custom.ts");
+			expect(result.extensions[0].tools.has("from-custom")).toBe(true);
+			expect(result.extensions[0].tools.has("from-index")).toBe(false);
+		},
+	);
 
-	it("ignores package.json without gama field, falls back to index.ts", async () => {
-		const subdir = path.join(extensionsDir, "my-package");
-		fs.mkdirSync(subdir);
-		fs.writeFileSync(path.join(subdir, "index.ts"), extensionCode);
-		fs.writeFileSync(
-			path.join(subdir, "package.json"),
-			JSON.stringify({
-				name: "my-package",
-				version: "1.0.0",
-			}),
-		);
+	it(
+		"ignores package.json without gama " + "field, falls back to index.ts",
+		async () => {
+			const subdir = path.join(extensionsDir, "my-package");
+			fs.mkdirSync(subdir);
+			fs.writeFileSync(path.join(subdir, "index.ts"), extensionCode);
+			fs.writeFileSync(
+				path.join(subdir, "package.json"),
+				JSON.stringify({
+					name: "my-package",
+					version: "1.0.0",
+				}),
+			);
 
-		const result = await discoverAndLoadExtensions([], tempDir, tempDir);
+			const result = await discoverAndLoadExtensions([], tempDir, tempDir);
 
-		expect(result.errors).toHaveLength(0);
-		expect(result.extensions).toHaveLength(1);
-		expect(result.extensions[0].path).toContain("index.ts");
-	});
+			expect(result.errors).toHaveLength(0);
+			expect(result.extensions).toHaveLength(1);
+			expect(result.extensions[0].path).toContain("index.ts");
+		},
+	);
 
 	it("ignores subdirectory without index or package.json", async () => {
 		const subdir = path.join(extensionsDir, "not-an-extension");
@@ -349,7 +373,10 @@ describe("extensions discovery", () => {
 	});
 
 	it("loads extensions and registers commands", async () => {
-		fs.writeFileSync(path.join(extensionsDir, "with-command.ts"), extensionCode);
+		fs.writeFileSync(
+			path.join(extensionsDir, "with-command.ts"),
+			extensionCode,
+		);
 
 		const result = await discoverAndLoadExtensions([], tempDir, tempDir);
 
@@ -359,7 +386,10 @@ describe("extensions discovery", () => {
 	});
 
 	it("loads extensions and registers tools", async () => {
-		fs.writeFileSync(path.join(extensionsDir, "with-tool.ts"), extensionCodeWithTool("my-tool"));
+		fs.writeFileSync(
+			path.join(extensionsDir, "with-tool.ts"),
+			extensionCodeWithTool("my-tool"),
+		);
 
 		const result = await discoverAndLoadExtensions([], tempDir, tempDir);
 
@@ -386,7 +416,11 @@ describe("extensions discovery", () => {
 		fs.mkdirSync(path.dirname(customPath), { recursive: true });
 		fs.writeFileSync(customPath, extensionCode);
 
-		const result = await discoverAndLoadExtensions([customPath], tempDir, tempDir);
+		const result = await discoverAndLoadExtensions(
+			[customPath],
+			tempDir,
+			tempDir,
+		);
 
 		expect(result.errors).toHaveLength(0);
 		expect(result.extensions).toHaveLength(1);
@@ -394,9 +428,16 @@ describe("extensions discovery", () => {
 	});
 
 	it("resolves dependencies from extension's own node_modules", async () => {
-		const extPath = path.resolve(__dirname, "../examples/extensions/with-deps");
+		const extPath = path.resolve(
+			__dirname,
+			"../examples/extensions/with-deps",
+		);
 
-		const result = await discoverAndLoadExtensions([extPath], tempDir, tempDir);
+		const result = await discoverAndLoadExtensions(
+			[extPath],
+			tempDir,
+			tempDir,
+		);
 
 		expect(result.errors).toHaveLength(0);
 		expect(result.extensions).toHaveLength(1);
@@ -411,7 +452,7 @@ describe("extensions discovery", () => {
 					return markdown;
 				});
 				gama.registerMessageRenderer("my-custom-type", (message, options, theme) => {
-					return null; // Default
+					return null;
 				});
 				gama.registerEntryRenderer("my-entry-type", (entry, options, theme) => {
 					return null;
@@ -425,8 +466,12 @@ describe("extensions discovery", () => {
 		expect(result.errors).toHaveLength(0);
 		expect(result.extensions).toHaveLength(1);
 		expect(result.extensions[0].markdownTransformer).toBeDefined();
-		expect(result.extensions[0].messageRenderers.has("my-custom-type")).toBe(true);
-		expect(result.extensions[0].entryRenderers?.has("my-entry-type")).toBe(true);
+		expect(result.extensions[0].messageRenderers.has("my-custom-type")).toBe(
+			true,
+		);
+		expect(result.extensions[0].entryRenderers?.has("my-entry-type")).toBe(
+			true,
+		);
 	});
 
 	it("reports error when extension throws during initialization", async () => {
@@ -455,13 +500,21 @@ describe("extensions discovery", () => {
 		const result = await discoverAndLoadExtensions([], tempDir, tempDir);
 
 		expect(result.errors).toHaveLength(1);
-		expect(result.errors[0].error).toContain("does not export a valid factory function");
+		expect(result.errors[0].error).toContain(
+			"does not export a valid factory function",
+		);
 		expect(result.extensions).toHaveLength(0);
 	});
 
 	it("allows multiple extensions to register different tools", async () => {
-		fs.writeFileSync(path.join(extensionsDir, "tool-a.ts"), extensionCodeWithTool("tool-a"));
-		fs.writeFileSync(path.join(extensionsDir, "tool-b.ts"), extensionCodeWithTool("tool-b"));
+		fs.writeFileSync(
+			path.join(extensionsDir, "tool-a.ts"),
+			extensionCodeWithTool("tool-a"),
+		);
+		fs.writeFileSync(
+			path.join(extensionsDir, "tool-b.ts"),
+			extensionCodeWithTool("tool-b"),
+		);
 
 		const result = await discoverAndLoadExtensions([], tempDir, tempDir);
 
@@ -533,26 +586,32 @@ describe("extensions discovery", () => {
 		expect(result.extensions[0].flags.has("my-flag")).toBe(true);
 	});
 
-	it("loadExtensions only loads explicit paths without discovery", async () => {
-		fs.writeFileSync(
-			path.join(extensionsDir, "discovered.ts"),
-			extensionCodeWithTool("discovered"),
-		);
+	it(
+		"loadExtensions only loads " + "explicit paths without discovery",
+		async () => {
+			fs.writeFileSync(
+				path.join(extensionsDir, "discovered.ts"),
+				extensionCodeWithTool("discovered"),
+			);
 
-		const explicitPath = path.join(tempDir, "explicit.ts");
-		fs.writeFileSync(explicitPath, extensionCodeWithTool("explicit"));
+			const explicitPath = path.join(tempDir, "explicit.ts");
+			fs.writeFileSync(explicitPath, extensionCodeWithTool("explicit"));
 
-		const { loadExtensions } = await import("../src/core/ext/loader.ts");
-		const result = await loadExtensions([explicitPath], tempDir);
+			const { loadExtensions } = await import("../src/core/ext/loader.ts");
+			const result = await loadExtensions([explicitPath], tempDir);
 
-		expect(result.errors).toHaveLength(0);
-		expect(result.extensions).toHaveLength(1);
-		expect(result.extensions[0].tools.has("explicit")).toBe(true);
-		expect(result.extensions[0].tools.has("discovered")).toBe(false);
-	});
+			expect(result.errors).toHaveLength(0);
+			expect(result.extensions).toHaveLength(1);
+			expect(result.extensions[0].tools.has("explicit")).toBe(true);
+			expect(result.extensions[0].tools.has("discovered")).toBe(false);
+		},
+	);
 
 	it("loadExtensions with no paths loads nothing", async () => {
-		fs.writeFileSync(path.join(extensionsDir, "discovered.ts"), extensionCode);
+		fs.writeFileSync(
+			path.join(extensionsDir, "discovered.ts"),
+			extensionCode,
+		);
 
 		const { loadExtensions } = await import("../src/core/ext/loader.ts");
 		const result = await loadExtensions([], tempDir);

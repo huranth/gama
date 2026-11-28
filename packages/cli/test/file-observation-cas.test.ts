@@ -1,3 +1,5 @@
+// FILE OBSERVATION ------------------------------------------------------------
+
 import { mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +8,7 @@ import { createEditToolDefinition } from "../src/core/tools/edit.ts";
 import {
 	createFileReadTracker,
 	FILE_CHANGED_SINCE_READ_MESSAGE,
+	READ_BEFORE_CHANGE_MESSAGE,
 } from "../src/core/tools/file-read-tracker.ts";
 import { createWriteToolDefinition } from "../src/core/tools/write.ts";
 
@@ -23,7 +26,7 @@ afterEach(() => {
 	try {
 		unlinkSync(file);
 	} catch {
-		// Never written
+		// cleanup
 	}
 });
 
@@ -42,14 +45,18 @@ describe("file read tracker observed-version CAS", () => {
 		const tracker = createFileReadTracker();
 		tracker.markRead(file);
 		writeFileSync(file, "changed", "utf-8");
-		expect(() => tracker.assertUnchanged(file)).toThrow(FILE_CHANGED_SINCE_READ_MESSAGE);
+		expect(() => tracker.assertUnchanged(file)).toThrow(
+			FILE_CHANGED_SINCE_READ_MESSAGE,
+		);
 	});
 
 	it("rejects when the file disappeared after the observation", () => {
 		const tracker = createFileReadTracker();
 		tracker.markRead(file);
 		unlinkSync(file);
-		expect(() => tracker.assertUnchanged(file)).toThrow(/it was deleted since you read it/);
+		expect(() => tracker.assertUnchanged(file)).toThrow(
+			/it was deleted since you read it/,
+		);
 	});
 
 	it("markWritten refreshes the observed version", () => {
@@ -60,14 +67,17 @@ describe("file read tracker observed-version CAS", () => {
 		expect(() => tracker.assertUnchanged(file)).not.toThrow();
 	});
 
-	it("re-reading after an outside change refreshes the observed version", () => {
-		const tracker = createFileReadTracker();
-		tracker.markRead(file);
-		writeFileSync(file, "outside change", "utf-8");
-		expect(() => tracker.assertUnchanged(file)).toThrow();
-		tracker.markRead(file);
-		expect(() => tracker.assertUnchanged(file)).not.toThrow();
-	});
+	it(
+		"re-reading after an outside change " + "refreshes the observed version",
+		() => {
+			const tracker = createFileReadTracker();
+			tracker.markRead(file);
+			writeFileSync(file, "outside change", "utf-8");
+			expect(() => tracker.assertUnchanged(file)).toThrow();
+			tracker.markRead(file);
+			expect(() => tracker.assertUnchanged(file)).not.toThrow();
+		},
+	);
 });
 
 describe("edit tool observed-version CAS", () => {
@@ -77,12 +87,36 @@ describe("edit tool observed-version CAS", () => {
 		const tool = createEditToolDefinition(dir, { tracker });
 		const result = await tool.execute(
 			"call-1",
-			{ path: "target.txt", edits: [{ oldText: "alpha", newText: "gamma" }] },
+			{
+				path: "target.txt",
+				edits: [{ oldText: "alpha", newText: "gamma" }],
+			},
 			undefined,
 			undefined,
 			{} as Parameters<typeof tool.execute>[4],
 		);
-		expect(result.content).toEqual([{ type: "text", text: "Edited 1 block in target.txt" }]);
+		expect(result.content).toEqual([
+			{ type: "text", text: "Edited 1 block in target.txt" },
+		]);
+	});
+
+	it("allows an edit after a partial read", async () => {
+		const tracker = createFileReadTracker();
+		tracker.markRead(file, { complete: false });
+		const tool = createEditToolDefinition(dir, { tracker });
+		const result = await tool.execute(
+			"call-partial",
+			{
+				path: "target.txt",
+				edits: [{ oldText: "alpha", newText: "gamma" }],
+			},
+			undefined,
+			undefined,
+			{} as Parameters<typeof tool.execute>[4],
+		);
+		expect(result.content).toEqual([
+			{ type: "text", text: "Edited 1 block in target.txt" },
+		]);
 	});
 
 	it("refuses the edit when the file changed on disk since read", async () => {
@@ -93,7 +127,10 @@ describe("edit tool observed-version CAS", () => {
 		await expect(
 			tool.execute(
 				"call-2",
-				{ path: "target.txt", edits: [{ oldText: "alpha", newText: "gamma" }] },
+				{
+					path: "target.txt",
+					edits: [{ oldText: "alpha", newText: "gamma" }],
+				},
 				undefined,
 				undefined,
 				{} as Parameters<typeof tool.execute>[4],
@@ -105,7 +142,10 @@ describe("edit tool observed-version CAS", () => {
 		const tool = createEditToolDefinition(dir, {});
 		const result = await tool.execute(
 			"call-3",
-			{ path: "target.txt", edits: [{ oldText: "alpha", newText: "gamma" }] },
+			{
+				path: "target.txt",
+				edits: [{ oldText: "alpha", newText: "gamma" }],
+			},
 			undefined,
 			undefined,
 			{} as Parameters<typeof tool.execute>[4],
@@ -129,19 +169,37 @@ describe("write tool observed-version CAS", () => {
 		expect(result.details).toBeDefined();
 	});
 
-	it("refuses a full overwrite when the file changed outside the session", async () => {
+	it("still requires a complete read before a full overwrite", async () => {
 		const tracker = createFileReadTracker();
-		tracker.markRead(file);
-		writeFileSync(file, "outside change", "utf-8");
+		tracker.markRead(file, { complete: false });
 		const tool = createWriteToolDefinition(dir, { tracker });
 		await expect(
 			tool.execute(
-				"w-2",
+				"w-partial",
 				{ path: "target.txt", content: "full rewrite" },
 				undefined,
 				undefined,
 				{} as Parameters<typeof tool.execute>[4],
 			),
-		).rejects.toThrow(FILE_CHANGED_SINCE_READ_MESSAGE);
+		).rejects.toThrow(READ_BEFORE_CHANGE_MESSAGE);
 	});
+
+	it(
+		"refuses a full overwrite when the " + "file changed outside the session",
+		async () => {
+			const tracker = createFileReadTracker();
+			tracker.markRead(file);
+			writeFileSync(file, "outside change", "utf-8");
+			const tool = createWriteToolDefinition(dir, { tracker });
+			await expect(
+				tool.execute(
+					"w-2",
+					{ path: "target.txt", content: "full rewrite" },
+					undefined,
+					undefined,
+					{} as Parameters<typeof tool.execute>[4],
+				),
+			).rejects.toThrow(FILE_CHANGED_SINCE_READ_MESSAGE);
+		},
+	);
 });
