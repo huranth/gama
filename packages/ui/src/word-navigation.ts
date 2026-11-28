@@ -1,22 +1,41 @@
-import { getWordSegmenter, isWhitespaceChar, PUNCTUATION_REGEX } from "./utils.ts";
+// WORD NAVIGATION -------------------------------------------------------------
+
+import {
+	getWordSegmenter,
+	isWhitespaceChar,
+	PUNCTUATION_REGEX,
+} from "./utils.ts";
+
+// NAVIGATION ------------------------------------------------------------------
 
 export interface WordNavigationOptions {
 	segment?: (text: string) => Iterable<Intl.SegmentData>;
 	isAtomicSegment?: (segment: string) => boolean;
 }
 
+// STATE -----------------------------------------------------------------------
+
 const wordSegmenter = getWordSegmenter();
 
-function splitSegments(text: string, options?: WordNavigationOptions): Intl.SegmentData[] {
+// HELPERS ---------------------------------------------------------------------
+
+function splitSegments(
+	text: string,
+	options?: WordNavigationOptions,
+): Intl.SegmentData[] {
 	if (options?.segment) {
 		return [...options.segment(text)];
 	}
 	return [...wordSegmenter.segment(text)];
 }
 
+// last segment
+
 function lastSegment(segments: Intl.SegmentData[]): Intl.SegmentData {
 	return segments[segments.length - 1]!;
 }
+
+// API -------------------------------------------------------------------------
 
 export function findWordBackward(
 	text: string,
@@ -31,7 +50,8 @@ export function findWordBackward(
 
 	while (segments.length > 0) {
 		const segment = lastSegment(segments);
-		if (isAtomic?.(segment.segment) || !isWhitespaceChar(segment.segment)) break;
+		if (isAtomic?.(segment.segment) || !isWhitespaceChar(segment.segment))
+			break;
 		newCursor -= segment.segment.length;
 		segments.pop();
 	}
@@ -44,7 +64,9 @@ export function findWordBackward(
 	}
 
 	if (segment.isWordLike) {
-		const matches = [...segment.segment.matchAll(new RegExp(PUNCTUATION_REGEX, "g"))];
+		const matches = [
+			...segment.segment.matchAll(new RegExp(PUNCTUATION_REGEX, "g")),
+		];
 		if (matches.length === 0) {
 			return newCursor - segment.segment.length;
 		}
@@ -65,6 +87,8 @@ export function findWordBackward(
 	return newCursor;
 }
 
+// word forward
+
 export function findWordForward(
 	text: string,
 	cursor: number,
@@ -79,7 +103,8 @@ export function findWordForward(
 
 	while (index < segments.length) {
 		const segment = segments[index]!;
-		if (isAtomic?.(segment.segment) || !isWhitespaceChar(segment.segment)) break;
+		if (isAtomic?.(segment.segment) || !isWhitespaceChar(segment.segment))
+			break;
 		newCursor += segment.segment.length;
 		index += 1;
 	}

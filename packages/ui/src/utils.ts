@@ -1,11 +1,19 @@
+// TUI UTILS -------------------------------------------------------------------
+
 import { eastAsianWidth } from "get-east-asian-width";
+
+// TYPES -----------------------------------------------------------------------
 
 interface GraphemeCellRange {
 	start: number;
 	end: number;
 }
 
+// osc8 terminator
+
 type Osc8Terminator = "\x07" | "\x1b\\";
+
+// active hyperlink
 
 interface ActiveHyperlink {
 	params: string;
@@ -13,7 +21,11 @@ interface ActiveHyperlink {
 	terminator: Osc8Terminator;
 }
 
-const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+// STATE -----------------------------------------------------------------------
+
+const graphemeSegmenter = new Intl.Segmenter(undefined, {
+	granularity: "grapheme",
+});
 
 const wordSegmenter = new Intl.Segmenter(undefined, { granularity: "word" });
 
@@ -29,6 +41,8 @@ const ASCII_PRINTABLE_END = 0x7e;
 
 const SGR_RESET = "\x1b[0m";
 
+// EMOJI -----------------------------------------------------------------------
+
 const EMOJI_RANGES: ReadonlyArray<readonly [number, number]> = [
 	[0x1f000, 0x1fbff],
 	[0x2300, 0x23ff],
@@ -36,20 +50,30 @@ const EMOJI_RANGES: ReadonlyArray<readonly [number, number]> = [
 	[0x2b50, 0x2b55],
 ];
 
+// SEGMENTATION ----------------------------------------------------------------
+
 export function getGraphemeSegmenter(): Intl.Segmenter {
 	return graphemeSegmenter;
 }
+
+// word segmenter
 
 export function getWordSegmenter(): Intl.Segmenter {
 	return wordSegmenter;
 }
 
+// be emoji
+
 function couldBeEmoji(segment: string): boolean {
 	const cp = segment.codePointAt(0)!;
-	const inEmojiRange = EMOJI_RANGES.some(([start, end]) => cp >= start && cp <= end);
+	const inEmojiRange = EMOJI_RANGES.some(
+		([start, end]) => cp >= start && cp <= end,
+	);
 
 	return inEmojiRange || segment.includes("\uFE0F") || segment.length > 2;
 }
+
+// REGEX -----------------------------------------------------------------------
 
 const zeroWidthRegex =
 	/^(?:\p{Default_Ignorable_Code_Point}|\p{Control}|\p{Mark}|\p{Surrogate})+$/v;
@@ -74,6 +98,8 @@ const terminalSpacingMarkRegex = new RegExp(
 
 const rgiEmojiRegex = /^\p{RGI_Emoji}$/v;
 
+// CACHE -----------------------------------------------------------------------
+
 const WIDTH_CACHE_SIZE = 512;
 
 const widthCache = new Map<string, number>();
@@ -90,12 +116,17 @@ export const cjkPunctuationRegex = new RegExp(
 	"u",
 );
 
-export const autocompleteSeparatorRegex = new RegExp(`(?:\\s|${cjkPunctuationRegex.source})`, "u");
+export const autocompleteSeparatorRegex = new RegExp(
+	`(?:\\s|${cjkPunctuationRegex.source})`,
+	"u",
+);
 
 export const autocompleteBoundaryRegex = new RegExp(
 	`(?:^|${autocompleteSeparatorRegex.source})`,
 	"u",
 );
+
+// ASCII -----------------------------------------------------------------------
 
 function isPrintableAscii(str: string): boolean {
 	for (let i = 0; i < str.length; i++) {
@@ -107,7 +138,12 @@ function isPrintableAscii(str: string): boolean {
 	return true;
 }
 
-function truncateFragmentToWidth(text: string, maxWidth: number): { text: string; width: number } {
+// fragment width
+
+function truncateFragmentToWidth(
+	text: string,
+	maxWidth: number,
+): { text: string; width: number } {
 	if (maxWidth <= 0 || text.length === 0) {
 		return { text: "", width: 0 };
 	}
@@ -187,6 +223,8 @@ function truncateFragmentToWidth(text: string, maxWidth: number): { text: string
 	return { text: result, width };
 }
 
+// truncated result
+
 function finalizeTruncatedResult(
 	prefix: string,
 	prefixWidth: number,
@@ -205,16 +243,20 @@ function finalizeTruncatedResult(
 		result = `${prefix}${hyperlinkClose}${SGR_RESET}`;
 	}
 
-	return pad ? result + " ".repeat(Math.max(0, maxWidth - visibleWidth)) : result;
+	return pad
+		? result + " ".repeat(Math.max(0, maxWidth - visibleWidth))
+		: result;
 }
 
-// Close styles
+// WIDTH AND PADDING -----------------------------------------------------------
+
 export function closeBeforePadding(text: string): string {
 	if (!text.includes("\x1b")) return "";
 	return `${getActiveOsc8Close(text)}\x1b[24m\x1b[25m\x1b[27m\x1b[29m`;
 }
 
-// Guard fill
+// PADDING ---------------------------------------------------------------------
+
 export function padLine(line: string, width: number): string {
 	const padding = Math.max(0, width - visibleWidth(line));
 	if (padding === 0) return line;
@@ -223,16 +265,21 @@ export function padLine(line: string, width: number): string {
 	return guard ? fill : `${line}${" ".repeat(padding)}`;
 }
 
+// padding x
+
 export function clampPaddingX(width: number, paddingX: number): number {
 	const maxPadding = Math.max(0, Math.floor((width - 1) / 2));
 
 	return Math.min(paddingX, maxPadding);
 }
 
+// grapheme width
+
 function graphemeWidth(segment: string): number {
 	if (segment.length === 1) {
 		const code = segment.charCodeAt(0);
-		if (code >= ASCII_PRINTABLE_START && code <= ASCII_PRINTABLE_END) return 1;
+		if (code >= ASCII_PRINTABLE_START && code <= ASCII_PRINTABLE_END)
+			return 1;
 		if (code === TAB_CODE) return TAB_WIDTH;
 	}
 
@@ -281,6 +328,8 @@ function graphemeWidth(segment: string): number {
 
 	return width;
 }
+
+// WIDTH -----------------------------------------------------------------------
 
 export function visibleWidth(str: string): number {
 	if (str.length === 0) {
@@ -335,10 +384,13 @@ export function visibleWidth(str: string): number {
 	return width;
 }
 
-// Strip controls
+// ANSI HANDLING ---------------------------------------------------------------
+
 export function stripControlChars(str: string): string {
 	return str.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
 }
+
+// terminal sequences
 
 export function stripTerminalSequences(str: string): string {
 	if (!str.includes("\x1b")) return str;
@@ -357,7 +409,12 @@ export function stripTerminalSequences(str: string): string {
 	return result;
 }
 
-export function getGraphemeCellRange(line: string, column: number): GraphemeCellRange | undefined {
+// cell range
+
+export function getGraphemeCellRange(
+	line: string,
+	column: number,
+): GraphemeCellRange | undefined {
 	let currentCol = 0;
 	let i = 0;
 	while (i < line.length) {
@@ -370,7 +427,9 @@ export function getGraphemeCellRange(line: string, column: number): GraphemeCell
 		while (textEnd < line.length && !extractAnsiCode(line, textEnd)) {
 			textEnd++;
 		}
-		for (const { segment } of graphemeSegmenter.segment(line.slice(i, textEnd))) {
+		for (const { segment } of graphemeSegmenter.segment(
+			line.slice(i, textEnd),
+		)) {
 			const width = graphemeWidth(segment);
 			if (width > 0 && column >= currentCol && column < currentCol + width) {
 				return { start: currentCol, end: currentCol + width };
@@ -382,14 +441,21 @@ export function getGraphemeCellRange(line: string, column: number): GraphemeCell
 	return undefined;
 }
 
-export function getOsc8LinkAtColumn(line: string, column: number): string | undefined {
+// at column
+
+export function getOsc8LinkAtColumn(
+	line: string,
+	column: number,
+): string | undefined {
 	let activeUrl: string | undefined;
 	let currentCol = 0;
 	let i = 0;
 	while (i < line.length) {
 		const ansi = extractAnsiCode(line, i);
 		if (ansi) {
-			const hyperlink = /^\x1b\]8;[^;]*;([^\x07\x1b]*)(?:\x07|\x1b\\)$/.exec(ansi.code);
+			const hyperlink = /^\x1b\]8;[^;]*;([^\x07\x1b]*)(?:\x07|\x1b\\)$/.exec(
+				ansi.code,
+			);
 			if (hyperlink) activeUrl = hyperlink[1] || undefined;
 			i += ansi.length;
 			continue;
@@ -398,9 +464,12 @@ export function getOsc8LinkAtColumn(line: string, column: number): string | unde
 		while (textEnd < line.length && !extractAnsiCode(line, textEnd)) {
 			textEnd++;
 		}
-		for (const { segment } of graphemeSegmenter.segment(line.slice(i, textEnd))) {
+		for (const { segment } of graphemeSegmenter.segment(
+			line.slice(i, textEnd),
+		)) {
 			const width = segment === "\t" ? TAB_WIDTH : graphemeWidth(segment);
-			if (column >= currentCol && column < currentCol + width) return activeUrl;
+			if (column >= currentCol && column < currentCol + width)
+				return activeUrl;
 			currentCol += width;
 		}
 		i = textEnd;
@@ -411,6 +480,8 @@ export function getOsc8LinkAtColumn(line: string, column: number): string | unde
 const THAI_LAO_AM_REGEX = /[\u0e33\u0eb3]/;
 
 const THAI_LAO_AM_GLOBAL_REGEX = /[\u0e33\u0eb3]/g;
+
+// WRAPPING AND SLICING --------------------------------------------------------
 
 export function normalizeTerminalOutput(str: string): string {
 	let normalized = str;
@@ -436,10 +507,19 @@ export function normalizeTerminalOutput(str: string): string {
 	return result;
 }
 
-export function extractAnsiCode(str: string, pos: number): { code: string; length: number } | null {
+// ansi code
+
+export function extractAnsiCode(
+	str: string,
+	pos: number,
+): { code: string; length: number } | null {
 	const length = ansiCodeLength(str, pos);
-	return length > 0 ? { code: str.substring(pos, pos + length), length } : null;
+	return length > 0
+		? { code: str.substring(pos, pos + length), length }
+		: null;
 }
+
+// pad styles
 
 export function closePadStyles(line: string): string {
 	let end = 0;
@@ -468,14 +548,22 @@ export function closePadStyles(line: string): string {
 	return `${line.slice(0, end)}${PAD_OFF}${line.slice(end)}`;
 }
 
+// closes attributes
+
 function closesAttributes(code: string): boolean {
 	const sgr = /^\x1b\[([0-9;]*)m$/.exec(code);
 	if (!sgr) return false;
 	const params = sgr[1] === "" ? ["0"] : sgr[1].split(";");
 	return params.some(
-		(param) => param === "0" || param === "39" || param === "49" || /^2[2-9]$/.test(param),
+		(param) =>
+			param === "0" ||
+			param === "39" ||
+			param === "49" ||
+			/^2[2-9]$/.test(param),
 	);
 }
+
+// visible width
 
 function asciiVisibleWidth(str: string): number {
 	let width = 0;
@@ -498,6 +586,8 @@ function asciiVisibleWidth(str: string): number {
 	}
 	return width;
 }
+
+// code length
 
 function ansiCodeLength(str: string, pos: number): number {
 	if (pos >= str.length || str.charCodeAt(pos) !== ESC_CODE) return 0;
@@ -525,12 +615,18 @@ function ansiCodeLength(str: string, pos: number): number {
 	return 0;
 }
 
-function parseOsc8Hyperlink(ansiCode: string): ActiveHyperlink | null | undefined {
+// osc8 hyperlink
+
+function parseOsc8Hyperlink(
+	ansiCode: string,
+): ActiveHyperlink | null | undefined {
 	if (!ansiCode.startsWith("\x1b]8;")) {
 		return undefined;
 	}
 
-	const terminator: Osc8Terminator = ansiCode.endsWith("\x07") ? "\x07" : "\x1b\\";
+	const terminator: Osc8Terminator = ansiCode.endsWith("\x07")
+		? "\x07"
+		: "\x1b\\";
 	const body = ansiCode.slice(4, terminator === "\x07" ? -1 : -2);
 	const separatorIndex = body.indexOf(";");
 	if (separatorIndex === -1) {
@@ -545,13 +641,19 @@ function parseOsc8Hyperlink(ansiCode: string): ActiveHyperlink | null | undefine
 	return { params, url, terminator };
 }
 
+// osc8 hyperlink
+
 function formatOsc8Hyperlink(hyperlink: ActiveHyperlink): string {
 	return `\x1b]8;${hyperlink.params};${hyperlink.url}${hyperlink.terminator}`;
 }
 
+// osc8
+
 function formatOsc8Close(terminator: Osc8Terminator): string {
 	return `\x1b]8;;${terminator}`;
 }
+
+// active osc8
 
 function getActiveOsc8Close(prefix: string): string {
 	if (!prefix.includes("\x1b]8;")) {
@@ -574,6 +676,8 @@ function getActiveOsc8Close(prefix: string): string {
 	}
 	return activeHyperlink ? formatOsc8Close(activeHyperlink.terminator) : "";
 }
+
+// TRACKER ---------------------------------------------------------------------
 
 class AnsiCodeTracker {
 	private bold = false;
@@ -705,7 +809,10 @@ class AnsiCodeTracker {
 				default:
 					if ((code >= 30 && code <= 37) || (code >= 90 && code <= 97)) {
 						this.fgColor = String(code);
-					} else if ((code >= 40 && code <= 47) || (code >= 100 && code <= 107)) {
+					} else if (
+						(code >= 40 && code <= 47) ||
+						(code >= 100 && code <= 107)
+					) {
 						this.bgColor = String(code);
 					}
 					break;
@@ -796,6 +903,8 @@ class AnsiCodeTracker {
 	}
 }
 
+// tracker text
+
 function updateTrackerFromText(text: string, tracker: AnsiCodeTracker): void {
 	let i = text.indexOf("\x1b");
 	while (i !== -1) {
@@ -810,6 +919,8 @@ function updateTrackerFromText(text: string, tracker: AnsiCodeTracker): void {
 	}
 }
 
+// background ansi
+
 export function getActiveBackgroundAnsi(text: string): string {
 	const tracker = new AnsiCodeTracker();
 	updateTrackerFromText(text, tracker);
@@ -821,6 +932,8 @@ function* graphemeSegments(text: string): Generator<string> {
 		yield segment;
 	}
 }
+
+// tokens ansi
 
 function splitIntoTokensWithAnsi(text: string): string[] {
 	const tokens: string[] = [];
@@ -898,6 +1011,8 @@ function splitIntoTokensWithAnsi(text: string): string[] {
 	return tokens;
 }
 
+// WRAP ------------------------------------------------------------------------
+
 export function wrapTextWithAnsi(text: string, width: number): string[] {
 	if (!text || width <= 0) {
 		return [""];
@@ -919,9 +1034,14 @@ export function wrapTextWithAnsi(text: string, width: number): string[] {
 	return result.length > 0 ? result.map(clampWrappedLineToWidth(width)) : [""];
 }
 
+// line width
+
 function clampWrappedLineToWidth(width: number): (line: string) => string {
-	return (line) => (visibleWidth(line) <= width ? line : truncateToWidth(line, width, ""));
+	return (line) =>
+		visibleWidth(line) <= width ? line : truncateToWidth(line, width, "");
 }
+
+// single line
 
 function wrapSingleLine(line: string, width: number): string[] {
 	if (!line) {
@@ -1001,11 +1121,17 @@ export const PUNCTUATION_REGEX = /[(){}[\]<>.,;:'"!?+\-=*/\\|&%^$#@~`]/;
 
 const PAD_OFF = "\x1b[22m\x1b[23m\x1b[24m\x1b[25m\x1b[27m\x1b[28m\x1b[29m";
 
+// whitespace char
 export function isWhitespaceChar(char: string): boolean {
 	return /\s/.test(char);
 }
 
-function breakLongWord(word: string, width: number, tracker: AnsiCodeTracker): string[] {
+// long word
+function breakLongWord(
+	word: string,
+	width: number,
+	tracker: AnsiCodeTracker,
+): string[] {
 	const lines: string[] = [];
 	let currentLine = tracker.getActiveCodes();
 	let currentWidth = 0;
@@ -1066,6 +1192,8 @@ function breakLongWord(word: string, width: number, tracker: AnsiCodeTracker): s
 	return lines.length > 0 ? lines : [""];
 }
 
+// STYLING AND TRUNCATION ------------------------------------------------------
+
 export function applyBackgroundToLine(
 	line: string,
 	width: number,
@@ -1075,10 +1203,11 @@ export function applyBackgroundToLine(
 	const paddingNeeded = Math.max(0, width - visibleLen);
 	const padding = " ".repeat(paddingNeeded);
 
-	// Keep bg
 	const withPadding = `${line}${closeBeforePadding(line)}${padding}`;
 	return bgFn(withPadding);
 }
+
+// TRUNCATE --------------------------------------------------------------------
 
 export function truncateToWidth(
 	text: string,
@@ -1196,7 +1325,9 @@ export function truncateToWidth(
 				end++;
 			}
 
-			for (const { segment } of graphemeSegmenter.segment(text.slice(i, end))) {
+			for (const { segment } of graphemeSegmenter.segment(
+				text.slice(i, end),
+			)) {
 				const width = graphemeWidth(segment);
 				if (keepContiguousPrefix && keptWidth + width <= targetWidth) {
 					if (pendingAnsi) {
@@ -1228,9 +1359,17 @@ export function truncateToWidth(
 		return pad ? padLine(text, maxWidth) : text;
 	}
 
-	return finalizeTruncatedResult(result, keptWidth, ellipsis, ellipsisWidth, maxWidth, pad);
+	return finalizeTruncatedResult(
+		result,
+		keptWidth,
+		ellipsis,
+		ellipsisWidth,
+		maxWidth,
+		pad,
+	);
 }
 
+// slice column
 export function sliceByColumn(
 	line: string,
 	startCol: number,
@@ -1240,6 +1379,7 @@ export function sliceByColumn(
 	return sliceWithWidth(line, startCol, length, strict).text;
 }
 
+// slice width
 export function sliceWithWidth(
 	line: string,
 	startCol: number,
@@ -1270,7 +1410,9 @@ export function sliceWithWidth(
 			textEnd++;
 		}
 
-		for (const { segment } of graphemeSegmenter.segment(line.slice(i, textEnd))) {
+		for (const { segment } of graphemeSegmenter.segment(
+			line.slice(i, textEnd),
+		)) {
 			const w = graphemeWidth(segment);
 			const inRange = currentCol >= startCol && currentCol < endCol;
 			const fits = !strict || currentCol + w <= endCol;
@@ -1293,6 +1435,7 @@ export function sliceWithWidth(
 
 const pooledStyleTracker = new AnsiCodeTracker();
 
+// extract segments
 export function extractSegments(
 	line: string,
 	beforeEnd: number,
@@ -1318,7 +1461,11 @@ export function extractSegments(
 			pooledStyleTracker.process(ansi.code);
 			if (currentCol < beforeEnd) {
 				pendingAnsiBefore += ansi.code;
-			} else if (currentCol >= afterStart && currentCol < afterEnd && afterStarted) {
+			} else if (
+				currentCol >= afterStart &&
+				currentCol < afterEnd &&
+				afterStarted
+			) {
 				after += ansi.code;
 			}
 			i += ansi.length;
@@ -1330,7 +1477,9 @@ export function extractSegments(
 			textEnd++;
 		}
 
-		for (const { segment } of graphemeSegmenter.segment(line.slice(i, textEnd))) {
+		for (const { segment } of graphemeSegmenter.segment(
+			line.slice(i, textEnd),
+		)) {
 			const w = graphemeWidth(segment);
 
 			if (currentCol < beforeEnd && currentCol + w <= beforeEnd) {
@@ -1353,10 +1502,12 @@ export function extractSegments(
 			}
 
 			currentCol += w;
-			if (afterLen <= 0 ? currentCol >= beforeEnd : currentCol >= afterEnd) break;
+			if (afterLen <= 0 ? currentCol >= beforeEnd : currentCol >= afterEnd)
+				break;
 		}
 		i = textEnd;
-		if (afterLen <= 0 ? currentCol >= beforeEnd : currentCol >= afterEnd) break;
+		if (afterLen <= 0 ? currentCol >= beforeEnd : currentCol >= afterEnd)
+			break;
 	}
 
 	return { before, beforeWidth, after, afterWidth };
