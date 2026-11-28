@@ -1,3 +1,5 @@
+// TASK SUPPORT ----------------------------------------------------------------
+
 import { createModels } from "@huranth/gama-ai";
 import {
 	type AnyTask,
@@ -11,11 +13,15 @@ import {
 } from "@huranth/gama-durable";
 import { context, flush } from "./session-support.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 export type Deferred<T = void> = {
 	readonly promise: Promise<T>;
 	resolve(value: T): void;
 	reject(error: unknown): void;
 };
+
+// deferred
 
 export function deferred<T = void>(): Deferred<T> {
 	let resolve!: (value: T) => void;
@@ -27,20 +33,30 @@ export function deferred<T = void>(): Deferred<T> {
 	return { promise, resolve, reject };
 }
 
+// aborted
+
 export function aborted(signal: AbortSignal): Promise<never> {
 	return new Promise((_, reject) => {
 		if (signal.aborted) reject(signal.reason);
-		signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+		signal.addEventListener("abort", () => reject(signal.reason), {
+			once: true,
+		});
 	});
 }
 
-export async function eventually(check: () => boolean | Promise<boolean>): Promise<void> {
+// eventually
+
+export async function eventually(
+	check: () => boolean | Promise<boolean>,
+): Promise<void> {
 	for (let attempt = 0; attempt < 200; attempt++) {
 		if (await check()) return;
 		await flush();
 	}
 	throw new Error("Condition was not reached");
 }
+
+// settled
 
 export async function settled(promise: Promise<unknown>): Promise<boolean> {
 	let done = false;
@@ -55,6 +71,8 @@ export async function settled(promise: Promise<unknown>): Promise<boolean> {
 	await flush();
 	return done;
 }
+
+// open tasks
 
 export async function openTasks(
 	storage: Storage,
@@ -82,22 +100,38 @@ export async function openTasks(
 			registry,
 			onReport: (error) => reports.push(error),
 			...(options.now === undefined ? {} : { now: options.now }),
-			...(options.settings === undefined ? {} : { settings: options.settings }),
+			...(options.settings === undefined
+				? {}
+				: { settings: options.settings }),
 		},
 		context,
 	);
 	return { harness, registry, reports };
 }
 
+// completed
+
 export function completed<R>(result: R) {
-	return { status: "terminal", outcome: { status: "completed", result } } as const;
+	return {
+		status: "terminal",
+		outcome: { status: "completed", result },
+	} as const;
 }
+
+// aborted with
 
 export function abortedWith(reason: string) {
-	return { status: "terminal", outcome: { status: "aborted", reason } } as const;
+	return {
+		status: "terminal",
+		outcome: { status: "aborted", reason },
+	} as const;
 }
 
-export function countingReader(registry: Registry): RegistryReader & { subscriptions(): number } {
+// counting reader
+
+export function countingReader(
+	registry: Registry,
+): RegistryReader & { subscriptions(): number } {
 	let count = 0;
 	return {
 		snapshot: () => registry.snapshot(),

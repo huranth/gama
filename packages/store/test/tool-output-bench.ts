@@ -1,3 +1,5 @@
+// TOOL OUTPUT -----------------------------------------------------------------
+
 import { execFile } from "node:child_process";
 import { mkdtemp, open, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -27,8 +29,16 @@ import { createBashTool } from "../src/ops/index.ts";
 import { NodeExecutionEnv } from "../src/system/node.ts";
 import { addTool } from "./harness-support.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 type Backend = "memory" | "sqlite" | "jsonl";
+
+// rate
+
 type Rate = "low" | "normal" | "high";
+
+// scenario
+
 type Scenario =
 	| {
 			kind: "rate";
@@ -38,19 +48,31 @@ type Scenario =
 			tools: number;
 			seconds?: number;
 	  }
-	| { kind: "firehose"; backend: Backend; retain: "head" | "tail"; repetitive?: boolean }
+	| {
+			kind: "firehose";
+			backend: Backend;
+			retain: "head" | "tail";
+			repetitive?: boolean;
+	  }
 	| { kind: "cat"; backend: Backend };
+
+// CONSTANTS -------------------------------------------------------------------
 
 const RATE_SECONDS = 3;
 const GIB = 1 << 30;
 const LINE = "The quick brown fox jumps over the lazy dog. Unique identifier";
 const BIG_FILE = join(tmpdir(), "gama-durable-bench-1gib.txt");
 
-const RATES: Record<Rate, { readonly lines: number; readonly pauseMs: number }> = {
+const RATES: Record<
+	Rate,
+	{ readonly lines: number; readonly pauseMs: number }
+> = {
 	low: { lines: 1, pauseMs: 200 },
 	normal: { lines: 25, pauseMs: 50 },
 	high: { lines: 800, pauseMs: 0 },
 };
+
+// main
 
 async function main(): Promise<void> {
 	const [, , encoded] = process.argv;
@@ -71,7 +93,12 @@ async function main(): Promise<void> {
 		for (const retain of ["head", "tail"] as const) {
 			scenarios.push({ kind: "firehose", backend, retain });
 		}
-		scenarios.push({ kind: "firehose", backend, retain: "tail", repetitive: true });
+		scenarios.push({
+			kind: "firehose",
+			backend,
+			retain: "tail",
+			repetitive: true,
+		});
 		if (backend !== "memory") {
 			scenarios.push({
 				kind: "rate",
@@ -90,29 +117,43 @@ async function main(): Promise<void> {
 	for (const scenario of scenarios) {
 		const { stdout } = await promisify(execFile)(
 			process.execPath,
-			[...process.execArgv, fileURLToPath(import.meta.url), JSON.stringify(scenario)],
+			[
+				...process.execArgv,
+				fileURLToPath(import.meta.url),
+				JSON.stringify(scenario),
+			],
 			{ maxBuffer: 1 << 20 },
 		);
-		rows.push({ ...label(scenario), ...JSON.parse(stdout.trim().split("\n").at(-1)!) });
+		rows.push({
+			...label(scenario),
+			...JSON.parse(stdout.trim().split("\n").at(-1)!),
+		});
 	}
 	console.table(rows);
 }
+
+// label
 
 function label(scenario: Scenario): Record<string, unknown> {
 	if (scenario.kind === "rate") {
 		const { backend, rate, retain, tools, seconds } = scenario;
 		return {
-			scenario: `${rate} ${retain} x${tools}${seconds === undefined ? "" : ` ${seconds}s`}`,
+			scenario:
+				`${rate} ${retain} ` +
+				`x${tools}${seconds === undefined ? "" : ` ${seconds}s`}`,
 			backend,
 		};
 	}
-	if (scenario.kind === "cat") return { scenario: "bash cat 1 GiB", backend: scenario.backend };
+	if (scenario.kind === "cat")
+		return { scenario: "bash cat 1 GiB", backend: scenario.backend };
 	const repetitive = scenario.repetitive === true ? " repetitive" : "";
 	return {
 		scenario: `api.output 1 GiB ${scenario.retain}${repetitive}`,
 		backend: scenario.backend,
 	};
 }
+
+// big file
 
 async function ensureBigFile(): Promise<void> {
 	if ((await stat(BIG_FILE).catch(() => undefined))?.size === GIB) return;
@@ -122,7 +163,9 @@ async function ensureBigFile(): Promise<void> {
 		for (let written = 0; written < GIB; ) {
 			let block = "";
 			while (block.length < 64 << 20)
-				block += `Line ${index++}: ${LINE}: ${(index * 7919).toString(16)}\n`;
+				block +=
+					`Line ${index++}: ${LINE}: ` +
+					`${(index * 7919).toString(16)}\n`;
 			const bytes = Buffer.from(block).subarray(0, GIB - written);
 			await file.write(bytes);
 			written += bytes.length;
@@ -131,6 +174,8 @@ async function ensureBigFile(): Promise<void> {
 		await file.close();
 	}
 }
+
+// metrics
 
 type Metrics = {
 	ms: number;
@@ -146,10 +191,15 @@ type Metrics = {
 	heapAfterGcMiB?: number;
 };
 
+// run scenario
+
 async function runScenario(scenario: Scenario): Promise<Metrics> {
 	const directory = await mkdtemp(join(tmpdir(), "gama-durable-tool-bench-"));
 	try {
-		const path = join(directory, scenario.backend === "sqlite" ? "session.sqlite" : "session");
+		const path = join(
+			directory,
+			scenario.backend === "sqlite" ? "session.sqlite" : "session",
+		);
 		const latencies: number[] = [];
 		const openTimed = async (): Promise<Storage> =>
 			timed(await openStorage(scenario.backend, path), latencies);
@@ -162,7 +212,8 @@ async function runScenario(scenario: Scenario): Promise<Metrics> {
 		if (scenario.kind === "cat") {
 			addTool(registry, createBashTool());
 		} else {
-			const rate = scenario.kind === "rate" ? RATES[scenario.rate] : RATES.high;
+			const rate =
+				scenario.kind === "rate" ? RATES[scenario.rate] : RATES.high;
 			addTool(
 				registry,
 				defineTool({
@@ -174,13 +225,17 @@ async function runScenario(scenario: Scenario): Promise<Metrics> {
 						let counter = 0;
 						let written = 0;
 						const prebuilt =
-							scenario.kind === "firehose" ? lines(api.callId, 0, rate.lines) : undefined;
+							scenario.kind === "firehose"
+								? lines(api.callId, 0, rate.lines)
+								: undefined;
 						const repeated = "y\n".repeat(32 * 1024 - 8);
 						while (!stop && (scenario.kind === "rate" || written < GIB)) {
 							const chunk =
-								scenario.kind === "firehose" && scenario.repetitive === true
+								scenario.kind === "firehose" &&
+								scenario.repetitive === true
 									? `${repeated}#${counter}\n`
-									: (prebuilt ?? lines(api.callId, counter, rate.lines));
+									: (prebuilt ??
+										lines(api.callId, counter, rate.lines));
 							counter += rate.lines;
 							api.output(chunk);
 							written += chunk.length;
@@ -190,7 +245,10 @@ async function runScenario(scenario: Scenario): Promise<Metrics> {
 									: setTimeout(resolve, rate.pauseMs),
 							);
 						}
-						if (scenario.kind === "rate" && scenario.backend !== "memory") {
+						if (
+							scenario.kind === "rate" &&
+							scenario.backend !== "memory"
+						) {
 							await new Promise((_, reject) =>
 								callContext.abortSignal!.addEventListener("abort", () =>
 									reject(callContext.abortSignal!.reason),
@@ -204,7 +262,13 @@ async function runScenario(scenario: Scenario): Promise<Metrics> {
 		}
 		const call =
 			scenario.kind === "cat"
-				? [fauxToolCall("bash", { command: `cat ${BIG_FILE}` }, { id: "c0" })]
+				? [
+						fauxToolCall(
+							"bash",
+							{ command: `cat ${BIG_FILE}` },
+							{ id: "c0" },
+						),
+					]
 				: Array.from({ length: toolCount }, (_, index) =>
 						fauxToolCall("emit", {}, { id: `c${index}` }),
 					);
@@ -214,7 +278,11 @@ async function runScenario(scenario: Scenario): Promise<Metrics> {
 		]);
 		const nodeEnv = new NodeExecutionEnv({ cwd: directory });
 		const env = () => nodeEnv;
-		let harness = await Harness.open(await openTimed(), { models, registry, env }, context);
+		let harness = await Harness.open(
+			await openTimed(),
+			{ models, registry, env },
+			context,
+		);
 		const root = await harness.root(context, {
 			agent: { model: { provider: "faux", modelId: "faux-1" } },
 		});
@@ -224,7 +292,11 @@ async function runScenario(scenario: Scenario): Promise<Metrics> {
 		const observe = (target: Harness): void => {
 			target.subscribeCommits((publication) => {
 				for (const change of publication.changes) {
-					if (change.type !== "document" || change.record.kind !== "gama.live") continue;
+					if (
+						change.type !== "document" ||
+						change.record.kind !== "gama.live"
+					)
+						continue;
 					liveCommits++;
 					liveOpBytes += JSON.stringify(change.ops).length;
 					for (const op of change.ops)
@@ -234,7 +306,10 @@ async function runScenario(scenario: Scenario): Promise<Metrics> {
 		};
 		observe(harness);
 		const started = performance.now();
-		const submission = await root.submit({ type: "input", content: "go" }, context);
+		const submission = await root.submit(
+			{ type: "input", content: "go" },
+			context,
+		);
 		const metrics: Partial<Metrics> = {};
 		if (scenario.kind === "rate") {
 			await new Promise((resolve) =>
@@ -246,12 +321,18 @@ async function runScenario(scenario: Scenario): Promise<Metrics> {
 				metrics.midRoundKiB = await footprint(scenario.backend, path);
 				await harness.close(context);
 				const reopened = performance.now();
-				harness = await Harness.open(await openTimed(), { models, registry, env }, context);
+				harness = await Harness.open(
+					await openTimed(),
+					{ models, registry, env },
+					context,
+				);
 				await harness.snapshot(LiveDoc, root.id, context);
 				observe(harness);
 				metrics.replayMs = Math.round(performance.now() - reopened);
 				harness.resume();
-				await (await harness.submission(submission.id, context))!.wait(context);
+				await (await harness.submission(submission.id, context))!.wait(
+					context,
+				);
 			} else {
 				await submission.wait(context);
 			}
@@ -259,7 +340,8 @@ async function runScenario(scenario: Scenario): Promise<Metrics> {
 			await submission.wait(context);
 		}
 		const ms = Math.round(performance.now() - started);
-		if (scenario.backend !== "memory") metrics.finalKiB = await footprint(scenario.backend, path);
+		if (scenario.backend !== "memory")
+			metrics.finalKiB = await footprint(scenario.backend, path);
 		await harness.close(context);
 		latencies.sort((a, b) => a - b);
 		const gc = (globalThis as { gc?: () => void }).gc;
@@ -270,22 +352,30 @@ async function runScenario(scenario: Scenario): Promise<Metrics> {
 			liveOpKiB: Math.round(liveOpBytes / 1024),
 			outputSets,
 			commitP50Ms: round(latencies[Math.floor(latencies.length * 0.5)] ?? 0),
-			commitP99Ms: round(latencies[Math.floor(latencies.length * 0.99)] ?? 0),
+			commitP99Ms: round(
+				latencies[Math.floor(latencies.length * 0.99)] ?? 0,
+			),
 			...metrics,
 			peakRssMiB: Math.round(process.resourceUsage().maxRSS / 1024),
 			heapAfterGcMiB:
-				gc === undefined ? undefined : Math.round(process.memoryUsage().heapUsed / 2 ** 20),
+				gc === undefined
+					? undefined
+					: Math.round(process.memoryUsage().heapUsed / 2 ** 20),
 		};
 	} finally {
 		await rm(directory, { recursive: true, force: true });
 	}
 }
 
+// open storage
+
 async function openStorage(backend: Backend, path: string): Promise<Storage> {
 	if (backend === "memory") return new MemoryStorage();
 	if (backend === "sqlite") return openNodeSqliteStorage(path);
 	return openNodeJsonlStorage(path, context);
 }
+
+// timed
 
 function timed(storage: Storage, latencies: number[]): Storage {
 	return new Proxy(storage, {
@@ -306,6 +396,8 @@ function timed(storage: Storage, latencies: number[]): Storage {
 	});
 }
 
+// footprint
+
 async function footprint(backend: Backend, path: string): Promise<number> {
 	if (backend === "sqlite") {
 		let bytes = 0;
@@ -320,6 +412,8 @@ async function footprint(backend: Backend, path: string): Promise<number> {
 	return Math.round(bytes / 1024);
 }
 
+// lines
+
 function lines(prefix: string, first: number, count: number): string {
 	let text = "";
 	for (let index = first; index < first + count; index++) {
@@ -327,6 +421,8 @@ function lines(prefix: string, first: number, count: number): string {
 	}
 	return text;
 }
+
+// round
 
 function round(value: number): number {
 	return Math.round(value * 100) / 100;

@@ -1,3 +1,5 @@
+// STORAGE BENCH ---------------------------------------------------------------
+
 import { strictEqual } from "node:assert/strict";
 import { copyFile, cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -15,12 +17,34 @@ import { MemoryStorage } from "../src/backends/memory.ts";
 import { openNodeSqliteStorage } from "../src/backends/sqlite/node.ts";
 import type { EntryId, Storage } from "../src/types.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const STORAGE_BENCHMARK_BACKENDS = ["memory", "sqlite", "jsonl"] as const;
+
+// TYPES -----------------------------------------------------------------------
+
 type StorageBenchmarkBackend = (typeof STORAGE_BENCHMARK_BACKENDS)[number];
 
-const READ_OPTIONS = { time: 300, iterations: 10, warmupTime: 75, warmupIterations: 3 } as const;
-const WRITE_OPTIONS = { time: 0, iterations: 20, warmupTime: 0, warmupIterations: 5 } as const;
-const REOPEN_OPTIONS = { time: 0, iterations: 20, warmupTime: 0, warmupIterations: 3 } as const;
+const READ_OPTIONS = {
+	time: 300,
+	iterations: 10,
+	warmupTime: 75,
+	warmupIterations: 3,
+} as const;
+const WRITE_OPTIONS = {
+	time: 0,
+	iterations: 20,
+	warmupTime: 0,
+	warmupIterations: 5,
+} as const;
+const REOPEN_OPTIONS = {
+	time: 0,
+	iterations: 20,
+	warmupTime: 0,
+	warmupIterations: 3,
+} as const;
+
+// fixture
 
 type Fixture = {
 	readonly backend: StorageBenchmarkBackend;
@@ -30,9 +54,16 @@ type Fixture = {
 const fixtures: Fixture[] = [];
 const directories: string[] = [];
 
-async function createFixture(backend: StorageBenchmarkBackend): Promise<Fixture> {
+// create fixture
+
+async function createFixture(
+	backend: StorageBenchmarkBackend,
+): Promise<Fixture> {
 	if (backend === "memory") {
-		const fixture = { backend, storage: new MemoryStorage() } satisfies Fixture;
+		const fixture = {
+			backend,
+			storage: new MemoryStorage(),
+		} satisfies Fixture;
 		fixtures.push(fixture);
 		return fixture;
 	}
@@ -40,7 +71,10 @@ async function createFixture(backend: StorageBenchmarkBackend): Promise<Fixture>
 	directories.push(directory);
 	if (backend === "sqlite") {
 		const path = join(directory, "storage.sqlite");
-		const fixture = { backend, storage: await openNodeSqliteStorage(path) } satisfies Fixture;
+		const fixture = {
+			backend,
+			storage: await openNodeSqliteStorage(path),
+		} satisfies Fixture;
 		fixtures.push(fixture);
 		return fixture;
 	}
@@ -53,7 +87,9 @@ async function createFixture(backend: StorageBenchmarkBackend): Promise<Fixture>
 	return fixture;
 }
 
-const readFixtures = await Promise.all(STORAGE_BENCHMARK_BACKENDS.map(createFixture));
+const readFixtures = await Promise.all(
+	STORAGE_BENCHMARK_BACKENDS.map(createFixture),
+);
 const readDatasets = await Promise.all(
 	readFixtures.map(({ storage }) => seedStorageBenchmark(storage)),
 );
@@ -82,7 +118,11 @@ for (const scenario of STORAGE_READ_BENCHMARKS) {
 	});
 }
 
-async function createWriteFixture(backend: StorageBenchmarkBackend): Promise<Fixture> {
+// fixture
+
+async function createWriteFixture(
+	backend: StorageBenchmarkBackend,
+): Promise<Fixture> {
 	const fixture = await createFixture(backend);
 	await seedStorageWriteBenchmark(fixture.storage);
 	return fixture;
@@ -94,8 +134,12 @@ for (const scenario of STORAGE_WRITE_BENCHMARKS) {
 		const validation = await createWriteFixture(backend);
 		strictEqual(await scenario.run(validation.storage), scenario.expected);
 		const pool = await Promise.all(
-			Array.from({ length: WRITE_OPTIONS.iterations + WRITE_OPTIONS.warmupIterations }, () =>
-				createWriteFixture(backend),
+			Array.from(
+				{
+					length:
+						WRITE_OPTIONS.iterations + WRITE_OPTIONS.warmupIterations,
+				},
+				() => createWriteFixture(backend),
 			),
 		);
 		writePools.set(`${scenario.name}:${backend}`, pool);
@@ -117,7 +161,12 @@ for (const scenario of STORAGE_WRITE_BENCHMARKS) {
 	});
 }
 
+// persistent backend
+
 type PersistentBackend = Exclude<StorageBenchmarkBackend, "memory">;
+
+// reopen fixture
+
 type ReopenFixture = {
 	readonly backend: PersistentBackend;
 	readonly path: string;
@@ -125,11 +174,18 @@ type ReopenFixture = {
 	readonly samples: string[];
 };
 
-async function openPersistentStorage(backend: PersistentBackend, path: string): Promise<Storage> {
+// persistent storage
+
+async function openPersistentStorage(
+	backend: PersistentBackend,
+	path: string,
+): Promise<Storage> {
 	return backend === "sqlite"
 		? openNodeSqliteStorage(path)
 		: openNodeJsonlStorage(path, BACKGROUND_CONTEXT);
 }
+
+// persistent storage
 
 async function copyPersistentStorage(
 	backend: PersistentBackend,
@@ -143,37 +199,56 @@ async function copyPersistentStorage(
 const reopenFixtures: ReopenFixture[] = [];
 for (const backend of STORAGE_BENCHMARK_BACKENDS) {
 	if (backend === "memory") continue;
-	const seedDirectory = await mkdtemp(join(tmpdir(), `gama-durable-${backend}-reopen-benchmark-`));
+	const seedDirectory = await mkdtemp(
+		join(tmpdir(), `gama-durable-${backend}-reopen-benchmark-`),
+	);
 	directories.push(seedDirectory);
-	const seedPath = join(seedDirectory, backend === "sqlite" ? "storage.sqlite" : "storage");
+	const seedPath = join(
+		seedDirectory,
+		backend === "sqlite" ? "storage.sqlite" : "storage",
+	);
 	const seed = await openPersistentStorage(backend, seedPath);
 	const dataset = await seedStorageBenchmark(seed);
 	await seed.close(BACKGROUND_CONTEXT);
 	const samples = await Promise.all(
 		Array.from(
-			{ length: REOPEN_OPTIONS.iterations + REOPEN_OPTIONS.warmupIterations },
+			{
+				length: REOPEN_OPTIONS.iterations + REOPEN_OPTIONS.warmupIterations,
+			},
 			async () => {
 				const directory = await mkdtemp(
 					join(tmpdir(), `gama-durable-${backend}-reopen-sample-`),
 				);
 				directories.push(directory);
-				const path = join(directory, backend === "sqlite" ? "storage.sqlite" : "storage");
+				const path = join(
+					directory,
+					backend === "sqlite" ? "storage.sqlite" : "storage",
+				);
 				await copyPersistentStorage(backend, seedPath, path);
 				return path;
 			},
 		),
 	);
-	reopenFixtures.push({ backend, path: seedPath, firstEntryId: dataset.firstEntryId, samples });
+	reopenFixtures.push({
+		backend,
+		path: seedPath,
+		firstEntryId: dataset.firstEntryId,
+		samples,
+	});
 }
 
 const reopenedStorages: Storage[] = [];
+
+// reopen and
+
 async function reopenAndRead(
 	backend: PersistentBackend,
 	path: string,
 	firstEntryId: EntryId,
 ): Promise<{ readonly id: number; readonly storage: Storage }> {
 	const storage = await openPersistentStorage(backend, path);
-	const id = (await storage.entry(firstEntryId, BACKGROUND_CONTEXT))?.entry.id ?? -1;
+	const id =
+		(await storage.entry(firstEntryId, BACKGROUND_CONTEXT))?.entry.id ?? -1;
 	return { id, storage };
 }
 
@@ -193,8 +268,13 @@ describe("reopen and first exact read", () => {
 			fixture.backend,
 			async () => {
 				const path = fixture.samples.shift();
-				if (path === undefined) throw new Error("Reopen benchmark fixture pool was exhausted");
-				const result = await reopenAndRead(fixture.backend, path, fixture.firstEntryId);
+				if (path === undefined)
+					throw new Error("Reopen benchmark fixture pool was exhausted");
+				const result = await reopenAndRead(
+					fixture.backend,
+					path,
+					fixture.firstEntryId,
+				);
 				reopenedStorages.push(result.storage);
 			},
 			REOPEN_OPTIONS,
