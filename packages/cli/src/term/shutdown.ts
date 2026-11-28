@@ -1,56 +1,83 @@
+// SHUTDOWN --------------------------------------------------------------------
+
 import * as fs from "node:fs";
 import { AltScreen } from "@huranth/gama-tui";
 import chalk from "chalk";
 import { APP_NAME } from "../config.ts";
+import { exitCodeForSignal } from "../core/exit-code.ts";
 import type { SessionStore } from "../core/sessions.ts";
 import { disposeWithTimeout } from "../utils/dispose.ts";
+import { errorCode, errorMessage as toErrorMessage } from "../utils/errors.ts";
 import { killTrackedDetachedChildren } from "../utils/shell.ts";
 import type { TermApp } from "./app.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 export type CompactionQueuedMessage = {
 	text: string;
 	mode: "steer" | "followUp";
 };
 
+// CONSTANTS -------------------------------------------------------------------
+
 const DEAD_TERMINAL_ERROR_CODES = new Set(["EIO", "EPIPE", "ENOTCONN"]);
 
+const DOUBLE_CTRL_C_MS = 500;
+
+const SUSPEND_KEEP_ALIVE_MS = 2 ** 30;
+
+// GUARDS ----------------------------------------------------------------------
+
 function isDeadTerminalError(error: unknown): boolean {
-	if (!error || typeof error !== "object" || !("code" in error)) {
-		return false;
-	}
-	const code = (error as NodeJS.ErrnoException).code;
+	const code = errorCode(error);
+
 	return code !== undefined && DEAD_TERMINAL_ERROR_CODES.has(code);
 }
+
+// RENDER ----------------------------------------------------------------------
 
 export function formatCrashExtensionHint(
 	extensionMatches: readonly string[] | undefined,
 ): string | undefined {
 	const matches = Array.isArray(extensionMatches)
 		? extensionMatches.filter(
-				(match): match is string => typeof match === "string" && match.length > 0,
+				(match): match is string =>
+					typeof match === "string" && match.length > 0,
 			)
 		: [];
 	if (matches.length === 0) return undefined;
-	const quoted = matches.map((match) => `\`${match}\``);
-	const labels =
-		quoted.length === 1
-			? quoted[0]
-			: quoted.length === 2
-				? quoted.join(" and ")
-				: `${quoted.slice(0, -1).join(", ")}, and ${quoted[quoted.length - 1]}`;
-	const noun = matches.length === 1 ? "extension" : "extensions";
-	const pronoun = matches.length === 1 ? "it" : "them";
-	return (
-		`A stack frame came from loaded ${noun} ${labels}, which may be involved. ` +
-		`Try disabling ${pronoun} with \`${APP_NAME} config\`, ` +
-		`or run \`${APP_NAME} -ne\` to confirm.`
-	);
+	const noun = matches.length === 1 ? "Extension" : "Extensions";
+	return `${noun} may be involved, disable`;
 }
 
-export function quoteIfNeeded(value: string): string {
+// command shell
+
+export type CommandShell = "posix" | "cmd" | "powershell";
+
+// command shell
+
+function defaultCommandShell(): CommandShell {
+	return process.platform === "win32" ? "cmd" : "posix";
+}
+
+// UTILITIES -------------------------------------------------------------------
+
+export function quoteCommandArgument(
+	value: string,
+	shell: CommandShell = defaultCommandShell(),
+): string {
 	if (value.length > 0 && !/[^a-zA-Z0-9_\-./~:@]/.test(value)) {
 		return value;
 	}
+
+	if (shell === "cmd") {
+		return `"${value.replace(/"/g, '""')}"`;
+	}
+
+	if (shell === "powershell") {
+		return `'${value.replace(/'/g, "''")}'`;
+	}
+
 	return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
@@ -60,16 +87,15 @@ const SHUTDOWN_OUTPUT_FLUSH_MS = 200;
 
 const SHUTDOWN_DRAIN_MS = 1000;
 
-function exitCodeForSignal(signal: NodeJS.Signals | undefined): number {
-	if (signal === "SIGHUP") return 129;
-	if (signal === "SIGINT") return 130;
+// HELPERS ---------------------------------------------------------------------
 
-	return 143;
-}
+// exit flush
 
 async function waitForExitFlush(delayMs = EXIT_FLUSH_MS): Promise<void> {
 	await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
 }
+
+// exit reset
 
 function writeExitReset(): void {
 	const sequence = "\x1b[0m\x1b[?1000l\x1b[?1006l\x1b[?25h";
@@ -78,11 +104,17 @@ function writeExitReset(): void {
 	} catch {
 		try {
 			process.stdout.write(sequence);
-		} catch {}
+		} catch {
+			// best effort
+		}
 	}
 }
 
-async function flushShutdownOutput(timeoutMs = SHUTDOWN_OUTPUT_FLUSH_MS): Promise<void> {
+// shutdown output
+
+async function flushShutdownOutput(
+	timeoutMs = SHUTDOWN_OUTPUT_FLUSH_MS,
+): Promise<void> {
 	if (process.stdout.writableLength === 0) return;
 	await new Promise<void>((resolve) => {
 		let done = false;
@@ -98,13 +130,19 @@ async function flushShutdownOutput(timeoutMs = SHUTDOWN_OUTPUT_FLUSH_MS): Promis
 				finish();
 			});
 		} catch {
+			// best effort
 			clearTimeout(timer);
 			finish();
 		}
 	});
 }
 
-export function formatResumeCommand(sessionManager: SessionStore): string | undefined {
+// resume command
+
+export function formatResumeCommand(
+	sessionManager: SessionStore,
+	shell: CommandShell = defaultCommandShell(),
+): string | undefined {
 	if (!process.stdout.isTTY) return undefined;
 	if (!sessionManager.isPersisted()) return undefined;
 
@@ -113,11 +151,16 @@ export function formatResumeCommand(sessionManager: SessionStore): string | unde
 
 	const args = [APP_NAME];
 	if (!sessionManager.usesDefaultSessionDir()) {
-		args.push("--session-dir", quoteIfNeeded(sessionManager.getSessionDir()));
+		args.push(
+			"--session-dir",
+			quoteCommandArgument(sessionManager.getSessionDir(), shell),
+		);
 	}
 	args.push("--session", sessionManager.getSessionId());
 	return args.join(" ");
 }
+
+// compaction message
 
 export function queueCompactionMessage(
 	mode: TermApp,
@@ -131,15 +174,20 @@ export function queueCompactionMessage(
 	mode.showStatus("Message queued");
 }
 
+// extension command
+
 export function isExtensionCommand(mode: TermApp, text: string): boolean {
 	if (!text.startsWith("/")) return false;
 
 	const extensionRunner = mode.session.extensionRunner;
 
 	const spaceIndex = text.indexOf(" ");
-	const commandName = spaceIndex === -1 ? text.slice(1) : text.slice(1, spaceIndex);
+	const commandName =
+		spaceIndex === -1 ? text.slice(1) : text.slice(1, spaceIndex);
 	return !!extensionRunner.getCommand(commandName);
 }
+
+// API -------------------------------------------------------------------------
 
 export async function flushCompactionQueue(
 	mode: TermApp,
@@ -157,7 +205,7 @@ export async function flushCompactionQueue(
 		mode.session.clearQueue();
 		mode.compactionQueuedMessages = queuedMessages;
 		mode.updatePendingMessagesDisplay();
-		mode.showError(`Send failed: ${error instanceof Error ? error.message : String(error)}`);
+		mode.showError(`Send failed: ${toErrorMessage(error)}`);
 	};
 
 	try {
@@ -215,6 +263,8 @@ export async function flushCompactionQueue(
 	}
 }
 
+// PUBLIC API ------------------------------------------------------------------
+
 export function flushPendingBashComponents(mode: TermApp): void {
 	for (const component of mode.pendingBashComponents) {
 		mode.pendingMessagesContainer.removeChild(component);
@@ -222,6 +272,8 @@ export function flushPendingBashComponents(mode: TermApp): void {
 	}
 	mode.pendingBashComponents = [];
 }
+
+// ctrl c
 
 export function handleCtrlC(mode: TermApp): void {
 	if (mode.isShuttingDown) return;
@@ -234,7 +286,7 @@ export function handleCtrlC(mode: TermApp): void {
 	}
 
 	const now = Date.now();
-	if (now - mode.lastSigintTime < 500) {
+	if (now - mode.lastSigintTime < DOUBLE_CTRL_C_MS) {
 		void mode.shutdown({ fromSignal: true, signal: "SIGINT" });
 	} else {
 		mode.clearEditor();
@@ -242,9 +294,13 @@ export function handleCtrlC(mode: TermApp): void {
 	}
 }
 
+// ctrl d
+
 export function handleCtrlD(mode: TermApp): void {
 	void mode.shutdown();
 }
+
+// ctrl z
 
 export function handleCtrlZ(mode: TermApp): void {
 	if (process.platform === "win32") {
@@ -252,9 +308,11 @@ export function handleCtrlZ(mode: TermApp): void {
 		return;
 	}
 
-	const suspendKeepAlive = setInterval(() => {}, 2 ** 30);
+	const suspendKeepAlive = setInterval(() => {}, SUSPEND_KEEP_ALIVE_MS);
 
-	const ignoreSigint = () => {};
+	const ignoreSigint = () => {
+		// ignored
+	};
 	const onSigcont = () => {
 		clearInterval(suspendKeepAlive);
 		process.removeListener("SIGINT", ignoreSigint);
@@ -276,6 +334,8 @@ export function handleCtrlZ(mode: TermApp): void {
 	}
 }
 
+// signal handlers
+
 export function registerSignalHandlers(mode: TermApp): void {
 	mode.unregisterSignalHandlers();
 
@@ -293,19 +353,19 @@ export function registerSignalHandlers(mode: TermApp): void {
 		mode.signalCleanupHandlers.push(() => process.off(signal, handler));
 	}
 
-	// Ctrl+C
 	const sigintHandler = () => {
 		mode.handleCtrlC();
 	};
 	process.prependListener("SIGINT", sigintHandler);
 	mode.signalCleanupHandlers.push(() => process.off("SIGINT", sigintHandler));
 
-	// Exit fallback
 	const exitHandler = () => {
 		if (mode.renderer.mode === "fullscreen") return;
 		try {
 			mode.renderer.stop({ clearScreen: true });
-		} catch {}
+		} catch {
+			// cleanup
+		}
 	};
 	process.prependListener("exit", exitHandler);
 	mode.signalCleanupHandlers.push(() => process.off("exit", exitHandler));
@@ -314,7 +374,9 @@ export function registerSignalHandlers(mode: TermApp): void {
 		console.error("Unhandled rejection:", reason);
 	};
 	process.prependListener("unhandledRejection", rejectionHandler);
-	mode.signalCleanupHandlers.push(() => process.off("unhandledRejection", rejectionHandler));
+	mode.signalCleanupHandlers.push(() =>
+		process.off("unhandledRejection", rejectionHandler),
+	);
 
 	const terminalErrorHandler = (error: Error) => {
 		if (isDeadTerminalError(error)) {
@@ -325,8 +387,12 @@ export function registerSignalHandlers(mode: TermApp): void {
 	};
 	process.stdout.on("error", terminalErrorHandler);
 	process.stderr.on("error", terminalErrorHandler);
-	mode.signalCleanupHandlers.push(() => process.stdout.off("error", terminalErrorHandler));
-	mode.signalCleanupHandlers.push(() => process.stderr.off("error", terminalErrorHandler));
+	mode.signalCleanupHandlers.push(() =>
+		process.stdout.off("error", terminalErrorHandler),
+	);
+	mode.signalCleanupHandlers.push(() =>
+		process.stderr.off("error", terminalErrorHandler),
+	);
 
 	const uncaughtExceptionHandler = (error: Error) => mode.uncaughtCrash(error);
 	process.prependListener("uncaughtException", uncaughtExceptionHandler);
@@ -335,12 +401,16 @@ export function registerSignalHandlers(mode: TermApp): void {
 	);
 }
 
+// signal handlers
+
 export function unregisterSignalHandlers(mode: TermApp): void {
 	for (const cleanup of mode.signalCleanupHandlers) {
 		cleanup();
 	}
 	mode.signalCleanupHandlers = [];
 }
+
+// EXIT ------------------------------------------------------------------------
 
 export async function shutdown(
 	mode: TermApp,
@@ -349,7 +419,6 @@ export async function shutdown(
 	if (mode.isShuttingDown) return;
 	mode.isShuttingDown = true;
 
-	// Absorb SIGINT
 	process.prependListener("SIGINT", () => {});
 
 	if (options?.fromSignal) {
@@ -375,24 +444,28 @@ export async function shutdown(
 	await flushShutdownOutput();
 	await waitForExitFlush();
 
-	// Terminal reset
 	writeExitReset();
 
 	try {
 		mode.sessionManager.persistHeader();
-	} catch {}
+	} catch {
+		// best effort
+	}
 
 	const resumeCommand = formatResumeCommand(mode.sessionManager);
 	if (resumeCommand) {
-		// Bottom row
 		process.stdout.write("\x1b[0m\r\n");
-		process.stdout.write(`${chalk.dim("To resume this session:")} ${resumeCommand}\n`);
+		process.stdout.write(
+			`${chalk.dim("To resume this session:")} ${resumeCommand}\n`,
+		);
 		await flushShutdownOutput();
 	}
 
 	await waitForExitFlush(60);
 	process.exit(0);
 }
+
+// terminal exit
 
 export function emergencyTerminalExit(mode: TermApp): never {
 	mode.isShuttingDown = true;
@@ -401,6 +474,8 @@ export function emergencyTerminalExit(mode: TermApp): never {
 	process.exit(129);
 }
 
+// uncaught crash
+
 export function uncaughtCrash(mode: TermApp, error: Error): never {
 	if (mode.isShuttingDown) {
 		process.exit(1);
@@ -408,15 +483,21 @@ export function uncaughtCrash(mode: TermApp, error: Error): never {
 	mode.isShuttingDown = true;
 	try {
 		mode.unregisterSignalHandlers();
-	} catch {}
+	} catch {
+		// best effort
+	}
 
 	try {
 		killTrackedDetachedChildren();
-	} catch {}
+	} catch {
+		// best effort
+	}
 
 	try {
 		mode.ui.stop();
-	} catch {}
+	} catch {
+		// cleanup
+	}
 	console.error("Uncaught exception");
 	console.error(error);
 	const extensionHint = mode.getCrashExtensionHint(error);
@@ -425,6 +506,8 @@ export function uncaughtCrash(mode: TermApp, error: Error): never {
 	mode.recordCrash("uncaught_exception", error);
 	process.exit(1);
 }
+
+// shutdown requested
 
 export async function checkShutdownRequested(mode: TermApp): Promise<void> {
 	if (!mode.shutdownRequested) return;

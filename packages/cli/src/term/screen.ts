@@ -1,8 +1,18 @@
+// SCREEN ----------------------------------------------------------------------
+
 import type { Terminal, WheelScrollLines } from "@huranth/gama-tui";
-import { AltScreen, MainScreen, ProcessTerminal, type TUI } from "@huranth/gama-tui";
+import {
+	AltScreen,
+	MainScreen,
+	ProcessTerminal,
+	type TUI,
+} from "@huranth/gama-tui";
 import { copyToClipboard } from "../utils/clipboard.ts";
+import { errorMessage as toErrorMessage } from "../utils/errors.ts";
 import { openBrowser } from "../utils/open-browser.ts";
 import { theme } from "./theme/theme.ts";
+
+// tui options
 
 export interface InteractiveTuiOptions {
 	readonly tuiMode: "regular" | "fullscreen";
@@ -14,6 +24,8 @@ export interface InteractiveTuiOptions {
 	readonly fullscreenWheelScrollLines?: WheelScrollLines;
 }
 
+// interactive tui
+
 export function createInteractiveTui(
 	options: InteractiveTuiOptions & { readonly tuiMode: "fullscreen" },
 ): AltScreen;
@@ -22,37 +34,56 @@ export function createInteractiveTui(
 	options: InteractiveTuiOptions & { readonly tuiMode: "regular" },
 ): MainScreen;
 
-export function createInteractiveTui(options: InteractiveTuiOptions): MainScreen | AltScreen;
+// SETUP -----------------------------------------------------------------------
 
-export function createInteractiveTui(options: InteractiveTuiOptions): MainScreen | AltScreen {
+export function createInteractiveTui(
+	options: InteractiveTuiOptions,
+): MainScreen | AltScreen;
+
+export function createInteractiveTui(
+	options: InteractiveTuiOptions,
+): MainScreen | AltScreen {
 	const terminal = options.terminal ?? new ProcessTerminal();
 
 	if (options.tuiMode === "fullscreen") {
 		const styleSearchMatch = (text: string) =>
 			theme.bg("searchMatchBg", theme.fg("searchMatchText", text));
 
-		return new AltScreen(terminal, options.showHardwareCursor, options.logDirectory, {
-			searchMatchStyle: (text) => styleSearchMatch(text),
-			searchCurrentMatchStyle: (text) => theme.bold(theme.inverse(styleSearchMatch(text))),
-			searchNavigationButtonStyle: (text) => text,
-			scrollToEndIndicator: () => theme.bg("selectedBg", theme.fg("text", " End ")),
-			openUrl: openBrowser,
-			onRightClickPaste: options.onRightClickPaste,
-			copyOnSelect: options.fullscreenCopyOnSelect,
-			wheelScrollLines: options.fullscreenWheelScrollLines ?? "auto",
-			copySelection: async (text) => {
-				try {
-					await copyToClipboard(text);
-					return true;
-				} catch (error) {
-					return error instanceof Error ? error.message : String(error);
-				}
+		return new AltScreen(
+			terminal,
+			options.showHardwareCursor,
+			options.logDirectory,
+			{
+				searchMatchStyle: (text) => styleSearchMatch(text),
+				searchCurrentMatchStyle: (text) =>
+					theme.bold(theme.inverse(styleSearchMatch(text))),
+				searchNavigationButtonStyle: (text) => text,
+				scrollToEndIndicator: () =>
+					theme.bg("selectedBg", theme.fg("text", " End ")),
+				openUrl: openBrowser,
+				onRightClickPaste: options.onRightClickPaste,
+				copyOnSelect: options.fullscreenCopyOnSelect,
+				wheelScrollLines: options.fullscreenWheelScrollLines ?? "auto",
+				copySelection: async (text) => {
+					try {
+						await copyToClipboard(text);
+						return true;
+					} catch (error) {
+						return toErrorMessage(error);
+					}
+				},
 			},
-		});
+		);
 	}
 
-	return new MainScreen(terminal, options.showHardwareCursor, options.logDirectory);
+	return new MainScreen(
+		terminal,
+		options.showHardwareCursor,
+		options.logDirectory,
+	);
 }
+
+// tui reference
 
 export function createInteractiveTuiReference(getTui: () => TUI): TUI {
 	return new Proxy({} as TUI, {
@@ -65,7 +96,11 @@ export function createInteractiveTuiReference(getTui: () => TUI): TUI {
 			return (...args: unknown[]) => {
 				const currentTui = getTui();
 				if (currentTui !== methodTui) {
-					const currentMethod = Reflect.get(currentTui, property, currentTui);
+					const currentMethod = Reflect.get(
+						currentTui,
+						property,
+						currentTui,
+					);
 					if (typeof currentMethod !== "function") {
 						throw new TypeError(`Not callable: ${String(property)}`);
 					}

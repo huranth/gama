@@ -1,3 +1,5 @@
+// VIEWPORT --------------------------------------------------------------------
+
 import {
 	type Component,
 	ScrollView,
@@ -5,6 +7,10 @@ import {
 	Spacer,
 	VStack,
 } from "@huranth/gama-tui";
+
+const MIN_EDITOR_SIZE = 3;
+
+// viewport options
 
 export interface ChatViewportOptions {
 	readonly document: Component;
@@ -19,10 +25,14 @@ export interface ChatViewportOptions {
 	readonly scrollbarThumbStyle?: (text: string) => string;
 }
 
+// chat viewport
+
 export interface ChatViewport {
 	readonly root: Component;
 	readonly transcript: ScrollView;
 }
+
+// chat viewport
 
 export function createChatViewport(options: ChatViewportOptions): ChatViewport {
 	const transcript = new ScrollView(options.document, {
@@ -43,8 +53,7 @@ export function createChatViewport(options: ChatViewportOptions): ChatViewport {
 		...(options.widgetsAbove === undefined
 			? []
 			: [{ component: options.widgetsAbove, shrink: 1, minSize: 0 }]),
-		{ component: options.editor, shrink: 1, minSize: 3 },
-		// Footer gap
+		{ component: options.editor, shrink: 1, minSize: MIN_EDITOR_SIZE },
 		{ component: new Spacer(1), basis: 1, shrink: 0 },
 		...(options.widgetsBelow === undefined
 			? []

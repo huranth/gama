@@ -1,74 +1,126 @@
+// RESOURCE PATHS --------------------------------------------------------------
+
 import * as os from "node:os";
 import * as path from "node:path";
 import type { SourceInfo } from "../core/origin.ts";
+import { stripAnsi } from "../utils/ansi.ts";
 import { parseGitUrl } from "../utils/git.ts";
 import { getCwdRelativePath } from "../utils/paths.ts";
+import { sanitizeBinaryOutput } from "../utils/shell.ts";
 import { theme } from "./theme/theme.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 type ResourceItem = { path: string; sourceInfo?: SourceInfo };
+
+// scope
+
 type Scope = "user" | "project" | "path";
+
+// scope group
+
 type ScopeGroup = {
 	scope: Scope;
 	paths: ResourceItem[];
 	packages: Map<string, ResourceItem[]>;
 };
 
-export function formatDisplayPath(fullPath: string, home = os.homedir()): string {
+// PATHS -----------------------------------------------------------------------
+
+export function formatDisplayPath(
+	fullPath: string,
+	home = os.homedir(),
+): string {
 	if (fullPath === home) return "~";
 	if (fullPath.startsWith(`${home}/`) || fullPath.startsWith(`${home}\\`)) {
-		return `~${fullPath.slice(home.length)}`;
+		return cleanDisplay(`~${fullPath.slice(home.length)}`);
 	}
-	return fullPath;
+	return cleanDisplay(fullPath);
 }
+
+// display text
+
+function cleanDisplay(value: string): string {
+	return sanitizeBinaryOutput(stripAnsi(value));
+}
+
+// display path
 
 export function formatExtensionDisplayPath(fullPath: string): string {
 	return formatDisplayPath(fullPath).replace(/\/index\.(ts|js)$/, "");
 }
 
+// context path
+
 export function formatContextPath(target: string, cwd: string): string {
-	const absolutePath = path.isAbsolute(target) ? path.resolve(target) : path.resolve(cwd, target);
+	const absolutePath = path.isAbsolute(target)
+		? path.resolve(target)
+		: path.resolve(cwd, target);
 	const relativePath = getCwdRelativePath(absolutePath, path.resolve(cwd));
-	return relativePath ?? formatDisplayPath(absolutePath);
+	return cleanDisplay(relativePath ?? formatDisplayPath(absolutePath));
 }
+
+// GUARDS ----------------------------------------------------------------------
 
 function isPackageSource(sourceInfo?: SourceInfo): boolean {
 	const source = sourceInfo?.source ?? "";
 	return source.startsWith("npm:") || source.startsWith("git:");
 }
 
-export function getShortPath(fullPath: string, sourceInfo?: SourceInfo): string {
+// READER ----------------------------------------------------------------------
+
+export function getShortPath(
+	fullPath: string,
+	sourceInfo?: SourceInfo,
+): string {
 	const normalizedFullPath = fullPath.replace(/\\/g, "/");
 	const baseDir = sourceInfo?.baseDir;
 
 	if (baseDir && isPackageSource(sourceInfo)) {
 		const normalizedBaseDir = baseDir.replace(/\\/g, "/");
-		const npmRoot = normalizedBaseDir.match(/^(.*\/node_modules)\/(@?[^/]+(?:\/[^/]+)?)$/);
+		const npmRoot = normalizedBaseDir.match(
+			/^(.*\/node_modules)\/(@?[^/]+(?:\/[^/]+)?)$/,
+		);
 		if (npmRoot?.[1] && normalizedFullPath.startsWith(`${npmRoot[1]}/`)) {
-			return path.posix.relative(normalizedBaseDir, normalizedFullPath);
+			return cleanDisplay(
+				path.posix.relative(normalizedBaseDir, normalizedFullPath),
+			);
 		}
 
-		const relativePath = path.relative(path.resolve(baseDir), path.resolve(fullPath));
+		const relativePath = path.relative(
+			path.resolve(baseDir),
+			path.resolve(fullPath),
+		);
 		if (
 			relativePath &&
 			relativePath !== "." &&
 			!relativePath.startsWith("..") &&
 			!path.isAbsolute(relativePath)
 		) {
-			return relativePath.replace(/\\/g, "/");
+			return cleanDisplay(relativePath.replace(/\\/g, "/"));
 		}
 	}
 
 	const source = sourceInfo?.source ?? "";
-	const npmMatch = normalizedFullPath.match(/node_modules\/(@?[^/]+(?:\/[^/]+)?)\/(.*)/);
-	if (npmMatch && source.startsWith("npm:")) return npmMatch[2];
+	const npmMatch = normalizedFullPath.match(
+		/node_modules\/(@?[^/]+(?:\/[^/]+)?)\/(.*)/,
+	);
+	if (npmMatch && source.startsWith("npm:"))
+		return cleanDisplay(npmMatch[2] ?? "");
 
 	const gitMatch = normalizedFullPath.match(/git\/[^/]+\/[^/]+\/(.*)/);
-	if (gitMatch && source.startsWith("git:")) return gitMatch[1];
+	if (gitMatch && source.startsWith("git:"))
+		return cleanDisplay(gitMatch[1] ?? "");
 
 	return formatDisplayPath(fullPath);
 }
 
-function getCompactPathLabel(resourcePath: string, sourceInfo?: SourceInfo): string {
+// path label
+
+function getCompactPathLabel(
+	resourcePath: string,
+	sourceInfo?: SourceInfo,
+): string {
 	const shortPath = getShortPath(resourcePath, sourceInfo);
 	const segments = shortPath
 		.replace(/\\/g, "/")
@@ -77,14 +129,23 @@ function getCompactPathLabel(resourcePath: string, sourceInfo?: SourceInfo): str
 	return segments.length > 0 ? segments[segments.length - 1]! : shortPath;
 }
 
+// source label
+
 function getCompactPackageSourceLabel(sourceInfo?: SourceInfo): string {
 	const source = sourceInfo?.source ?? "";
-	if (source.startsWith("npm:")) return source.slice("npm:".length) || source;
-	return parseGitUrl(source)?.path || source;
+	if (source.startsWith("npm:"))
+		return cleanDisplay(source.slice("npm:".length) || source);
+	return cleanDisplay(parseGitUrl(source)?.path || source);
 }
 
-function getCompactExtensionLabel(resourcePath: string, sourceInfo?: SourceInfo): string {
-	if (!isPackageSource(sourceInfo)) return getCompactPathLabel(resourcePath, sourceInfo);
+// extension label
+
+function getCompactExtensionLabel(
+	resourcePath: string,
+	sourceInfo?: SourceInfo,
+): string {
+	if (!isPackageSource(sourceInfo))
+		return getCompactPathLabel(resourcePath, sourceInfo);
 
 	const sourceLabel = getCompactPackageSourceLabel(sourceInfo);
 	if (!sourceLabel) return getCompactPathLabel(resourcePath, sourceInfo);
@@ -104,6 +165,8 @@ function getCompactExtensionLabel(resourcePath: string, sourceInfo?: SourceInfo)
 	return `${sourceLabel}:${packagePath}`;
 }
 
+// path segments
+
 function getCompactDisplayPathSegments(resourcePath: string): string[] {
 	return formatDisplayPath(resourcePath)
 		.replace(/\\/g, "/")
@@ -111,13 +174,16 @@ function getCompactDisplayPathSegments(resourcePath: string): string[] {
 		.filter((segment) => segment.length > 0 && segment !== "~");
 }
 
+// extension label
+
 function getCompactNonPackageExtensionLabel(
 	resourcePath: string,
 	index: number,
 	allPaths: Array<{ path: string; segments: string[] }>,
 ): string {
 	const segments = allPaths[index]?.segments;
-	if (!segments || segments.length === 0) return getCompactPathLabel(resourcePath);
+	if (!segments || segments.length === 0)
+		return getCompactPathLabel(resourcePath);
 
 	for (let count = 1; count <= segments.length; count += 1) {
 		const candidate = segments.slice(-count).join("/");
@@ -131,15 +197,26 @@ function getCompactNonPackageExtensionLabel(
 	return segments.join("/");
 }
 
-export function getCompactExtensionLabels(extensions: ResourceItem[]): string[] {
+// READERS ---------------------------------------------------------------------
+
+export function getCompactExtensionLabels(
+	extensions: ResourceItem[],
+): string[] {
 	const local = extensions
 		.map((extension) => {
 			const segments = getCompactDisplayPathSegments(extension.path);
 			const last = segments[segments.length - 1];
-			if (segments.length > 1 && (last === "index.ts" || last === "index.js")) {
+			if (
+				segments.length > 1 &&
+				(last === "index.ts" || last === "index.js")
+			) {
 				segments.pop();
 			}
-			return { path: extension.path, sourceInfo: extension.sourceInfo, segments };
+			return {
+				path: extension.path,
+				sourceInfo: extension.sourceInfo,
+				segments,
+			};
 		})
 		.filter((extension) => !isPackageSource(extension.sourceInfo));
 
@@ -149,11 +226,14 @@ export function getCompactExtensionLabels(extensions: ResourceItem[]): string[] 
 		}
 
 		const index = local.findIndex((item) => item.path === extension.path);
-		if (index === -1) return getCompactPathLabel(extension.path, extension.sourceInfo);
+		if (index === -1)
+			return getCompactPathLabel(extension.path, extension.sourceInfo);
 
 		return getCompactNonPackageExtensionLabel(extension.path, index, local);
 	});
 }
+
+// source info
 
 function getDisplaySourceInfo(sourceInfo?: SourceInfo): {
 	label: string;
@@ -166,7 +246,8 @@ function getDisplaySourceInfo(sourceInfo?: SourceInfo): {
 	if (source === "local") {
 		if (scope === "user") return { label: "user", color: "muted" };
 		if (scope === "project") return { label: "project", color: "muted" };
-		if (scope === "temporary") return { label: "path", scopeLabel: "temp", color: "muted" };
+		if (scope === "temporary")
+			return { label: "path", scopeLabel: "temp", color: "muted" };
 		return { label: "path", color: "muted" };
 	}
 
@@ -179,10 +260,15 @@ function getDisplaySourceInfo(sourceInfo?: SourceInfo): {
 	}
 
 	const scopeLabel = (
-		{ user: "user", project: "project", temporary: "temp" } as Record<string, string>
+		{ user: "user", project: "project", temporary: "temp" } as Record<
+			string,
+			string
+		>
 	)[scope];
 	return { label: source, scopeLabel, color: "accent" };
 }
+
+// scope group
 
 function getScopeGroup(sourceInfo?: SourceInfo): Scope {
 	const source = sourceInfo?.source ?? "local";
@@ -192,6 +278,8 @@ function getScopeGroup(sourceInfo?: SourceInfo): Scope {
 	if (scope === "project") return "project";
 	return "path";
 }
+
+// GROUPS ----------------------------------------------------------------------
 
 export function buildScopeGroups(items: ResourceItem[]): ScopeGroup[] {
 	const groups: Record<Scope, ScopeGroup> = {
@@ -217,6 +305,8 @@ export function buildScopeGroups(items: ResourceItem[]): ScopeGroup[] {
 	);
 }
 
+// scope groups
+
 export function formatScopeGroups(
 	groups: ScopeGroup[],
 	options: {
@@ -229,21 +319,34 @@ export function formatScopeGroups(
 	for (const group of groups) {
 		lines.push(`  ${theme.fg("accent", group.scope)}`);
 
-		for (const item of [...group.paths].sort((a, b) => a.path.localeCompare(b.path))) {
+		for (const item of [...group.paths].sort((a, b) =>
+			a.path.localeCompare(b.path),
+		)) {
 			lines.push(theme.fg("dim", `    ${options.formatPath(item)}`));
 		}
 
-		const packages = [...group.packages.entries()].sort(([a], [b]) => a.localeCompare(b));
+		const packages = [...group.packages.entries()].sort(([a], [b]) =>
+			a.localeCompare(b),
+		);
 		for (const [source, items] of packages) {
-			lines.push(`    ${theme.fg("mdLink", source)}`);
-			for (const item of [...items].sort((a, b) => a.path.localeCompare(b.path))) {
-				lines.push(theme.fg("dim", `      ${options.formatPackagePath(item, source)}`));
+			lines.push(`    ${theme.fg("mdLink", cleanDisplay(source))}`);
+			for (const item of [...items].sort((a, b) =>
+				a.path.localeCompare(b.path),
+			)) {
+				lines.push(
+					theme.fg(
+						"dim",
+						`      ${options.formatPackagePath(item, source)}`,
+					),
+				);
 			}
 		}
 	}
 
 	return lines.join("\n");
 }
+
+// for path
 
 export function findSourceInfoForPath(
 	target: string,
@@ -262,11 +365,16 @@ export function findSourceInfoForPath(
 	return undefined;
 }
 
-export function formatPathWithSource(target: string, sourceInfo?: SourceInfo): string {
+// RENDER ----------------------------------------------------------------------
+
+export function formatPathWithSource(
+	target: string,
+	sourceInfo?: SourceInfo,
+): string {
 	if (!sourceInfo) return formatDisplayPath(target);
 
 	const shortPath = getShortPath(target, sourceInfo);
 	const { label, scopeLabel } = getDisplaySourceInfo(sourceInfo);
 	const labelText = scopeLabel ? `${label} (${scopeLabel})` : label;
-	return `${labelText} ${shortPath}`;
+	return cleanDisplay(`${labelText} ${shortPath}`);
 }

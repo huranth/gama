@@ -1,14 +1,23 @@
+// SHARE -----------------------------------------------------------------------
+
 import { spawn, spawnSync } from "node:child_process";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type Container, type EditorComponent, hyperlink, type TUI } from "@huranth/gama-tui";
-import { getShareViewerUrl } from "../config.ts";
+import {
+	type Container,
+	type EditorComponent,
+	hyperlink,
+	type TUI,
+} from "@huranth/gama-tui";
+import { BRAND, getShareViewerUrl } from "../config.ts";
 import { exportSessionToJsonl } from "../core/dump.ts";
 import type { RunSession } from "../core/session/session.ts";
 import { BorderedLoader } from "./parts/bordered-loader.ts";
 import { theme } from "./theme/theme.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 interface SessionShareContext {
 	session: RunSession;
@@ -19,13 +28,19 @@ interface SessionShareContext {
 	showError: (message: string) => void;
 }
 
+// gist result
+
 interface GistResult {
 	stdout: string;
 	stderr: string;
 	code: number | null;
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 const GH_AUTH_TIMEOUT_MS = 10_000;
+
+// EXPORT ----------------------------------------------------------------------
 
 export function createShareTrailingEntries(
 	session: RunSession,
@@ -51,21 +66,40 @@ export function createShareTrailingEntries(
 	];
 }
 
-export function exportSessionForShare(filePath: string, session: RunSession): void {
-	exportSessionToJsonl(session.sessionManager, filePath, (parentId, timestamp) =>
-		createShareTrailingEntries(session, parentId, timestamp),
+// API -------------------------------------------------------------------------
+
+export function exportSessionForShare(
+	filePath: string,
+	session: RunSession,
+): void {
+	exportSessionToJsonl(
+		session.sessionManager,
+		filePath,
+		(parentId, timestamp) =>
+			createShareTrailingEntries(session, parentId, timestamp),
 	);
 }
 
-function restoreEditor(loader: BorderedLoader, context: SessionShareContext): void {
+// restore editor
+
+function restoreEditor(
+	loader: BorderedLoader,
+	context: SessionShareContext,
+): void {
 	loader.dispose();
 	context.editorContainer.clear();
 	context.editorContainer.addChild(context.editor);
 	context.ui.setFocus(context.editor);
 }
 
-export async function shareSession(context: SessionShareContext): Promise<void> {
-	const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "gama-share-"));
+// SHARING ---------------------------------------------------------------------
+
+export async function shareSession(
+	context: SessionShareContext,
+): Promise<void> {
+	const tempDir = fs.mkdtempSync(
+		path.join(os.tmpdir(), `${BRAND.slug}-share-`),
+	);
 	const jsonlFile = path.join(tempDir, "session.jsonl");
 	const htmlFile = path.join(tempDir, "session.html");
 
@@ -82,8 +116,11 @@ export async function shareSession(context: SessionShareContext): Promise<void> 
 			timeout: GH_AUTH_TIMEOUT_MS,
 		});
 		if (authResult.error) {
-			const timedOut = (authResult.error as NodeJS.ErrnoException).code === "ETIMEDOUT";
-			context.showError(timedOut ? "GitHub CLI timed out" : "GitHub CLI missing");
+			const timedOut =
+				(authResult.error as NodeJS.ErrnoException).code === "ETIMEDOUT";
+			context.showError(
+				timedOut ? "GitHub CLI timed out" : "GitHub CLI missing",
+			);
 			return;
 		}
 		if (authResult.status !== 0) {
@@ -92,7 +129,9 @@ export async function shareSession(context: SessionShareContext): Promise<void> 
 		}
 
 		try {
-			await context.session.exportToHtml(htmlFile, { themeName: theme.name });
+			await context.session.exportToHtml(htmlFile, {
+				themeName: theme.name,
+			});
 		} catch (_error) {
 			context.showError("Export failed");
 			return;
@@ -102,11 +141,18 @@ export async function shareSession(context: SessionShareContext): Promise<void> 
 	} finally {
 		try {
 			fs.rmSync(tempDir, { recursive: true, force: true });
-		} catch {}
+		} catch {
+			// cleanup
+		}
 	}
 }
 
-async function shareViaGist(tmpFile: string, context: SessionShareContext): Promise<void> {
+// HELPERS ---------------------------------------------------------------------
+
+async function shareViaGist(
+	tmpFile: string,
+	context: SessionShareContext,
+): Promise<void> {
 	const loader = new BorderedLoader(context.ui, theme, "Creating gist");
 	context.editorContainer.clear();
 	context.editorContainer.addChild(loader);
@@ -153,6 +199,8 @@ async function shareViaGist(tmpFile: string, context: SessionShareContext): Prom
 		}
 	}
 }
+
+// SETUP -----------------------------------------------------------------------
 
 function createGist(file: string): {
 	proc: ReturnType<typeof spawn>;
