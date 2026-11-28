@@ -1,3 +1,5 @@
+// STATE TESTS -----------------------------------------------------------------
+
 import { describe, expect, it, vi } from "vitest";
 import {
 	type Context,
@@ -18,12 +20,17 @@ describe("transactional replicated state", () => {
 		const state = replicatedState(initial);
 		const previous = state.value;
 		const deliveries: number[] = [];
-		state.subscribe((_value, _context, delivery) => deliveries.push(delivery.sequence));
+		state.subscribe((_value, _context, delivery) =>
+			deliveries.push(delivery.sequence),
+		);
 		state.change(BACKGROUND_CONTEXT, (draft) => {
 			draft.changed.value = 3;
 			draft.changed.value = 4;
 		});
-		expect(state.value).toEqual({ changed: { value: 4 }, retained: { value: 2 } });
+		expect(state.value).toEqual({
+			changed: { value: 4 },
+			retained: { value: 2 },
+		});
 		expect(state.value).not.toBe(previous);
 		expect(state.value.changed).not.toBe(previous.changed);
 		expect(state.value.retained).toBe(previous.retained);
@@ -50,7 +57,9 @@ describe("transactional replicated state", () => {
 		const state = replicatedState({ value: 0 });
 		const previous = state.value;
 		expect(() =>
-			state.change(BACKGROUND_CONTEXT, ((draft: Draft<{ value: number }>) => {
+			state.change(BACKGROUND_CONTEXT, ((
+				draft: Draft<{ value: number }>,
+			) => {
 				draft.value = 1;
 				return Promise.resolve();
 			}) as (draft: Draft<{ value: number }>) => void),
@@ -58,38 +67,51 @@ describe("transactional replicated state", () => {
 		expect(state.value).toBe(previous);
 	});
 
-	it("reports rejected async change callbacks without applying their draft", async () => {
-		const errors: Error[] = [];
-		const state = replicatedState({ value: 0 }, { onError: (error) => errors.push(error) });
-		const failure = new Error("async change failed");
-		expect(() =>
-			state.change(BACKGROUND_CONTEXT, ((draft: Draft<{ value: number }>) => {
-				draft.value = 1;
-				return Promise.reject(failure);
-			}) as (draft: Draft<{ value: number }>) => void),
-		).toThrow(/synchronous/);
-		await vi.waitFor(() => expect(errors).toEqual([failure]));
-		expect(state.value).toEqual({ value: 0 });
-	});
+	it(
+		"reports rejected async change " +
+			"callbacks without applying their draft",
+		async () => {
+			const errors: Error[] = [];
+			const state = replicatedState(
+				{ value: 0 },
+				{ onError: (error) => errors.push(error) },
+			);
+			const failure = new Error("async change failed");
+			expect(() =>
+				state.change(BACKGROUND_CONTEXT, ((
+					draft: Draft<{ value: number }>,
+				) => {
+					draft.value = 1;
+					return Promise.reject(failure);
+				}) as (draft: Draft<{ value: number }>) => void),
+			).toThrow(/synchronous/);
+			await vi.waitFor(() => expect(errors).toEqual([failure]));
+			expect(state.value).toEqual({ value: 0 });
+		},
+	);
 
-	it("rejects nested changes and replacements without losing the outer rollback", () => {
-		const state = replicatedState({ left: 0, right: 0 });
-		expect(() =>
-			state.change(BACKGROUND_CONTEXT, (draft) => {
-				draft.left = 1;
-				state.change(BACKGROUND_CONTEXT, (nested) => {
-					nested.right = 2;
-				});
-			}),
-		).toThrow(/Reentrant change/);
-		expect(state.value).toEqual({ left: 0, right: 0 });
-		expect(() =>
-			state.change(BACKGROUND_CONTEXT, () => {
-				state.replace(BACKGROUND_CONTEXT, { left: 1, right: 2 });
-			}),
-		).toThrow(/Reentrant replace/);
-		expect(state.value).toEqual({ left: 0, right: 0 });
-	});
+	it(
+		"rejects nested changes and replacements without losing the outer " +
+			"rollback",
+		() => {
+			const state = replicatedState({ left: 0, right: 0 });
+			expect(() =>
+				state.change(BACKGROUND_CONTEXT, (draft) => {
+					draft.left = 1;
+					state.change(BACKGROUND_CONTEXT, (nested) => {
+						nested.right = 2;
+					});
+				}),
+			).toThrow(/Reentrant change/);
+			expect(state.value).toEqual({ left: 0, right: 0 });
+			expect(() =>
+				state.change(BACKGROUND_CONTEXT, () => {
+					state.replace(BACKGROUND_CONTEXT, { left: 1, right: 2 });
+				}),
+			).toThrow(/Reentrant replace/);
+			expect(state.value).toEqual({ left: 0, right: 0 });
+		},
+	);
 
 	it("queues listener-triggered changes in sequence order", () => {
 		const state = replicatedState({ value: 0 });
@@ -103,7 +125,9 @@ describe("transactional replicated state", () => {
 				state.change(BACKGROUND_CONTEXT, (draft) => {
 					draft.value = 2;
 				});
-				state.subscribe((_value, _context, delivery) => lateDeliveries.push(delivery));
+				state.subscribe((_value, _context, delivery) =>
+					lateDeliveries.push(delivery),
+				);
 			}
 			void sequence;
 		});
@@ -112,7 +136,10 @@ describe("transactional replicated state", () => {
 		);
 		state.subscribe((value, _context, delivery) => {
 			if (delivery.kind === "update")
-				deliveries.push({ value: value.value, sequence: delivery.sequence });
+				deliveries.push({
+					value: value.value,
+					sequence: delivery.sequence,
+				});
 		});
 		state.change(BACKGROUND_CONTEXT, (draft) => {
 			draft.value = 1;
@@ -163,8 +190,14 @@ describe("transactional replicated state", () => {
 	});
 
 	it("takes immutable ownership of alias-free replacements", () => {
-		const state = replicatedState({ left: { value: 1 }, right: { value: 2 } });
-		const replacement = { left: { ...state.value.left }, right: { ...state.value.left } };
+		const state = replicatedState({
+			left: { value: 1 },
+			right: { value: 2 },
+		});
+		const replacement = {
+			left: { ...state.value.left },
+			right: { ...state.value.left },
+		};
 		state.replace(BACKGROUND_CONTEXT, replacement);
 		expect(state.value).toBe(replacement);
 		expect(state.value.left).not.toBe(state.value.right);
@@ -200,57 +233,87 @@ describe("transactional replicated state", () => {
 		]);
 	});
 
-	it("validates replica revisions without freezing shared immutable payloads", () => {
-		const replica = new ReplicatedStateReplica<{ rows: { value: number }[] }>(() => {});
-		const initial = { rows: [{ value: 1 }] };
-		replica.hydrate(0, [["r", initial]], BACKGROUND_CONTEXT);
-		expect(replica.value).toBe(initial);
-		expect(Object.isFrozen(initial)).toBe(false);
-		expect(Object.isFrozen(initial.rows[0])).toBe(false);
+	it(
+		"validates replica revisions without " +
+			"freezing shared immutable payloads",
+		() => {
+			const replica = new ReplicatedStateReplica<{
+				rows: { value: number }[];
+			}>(() => {});
+			const initial = { rows: [{ value: 1 }] };
+			replica.hydrate(0, [["r", initial]], BACKGROUND_CONTEXT);
+			expect(replica.value).toBe(initial);
+			expect(Object.isFrozen(initial)).toBe(false);
+			expect(Object.isFrozen(initial.rows[0])).toBe(false);
 
-		const inserted = { value: 2 };
-		replica.update(1, [["p", ["rows"], 1, 0, [inserted]]], BACKGROUND_CONTEXT);
-		expect(replica.value).not.toBe(initial);
-		expect(replica.value?.rows).toEqual([{ value: 1 }, { value: 2 }]);
-		expect(replica.value?.rows[0]).toBe(initial.rows[0]);
-		expect(replica.value?.rows[1]).toBe(inserted);
-		expect(initial.rows).toHaveLength(1);
-		expect(Object.isFrozen(inserted)).toBe(false);
-	});
+			const inserted = { value: 2 };
+			replica.update(
+				1,
+				[["p", ["rows"], 1, 0, [inserted]]],
+				BACKGROUND_CONTEXT,
+			);
+			expect(replica.value).not.toBe(initial);
+			expect(replica.value?.rows).toEqual([{ value: 1 }, { value: 2 }]);
+			expect(replica.value?.rows[0]).toBe(initial.rows[0]);
+			expect(replica.value?.rows[1]).toBe(inserted);
+			expect(initial.rows).toHaveLength(1);
+			expect(Object.isFrozen(inserted)).toBe(false);
+		},
+	);
 
 	it("clears a replica when an adopted update is invalid", () => {
 		const errors: Error[] = [];
-		const replica = new ReplicatedStateReplica<{ value: number }>((error) => errors.push(error));
-		replica.hydrate(0, [["r", { value: 0 }]], BACKGROUND_CONTEXT);
-		expect(() => replica.update(1, [["s", ["value"], Number.NaN]], BACKGROUND_CONTEXT)).toThrow(
-			/strict JSON/,
-		);
-		expect(replica.value).toBeUndefined();
-		expect(() => replica.update(2, [["s", ["value"], 2]], BACKGROUND_CONTEXT)).toThrow(
-			/Early update/,
-		);
-
-		const malformed = new ReplicatedStateReplica<{ values: number[] }>((error) =>
+		const replica = new ReplicatedStateReplica<{ value: number }>((error) =>
 			errors.push(error),
 		);
+		replica.hydrate(0, [["r", { value: 0 }]], BACKGROUND_CONTEXT);
+		expect(() =>
+			replica.update(1, [["s", ["value"], Number.NaN]], BACKGROUND_CONTEXT),
+		).toThrow(/strict JSON/);
+		expect(replica.value).toBeUndefined();
+		expect(() =>
+			replica.update(2, [["s", ["value"], 2]], BACKGROUND_CONTEXT),
+		).toThrow(/Early update/);
+
+		const malformed = new ReplicatedStateReplica<{ values: number[] }>(
+			(error) => errors.push(error),
+		);
 		malformed.hydrate(0, [["r", { values: [1, 2] }]], BACKGROUND_CONTEXT);
-		expect(() => malformed.update(1, [["m", ["values"], [0]]], BACKGROUND_CONTEXT)).toThrow();
+		expect(() =>
+			malformed.update(1, [["m", ["values"], [0]]], BACKGROUND_CONTEXT),
+		).toThrow();
 		expect(malformed.value).toBeUndefined();
 		expect(errors).toEqual([]);
 	});
 
 	it("replaces atomically and ignores deeply equal replacements", () => {
-		const state = replicatedState({ value: { nested: 1 }, retained: { nested: 2 } });
+		const state = replicatedState({
+			value: { nested: 1 },
+			retained: { nested: 2 },
+		});
 		const previous = state.value;
-		state.replace(BACKGROUND_CONTEXT, { value: { nested: 1 }, retained: { nested: 2 } });
+		state.replace(BACKGROUND_CONTEXT, {
+			value: { nested: 1 },
+			retained: { nested: 2 },
+		});
 		expect(state.value).toBe(previous);
-		state.replace(BACKGROUND_CONTEXT, { ...state.value, value: { nested: 2 } });
-		expect(state.value).toEqual({ value: { nested: 2 }, retained: { nested: 2 } });
+		state.replace(BACKGROUND_CONTEXT, {
+			...state.value,
+			value: { nested: 2 },
+		});
+		expect(state.value).toEqual({
+			value: { nested: 2 },
+			retained: { nested: 2 },
+		});
 		expect(state.value.retained).toBe(previous.retained);
 	});
 });
 
+// TYPES -----------------------------------------------------------------------
+
 type SourceValue = Readonly<{ value: number }>;
+
+// test source
 
 class TestSource<T> implements ReplicatedStateSource<T> {
 	readonly attachments = new Set<TestSourceAttachment<T>>();
@@ -288,6 +351,8 @@ class TestSource<T> implements ReplicatedStateSource<T> {
 	}
 }
 
+// source attachment
+
 class TestSourceAttachment<T> implements ReplicatedStateSourceAttachment<T> {
 	readonly snapshot: { readonly value: T; readonly cursor: number };
 	readonly #onDispose: () => void;
@@ -296,7 +361,10 @@ class TestSourceAttachment<T> implements ReplicatedStateSourceAttachment<T> {
 	#activated = false;
 	#disposed = false;
 
-	constructor(snapshot: { readonly value: T; readonly cursor: number }, onDispose: () => void) {
+	constructor(
+		snapshot: { readonly value: T; readonly cursor: number },
+		onDispose: () => void,
+	) {
 		this.snapshot = snapshot;
 		this.#onDispose = onDispose;
 	}
@@ -357,58 +425,81 @@ describe("authoritative replicated state sources", () => {
 		source.commit(current, Object.freeze([["s", ["value"], 1] as const]));
 		const state = replicatedState(source);
 		const deliveries: number[] = [];
-		state.subscribe((_value, _context, delivery) => deliveries.push(delivery.sequence));
+		state.subscribe((_value, _context, delivery) =>
+			deliveries.push(delivery.sequence),
+		);
 		expect(state.value).toBe(current);
 		expect(deliveries).toEqual([0]);
 	});
 
-	it("publishes exact source value and operation references without applying or re-diffing", () => {
-		const source = new TestSource<SourceValue>(Object.freeze({ value: 0 }));
-		const state = replicatedState(source);
-		const next = Object.freeze({ value: 1 });
-		const ops = Object.freeze([["s", ["value"], 1] as const]);
-		let publishedOps: readonly Op[] | undefined;
-		getReplicatedStateInternals(state)?.subscribe((received) => {
-			publishedOps = received;
-		});
-		let publishedValue: SourceValue | undefined;
-		state.subscribe((value, _context, delivery) => {
-			if (delivery.kind === "update") publishedValue = value;
-		});
-
-		source.commit(next, ops);
-		expect(state.value).toBe(next);
-		expect(publishedValue).toBe(next);
-		expect(publishedOps).toBe(ops);
-	});
-
-	it("buffers reentrant frames and skips updates covered by a late hydration", () => {
-		const source = new TestSource<SourceValue>(Object.freeze({ value: 0 }));
-		const state = replicatedState(source);
-		const received: number[] = [];
-		const late: Array<{ kind: string; sequence: number; value: number }> = [];
-		let nested = false;
-		getReplicatedStateInternals(state)?.subscribe((_ops, sequence) => {
-			if (sequence !== 1 || nested) return;
-			nested = true;
-			source.commit(Object.freeze({ value: 2 }), Object.freeze([["s", ["value"], 2] as const]));
-			state.subscribe((value, _context, delivery) =>
-				late.push({ ...delivery, value: value.value }),
+	it(
+		"publishes exact source value and operation references without applying " +
+			"or re-diffing",
+		() => {
+			const source = new TestSource<SourceValue>(
+				Object.freeze({ value: 0 }),
 			);
-		});
-		state.subscribe((value, _context, delivery) => {
-			if (delivery.kind === "update") received.push(value.value);
-		});
+			const state = replicatedState(source);
+			const next = Object.freeze({ value: 1 });
+			const ops = Object.freeze([["s", ["value"], 1] as const]);
+			let publishedOps: readonly Op[] | undefined;
+			getReplicatedStateInternals(state)?.subscribe((received) => {
+				publishedOps = received;
+			});
+			let publishedValue: SourceValue | undefined;
+			state.subscribe((value, _context, delivery) => {
+				if (delivery.kind === "update") publishedValue = value;
+			});
 
-		source.commit(Object.freeze({ value: 1 }), Object.freeze([["s", ["value"], 1] as const]));
-		expect(received).toEqual([1, 2]);
-		expect(late).toEqual([{ kind: "hydrate", sequence: 2, value: 2 }]);
-	});
+			source.commit(next, ops);
+			expect(state.value).toBe(next);
+			expect(publishedValue).toBe(next);
+			expect(publishedOps).toBe(ops);
+		},
+	);
+
+	it(
+		"buffers reentrant frames and skips " +
+			"updates covered by a late hydration",
+		() => {
+			const source = new TestSource<SourceValue>(
+				Object.freeze({ value: 0 }),
+			);
+			const state = replicatedState(source);
+			const received: number[] = [];
+			const late: Array<{ kind: string; sequence: number; value: number }> =
+				[];
+			let nested = false;
+			getReplicatedStateInternals(state)?.subscribe((_ops, sequence) => {
+				if (sequence !== 1 || nested) return;
+				nested = true;
+				source.commit(
+					Object.freeze({ value: 2 }),
+					Object.freeze([["s", ["value"], 2] as const]),
+				);
+				state.subscribe((value, _context, delivery) =>
+					late.push({ ...delivery, value: value.value }),
+				);
+			});
+			state.subscribe((value, _context, delivery) => {
+				if (delivery.kind === "update") received.push(value.value);
+			});
+
+			source.commit(
+				Object.freeze({ value: 1 }),
+				Object.freeze([["s", ["value"], 1] as const]),
+			);
+			expect(received).toEqual([1, 2]);
+			expect(late).toEqual([{ kind: "hydrate", sequence: 2, value: 2 }]);
+		},
+	);
 
 	it("reports listener failures without throwing them into the source", () => {
 		const source = new TestSource<SourceValue>(Object.freeze({ value: 0 }));
 		const errors: Error[] = [];
-		const state = replicatedState(source, { onError: (error) => errors.push(error) });
+		const state = replicatedState(source, {
+			onError: (error) => errors.push(error),
+		});
 		const received: number[] = [];
 		state.subscribe((_value, _context, delivery) => {
 			if (delivery.kind === "update") throw new Error("listener failed");
@@ -418,48 +509,72 @@ describe("authoritative replicated state sources", () => {
 		});
 
 		expect(() =>
-			source.commit(Object.freeze({ value: 1 }), Object.freeze([["s", ["value"], 1] as const])),
+			source.commit(
+				Object.freeze({ value: 1 }),
+				Object.freeze([["s", ["value"], 1] as const]),
+			),
 		).not.toThrow();
-		source.commit(Object.freeze({ value: 2 }), Object.freeze([["s", ["value"], 2] as const]));
-		expect(received).toEqual([1, 2]);
-		expect(errors.map((error) => error.message)).toEqual(["listener failed", "listener failed"]);
-	});
-
-	it("reports cursor gaps, disposes the broken attachment, and ignores later frames", () => {
-		const source = new TestSource<SourceValue>(Object.freeze({ value: 0 }), 5);
-		const errors: Error[] = [];
-		const state = replicatedState(source, { onError: (error) => errors.push(error) });
 		source.commit(
 			Object.freeze({ value: 2 }),
 			Object.freeze([["s", ["value"], 2] as const]),
-			BACKGROUND_CONTEXT,
-			7,
 		);
-		expect(errors[0]?.message).toContain("Cursor gap: 7");
-		expect(source.attachments.size).toBe(0);
-		expect(state.value).toEqual({ value: 0 });
-		source.commit(
-			Object.freeze({ value: 3 }),
-			Object.freeze([["s", ["value"], 3] as const]),
-			BACKGROUND_CONTEXT,
-			8,
-		);
-		expect(state.value).toEqual({ value: 0 });
+		expect(received).toEqual([1, 2]);
+		expect(errors.map((error) => error.message)).toEqual([
+			"listener failed",
+			"listener failed",
+		]);
 	});
+
+	it(
+		"reports cursor gaps, disposes the broken attachment, and ignores later " +
+			"frames",
+		() => {
+			const source = new TestSource<SourceValue>(
+				Object.freeze({ value: 0 }),
+				5,
+			);
+			const errors: Error[] = [];
+			const state = replicatedState(source, {
+				onError: (error) => errors.push(error),
+			});
+			source.commit(
+				Object.freeze({ value: 2 }),
+				Object.freeze([["s", ["value"], 2] as const]),
+				BACKGROUND_CONTEXT,
+				7,
+			);
+			expect(errors[0]?.message).toContain("Cursor gap: 7");
+			expect(source.attachments.size).toBe(0);
+			expect(state.value).toEqual({ value: 0 });
+			source.commit(
+				Object.freeze({ value: 3 }),
+				Object.freeze([["s", ["value"], 3] as const]),
+				BACKGROUND_CONTEXT,
+				8,
+			);
+			expect(state.value).toEqual({ value: 0 });
+		},
+	);
 
 	it("keeps attachments independent and disposes each idempotently", () => {
 		const source = new TestSource<SourceValue>(Object.freeze({ value: 0 }));
 		const first = replicatedState(source);
 		const second = replicatedState(source);
 		expect(source.attachments.size).toBe(2);
-		source.commit(Object.freeze({ value: 1 }), Object.freeze([["s", ["value"], 1] as const]));
+		source.commit(
+			Object.freeze({ value: 1 }),
+			Object.freeze([["s", ["value"], 1] as const]),
+		);
 		expect(first.value.value).toBe(1);
 		expect(second.value.value).toBe(1);
 
 		first.dispose();
 		first.dispose();
 		expect(source.attachments.size).toBe(1);
-		source.commit(Object.freeze({ value: 2 }), Object.freeze([["s", ["value"], 2] as const]));
+		source.commit(
+			Object.freeze({ value: 2 }),
+			Object.freeze([["s", ["value"], 2] as const]),
+		);
 		expect(first.value.value).toBe(1);
 		expect(second.value.value).toBe(2);
 		second.dispose();

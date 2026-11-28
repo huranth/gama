@@ -1,3 +1,5 @@
+// JSON ------------------------------------------------------------------------
+
 import { describe, expect, test } from "vitest";
 import { copyJson, isJsonValue } from "../src/index.ts";
 
@@ -25,15 +27,25 @@ describe("copyJson", () => {
 		expect(copied.left).not.toBe(copied.right);
 	});
 
-	test("optionally omits undefined object properties without normalizing arrays", () => {
-		const input = { kept: 1, omitted: undefined, nested: { omitted: undefined, kept: true } };
-		expect(() => copyJson(input)).toThrow(/strict JSON/);
-		expect(copyJson(input, { omitUndefinedProperties: true })).toEqual({
-			kept: 1,
-			nested: { kept: true },
-		});
-		expect(() => copyJson([undefined], { omitUndefinedProperties: true })).toThrow(/strict JSON/);
-	});
+	test(
+		"optionally omits undefined object properties without normalizing " +
+			"arrays",
+		() => {
+			const input = {
+				kept: 1,
+				omitted: undefined,
+				nested: { omitted: undefined, kept: true },
+			};
+			expect(() => copyJson(input)).toThrow(/strict JSON/);
+			expect(copyJson(input, { omitUndefinedProperties: true })).toEqual({
+				kept: 1,
+				nested: { kept: true },
+			});
+			expect(() =>
+				copyJson([undefined], { omitUndefinedProperties: true }),
+			).toThrow(/strict JSON/);
+		},
+	);
 
 	test("preserves null prototypes and own __proto__ data properties", () => {
 		const input = Object.create(null) as Record<string, unknown>;
@@ -57,10 +69,24 @@ describe("copyJson", () => {
 		const extra = Object.assign([1], { extra: 2 });
 		class ArraySubclass extends Array<unknown> {}
 		const subclass = new ArraySubclass(1);
-		const accessor = Object.defineProperty({}, "value", { enumerable: true, get: () => 1 });
-		const hidden = Object.defineProperty({}, "value", { enumerable: false, value: 1 });
+		const accessor = Object.defineProperty({}, "value", {
+			enumerable: true,
+			get: () => 1,
+		});
+		const hidden = Object.defineProperty({}, "value", {
+			enumerable: false,
+			value: 1,
+		});
 		const symbol = { [Symbol("value")]: 1 };
-		for (const invalid of [cyclic, sparse, extra, subclass, accessor, hidden, symbol]) {
+		for (const invalid of [
+			cyclic,
+			sparse,
+			extra,
+			subclass,
+			accessor,
+			hidden,
+			symbol,
+		]) {
 			expect(isJsonValue(invalid)).toBe(false);
 			expect(() => copyJson(invalid)).toThrow(/strict JSON/);
 		}

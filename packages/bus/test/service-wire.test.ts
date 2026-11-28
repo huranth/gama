@@ -1,3 +1,5 @@
+// SERVICE WIRE ----------------------------------------------------------------
+
 import { describe, expect, test, vi } from "vitest";
 import {
 	createRemoteServiceEndpoint,
@@ -22,9 +24,21 @@ import {
 } from "../src/index.ts";
 import { BACKGROUND_CONTEXT } from "../src/scope/index.ts";
 
+// TYPES -----------------------------------------------------------------------
+
+interface Counter {
+	readonly state: ReplicatedState<{ value: number }>;
+}
+
+// CONSTANTS -------------------------------------------------------------------
+
+const Counter = defineService<Counter>("test.counter");
+
 describe("service wire protocol", () => {
 	test("encodes control calls and validates service values", () => {
-		expect(decodeServiceControlCall(createServiceCatalogueCall())).toEqual({ type: "catalogue" });
+		expect(decodeServiceControlCall(createServiceCatalogueCall())).toEqual({
+			type: "catalogue",
+		});
 		expect(
 			parseServiceCatalogue([
 				{ serviceId: "gama.models", mode: "singleton" },
@@ -34,14 +48,22 @@ describe("service wire protocol", () => {
 			{ serviceId: "gama.models", mode: "singleton" },
 			{ serviceId: "gama.dialogs", mode: "keyed" },
 		]);
-		const subscribe = createServiceSubscribeCall("subscription-1", "gama.models", "singleton");
+		const subscribe = createServiceSubscribeCall(
+			"subscription-1",
+			"gama.models",
+			"singleton",
+		);
 		expect(decodeServiceControlCall(subscribe)).toEqual({
 			type: "subscribe",
 			subscriptionId: "subscription-1",
 			serviceId: "gama.models",
 			mode: "singleton",
 		});
-		expect(decodeServiceControlCall(createServiceUnsubscribeCall("subscription-1"))).toEqual({
+		expect(
+			decodeServiceControlCall(
+				createServiceUnsubscribeCall("subscription-1"),
+			),
+		).toEqual({
 			type: "unsubscribe",
 			subscriptionId: "subscription-1",
 		});
@@ -57,7 +79,12 @@ describe("service wire protocol", () => {
 
 	test("rejects malformed service values", () => {
 		expect(() =>
-			parseServiceCall({ serviceId: "gama.models", member: "list", args: [], extra: true }),
+			parseServiceCall({
+				serviceId: "gama.models",
+				member: "list",
+				args: [],
+				extra: true,
+			}),
 		).toThrow("Invalid service call");
 		expect(() =>
 			parseServiceCall({
@@ -67,13 +94,22 @@ describe("service wire protocol", () => {
 			}),
 		).toThrow("Invalid service call arguments");
 		expect(() =>
-			parseServiceCall({ serviceId: "gama.models", member: "list", args: [new Date()] }),
+			parseServiceCall({
+				serviceId: "gama.models",
+				member: "list",
+				args: [new Date()],
+			}),
 		).toThrow("Invalid service call arguments");
-		expect(() => parseServiceCatalogue([{ serviceId: "gama.models", mode: "unknown" }])).toThrow(
-			"Invalid service catalogue",
-		);
 		expect(() =>
-			parseServiceProviderUpdate({ type: "state", member: "state", sequence: 0, ops: [] }),
+			parseServiceCatalogue([{ serviceId: "gama.models", mode: "unknown" }]),
+		).toThrow("Invalid service catalogue");
+		expect(() =>
+			parseServiceProviderUpdate({
+				type: "state",
+				member: "state",
+				sequence: 0,
+				ops: [],
+			}),
 		).toThrow("Invalid service state update");
 		expect(() =>
 			parseWireServiceProviderUpdate({
@@ -92,7 +128,12 @@ describe("service wire protocol", () => {
 			instances: [
 				{
 					members: [
-						{ name: "state", kind: "state", sequence: 0, ops: [["r", { revision: 1 }]] },
+						{
+							name: "state",
+							kind: "state",
+							sequence: 0,
+							ops: [["r", { revision: 1 }]],
+						},
 					],
 				},
 			],
@@ -100,7 +141,9 @@ describe("service wire protocol", () => {
 		expect(parseServiceSubscriptionSnapshot(snapshot)).toBe(snapshot);
 		const encoder = createServiceStateEncoder();
 		const wireSnapshot = encoder.encodeSnapshot(snapshot);
-		expect(parseWireServiceSubscriptionSnapshot(wireSnapshot)).toBe(wireSnapshot);
+		expect(parseWireServiceSubscriptionSnapshot(wireSnapshot)).toBe(
+			wireSnapshot,
+		);
 		const update: ServiceProviderUpdate = {
 			type: "state",
 			member: "state",
@@ -121,12 +164,19 @@ describe("service wire protocol", () => {
 			instances: [
 				{
 					members: [
-						{ name: "state", kind: "state", sequence: 0, ops: [["r", { revision: 0 }]] },
+						{
+							name: "state",
+							kind: "state",
+							sequence: 0,
+							ops: [["r", { revision: 0 }]],
+						},
 					],
 				},
 			],
 		};
-		expect(dec.decodeSnapshot(enc.encodeSnapshot(snapshot))).toEqual(snapshot);
+		expect(dec.decodeSnapshot(enc.encodeSnapshot(snapshot))).toEqual(
+			snapshot,
+		);
 
 		const first: ServiceProviderUpdate = {
 			type: "state",
@@ -153,224 +203,302 @@ describe("service wire protocol", () => {
 		expect(dec.decodeUpdate(secondWire)).toEqual(second);
 	});
 
-	test("validates explicit resets and restarts path dictionaries at the new baseline", () => {
-		const enc = createServiceStateEncoder();
-		const dec = createServiceStateDecoder();
-		const snapshot: ServiceSubscriptionSnapshot = {
-			serviceId: "gama.states",
-			mode: "singleton",
-			instances: [
-				{
-					members: [
-						{ name: "state", kind: "state", sequence: 0, ops: [["r", { before: 0 }]] },
-					],
-				},
-			],
-		};
-		dec.decodeSnapshot(enc.encodeSnapshot(snapshot));
-		for (let sequence = 1; sequence <= 2; sequence += 1) {
-			dec.decodeUpdate(
-				enc.encodeUpdate({
-					type: "state",
-					member: "state",
-					sequence,
-					ops: [["s", ["before"], sequence]],
-				}),
-			);
-		}
-		const reset: ServiceProviderUpdate = {
-			type: "reset",
-			snapshot: {
-				...snapshot,
+	test(
+		"validates explicit resets and restarts path dictionaries at the new " +
+			"baseline",
+		() => {
+			const enc = createServiceStateEncoder();
+			const dec = createServiceStateDecoder();
+			const snapshot: ServiceSubscriptionSnapshot = {
+				serviceId: "gama.states",
+				mode: "singleton",
 				instances: [
 					{
 						members: [
-							{ name: "state", kind: "state", sequence: 103, ops: [["r", { after: 103 }]] },
-						],
-					},
-				],
-			},
-		};
-		expect(parseServiceProviderUpdate(reset)).toBe(reset);
-		const wireReset = enc.encodeUpdate(reset);
-		expect(parseWireServiceProviderUpdate(wireReset)).toBe(wireReset);
-		expect(dec.decodeUpdate(wireReset)).toEqual(reset);
-		for (let sequence = 104; sequence <= 106; sequence += 1) {
-			const update: ServiceProviderUpdate = {
-				type: "state",
-				member: "state",
-				sequence,
-				ops: [["s", ["after"], sequence]],
-			};
-			expect(dec.decodeUpdate(enc.encodeUpdate(update))).toEqual(update);
-		}
-		for (const parse of [parseServiceProviderUpdate, parseWireServiceProviderUpdate]) {
-			expect(() => parse({ ...reset, extra: true })).toThrow();
-			expect(() => parse({ type: "reset", snapshot: {} })).toThrow();
-			expect(() =>
-				parse({
-					type: "reset",
-					snapshot: {
-						...snapshot,
-						instances: [
 							{
-								members: [
-									{
-										name: "state",
-										kind: "state",
-										sequence: 103,
-										ops: [["s", ["before"], 103]],
-									},
-								],
+								name: "state",
+								kind: "state",
+								sequence: 0,
+								ops: [["r", { before: 0 }]],
 							},
 						],
 					},
-				}),
-			).toThrow(/full root replacements/);
-		}
-	});
-
-	test("isolates operation dictionaries between states and subscriptions", () => {
-		const snapshot: ServiceSubscriptionSnapshot = {
-			serviceId: "gama.states",
-			mode: "singleton",
-			instances: [
-				{
-					members: [
-						{ name: "left", kind: "state", sequence: 0, ops: [["r", { revision: 0 }]] },
-						{ name: "right", kind: "state", sequence: 0, ops: [["r", { revision: 0 }]] },
+				],
+			};
+			dec.decodeSnapshot(enc.encodeSnapshot(snapshot));
+			for (let sequence = 1; sequence <= 2; sequence += 1) {
+				dec.decodeUpdate(
+					enc.encodeUpdate({
+						type: "state",
+						member: "state",
+						sequence,
+						ops: [["s", ["before"], sequence]],
+					}),
+				);
+			}
+			const reset: ServiceProviderUpdate = {
+				type: "reset",
+				snapshot: {
+					...snapshot,
+					instances: [
+						{
+							members: [
+								{
+									name: "state",
+									kind: "state",
+									sequence: 103,
+									ops: [["r", { after: 103 }]],
+								},
+							],
+						},
 					],
 				},
-			],
-		};
-		const firstEncoder = createServiceStateEncoder();
-		const firstDecoder = createServiceStateDecoder();
-		const secondEncoder = createServiceStateEncoder();
-		const secondDecoder = createServiceStateDecoder();
-		firstDecoder.decodeSnapshot(firstEncoder.encodeSnapshot(snapshot));
-		secondDecoder.decodeSnapshot(secondEncoder.encodeSnapshot(snapshot));
+			};
+			expect(parseServiceProviderUpdate(reset)).toBe(reset);
+			const wireReset = enc.encodeUpdate(reset);
+			expect(parseWireServiceProviderUpdate(wireReset)).toBe(wireReset);
+			expect(dec.decodeUpdate(wireReset)).toEqual(reset);
+			for (let sequence = 104; sequence <= 106; sequence += 1) {
+				const update: ServiceProviderUpdate = {
+					type: "state",
+					member: "state",
+					sequence,
+					ops: [["s", ["after"], sequence]],
+				};
+				expect(dec.decodeUpdate(enc.encodeUpdate(update))).toEqual(update);
+			}
+			for (const parse of [
+				parseServiceProviderUpdate,
+				parseWireServiceProviderUpdate,
+			]) {
+				expect(() => parse({ ...reset, extra: true })).toThrow();
+				expect(() => parse({ type: "reset", snapshot: {} })).toThrow();
+				expect(() =>
+					parse({
+						type: "reset",
+						snapshot: {
+							...snapshot,
+							instances: [
+								{
+									members: [
+										{
+											name: "state",
+											kind: "state",
+											sequence: 103,
+											ops: [["s", ["before"], 103]],
+										},
+									],
+								},
+							],
+						},
+					}),
+				).toThrow(/full root replacements/);
+			}
+		},
+	);
 
-		const update = (
-			member: string,
-			sequence: number,
-			revision: number,
-		): ServiceProviderUpdate => ({
-			type: "state",
-			member,
-			sequence,
-			ops: [["s", ["revision"], revision]],
-		});
-		const firstLeft = firstEncoder.encodeUpdate(update("left", 1, 1));
-		const firstRight = firstEncoder.encodeUpdate(update("right", 1, 1));
-		const secondLeft = firstEncoder.encodeUpdate(update("left", 2, 2));
-		const secondRight = firstEncoder.encodeUpdate(update("right", 2, 2));
-		expect(firstLeft).toMatchObject({ ops: [["s", ["revision"], 1]] });
-		expect(firstRight).toMatchObject({ ops: [["s", ["revision"], 1]] });
-		expect(secondLeft).toMatchObject({
-			ops: [
-				["#", 0, ["revision"]],
-				["s", 0, 2],
-			],
-		});
-		expect(secondRight).toMatchObject({
-			ops: [
-				["#", 0, ["revision"]],
-				["s", 0, 2],
-			],
-		});
-		expect(firstDecoder.decodeUpdate(firstLeft)).toEqual(update("left", 1, 1));
-		expect(firstDecoder.decodeUpdate(firstRight)).toEqual(update("right", 1, 1));
-		expect(firstDecoder.decodeUpdate(secondLeft)).toEqual(update("left", 2, 2));
-		expect(firstDecoder.decodeUpdate(secondRight)).toEqual(update("right", 2, 2));
+	test(
+		"isolates operation dictionaries " + "between states and subscriptions",
+		() => {
+			const snapshot: ServiceSubscriptionSnapshot = {
+				serviceId: "gama.states",
+				mode: "singleton",
+				instances: [
+					{
+						members: [
+							{
+								name: "left",
+								kind: "state",
+								sequence: 0,
+								ops: [["r", { revision: 0 }]],
+							},
+							{
+								name: "right",
+								kind: "state",
+								sequence: 0,
+								ops: [["r", { revision: 0 }]],
+							},
+						],
+					},
+				],
+			};
+			const firstEncoder = createServiceStateEncoder();
+			const firstDecoder = createServiceStateDecoder();
+			const secondEncoder = createServiceStateEncoder();
+			const secondDecoder = createServiceStateDecoder();
+			firstDecoder.decodeSnapshot(firstEncoder.encodeSnapshot(snapshot));
+			secondDecoder.decodeSnapshot(secondEncoder.encodeSnapshot(snapshot));
 
-		const independentLeft = secondEncoder.encodeUpdate(update("left", 1, 1));
-		expect(independentLeft).toMatchObject({ ops: [["s", ["revision"], 1]] });
-		expect(secondDecoder.decodeUpdate(independentLeft)).toEqual(update("left", 1, 1));
+			const update = (
+				member: string,
+				sequence: number,
+				revision: number,
+			): ServiceProviderUpdate => ({
+				type: "state",
+				member,
+				sequence,
+				ops: [["s", ["revision"], revision]],
+			});
+			const firstLeft = firstEncoder.encodeUpdate(update("left", 1, 1));
+			const firstRight = firstEncoder.encodeUpdate(update("right", 1, 1));
+			const secondLeft = firstEncoder.encodeUpdate(update("left", 2, 2));
+			const secondRight = firstEncoder.encodeUpdate(update("right", 2, 2));
+			expect(firstLeft).toMatchObject({ ops: [["s", ["revision"], 1]] });
+			expect(firstRight).toMatchObject({ ops: [["s", ["revision"], 1]] });
+			expect(secondLeft).toMatchObject({
+				ops: [
+					["#", 0, ["revision"]],
+					["s", 0, 2],
+				],
+			});
+			expect(secondRight).toMatchObject({
+				ops: [
+					["#", 0, ["revision"]],
+					["s", 0, 2],
+				],
+			});
+			expect(firstDecoder.decodeUpdate(firstLeft)).toEqual(
+				update("left", 1, 1),
+			);
+			expect(firstDecoder.decodeUpdate(firstRight)).toEqual(
+				update("right", 1, 1),
+			);
+			expect(firstDecoder.decodeUpdate(secondLeft)).toEqual(
+				update("left", 2, 2),
+			);
+			expect(firstDecoder.decodeUpdate(secondRight)).toEqual(
+				update("right", 2, 2),
+			);
 
-		const leftBase: ServiceProviderUpdate = {
-			type: "state",
-			member: "left",
-			sequence: 3,
-			ops: [["r", { revision: 3 }]],
-		};
-		expect(firstDecoder.decodeUpdate(firstEncoder.encodeUpdate(leftBase))).toEqual(leftBase);
-		const thirdRight = firstEncoder.encodeUpdate(update("right", 3, 3));
-		expect(thirdRight).toMatchObject({ ops: [["s", 0, 3]] });
-		expect(firstDecoder.decodeUpdate(thirdRight)).toEqual(update("right", 3, 3));
-	});
+			const independentLeft = secondEncoder.encodeUpdate(
+				update("left", 1, 1),
+			);
+			expect(independentLeft).toMatchObject({
+				ops: [["s", ["revision"], 1]],
+			});
+			expect(secondDecoder.decodeUpdate(independentLeft)).toEqual(
+				update("left", 1, 1),
+			);
 
-	test("creates and removes keyed instance codecs with their lifecycle", () => {
-		const enc = createServiceStateEncoder();
-		const dec = createServiceStateDecoder();
-		const snapshot: ServiceSubscriptionSnapshot = {
-			serviceId: "gama.dialogs",
-			mode: "keyed",
-			instances: [],
-		};
-		expect(dec.decodeSnapshot(enc.encodeSnapshot(snapshot))).toEqual(snapshot);
-		const address = { key: "dialog-1", generation: 1 };
-		const spawned: ServiceProviderUpdate = {
-			type: "spawned",
-			instance: {
+			const leftBase: ServiceProviderUpdate = {
+				type: "state",
+				member: "left",
+				sequence: 3,
+				ops: [["r", { revision: 3 }]],
+			};
+			expect(
+				firstDecoder.decodeUpdate(firstEncoder.encodeUpdate(leftBase)),
+			).toEqual(leftBase);
+			const thirdRight = firstEncoder.encodeUpdate(update("right", 3, 3));
+			expect(thirdRight).toMatchObject({ ops: [["s", 0, 3]] });
+			expect(firstDecoder.decodeUpdate(thirdRight)).toEqual(
+				update("right", 3, 3),
+			);
+		},
+	);
+
+	test(
+		"creates and removes keyed instance " + "codecs with their lifecycle",
+		() => {
+			const enc = createServiceStateEncoder();
+			const dec = createServiceStateDecoder();
+			const snapshot: ServiceSubscriptionSnapshot = {
+				serviceId: "gama.dialogs",
+				mode: "keyed",
+				instances: [],
+			};
+			expect(dec.decodeSnapshot(enc.encodeSnapshot(snapshot))).toEqual(
+				snapshot,
+			);
+			const address = { key: "dialog-1", generation: 1 };
+			const spawned: ServiceProviderUpdate = {
+				type: "spawned",
+				instance: {
+					instance: address,
+					members: [
+						{
+							name: "request",
+							kind: "state",
+							sequence: 0,
+							ops: [["r", { value: 0 }]],
+						},
+					],
+				},
+			};
+			expect(dec.decodeUpdate(enc.encodeUpdate(spawned))).toEqual(spawned);
+			const update: ServiceProviderUpdate = {
+				type: "state",
 				instance: address,
-				members: [{ name: "request", kind: "state", sequence: 0, ops: [["r", { value: 0 }]] }],
+				member: "request",
+				sequence: 1,
+				ops: [["s", ["value"], 1]],
+			};
+			expect(dec.decodeUpdate(enc.encodeUpdate(update))).toEqual(update);
+			const closed: ServiceProviderUpdate = {
+				type: "closed",
+				instance: address,
+			};
+			expect(dec.decodeUpdate(enc.encodeUpdate(closed))).toEqual(closed);
+			expect(() => enc.encodeUpdate({ ...update, sequence: 2 })).toThrow(
+				"Unknown state",
+			);
+		},
+	);
+});
+
+test(
+	"remote service endpoints publish " + "and clean up provider subscriptions",
+	async () => {
+		const provider = new RemoteServiceProvider([Counter]);
+		const state = replicatedState({ value: 0 });
+		provider.provide(Counter, { state });
+		const endpoint = createRemoteServiceEndpoint(provider);
+		const updates: ServiceProviderUpdate[] = [];
+		const publish = (
+			_subscriptionId: string,
+			update: ServiceProviderUpdate,
+		): void => {
+			updates.push(update);
+		};
+
+		await expect(
+			endpoint.invoke(
+				createServiceCatalogueCall(),
+				publish,
+				BACKGROUND_CONTEXT,
+			),
+		).resolves.toEqual([{ serviceId: Counter.id, mode: "singleton" }]);
+		await expect(
+			endpoint.invoke(
+				createServiceSubscribeCall(
+					"subscription-1",
+					Counter.id,
+					"singleton",
+				),
+				publish,
+				BACKGROUND_CONTEXT,
+			),
+		).resolves.toMatchObject({ serviceId: Counter.id, mode: "singleton" });
+
+		state.change(BACKGROUND_CONTEXT, (draft) => {
+			draft.value = 1;
+		});
+		expect(updates).toEqual([
+			{
+				type: "state",
+				member: "state",
+				sequence: 1,
+				ops: [["s", ["value"], 1]],
 			},
-		};
-		expect(dec.decodeUpdate(enc.encodeUpdate(spawned))).toEqual(spawned);
-		const update: ServiceProviderUpdate = {
-			type: "state",
-			instance: address,
-			member: "request",
-			sequence: 1,
-			ops: [["s", ["value"], 1]],
-		};
-		expect(dec.decodeUpdate(enc.encodeUpdate(update))).toEqual(update);
-		const closed: ServiceProviderUpdate = { type: "closed", instance: address };
-		expect(dec.decodeUpdate(enc.encodeUpdate(closed))).toEqual(closed);
-		expect(() => enc.encodeUpdate({ ...update, sequence: 2 })).toThrow("Unknown state");
-	});
-});
-
-interface Counter {
-	readonly state: ReplicatedState<{ value: number }>;
-}
-
-const Counter = defineService<Counter>("test.counter");
-
-test("remote service endpoints publish and clean up provider subscriptions", async () => {
-	const provider = new RemoteServiceProvider([Counter]);
-	const state = replicatedState({ value: 0 });
-	provider.provide(Counter, { state });
-	const endpoint = createRemoteServiceEndpoint(provider);
-	const updates: ServiceProviderUpdate[] = [];
-	const publish = (_subscriptionId: string, update: ServiceProviderUpdate): void => {
-		updates.push(update);
-	};
-
-	await expect(
-		endpoint.invoke(createServiceCatalogueCall(), publish, BACKGROUND_CONTEXT),
-	).resolves.toEqual([{ serviceId: Counter.id, mode: "singleton" }]);
-	await expect(
-		endpoint.invoke(
-			createServiceSubscribeCall("subscription-1", Counter.id, "singleton"),
-			publish,
-			BACKGROUND_CONTEXT,
-		),
-	).resolves.toMatchObject({ serviceId: Counter.id, mode: "singleton" });
-
-	state.change(BACKGROUND_CONTEXT, (draft) => {
-		draft.value = 1;
-	});
-	expect(updates).toEqual([
-		{ type: "state", member: "state", sequence: 1, ops: [["s", ["value"], 1]] },
-	]);
-	endpoint.dispose();
-	state.change(BACKGROUND_CONTEXT, (draft) => {
-		draft.value = 2;
-	});
-	expect(updates).toHaveLength(1);
-	provider.dispose();
-});
+		]);
+		endpoint.dispose();
+		state.change(BACKGROUND_CONTEXT, (draft) => {
+			draft.value = 2;
+		});
+		expect(updates).toHaveLength(1);
+		provider.dispose();
+	},
+);
 
 test("reports endpoint publish failures", async () => {
 	const provider = new RemoteServiceProvider([Counter]);
@@ -378,7 +506,9 @@ test("reports endpoint publish failures", async () => {
 	provider.provide(Counter, { state });
 	const failure = new Error("publish failed");
 	const errors: Error[] = [];
-	const endpoint = createRemoteServiceEndpoint(provider, (error) => errors.push(error));
+	const endpoint = createRemoteServiceEndpoint(provider, (error) =>
+		errors.push(error),
+	);
 
 	await endpoint.invoke(
 		createServiceSubscribeCall("subscription-1", Counter.id, "singleton"),

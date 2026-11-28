@@ -1,46 +1,40 @@
+// STATE FUZZ ------------------------------------------------------------------
+
 import { expect, it } from "vitest";
-import { applyImmutable, type Draft, type Op, track } from "../src/patch/index.ts";
+import {
+	applyImmutable,
+	type Draft,
+	type Op,
+	track,
+} from "../src/patch/index.ts";
+import { clone, expectAliasFree, random } from "./helpers.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 type Item = { id: number; text: string; score: number };
+
+// document
+
 type Document = {
 	items: Item[];
 	text: string;
 	meta: { revision: number; label?: string };
 };
 
+// mutable document
+
 type MutableDocument = Document | Draft<Document>;
 
-const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
-
-function expectAliasFree(value: unknown): void {
-	const seen = new WeakMap<object, string>();
-	const visit = (current: unknown, path: string): void => {
-		if (current === null || typeof current !== "object") return;
-		const previous = seen.get(current);
-		if (previous !== undefined) throw new Error(`container at ${path} aliases ${previous}`);
-		seen.set(current, path);
-		if (Array.isArray(current)) {
-			for (let index = 0; index < current.length; index++)
-				visit(current[index], `${path}[${index}]`);
-			return;
-		}
-		for (const key of Object.keys(current))
-			visit((current as Record<string, unknown>)[key], `${path}.${key}`);
-	};
-	visit(value, "$root");
-}
-
-const random =
-	(seed: number): (() => number) =>
-	() => {
-		seed = (seed + 0x6d2b79f5) | 0;
-		let value = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-		value = (value + Math.imul(value ^ (value >>> 7), 61 | value)) ^ value;
-		return ((value ^ (value >>> 14)) >>> 0) / 4_294_967_296;
-	};
-
-const mutate = (document: MutableDocument, choice: number, value: number): void => {
-	const item = (): Item => ({ id: value, text: `item-${value}`, score: value % 7 });
+const mutate = (
+	document: MutableDocument,
+	choice: number,
+	value: number,
+): void => {
+	const item = (): Item => ({
+		id: value,
+		text: `item-${value}`,
+		score: value % 7,
+	});
 	switch (choice) {
 		case 0:
 			document.text += `-${value}`;
@@ -61,8 +55,15 @@ const mutate = (document: MutableDocument, choice: number, value: number): void 
 			if (document.items.length > 0) document.items.pop();
 			break;
 		case 6: {
-			const index = document.items.length === 0 ? 0 : value % (document.items.length + 1);
-			document.items.splice(index, document.items.length === 0 ? 0 : value % 2, item());
+			const index =
+				document.items.length === 0
+					? 0
+					: value % (document.items.length + 1);
+			document.items.splice(
+				index,
+				document.items.length === 0 ? 0 : value % 2,
+				item(),
+			);
 			break;
 		}
 		case 7:
@@ -83,10 +84,15 @@ const mutate = (document: MutableDocument, choice: number, value: number): void 
 			delete document.meta.label;
 			break;
 		case 12:
-			if (document.items.length > 1) document.items[1] = clone(document.items[0]!);
+			if (document.items.length > 1)
+				document.items[1] = clone(document.items[0]!);
 			break;
 		default:
-			for (let index = 0; index < Math.min(2, document.items.length); index++)
+			for (
+				let index = 0;
+				index < Math.min(2, document.items.length);
+				index++
+			)
 				document.items[index] = item();
 	}
 };
@@ -95,7 +101,11 @@ it("converges across randomized prepared revisions", () => {
 	for (let seed = 1; seed <= 100; seed++) {
 		const rng = random(seed);
 		const initial: Document = {
-			items: Array.from({ length: 4 }, (_, id) => ({ id, text: `item-${id}`, score: 0 })),
+			items: Array.from({ length: 4 }, (_, id) => ({
+				id,
+				text: `item-${id}`,
+				score: 0,
+			})),
 			text: "start",
 			meta: { revision: 0 },
 		};
@@ -112,19 +122,30 @@ it("converges across randomized prepared revisions", () => {
 			mutate(change.state, choice, value);
 			const prepared = change.prepare();
 			const operations = clone(prepared.ops) as readonly Op[];
-			expect(baseRoot, `prepare base seed ${seed} step ${step} choice ${choice}`).toEqual(base);
+			expect(
+				baseRoot,
+				`prepare base seed ${seed} step ${step} choice ${choice}`,
+			).toEqual(base);
 			expect(prepared.base).toBe(baseRoot);
 			replica = applyImmutable(replica, operations);
-			expect(replica, `replay seed ${seed} step ${step} choice ${choice}`).toEqual(
-				prepared.value,
-			);
+			expect(
+				replica,
+				`replay seed ${seed} step ${step} choice ${choice}`,
+			).toEqual(prepared.value);
 			tracker.adopt(prepared);
-			expect(baseRoot, `adopt base seed ${seed} step ${step} choice ${choice}`).toEqual(base);
+			expect(
+				baseRoot,
+				`adopt base seed ${seed} step ${step} choice ${choice}`,
+			).toEqual(base);
 			expect(tracker.value).toBe(prepared.value);
-			expect(tracker.value, `state seed ${seed} step ${step} choice ${choice}`).toEqual(
-				expected,
-			);
-			expect(replica, `replica seed ${seed} step ${step} choice ${choice}`).toEqual(expected);
+			expect(
+				tracker.value,
+				`state seed ${seed} step ${step} choice ${choice}`,
+			).toEqual(expected);
+			expect(
+				replica,
+				`replica seed ${seed} step ${step} choice ${choice}`,
+			).toEqual(expected);
 			expectAliasFree(tracker.value);
 		}
 	}
