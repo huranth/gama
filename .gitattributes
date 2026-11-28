@@ -1,15 +1,13 @@
-# Default to LF for text files across the repo
+# GITATTRIBUTES ----------------------------------------------------------------
+
 * text=auto eol=lf
 
-# Windows scripts should keep CRLF
 *.bat text eol=crlf
 *.cmd text eol=crlf
 *.ps1 text eol=crlf
 
-# Shell scripts should keep LF
 *.sh text eol=lf
 
-# Common binary assets
 *.png binary
 *.jpg binary
 *.jpeg binary
