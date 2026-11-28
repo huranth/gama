@@ -1,16 +1,25 @@
+// HUGGINGFACE -----------------------------------------------------------------
+
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { REQUEST_TIMEOUT_MS } from "./constants.ts";
+
+// TYPES AND CONSTANTS ---------------------------------------------------------
 
 export interface HuggingFaceModel {
 	id: string;
 	downloads: number;
 }
 
+// face quantization
+
 export interface HuggingFaceQuantization {
 	name: string;
 	size?: number;
 }
+
+// model details
 
 export interface HuggingFaceModelDetails {
 	id: string;
@@ -18,7 +27,10 @@ export interface HuggingFaceModelDetails {
 	quantizations: HuggingFaceQuantization[];
 }
 
-const DEFAULT_HUGGING_FACE_URL = "https://huggingface.co";
+// CONSTANTS -------------------------------------------------------------------
+
+export const HUGGING_FACE_URL =
+	process.env.HF_ENDPOINT?.trim() || "https://huggingface.co";
 
 const QUANTIZATION_PATTERN = new RegExp(
 	String.raw`(?:^|[-_.])((?:UD-)?(?:IQ\d(?:_[A-Z0-9]+)+|Q\d(?:_[A-Z0-9]+)+` +
@@ -30,16 +42,22 @@ const SHARD_SUFFIX_PATTERN = /-\d{5}-of-\d{5}$/u;
 
 const SEARCH_LIMIT = 20;
 
+// HELPERS ---------------------------------------------------------------------
+
 function payloadError(payload: unknown, fallback: string): string {
 	if (typeof payload !== "object" || payload === null) return fallback;
 	const error = (payload as { error?: unknown }).error;
 	return typeof error === "string" && error ? error : fallback;
 }
 
+// PARSE -----------------------------------------------------------------------
+
 function parseRateLimitDelay(value: string | null): number | undefined {
 	const match = value?.match(/(?:^|;)t=(\d+)/u);
 	return match ? Number(match[1]) : undefined;
 }
+
+// READER ----------------------------------------------------------------------
 
 async function readToken(path: string): Promise<string | undefined> {
 	try {
@@ -50,6 +68,8 @@ async function readToken(path: string): Promise<string | undefined> {
 	}
 }
 
+// API -------------------------------------------------------------------------
+
 export async function findHuggingFaceToken(
 	env: NodeJS.ProcessEnv = process.env,
 ): Promise<string | undefined> {
@@ -59,7 +79,9 @@ export async function findHuggingFaceToken(
 	const paths = [
 		env.HF_TOKEN_PATH,
 		env.HF_HOME ? join(env.HF_HOME, "token") : undefined,
-		env.XDG_CACHE_HOME ? join(env.XDG_CACHE_HOME, "huggingface", "token") : undefined,
+		env.XDG_CACHE_HOME
+			? join(env.XDG_CACHE_HOME, "huggingface", "token")
+			: undefined,
 		join(homedir(), ".cache", "huggingface", "token"),
 	].filter((path): path is string => Boolean(path));
 	for (const path of new Set(paths)) {
@@ -69,11 +91,13 @@ export async function findHuggingFaceToken(
 	return undefined;
 }
 
+// CLASSES ---------------------------------------------------------------------
+
 export class HuggingFaceClient {
 	private readonly token: string | undefined;
 	private readonly baseUrl: string;
 
-	constructor(token?: string, baseUrl = DEFAULT_HUGGING_FACE_URL) {
+	constructor(token?: string, baseUrl = HUGGING_FACE_URL) {
 		this.token = token;
 		this.baseUrl = baseUrl.replace(/\/+$/u, "");
 	}
@@ -82,7 +106,7 @@ export class HuggingFaceClient {
 		const headers = new Headers();
 		if (this.token) headers.set("Authorization", `Bearer ${this.token}`);
 
-		const timeout = AbortSignal.timeout(15_000);
+		const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
 		const response = await fetch(`${this.baseUrl}${path}`, {
 			headers,
 			signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
@@ -109,7 +133,10 @@ export class HuggingFaceClient {
 		return payload;
 	}
 
-	async search(query: string, signal?: AbortSignal): Promise<HuggingFaceModel[]> {
+	async search(
+		query: string,
+		signal?: AbortSignal,
+	): Promise<HuggingFaceModel[]> {
 		const params = new URLSearchParams({
 			search: query,
 			filter: "gguf",
@@ -130,18 +157,32 @@ export class HuggingFaceClient {
 
 			const model = value as { id: string; downloads?: unknown };
 			return [
-				{ id: model.id, downloads: typeof model.downloads === "number" ? model.downloads : 0 },
+				{
+					id: model.id,
+					downloads:
+						typeof model.downloads === "number" ? model.downloads : 0,
+				},
 			];
 		});
 	}
 
-	async details(id: string, signal?: AbortSignal): Promise<HuggingFaceModelDetails> {
+	async details(
+		id: string,
+		signal?: AbortSignal,
+	): Promise<HuggingFaceModelDetails> {
 		const encodedId = id.split("/").map(encodeURIComponent).join("/");
-		const payload = await this.request(`/api/models/${encodedId}?blobs=true`, signal);
+		const payload = await this.request(
+			`/api/models/${encodedId}?blobs=true`,
+			signal,
+		);
 		if (typeof payload !== "object" || payload === null) {
 			throw new Error("Invalid model details");
 		}
-		const model = payload as { id?: unknown; gated?: unknown; siblings?: unknown };
+		const model = payload as {
+			id?: unknown;
+			gated?: unknown;
+			siblings?: unknown;
+		};
 		const sizes = new Map<string, { total: number; complete: boolean }>();
 
 		if (Array.isArray(model.siblings)) {
@@ -155,10 +196,17 @@ export class HuggingFaceClient {
 					continue;
 				const filename = file.rfilename.split("/").at(-1)!;
 				if (filename.toLowerCase().startsWith("mmproj")) continue;
-				const stem = filename.slice(0, -5).replace(SHARD_SUFFIX_PATTERN, "");
-				const quantization = stem.match(QUANTIZATION_PATTERN)?.[1]?.toUpperCase();
+				const stem = filename
+					.slice(0, -5)
+					.replace(SHARD_SUFFIX_PATTERN, "");
+				const quantization = stem
+					.match(QUANTIZATION_PATTERN)?.[1]
+					?.toUpperCase();
 				if (!quantization) continue;
-				const current = sizes.get(quantization) ?? { total: 0, complete: true };
+				const current = sizes.get(quantization) ?? {
+					total: 0,
+					complete: true,
+				};
 				if (typeof file.size === "number") current.total += file.size;
 				else current.complete = false;
 				sizes.set(quantization, current);
@@ -166,19 +214,26 @@ export class HuggingFaceClient {
 		}
 
 		const quantizations = [...sizes]
-			.map(([name, size]) => ({ name, size: size.complete ? size.total : undefined }))
+			.map(([name, size]) => ({
+				name,
+				size: size.complete ? size.total : undefined,
+			}))
 			.sort((left, right) => {
 				if (left.name === "Q4_K_M") return -1;
 				if (right.name === "Q4_K_M") return 1;
 				return (
-					(left.size ?? Number.MAX_SAFE_INTEGER) - (right.size ?? Number.MAX_SAFE_INTEGER) ||
+					(left.size ?? Number.MAX_SAFE_INTEGER) -
+						(right.size ?? Number.MAX_SAFE_INTEGER) ||
 					left.name.localeCompare(right.name)
 				);
 			});
 
 		return {
 			id: typeof model.id === "string" ? model.id : id,
-			gated: model.gated === "auto" || model.gated === "manual" ? model.gated : false,
+			gated:
+				model.gated === "auto" || model.gated === "manual"
+					? model.gated
+					: false,
 			quantizations,
 		};
 	}

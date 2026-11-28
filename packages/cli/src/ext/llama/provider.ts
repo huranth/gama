@@ -1,3 +1,5 @@
+// PROVIDER --------------------------------------------------------------------
+
 import {
 	type ApiKeyCredential,
 	type AuthContext,
@@ -12,15 +14,20 @@ import {
 import { stream, streamSimple } from "@huranth/gama-ai/compat";
 import { llamaCppClassifyApi } from "@huranth/gama-ai/wire/llama-cpp-classify.lazy";
 import {
+	configuredContextWindow,
 	LlamaClient,
 	type LlamaModelInfo,
 	type LlamaServerProps,
 	llamaInferenceUrl,
 	normalizeLlamaServerUrl,
 } from "./client.ts";
+import { LLAMA_BASE_URL_ENV } from "./constants.ts";
 
-// Server default
+// CONSTANTS -------------------------------------------------------------------
+
 const UNKNOWN_CONTEXT_WINDOW = 128_000;
+
+// TYPES AND CONSTANTS ---------------------------------------------------------
 
 export interface LlamaProviderController {
 	provider: Provider<"openai-completions">;
@@ -34,6 +41,8 @@ export interface LlamaProviderController {
 export const LLAMA_PROVIDER_ID = "llama.cpp";
 
 export const DEFAULT_LLAMA_SERVER_URL = "http://127.0.0.1:8080";
+
+// MODEL MAPPING ---------------------------------------------------------------
 
 function toGamaClassifierModel(
 	model: LlamaModelInfo,
@@ -53,18 +62,30 @@ function toGamaClassifierModel(
 	};
 }
 
-function credentialServerUrl(credential: ApiKeyCredential | undefined): string | undefined {
-	const value = credential?.env?.LLAMA_BASE_URL;
-	return typeof value === "string" && value.trim() ? normalizeLlamaServerUrl(value) : undefined;
+// server url
+
+function credentialServerUrl(
+	credential: ApiKeyCredential | undefined,
+): string | undefined {
+	const value = credential?.env?.[LLAMA_BASE_URL_ENV];
+	return typeof value === "string" && value.trim()
+		? normalizeLlamaServerUrl(value)
+		: undefined;
 }
+
+// READER ----------------------------------------------------------------------
 
 async function resolveServerUrl(
 	ctx: AuthContext,
 	credential: ApiKeyCredential | undefined,
 ): Promise<string | undefined> {
-	const configured = credentialServerUrl(credential) ?? (await ctx.env("LLAMA_BASE_URL"))?.trim();
+	const configured =
+		credentialServerUrl(credential) ??
+		(await ctx.env(LLAMA_BASE_URL_ENV))?.trim();
 	return configured ? normalizeLlamaServerUrl(configured) : undefined;
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 function toGamaModel(
 	model: LlamaModelInfo,
@@ -91,7 +112,9 @@ function toGamaModel(
 				xhigh: null,
 			},
 		}),
-		input: model.architecture?.input_modalities?.includes("image") ? ["text", "image"] : ["text"],
+		input: model.architecture?.input_modalities?.includes("image")
+			? ["text", "image"]
+			: ["text"],
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow,
 		maxTokens: contextWindow,
@@ -106,6 +129,8 @@ function toGamaModel(
 		},
 	};
 }
+
+// autoload enabled
 
 async function routerAutoloadEnabled(
 	client: LlamaClient,
@@ -126,7 +151,12 @@ async function routerAutoloadEnabled(
 	}
 }
 
-function modelIsSelectable(model: LlamaModelInfo, routerAutoload: boolean): boolean {
+// model selectable
+
+function modelIsSelectable(
+	model: LlamaModelInfo,
+	routerAutoload: boolean,
+): boolean {
 	if (model.status.value === "loaded") return true;
 	if (model.status.value === "sleeping") return true;
 	return (
@@ -137,28 +167,26 @@ function modelIsSelectable(model: LlamaModelInfo, routerAutoload: boolean): bool
 	);
 }
 
-function contextWindowOf(model: LlamaModelInfo, cachedContextWindow?: number): number {
+// context window
+
+function contextWindowOf(
+	model: LlamaModelInfo,
+	cachedContextWindow?: number,
+): number {
 	const runtimeContextWindow = model.meta?.n_ctx;
-	if (runtimeContextWindow && runtimeContextWindow > 0) return runtimeContextWindow;
+	if (runtimeContextWindow && runtimeContextWindow > 0)
+		return runtimeContextWindow;
 	const configuredContext = configuredContextWindow(model);
 	if (configuredContext) return configuredContext;
-	if (cachedContextWindow && cachedContextWindow > 0) return cachedContextWindow;
+	if (cachedContextWindow && cachedContextWindow > 0)
+		return cachedContextWindow;
 	const trainingContextWindow = model.meta?.n_ctx_train;
 	return trainingContextWindow && trainingContextWindow > 0
 		? trainingContextWindow
 		: UNKNOWN_CONTEXT_WINDOW;
 }
 
-function configuredContextWindow(model: LlamaModelInfo): number | undefined {
-	const args = model.status.args ?? [];
-	for (let index = 0; index < args.length - 1; index++) {
-		const flag = args[index];
-		if (flag !== "--ctx-size" && flag !== "-c" && flag !== "-ctx") continue;
-		const contextWindow = Number(args[index + 1]);
-		if (Number.isSafeInteger(contextWindow) && contextWindow > 0) return contextWindow;
-	}
-	return undefined;
-}
+// API -------------------------------------------------------------------------
 
 export function createLlamaProvider(): LlamaProviderController {
 	let models: readonly Model<"openai-completions">[] = [];
@@ -174,7 +202,9 @@ export function createLlamaProvider(): LlamaProviderController {
 			modelIsSelectable(model, options.routerAutoload === true),
 		);
 		models = selectable.map((model) => toGamaModel(model, serverUrl));
-		classifiers = selectable.map((model) => toGamaClassifierModel(model, serverUrl));
+		classifiers = selectable.map((model) =>
+			toGamaClassifierModel(model, serverUrl),
+		);
 	};
 
 	const provider: Provider<"openai-completions"> = {
@@ -188,10 +218,14 @@ export function createLlamaProvider(): LlamaProviderController {
 					const enteredUrl = await interaction.prompt({
 						type: "text",
 						message: "llama.cpp server URL",
-						placeholder: process.env.LLAMA_BASE_URL ?? DEFAULT_LLAMA_SERVER_URL,
+						placeholder:
+							process.env[LLAMA_BASE_URL_ENV] ??
+							DEFAULT_LLAMA_SERVER_URL,
 					});
 					const serverUrl = normalizeLlamaServerUrl(
-						enteredUrl.trim() || process.env.LLAMA_BASE_URL || DEFAULT_LLAMA_SERVER_URL,
+						enteredUrl.trim() ||
+							process.env[LLAMA_BASE_URL_ENV] ||
+							DEFAULT_LLAMA_SERVER_URL,
 					);
 					const apiKey = (
 						await interaction.prompt({
@@ -205,23 +239,34 @@ export function createLlamaProvider(): LlamaProviderController {
 					return {
 						type: "api_key",
 						key: apiKey || undefined,
-						env: { LLAMA_BASE_URL: serverUrl },
+						env: { [LLAMA_BASE_URL_ENV]: serverUrl },
 					};
 				},
 				check: async ({ ctx, credential }) => {
 					const serverUrl = await resolveServerUrl(ctx, credential);
 					return serverUrl
-						? { type: "api_key", source: credential ? "stored credential" : "LLAMA_BASE_URL" }
+						? {
+								type: "api_key",
+								source: credential
+									? "stored credential"
+									: LLAMA_BASE_URL_ENV,
+							}
 						: undefined;
 				},
-				resolve: async ({ ctx, credential }): Promise<AuthResult | undefined> => {
+				resolve: async ({
+					ctx,
+					credential,
+				}): Promise<AuthResult | undefined> => {
 					const serverUrl = await resolveServerUrl(ctx, credential);
 					if (!serverUrl) return undefined;
-					const apiKey = credential?.key ?? (await ctx.env("LLAMA_API_KEY")) ?? "local";
+					const apiKey =
+						credential?.key ??
+						(await ctx.env("LLAMA_API_KEY")) ??
+						"local";
 					return {
 						auth: { apiKey, baseUrl: llamaInferenceUrl(serverUrl) },
-						env: { ...credential?.env, LLAMA_BASE_URL: serverUrl },
-						source: credential ? "stored credential" : "LLAMA_BASE_URL",
+						env: { ...credential?.env, [LLAMA_BASE_URL_ENV]: serverUrl },
+						source: credential ? "stored credential" : LLAMA_BASE_URL_ENV,
 					};
 				},
 			},
@@ -236,11 +281,13 @@ export function createLlamaProvider(): LlamaProviderController {
 				);
 				const restored = stored.filter(
 					(model): model is Model<"openai-completions"> =>
-						isModelType(model, "chat") && model.api === "openai-completions",
+						isModelType(model, "chat") &&
+						model.api === "openai-completions",
 				);
 				const restoredClassifiers = stored.filter(
 					(model): model is ClassifierModel<"llama-cpp-classify"> =>
-						isModelType(model, "classifier") && model.api === "llama-cpp-classify",
+						isModelType(model, "classifier") &&
+						model.api === "llama-cpp-classify",
 				);
 				for (const model of [...restored, ...restoredClassifiers]) {
 					cachedContextWindows.set(model.id, model.contextWindow);
@@ -274,25 +321,46 @@ export function createLlamaProvider(): LlamaProviderController {
 			const catalog = await client.list({ signal: context.signal });
 			if (context.signal.aborted) return;
 
-			const routerAutoload = await routerAutoloadEnabled(client, catalog, context.signal);
+			const routerAutoload = await routerAutoloadEnabled(
+				client,
+				catalog,
+				context.signal,
+			);
 			if (context.signal.aborted) return;
 
-			const selectable = catalog.filter((model) => modelIsSelectable(model, routerAutoload));
+			const selectable = catalog.filter((model) =>
+				modelIsSelectable(model, routerAutoload),
+			);
 			const refreshed = await Promise.all(
 				selectable.map(async (model) => {
 					const cachedContextWindow = cachedContextWindows.get(model.id);
 					if (model.status.value !== "loaded")
-						return toGamaModel(model, serverUrl, undefined, cachedContextWindow);
-					const props = await client.props({ model: model.id, signal: context.signal });
+						return toGamaModel(
+							model,
+							serverUrl,
+							undefined,
+							cachedContextWindow,
+						);
+					const props = await client.props({
+						model: model.id,
+						signal: context.signal,
+					});
 					return toGamaModel(model, serverUrl, props, cachedContextWindow);
 				}),
 			);
 			const refreshedClassifiers = selectable.map((model) =>
-				toGamaClassifierModel(model, serverUrl, cachedContextWindows.get(model.id)),
+				toGamaClassifierModel(
+					model,
+					serverUrl,
+					cachedContextWindows.get(model.id),
+				),
 			);
 			if (context.signal.aborted) return;
 			await context.publish({
-				persist: { models: [...refreshed, ...refreshedClassifiers], checkedAt: Date.now() },
+				persist: {
+					models: [...refreshed, ...refreshedClassifiers],
+					checkedAt: Date.now(),
+				},
 				update: () => {
 					models = refreshed;
 					classifiers = refreshedClassifiers;
@@ -301,8 +369,10 @@ export function createLlamaProvider(): LlamaProviderController {
 		},
 		stream: (model, context, options) =>
 			stream(model, context, options as ProviderStreamOptions | undefined),
-		streamSimple: (model, context, options) => streamSimple(model, context, options),
-		classify: (model, context, options) => classifier.classify(model, context, options),
+		streamSimple: (model, context, options) =>
+			streamSimple(model, context, options),
+		classify: (model, context, options) =>
+			classifier.classify(model, context, options),
 	};
 
 	return { provider, setCatalog };
