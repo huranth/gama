@@ -1,16 +1,29 @@
+// THEME JSON ------------------------------------------------------------------
+
 import { type Static, Type } from "typebox";
 import { Compile } from "typebox/compile";
 
+// TYPES -----------------------------------------------------------------------
+
 export type ThemeColorValue = Static<typeof ColorValueSchema>;
+
+// theme json
 
 export type ValidatedThemeJson = Static<typeof ThemeJsonSchema>;
 
-const ColorValueSchema = Type.Union([Type.String(), Type.Integer({ minimum: 0, maximum: 255 })]);
+// STATE -----------------------------------------------------------------------
+
+const ColorValueSchema = Type.Union([
+	Type.String(),
+	Type.Integer({ minimum: 0, maximum: 255 }),
+]);
 
 const ThemeJsonSchema = Type.Object({
 	$schema: Type.Optional(Type.String()),
 	name: Type.String(),
-	appearance: Type.Optional(Type.Union([Type.Literal("dark"), Type.Literal("light")])),
+	appearance: Type.Optional(
+		Type.Union([Type.Literal("dark"), Type.Literal("light")]),
+	),
 	vars: Type.Optional(Type.Record(Type.String(), ColorValueSchema)),
 	colors: Type.Object({
 		accent: ColorValueSchema,
@@ -28,6 +41,7 @@ const ThemeJsonSchema = Type.Object({
 		scrollbarThumb: Type.Optional(ColorValueSchema),
 		selectedBg: ColorValueSchema,
 		promptBg: Type.Optional(ColorValueSchema),
+		promptText: Type.Optional(ColorValueSchema),
 		selectionText: Type.Optional(ColorValueSchema),
 		searchMatchBg: Type.Optional(ColorValueSchema),
 		searchMatchText: Type.Optional(ColorValueSchema),
@@ -43,6 +57,7 @@ const ThemeJsonSchema = Type.Object({
 		toolErrorBg: ColorValueSchema,
 		toolTitle: ColorValueSchema,
 		toolOutput: ColorValueSchema,
+		toolCommand: Type.Optional(ColorValueSchema),
 		mdHeading: ColorValueSchema,
 		mdLink: ColorValueSchema,
 		mdLinkUrl: ColorValueSchema,
@@ -85,7 +100,12 @@ const ThemeJsonSchema = Type.Object({
 
 const compiledThemeSchema = Compile(ThemeJsonSchema);
 
-export function validateThemeJson(label: string, json: unknown): ValidatedThemeJson {
+// VALIDATION ------------------------------------------------------------------
+
+export function validateThemeJson(
+	label: string,
+	json: unknown,
+): ValidatedThemeJson {
 	if (!compiledThemeSchema.Check(json)) {
 		const errors = Array.from(compiledThemeSchema.Errors(json));
 		const missingColors = new Set<string>();
@@ -93,8 +113,9 @@ export function validateThemeJson(label: string, json: unknown): ValidatedThemeJ
 
 		for (const error of errors) {
 			if (error.keyword === "required" && error.instancePath === "/colors") {
-				const requiredProperties = (error.params as { requiredProperties?: string[] })
-					.requiredProperties;
+				const requiredProperties = (
+					error.params as { requiredProperties?: string[] }
+				).requiredProperties;
 				for (const requiredProperty of requiredProperties ?? []) {
 					missingColors.add(requiredProperty);
 				}
@@ -112,8 +133,8 @@ export function validateThemeJson(label: string, json: unknown): ValidatedThemeJ
 				.sort()
 				.map((color) => `  - ${color}`)
 				.join("\n");
-			errorMessage += '\n\nPlease add these colors to your theme\'s "colors" object.';
-			errorMessage += "\nSee the built-in themes (dark.json, light.json) for reference values.";
+			errorMessage += "\n\nAdd colors to theme";
+			errorMessage += "\nSee built-in themes for values";
 		}
 		if (otherErrors.length > 0) {
 			errorMessage += `\n\nOther errors:\n${otherErrors.join("\n")}`;

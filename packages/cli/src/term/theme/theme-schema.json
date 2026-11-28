@@ -23,18 +23,7 @@
 			"type": "object",
 			"description": "Reusable color variables",
 			"additionalProperties": {
-				"oneOf": [
-					{
-						"type": "string",
-						"description": "Hex color (#RGB or #RRGGBB), OKLCH or OKHSL color, variable reference, or empty string for terminal default"
-					},
-					{
-						"type": "integer",
-						"minimum": 0,
-						"maximum": 255,
-						"description": "256-color palette index (0-255)"
-					}
-				]
+				"$ref": "#/$defs/colorValue"
 			}
 		},
 		"colors": {
@@ -158,6 +147,10 @@
 					"$ref": "#/$defs/colorValue",
 					"description": "Faint background band behind sent user prompts (falls back to userMessageBg when omitted)"
 				},
+				"promptText": {
+					"$ref": "#/$defs/colorValue",
+					"description": "Text inside the prompt band (falls back to userMessageText when omitted)"
+				},
 				"searchMatchBg": {
 					"$ref": "#/$defs/colorValue",
 					"description": "Transcript search match background and current-match text (falls back to selectedBg when omitted)"
@@ -213,6 +206,10 @@
 				"toolOutput": {
 					"$ref": "#/$defs/colorValue",
 					"description": "Tool execution box output text color"
+				},
+				"toolCommand": {
+					"$ref": "#/$defs/colorValue",
+					"description": "Shell command text (falls back to accent when omitted)"
 				},
 				"mdHeading": {
 					"$ref": "#/$defs/colorValue",

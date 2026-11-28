@@ -1,3 +1,5 @@
+// THEME CONTROLLER ------------------------------------------------------------
+
 import type { RgbColor, TerminalColors, TUI } from "@huranth/gama-tui";
 import type { SettingsStore } from "../../core/settings.ts";
 import {
@@ -16,9 +18,16 @@ import {
 	type Theme,
 } from "./theme.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const TERMINAL_QUERY_TIMEOUT_MS = 100;
 
+// theme result
+// TYPES -----------------------------------------------------------------------
+
 type ThemeResult = { success: boolean; error?: string };
+
+// terminal colors
 
 export function requestTerminalColors(
 	ui: TUI,
@@ -26,29 +35,48 @@ export function requestTerminalColors(
 ): Promise<void> {
 	let query: Promise<TerminalColors>;
 	try {
-		query = ui.queryTerminalColors({ timeoutMs: TERMINAL_QUERY_TIMEOUT_MS, onLateReply: apply });
+		query = ui.queryTerminalColors({
+			timeoutMs: TERMINAL_QUERY_TIMEOUT_MS,
+			onLateReply: apply,
+		});
 	} catch {
+		// unsupported
 		query = Promise.resolve({});
 	}
 
 	return query.then(apply, () => apply({}));
 }
 
+// same rgb
+
 function sameRgb(a: RgbColor | undefined, b: RgbColor | undefined): boolean {
 	return (
-		a === b || (a !== undefined && b !== undefined && a.r === b.r && a.g === b.g && a.b === b.b)
+		a === b ||
+		(a !== undefined &&
+			b !== undefined &&
+			a.r === b.r &&
+			a.g === b.g &&
+			a.b === b.b)
 	);
 }
 
+// terminal colors
+
 function sameTerminalColors(a: TerminalColors, b: TerminalColors): boolean {
-	if (!sameRgb(a.foreground, b.foreground) || !sameRgb(a.background, b.background)) {
+	if (
+		!sameRgb(a.foreground, b.foreground) ||
+		!sameRgb(a.background, b.background)
+	) {
 		return false;
 	}
 
 	if (a.palette === b.palette) return true;
-	if (!a.palette || !b.palette || a.palette.length !== b.palette.length) return false;
+	if (!a.palette || !b.palette || a.palette.length !== b.palette.length)
+		return false;
 	return a.palette.every((color, index) => sameRgb(color, b.palette?.[index]));
 }
+
+// CONTROL ---------------------------------------------------------------------
 
 export class InteractiveThemeController {
 	private readonly ui: TUI;
@@ -82,6 +110,8 @@ export class InteractiveThemeController {
 		this.bindTerminalColorSchemeListener();
 	}
 
+	// helpers --------------------------------------------------------------------
+
 	rebindTui(): void {
 		this.terminalColorSchemeUnsubscribe?.();
 		this.bindTerminalColorSchemeListener();
@@ -92,7 +122,8 @@ export class InteractiveThemeController {
 		const themeSetting = this.getThemeSetting();
 		const themeName = this.resolveThemeName();
 		this.setAutoSync(
-			parseAutoThemeSetting(themeSetting) !== undefined || themeName === SYSTEM_THEME_NAME,
+			parseAutoThemeSetting(themeSetting) !== undefined ||
+				themeName === SYSTEM_THEME_NAME,
 		);
 		this.applyThemeName(themeName, themeSetting !== undefined);
 		this.queryTerminalColors();
@@ -109,6 +140,8 @@ export class InteractiveThemeController {
 			this.activeThemeName
 		);
 	}
+
+	// writer ---------------------------------------------------------------------
 
 	setThemeName(themeName: string, showError = false): ThemeResult {
 		this.setAutoSync(themeName === SYSTEM_THEME_NAME);
@@ -134,7 +167,8 @@ export class InteractiveThemeController {
 
 	preview(themeSettingOrName: string): void {
 		const themeName =
-			resolveThemeSetting(themeSettingOrName, getTerminalTheme()) ?? this.activeThemeName;
+			resolveThemeSetting(themeSettingOrName, getTerminalTheme()) ??
+			this.activeThemeName;
 		if (!themeName) return;
 
 		if (setTheme(themeName, true).success) {
@@ -153,16 +187,23 @@ export class InteractiveThemeController {
 		this.terminalColorSchemeUnsubscribe = undefined;
 	}
 
+	// reader ---------------------------------------------------------------------
+
 	getTerminalTheme(): TerminalTheme {
 		return getTerminalTheme();
 	}
 
 	private getThemeSetting(): string | undefined {
-		return this.currentThemeSetting ?? this.getSettingsManager().getThemeSetting();
+		return (
+			this.currentThemeSetting ?? this.getSettingsManager().getThemeSetting()
+		);
 	}
 
 	private resolveThemeName(): string {
-		return resolveThemeSetting(this.getThemeSetting(), getTerminalTheme()) ?? DEFAULT_THEME_NAME;
+		return (
+			resolveThemeSetting(this.getThemeSetting(), getTerminalTheme()) ??
+			DEFAULT_THEME_NAME
+		);
 	}
 
 	private applyThemeName(themeName: string, showError = false): ThemeResult {
@@ -171,7 +212,9 @@ export class InteractiveThemeController {
 		this.notifyChanged();
 
 		if (!result.success && showError) {
-			this.showError("Theme failed");
+			this.showError(
+				result.error ? `Theme failed: ${result.error}` : "Theme failed",
+			);
 		}
 
 		return result;
@@ -202,7 +245,10 @@ export class InteractiveThemeController {
 	private reapplyForTerminal(): void {
 		if (this.activeThemeName === "<in-memory>") return;
 		const themeName = this.resolveThemeName();
-		if (themeName === SYSTEM_THEME_NAME || themeName !== this.activeThemeName) {
+		if (
+			themeName === SYSTEM_THEME_NAME ||
+			themeName !== this.activeThemeName
+		) {
 			this.applyThemeName(themeName);
 		}
 	}
@@ -214,8 +260,8 @@ export class InteractiveThemeController {
 	}
 
 	private bindTerminalColorSchemeListener(): void {
-		this.terminalColorSchemeUnsubscribe = this.ui.onTerminalColorSchemeChange((terminalTheme) =>
-			this.applyTerminalColorSchemeChange(terminalTheme),
+		this.terminalColorSchemeUnsubscribe = this.ui.onTerminalColorSchemeChange(
+			(terminalTheme) => this.applyTerminalColorSchemeChange(terminalTheme),
 		);
 	}
 
