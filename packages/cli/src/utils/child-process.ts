@@ -1,3 +1,5 @@
+// CHILD PROCESS ---------------------------------------------------------------
+
 import {
 	type ChildProcess,
 	type ChildProcessByStdio,
@@ -13,7 +15,11 @@ import {
 import type { Readable } from "node:stream";
 import crossSpawn from "cross-spawn";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const exitStdioGraceMs = 100;
+
+// SPAWNING --------------------------------------------------------------------
 
 export function spawnProcess(
 	command: string,
@@ -21,13 +27,23 @@ export function spawnProcess(
 	options: SpawnOptionsWithStdioTuple<StdioNull, StdioPipe, StdioPipe>,
 ): ChildProcessByStdio<null, Readable, Readable>;
 
-export function spawnProcess(command: string, args: string[], options: SpawnOptions): ChildProcess;
+export function spawnProcess(
+	command: string,
+	args: string[],
+	options: SpawnOptions,
+): ChildProcess;
 
-export function spawnProcess(command: string, args: string[], options: SpawnOptions): ChildProcess {
+export function spawnProcess(
+	command: string,
+	args: string[],
+	options: SpawnOptions,
+): ChildProcess {
 	return process.platform === "win32"
 		? crossSpawn(command, args, options)
 		: nodeSpawn(command, args, options);
 }
+
+// process sync
 
 export function spawnProcessSync(
 	command: string,
@@ -39,7 +55,11 @@ export function spawnProcessSync(
 		: nodeSpawnSync(command, args, options);
 }
 
-export function waitForChildProcess(child: ChildProcess): Promise<number | null> {
+// WAITING ---------------------------------------------------------------------
+
+export function waitForChildProcess(
+	child: ChildProcess,
+): Promise<number | null> {
 	return new Promise((resolve, reject) => {
 		let settled = false;
 		let exited = false;
@@ -118,12 +138,10 @@ export function waitForChildProcess(child: ChildProcess): Promise<number | null>
 			finalize(code);
 		};
 
-		// Stream events
 		child.stdout?.once("end", onStdoutEnd);
 		child.stderr?.once("end", onStderrEnd);
 		child.stdout?.on("data", onData);
 		child.stderr?.on("data", onData);
-		// Process events
 		child.once("error", onError);
 		child.once("exit", onExit);
 		child.once("close", onClose);

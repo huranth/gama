@@ -1,4 +1,8 @@
+// GIT -------------------------------------------------------------------------
+
 import hostedGitInfo from "hosted-git-info";
+
+// TYPES AND CONSTANTS ---------------------------------------------------------
 
 export type GitSource = {
 	type: "git";
@@ -9,7 +13,11 @@ export type GitSource = {
 	pinned: boolean;
 };
 
+// CONSTANTS -------------------------------------------------------------------
+
 const urlPrefixes = ["http://", "https://", "ssh://", "git://", "git@"];
+
+// PARSING ---------------------------------------------------------------------
 
 function decodeForValidation(value: string): string | null {
 	try {
@@ -19,9 +27,13 @@ function decodeForValidation(value: string): string | null {
 	}
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function needsHttpsPrefix(repo: string): boolean {
 	return !urlPrefixes.some((prefix) => repo.startsWith(prefix));
 }
+
+// GUARDS ----------------------------------------------------------------------
 
 function hasUnsafeGitInstallPart(value: string, allowSlash: boolean): boolean {
 	const decoded = decodeForValidation(value);
@@ -44,6 +56,8 @@ function hasUnsafeGitInstallPart(value: string, allowSlash: boolean): boolean {
 
 	return false;
 }
+
+// SETUP -----------------------------------------------------------------------
 
 function buildGitSource(args: {
 	repo: string;
@@ -73,6 +87,8 @@ function buildGitSource(args: {
 	};
 }
 
+// candidate urls
+
 function candidateUrls(
 	prefix: string,
 	repo: string,
@@ -80,8 +96,12 @@ function candidateUrls(
 	url: string,
 ): string[] {
 	const tagged = ref ? `${prefix}${repo}#${ref}` : undefined;
-	return [tagged, `${prefix}${url}`].filter((value): value is string => Boolean(value));
+	return [tagged, `${prefix}${url}`].filter((value): value is string =>
+		Boolean(value),
+	);
 }
+
+// hosted source
 
 function matchHostedSource(
 	candidates: string[],
@@ -104,6 +124,8 @@ function matchHostedSource(
 	return null;
 }
 
+// API -------------------------------------------------------------------------
+
 export function parseGitUrl(source: string): GitSource | null {
 	const trimmed = source.trim();
 	const hasGitPrefix = trimmed.startsWith("git:");
@@ -115,18 +137,31 @@ export function parseGitUrl(source: string): GitSource | null {
 
 	const split = splitRef(url);
 
-	const directRepo = needsHttpsPrefix(split.repo) ? `https://${split.repo}` : split.repo;
+	const directRepo = needsHttpsPrefix(split.repo)
+		? `https://${split.repo}`
+		: split.repo;
 	const directCandidates = candidateUrls("", split.repo, split.ref, url);
-	const directSource = matchHostedSource(directCandidates, directRepo, split.ref);
+	const directSource = matchHostedSource(
+		directCandidates,
+		directRepo,
+		split.ref,
+	);
 	if (directSource) return directSource;
 
 	const httpsRepo = `https://${split.repo}`;
-	const httpsCandidates = candidateUrls("https://", split.repo, split.ref, url);
+	const httpsCandidates = candidateUrls(
+		"https://",
+		split.repo,
+		split.ref,
+		url,
+	);
 	const httpsSource = matchHostedSource(httpsCandidates, httpsRepo, split.ref);
 	if (httpsSource) return httpsSource;
 
 	return parseGenericGitUrl(url);
 }
+
+// split ref
 
 function splitRef(url: string): { repo: string; ref?: string } {
 	const scpLikeMatch = url.match(/^git@([^:]+):(.+)$/);
@@ -189,6 +224,8 @@ function splitRef(url: string): { repo: string; ref?: string } {
 		ref,
 	};
 }
+
+// PARSE -----------------------------------------------------------------------
 
 function parseGenericGitUrl(url: string): GitSource | null {
 	const { repo: repoWithoutRef, ref } = splitRef(url);

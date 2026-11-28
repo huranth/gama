@@ -1,13 +1,20 @@
+// SHELL -----------------------------------------------------------------------
+
 import { existsSync } from "node:fs";
 import { delimiter, join } from "node:path";
+import { isLegacyWslBashPath } from "@huranth/gama-ai/utils/platform";
 import { spawn, spawnSync } from "child_process";
 import { getBinDir } from "../config.ts";
+
+// TYPES AND CONSTANTS ---------------------------------------------------------
 
 export interface ShellConfig {
 	shell: string;
 	args: string[];
 	commandTransport?: "argv" | "stdin";
 }
+
+// CONSTANTS -------------------------------------------------------------------
 
 export const POWERSHELL_ARGS = [
 	"-NoProfile",
@@ -29,29 +36,46 @@ const gitBashSuffix = "\\Git\\bin\\bash.exe";
 
 const localGitBashSuffix = "\\Programs\\Git\\bin\\bash.exe";
 
+// API -------------------------------------------------------------------------
+
 export function sanitizeBinaryOutput(value: string): string {
-	return value.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFF9-\uFFFB]/g, "");
+	return value
+		.replace(
+			/[\u0090\u0098\u009D-\u009F][\s\S]*?(?:\u009C|\u0007|\u001B\\|$)/g,
+			"",
+		)
+		.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F\uFFF9-\uFFFB]/g, "");
 }
+
+// child pid
 
 export function trackDetachedChildPid(pid: number): void {
 	trackedDetachedChildPids.add(pid);
 }
 
+// child pid
+
 export function untrackDetachedChildPid(pid: number): void {
 	trackedDetachedChildPids.delete(pid);
 }
 
+// READER ----------------------------------------------------------------------
+
 export function getShellEnv(): NodeJS.ProcessEnv {
 	const binDir = getBinDir();
 
-	const pathKey = Object.keys(process.env).find((key) => key.toLowerCase() === "path") ?? "PATH";
+	const pathKey =
+		Object.keys(process.env).find((key) => key.toLowerCase() === "path") ??
+		"PATH";
 	const currentPath = process.env[pathKey] ?? "";
 	const pathEntries = currentPath.split(delimiter).filter(Boolean);
 
 	const comparePath = (value: string) =>
 		process.platform === "win32" ? value.toLowerCase() : value;
 
-	const hasBinDir = pathEntries.some((entry) => comparePath(entry) === comparePath(binDir));
+	const hasBinDir = pathEntries.some(
+		(entry) => comparePath(entry) === comparePath(binDir),
+	);
 	const pathParts = [binDir, currentPath].filter(Boolean);
 	const updatedPath = hasBinDir ? currentPath : pathParts.join(delimiter);
 
@@ -61,6 +85,8 @@ export function getShellEnv(): NodeJS.ProcessEnv {
 	};
 }
 
+// detached children
+
 export function killTrackedDetachedChildren(): void {
 	for (const pid of trackedDetachedChildPids) {
 		killProcessTree(pid);
@@ -69,12 +95,15 @@ export function killTrackedDetachedChildren(): void {
 	trackedDetachedChildPids.clear();
 }
 
+// shell config
+
 export function getShellConfig(customShellPath?: string): ShellConfig {
 	if (customShellPath) {
 		return getCustomShellConfig(customShellPath);
 	}
 
-	const platformConfig = process.platform === "win32" ? getWindowsShellConfig() : null;
+	const platformConfig =
+		process.platform === "win32" ? getWindowsShellConfig() : null;
 	if (platformConfig) {
 		return platformConfig;
 	}
@@ -82,12 +111,16 @@ export function getShellConfig(customShellPath?: string): ShellConfig {
 	return getPosixShellConfig();
 }
 
+// shell config
+
 export function getPowerShellConfig(): ShellConfig {
 	if (process.platform !== "win32") {
 		throw new Error(powershellMissingMessage);
 	}
 
-	const shell = findExecutableOnPath("pwsh.exe") ?? findExecutableOnPath("powershell.exe");
+	const shell =
+		findExecutableOnPath("pwsh.exe") ??
+		findExecutableOnPath("powershell.exe");
 	if (!shell) {
 		throw new Error(powershellLookupMessage);
 	}
@@ -95,10 +128,14 @@ export function getPowerShellConfig(): ShellConfig {
 	return { shell, args: [...POWERSHELL_ARGS] };
 }
 
+// DETECTION -------------------------------------------------------------------
+
 function firstMatchOn(stdout: string): string | undefined {
 	const firstLine = stdout.trim().split(/\r?\n/)[0];
 	return firstLine || undefined;
 }
+
+// executable path
 
 function findExecutableOnPath(executable: string): string | null {
 	const isWindows = process.platform === "win32";
@@ -122,10 +159,7 @@ function findExecutableOnPath(executable: string): string | null {
 	}
 }
 
-function isLegacyWslBashPath(path: string): boolean {
-	const normalized = path.replace(/\//g, "\\").toLowerCase();
-	return /^[a-z]:\\windows\\(?:system32|sysnative)\\bash\.exe$/.test(normalized);
-}
+// shell config
 
 function getBashShellConfig(shell: string): ShellConfig {
 	if (isLegacyWslBashPath(shell)) {
@@ -135,6 +169,8 @@ function getBashShellConfig(shell: string): ShellConfig {
 	return { shell, args: ["-c"] };
 }
 
+// shell config
+
 function getCustomShellConfig(customShellPath: string): ShellConfig {
 	if (!existsSync(customShellPath)) {
 		throw new Error("Invalid shell path");
@@ -142,6 +178,8 @@ function getCustomShellConfig(customShellPath: string): ShellConfig {
 
 	return getBashShellConfig(customShellPath);
 }
+
+// bash candidates
 
 function getGitBashCandidates(): string[] {
 	const paths: string[] = [];
@@ -157,7 +195,6 @@ function getGitBashCandidates(): string[] {
 		paths.push(`${programFilesX86}${gitBashSuffix}`);
 	}
 
-	// Per-user
 	if (localAppData) {
 		paths.push(`${localAppData}${localGitBashSuffix}`);
 	}
@@ -165,17 +202,13 @@ function getGitBashCandidates(): string[] {
 	return paths;
 }
 
-function buildMissingBashMessage(paths: string[]): string {
-	const searched = paths.map((path) => `  ${path}`).join("\n");
+// bash message
 
-	return (
-		`No bash shell found. Options:\n` +
-		`  1. Install Git for Windows: https://git-scm.com/download/win\n` +
-		`  2. Add your bash to PATH (Cygwin, MSYS2, etc.)\n` +
-		"  3. Set shellPath in settings.json\n\n" +
-		`Searched Git Bash in:\n${searched}`
-	);
+function buildMissingBashMessage(): string {
+	return "No bash found, install Git Bash";
 }
+
+// shell config
 
 function getWindowsShellConfig(): ShellConfig {
 	const paths = getGitBashCandidates();
@@ -191,8 +224,10 @@ function getWindowsShellConfig(): ShellConfig {
 		return getBashShellConfig(bashOnPath);
 	}
 
-	throw new Error(buildMissingBashMessage(paths));
+	throw new Error(buildMissingBashMessage());
 }
+
+// shell config
 
 function getPosixShellConfig(): ShellConfig {
 	if (existsSync("/bin/bash")) {
@@ -207,15 +242,21 @@ function getPosixShellConfig(): ShellConfig {
 	return { shell: "sh", args: ["-c"] };
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function killPosixProcess(pid: number): void {
 	try {
 		process.kill(-pid, "SIGKILL");
 	} catch {
 		try {
 			process.kill(pid, "SIGKILL");
-		} catch {}
+		} catch {
+			// cleanup
+		}
 	}
 }
+
+// process tree
 
 export function killProcessTree(pid: number): void {
 	if (process.platform !== "win32") {
@@ -234,9 +275,12 @@ export function killProcessTree(pid: number): void {
 			windowsHide: true,
 		});
 
-		child.once("error", () => {});
+		child.once("error", () => {
+			// ignore
+		});
 
-		// Keep-alive
 		if (typeof child.unref === "function") child.unref();
-	} catch {}
+	} catch {
+		// cleanup
+	}
 }

@@ -1,4 +1,8 @@
+// DISPOSE ---------------------------------------------------------------------
+
 export const DISPOSE_TIMEOUT_MS = 5_000;
+
+// dispose timeout
 
 export async function disposeWithTimeout(
 	dispose: () => Promise<void>,
