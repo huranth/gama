@@ -1,3 +1,5 @@
+// PICK ------------------------------------------------------------------------
+
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,8 +18,13 @@ import { RunSession } from "../src/core/session/session.ts";
 import { SessionStore } from "../src/core/sessions.ts";
 import { SettingsStore } from "../src/core/settings.ts";
 import { AuthStorage } from "../src/core/vault.ts";
-import { createModelRegistry, getModelRuntime } from "./model-run-test-utils.ts";
+import {
+	createModelRegistry,
+	getModelRuntime,
+} from "./model-run-test-utils.ts";
 import { createTestResourceLoader } from "./test-helpers.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const mockModels: Model<"anthropic-messages">[] = [
 	{
@@ -84,12 +91,15 @@ describe("parseModelPattern", () => {
 			expect(result.warning).toBeUndefined();
 		});
 
-		test("partial match returns best model with undefined thinking level", () => {
-			const result = parseModelPattern("sonnet", allModels);
-			expect(result.model?.id).toBe("claude-sonnet-4-5");
-			expect(result.thinkingLevel).toBeUndefined();
-			expect(result.warning).toBeUndefined();
-		});
+		test(
+			"partial match returns best model " + "with undefined thinking level",
+			() => {
+				const result = parseModelPattern("sonnet", allModels);
+				expect(result.model?.id).toBe("claude-sonnet-4-5");
+				expect(result.thinkingLevel).toBeUndefined();
+				expect(result.warning).toBeUndefined();
+			},
+		);
 
 		test("no match returns undefined model and thinking level", () => {
 			const result = parseModelPattern("nonexistent", allModels);
@@ -115,7 +125,15 @@ describe("parseModelPattern", () => {
 		});
 
 		test("all valid thinking levels work", () => {
-			for (const level of ["off", "minimal", "low", "medium", "high", "xhigh", "max"]) {
+			for (const level of [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max",
+			]) {
 				const result = parseModelPattern(`sonnet:${level}`, allModels);
 				expect(result.model?.id).toBe("claude-sonnet-4-5");
 				expect(result.thinkingLevel).toBe(level);
@@ -125,75 +143,126 @@ describe("parseModelPattern", () => {
 	});
 
 	describe("patterns with invalid thinking levels", () => {
-		test("sonnet:random returns sonnet with undefined thinking level and warning", () => {
-			const result = parseModelPattern("sonnet:random", allModels);
-			expect(result.model?.id).toBe("claude-sonnet-4-5");
-			expect(result.thinkingLevel).toBeUndefined();
-			expect(result.warning).toContain("Invalid thinking level");
-			expect(result.warning).toContain("random");
-		});
+		test(
+			"sonnet:random returns sonnet with undefined thinking level and " +
+				"warning",
+			() => {
+				const result = parseModelPattern("sonnet:random", allModels);
+				expect(result.model?.id).toBe("claude-sonnet-4-5");
+				expect(result.thinkingLevel).toBeUndefined();
+				expect(result.warning).toContain("Invalid thinking level");
+				expect(result.warning).toContain("random");
+			},
+		);
 
-		test("gpt-4o:invalid returns gpt-4o with undefined thinking level and warning", () => {
-			const result = parseModelPattern("gpt-4o:invalid", allModels);
-			expect(result.model?.id).toBe("gpt-4o");
-			expect(result.thinkingLevel).toBeUndefined();
-			expect(result.warning).toContain("Invalid thinking level");
-		});
+		test(
+			"gpt-4o:invalid returns gpt-4o with undefined thinking level and " +
+				"warning",
+			() => {
+				const result = parseModelPattern("gpt-4o:invalid", allModels);
+				expect(result.model?.id).toBe("gpt-4o");
+				expect(result.thinkingLevel).toBeUndefined();
+				expect(result.warning).toContain("Invalid thinking level");
+			},
+		);
 	});
 
 	describe("OpenRouter models with colons in IDs", () => {
-		test("qwen3-coder:exacto matches the model with undefined thinking level", () => {
-			const result = parseModelPattern("qwen/qwen3-coder:exacto", allModels);
-			expect(result.model?.id).toBe("qwen/qwen3-coder:exacto");
-			expect(result.thinkingLevel).toBeUndefined();
-			expect(result.warning).toBeUndefined();
-		});
+		test(
+			"qwen3-coder:exacto matches the model with undefined thinking " +
+				"level",
+			() => {
+				const result = parseModelPattern(
+					"qwen/qwen3-coder:exacto",
+					allModels,
+				);
+				expect(result.model?.id).toBe("qwen/qwen3-coder:exacto");
+				expect(result.thinkingLevel).toBeUndefined();
+				expect(result.warning).toBeUndefined();
+			},
+		);
 
-		test("openrouter/qwen/qwen3-coder:exacto matches with provider prefix", () => {
-			const result = parseModelPattern("openrouter/qwen/qwen3-coder:exacto", allModels);
-			expect(result.model?.id).toBe("qwen/qwen3-coder:exacto");
-			expect(result.model?.provider).toBe("openrouter");
-			expect(result.thinkingLevel).toBeUndefined();
-			expect(result.warning).toBeUndefined();
-		});
+		test(
+			"openrouter/qwen/qwen3-coder:exacto " + "matches with provider prefix",
+			() => {
+				const result = parseModelPattern(
+					"openrouter/qwen/qwen3-coder:exacto",
+					allModels,
+				);
+				expect(result.model?.id).toBe("qwen/qwen3-coder:exacto");
+				expect(result.model?.provider).toBe("openrouter");
+				expect(result.thinkingLevel).toBeUndefined();
+				expect(result.warning).toBeUndefined();
+			},
+		);
 
-		test("qwen3-coder:exacto:high matches model with high thinking level", () => {
-			const result = parseModelPattern("qwen/qwen3-coder:exacto:high", allModels);
-			expect(result.model?.id).toBe("qwen/qwen3-coder:exacto");
-			expect(result.thinkingLevel).toBe("high");
-			expect(result.warning).toBeUndefined();
-		});
+		test(
+			"qwen3-coder:exacto:high matches " + "model with high thinking level",
+			() => {
+				const result = parseModelPattern(
+					"qwen/qwen3-coder:exacto:high",
+					allModels,
+				);
+				expect(result.model?.id).toBe("qwen/qwen3-coder:exacto");
+				expect(result.thinkingLevel).toBe("high");
+				expect(result.warning).toBeUndefined();
+			},
+		);
 
-		test("openrouter/qwen/qwen3-coder:exacto:high matches with provider and thinking level", () => {
-			const result = parseModelPattern("openrouter/qwen/qwen3-coder:exacto:high", allModels);
-			expect(result.model?.id).toBe("qwen/qwen3-coder:exacto");
-			expect(result.model?.provider).toBe("openrouter");
-			expect(result.thinkingLevel).toBe("high");
-			expect(result.warning).toBeUndefined();
-		});
+		test(
+			"openrouter/qwen/qwen3-coder:exacto:high matches with provider and " +
+				"thinking level",
+			() => {
+				const result = parseModelPattern(
+					"openrouter/qwen/qwen3-coder:exacto:high",
+					allModels,
+				);
+				expect(result.model?.id).toBe("qwen/qwen3-coder:exacto");
+				expect(result.model?.provider).toBe("openrouter");
+				expect(result.thinkingLevel).toBe("high");
+				expect(result.warning).toBeUndefined();
+			},
+		);
 
-		test("gpt-4o:extended matches the extended model with undefined thinking level", () => {
-			const result = parseModelPattern("openai/gpt-4o:extended", allModels);
-			expect(result.model?.id).toBe("openai/gpt-4o:extended");
-			expect(result.thinkingLevel).toBeUndefined();
-			expect(result.warning).toBeUndefined();
-		});
+		test(
+			"gpt-4o:extended matches the extended model with undefined " +
+				"thinking level",
+			() => {
+				const result = parseModelPattern(
+					"openai/gpt-4o:extended",
+					allModels,
+				);
+				expect(result.model?.id).toBe("openai/gpt-4o:extended");
+				expect(result.thinkingLevel).toBeUndefined();
+				expect(result.warning).toBeUndefined();
+			},
+		);
 	});
 
 	describe("invalid thinking levels with OpenRouter models", () => {
-		test("qwen3-coder:exacto:random returns model with undefined thinking level and warning", () => {
-			const result = parseModelPattern("qwen/qwen3-coder:exacto:random", allModels);
-			expect(result.model?.id).toBe("qwen/qwen3-coder:exacto");
-			expect(result.thinkingLevel).toBeUndefined();
-			expect(result.warning).toContain("Invalid thinking level");
-			expect(result.warning).toContain("random");
-		});
+		test(
+			"qwen3-coder:exacto:random returns model with undefined thinking " +
+				"level and warning",
+			() => {
+				const result = parseModelPattern(
+					"qwen/qwen3-coder:exacto:random",
+					allModels,
+				);
+				expect(result.model?.id).toBe("qwen/qwen3-coder:exacto");
+				expect(result.thinkingLevel).toBeUndefined();
+				expect(result.warning).toContain("Invalid thinking level");
+				expect(result.warning).toContain("random");
+			},
+		);
 
 		test(
 			"qwen3-coder:exacto:high:random returns model with " +
 				"undefined thinking level and warning",
 			() => {
-				const result = parseModelPattern("qwen/qwen3-coder:exacto:high:random", allModels);
+				const result = parseModelPattern(
+					"qwen/qwen3-coder:exacto:high:random",
+					allModels,
+				);
 				expect(result.model?.id).toBe("qwen/qwen3-coder:exacto");
 				expect(result.thinkingLevel).toBeUndefined();
 				expect(result.warning).toContain("Invalid thinking level");
@@ -218,44 +287,50 @@ describe("parseModelPattern", () => {
 });
 
 describe("resolveModelScopeWithDiagnostics", () => {
-	test("returns scoped models and structured diagnostics without writing console warnings", async () => {
-		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-		try {
-			const registry = {
-				getAvailable: () => allModels,
-			} as unknown as Parameters<typeof resolveModelScopeWithDiagnostics>[1];
+	test(
+		"returns scoped models and structured diagnostics without writing " +
+			"console warnings",
+		async () => {
+			const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+			try {
+				const registry = {
+					getAvailable: () => allModels,
+				} as unknown as Parameters<
+					typeof resolveModelScopeWithDiagnostics
+				>[1];
 
-			const result = await resolveModelScopeWithDiagnostics(
-				["sonnet:high", "gpt-4o:invalid", "missing"],
-				registry,
-			);
+				const result = await resolveModelScopeWithDiagnostics(
+					["sonnet:high", "gpt-4o:invalid", "missing"],
+					registry,
+				);
 
-			expect(result.scopedModels.map((scoped) => scoped.model.id)).toEqual([
-				"claude-sonnet-4-5",
-				"gpt-4o",
-			]);
-			expect(result.scopedModels[0].thinkingLevel).toBe("high");
-			expect(result.scopedModels[1].thinkingLevel).toBeUndefined();
-			expect(result.diagnostics).toEqual([
-				{
-					type: "warning",
-					message:
-						'Invalid thinking level "invalid" in pattern "gpt-4o:invalid". Using default instead.',
-					code: "invalid-thinking-level",
-					pattern: "gpt-4o:invalid",
-				},
-				{
-					type: "warning",
-					message: 'No models match pattern "missing"',
-					code: "no-match",
-					pattern: "missing",
-				},
-			]);
-			expect(warn).not.toHaveBeenCalled();
-		} finally {
-			warn.mockRestore();
-		}
-	});
+				expect(
+					result.scopedModels.map((scoped) => scoped.model.id),
+				).toEqual(["claude-sonnet-4-5", "gpt-4o"]);
+				expect(result.scopedModels[0].thinkingLevel).toBe("high");
+				expect(result.scopedModels[1].thinkingLevel).toBeUndefined();
+				expect(result.diagnostics).toEqual([
+					{
+						type: "warning",
+						message:
+							'Invalid thinking level "invalid" in pattern ' +
+							'"gpt-4o:invalid". Using default instead',
+						code: "invalid-thinking-level",
+						pattern: "gpt-4o:invalid",
+					},
+					{
+						type: "warning",
+						message: 'No models match pattern "missing"',
+						code: "no-match",
+						pattern: "missing",
+					},
+				]);
+				expect(warn).not.toHaveBeenCalled();
+			} finally {
+				warn.mockRestore();
+			}
+		},
+	);
 
 	test("resolveModelScope preserves CLI warning output", async () => {
 		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -268,37 +343,45 @@ describe("resolveModelScopeWithDiagnostics", () => {
 
 			expect(scopedModels).toEqual([]);
 			expect(warn).toHaveBeenCalledOnce();
-			expect(warn.mock.calls[0][0]).toContain('Warning: No models match pattern "missing"');
+			expect(warn.mock.calls[0][0]).toContain(
+				'Warning: No models match pattern "missing"',
+			);
 		} finally {
 			warn.mockRestore();
 		}
 	});
 
-	test("resolves bracketed model ids as exact references before glob matching", async () => {
-		const bracketedModel: Model<"anthropic-messages"> = {
-			id: "bracketed-model[1m]",
-			name: "Bracketed Model",
-			api: "anthropic-messages",
-			provider: "custom",
-			baseUrl: "https://example.invalid",
-			reasoning: true,
-			input: ["text"],
-			cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1 },
-			contextWindow: 128000,
-			maxTokens: 8192,
-		};
-		const registry = {
-			getAvailable: () => [...allModels, bracketedModel],
-		} as unknown as Parameters<typeof resolveModelScopeWithDiagnostics>[1];
+	test(
+		"resolves bracketed model ids as exact references before glob " +
+			"matching",
+		async () => {
+			const bracketedModel: Model<"anthropic-messages"> = {
+				id: "bracketed-model[1m]",
+				name: "Bracketed Model",
+				api: "anthropic-messages",
+				provider: "custom",
+				baseUrl: "https://example.invalid",
+				reasoning: true,
+				input: ["text"],
+				cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1 },
+				contextWindow: 128000,
+				maxTokens: 8192,
+			};
+			const registry = {
+				getAvailable: () => [...allModels, bracketedModel],
+			} as unknown as Parameters<typeof resolveModelScopeWithDiagnostics>[1];
 
-		const result = await resolveModelScopeWithDiagnostics(
-			["custom/bracketed-model[1m]"],
-			registry,
-		);
+			const result = await resolveModelScopeWithDiagnostics(
+				["custom/bracketed-model[1m]"],
+				registry,
+			);
 
-		expect(result.scopedModels.map((scoped) => scoped.model.id)).toEqual(["bracketed-model[1m]"]);
-		expect(result.diagnostics).toEqual([]);
-	});
+			expect(result.scopedModels.map((scoped) => scoped.model.id)).toEqual([
+				"bracketed-model[1m]",
+			]);
+			expect(result.diagnostics).toEqual([]);
+		},
+	);
 
 	test(
 		"resolves bracketed model ids with thinking levels as exact " +
@@ -366,67 +449,83 @@ describe("resolveCliModel", () => {
 		expect(result.model?.id).toBe("gpt-4o");
 	});
 
-	test("supports --model <pattern>:<thinking> (without explicit --thinking)", () => {
-		const registry = {
-			getModels: () => allModels,
-		} as unknown as Parameters<typeof resolveCliModel>[0]["modelRuntime"];
+	test(
+		"supports --model <pattern>:<thinking> " +
+			"(without explicit --thinking)",
+		() => {
+			const registry = {
+				getModels: () => allModels,
+			} as unknown as Parameters<typeof resolveCliModel>[0]["modelRuntime"];
 
-		const result = resolveCliModel({
-			cliModel: "sonnet:high",
-			modelRuntime: registry,
-		});
+			const result = resolveCliModel({
+				cliModel: "sonnet:high",
+				modelRuntime: registry,
+			});
 
-		expect(result.error).toBeUndefined();
-		expect(result.model?.id).toBe("claude-sonnet-4-5");
-		expect(result.thinkingLevel).toBe("high");
-	});
+			expect(result.error).toBeUndefined();
+			expect(result.model?.id).toBe("claude-sonnet-4-5");
+			expect(result.thinkingLevel).toBe("high");
+		},
+	);
 
-	test("prefers exact model id match over provider inference (OpenRouter-style ids)", () => {
-		const registry = {
-			getModels: () => allModels,
-		} as unknown as Parameters<typeof resolveCliModel>[0]["modelRuntime"];
+	test(
+		"prefers exact model id match over provider inference " +
+			"(OpenRouter-style ids)",
+		() => {
+			const registry = {
+				getModels: () => allModels,
+			} as unknown as Parameters<typeof resolveCliModel>[0]["modelRuntime"];
 
-		const result = resolveCliModel({
-			cliModel: "openai/gpt-4o:extended",
-			modelRuntime: registry,
-		});
+			const result = resolveCliModel({
+				cliModel: "openai/gpt-4o:extended",
+				modelRuntime: registry,
+			});
 
-		expect(result.error).toBeUndefined();
-		expect(result.model?.provider).toBe("openrouter");
-		expect(result.model?.id).toBe("openai/gpt-4o:extended");
-	});
+			expect(result.error).toBeUndefined();
+			expect(result.model?.provider).toBe("openrouter");
+			expect(result.model?.id).toBe("openai/gpt-4o:extended");
+		},
+	);
 
-	test("does not strip invalid :suffix as thinking level in --model (treat as raw id)", () => {
-		const registry = {
-			getModels: () => allModels,
-		} as unknown as Parameters<typeof resolveCliModel>[0]["modelRuntime"];
+	test(
+		"does not strip invalid :suffix as thinking level in --model (treat " +
+			"as raw id)",
+		() => {
+			const registry = {
+				getModels: () => allModels,
+			} as unknown as Parameters<typeof resolveCliModel>[0]["modelRuntime"];
 
-		const result = resolveCliModel({
-			cliProvider: "openai",
-			cliModel: "gpt-4o:extended",
-			modelRuntime: registry,
-		});
+			const result = resolveCliModel({
+				cliProvider: "openai",
+				cliModel: "gpt-4o:extended",
+				modelRuntime: registry,
+			});
 
-		expect(result.error).toBeUndefined();
-		expect(result.model?.provider).toBe("openai");
-		expect(result.model?.id).toBe("gpt-4o:extended");
-	});
+			expect(result.error).toBeUndefined();
+			expect(result.model?.provider).toBe("openai");
+			expect(result.model?.id).toBe("gpt-4o:extended");
+		},
+	);
 
-	test("allows custom model ids for explicit providers without double prefixing", () => {
-		const registry = {
-			getModels: () => allModels,
-		} as unknown as Parameters<typeof resolveCliModel>[0]["modelRuntime"];
+	test(
+		"allows custom model ids for explicit providers without double " +
+			"prefixing",
+		() => {
+			const registry = {
+				getModels: () => allModels,
+			} as unknown as Parameters<typeof resolveCliModel>[0]["modelRuntime"];
 
-		const result = resolveCliModel({
-			cliProvider: "openrouter",
-			cliModel: "openrouter/openai/ghost-model",
-			modelRuntime: registry,
-		});
+			const result = resolveCliModel({
+				cliProvider: "openrouter",
+				cliModel: "openrouter/openai/ghost-model",
+				modelRuntime: registry,
+			});
 
-		expect(result.error).toBeUndefined();
-		expect(result.model?.provider).toBe("openrouter");
-		expect(result.model?.id).toBe("openai/ghost-model");
-	});
+			expect(result.error).toBeUndefined();
+			expect(result.model?.provider).toBe("openrouter");
+			expect(result.model?.id).toBe("openai/ghost-model");
+		},
+	);
 
 	test("returns a clear error when there are no models", () => {
 		const registry = {
@@ -443,33 +542,38 @@ describe("resolveCliModel", () => {
 		expect(result.error).toContain("No models");
 	});
 
-	test("prefers the sole authenticated provider for an ambiguous bare exact model id", () => {
-		const azureModel: Model<"anthropic-messages"> = {
-			...mockModels[1],
-			id: "gpt-5.6-sol",
-			name: "GPT 5.6 Sol",
-			provider: "azure-openai-responses",
-		};
-		const codexModel: Model<"anthropic-messages"> = {
-			...mockModels[1],
-			id: "gpt-5.6-sol",
-			name: "GPT 5.6 Sol",
-			provider: "openai-codex",
-		};
-		const registry = {
-			getModels: () => [azureModel, codexModel],
-			hasConfiguredAuth: (provider: string) => provider === "openai-codex",
-		} as unknown as Parameters<typeof resolveCliModel>[0]["modelRuntime"];
+	test(
+		"prefers the sole authenticated provider for an ambiguous bare exact " +
+			"model id",
+		() => {
+			const azureModel: Model<"anthropic-messages"> = {
+				...mockModels[1],
+				id: "gpt-5.6-sol",
+				name: "GPT 5.6 Sol",
+				provider: "azure-openai-responses",
+			};
+			const codexModel: Model<"anthropic-messages"> = {
+				...mockModels[1],
+				id: "gpt-5.6-sol",
+				name: "GPT 5.6 Sol",
+				provider: "openai-codex",
+			};
+			const registry = {
+				getModels: () => [azureModel, codexModel],
+				hasConfiguredAuth: (provider: string) =>
+					provider === "openai-codex",
+			} as unknown as Parameters<typeof resolveCliModel>[0]["modelRuntime"];
 
-		const result = resolveCliModel({
-			cliModel: "gpt-5.6-sol",
-			modelRuntime: registry,
-		});
+			const result = resolveCliModel({
+				cliModel: "gpt-5.6-sol",
+				modelRuntime: registry,
+			});
 
-		expect(result.error).toBeUndefined();
-		expect(result.model?.provider).toBe("openai-codex");
-		expect(result.model?.id).toBe("gpt-5.6-sol");
-	});
+			expect(result.error).toBeUndefined();
+			expect(result.model?.provider).toBe("openai-codex");
+			expect(result.model?.id).toBe("gpt-5.6-sol");
+		},
+	);
 
 	test(
 		"requires an explicit provider for an ambiguous bare exact " +
@@ -498,107 +602,117 @@ describe("resolveCliModel", () => {
 			});
 
 			expect(result.model).toBeUndefined();
-			expect(result.error).toContain('Model "gpt-5.6-sol" is ambiguous across providers');
-			expect(result.error).toContain("azure-openai-responses/gpt-5.6-sol");
-			expect(result.error).toContain("openai-codex/gpt-5.6-sol");
-			expect(result.error).toContain("Use --provider or provider/model");
+			expect(result.error).toBe(
+				'Ambiguous model "gpt-5.6-sol", use --provider',
+			);
 		},
 	);
 
-	test("prefers provider/model split over gateway model with matching id", () => {
-		const zaiModel: Model<"anthropic-messages"> = {
-			id: "glm-5",
-			name: "GLM-5",
-			api: "anthropic-messages",
-			provider: "zai",
-			baseUrl: "https://open.bigmodel.cn/api/paas/v4",
-			reasoning: true,
-			input: ["text"],
-			cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1 },
-			contextWindow: 128000,
-			maxTokens: 8192,
-		};
-		const gatewayModel: Model<"anthropic-messages"> = {
-			id: "zai/glm-5",
-			name: "GLM-5",
-			api: "anthropic-messages",
-			provider: "vercel-ai-gateway",
-			baseUrl: "https://ai-gateway.vercel.sh",
-			reasoning: true,
-			input: ["text"],
-			cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1 },
-			contextWindow: 128000,
-			maxTokens: 8192,
-		};
-		const registry = {
-			getModels: () => [...allModels, zaiModel, gatewayModel],
-			hasConfiguredAuth: () => true,
-		} as unknown as Parameters<typeof resolveCliModel>[0]["modelRuntime"];
+	test(
+		"prefers provider/model split over " + "gateway model with matching id",
+		() => {
+			const zaiModel: Model<"anthropic-messages"> = {
+				id: "glm-5",
+				name: "GLM-5",
+				api: "anthropic-messages",
+				provider: "zai",
+				baseUrl: "https://open.bigmodel.cn/api/paas/v4",
+				reasoning: true,
+				input: ["text"],
+				cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1 },
+				contextWindow: 128000,
+				maxTokens: 8192,
+			};
+			const gatewayModel: Model<"anthropic-messages"> = {
+				id: "zai/glm-5",
+				name: "GLM-5",
+				api: "anthropic-messages",
+				provider: "vercel-ai-gateway",
+				baseUrl: "https://ai-gateway.vercel.sh",
+				reasoning: true,
+				input: ["text"],
+				cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1 },
+				contextWindow: 128000,
+				maxTokens: 8192,
+			};
+			const registry = {
+				getModels: () => [...allModels, zaiModel, gatewayModel],
+				hasConfiguredAuth: () => true,
+			} as unknown as Parameters<typeof resolveCliModel>[0]["modelRuntime"];
 
-		const result = resolveCliModel({
-			cliModel: "zai/glm-5",
-			modelRuntime: registry,
-		});
+			const result = resolveCliModel({
+				cliModel: "zai/glm-5",
+				modelRuntime: registry,
+			});
 
-		expect(result.error).toBeUndefined();
-		expect(result.model?.provider).toBe("zai");
-		expect(result.model?.id).toBe("glm-5");
-	});
+			expect(result.error).toBeUndefined();
+			expect(result.model?.provider).toBe("zai");
+			expect(result.model?.id).toBe("glm-5");
+		},
+	);
 
-	test("prefers an authenticated exact raw model id over an unauthenticated inferred provider", () => {
-		const commandcodeModel: Model<"anthropic-messages"> = {
-			id: "xiaomi/mimo-v2.5-pro",
-			name: "Xiaomi MiMo via Commandcode",
-			api: "anthropic-messages",
-			provider: "commandcode",
-			baseUrl: "https://example.invalid",
-			reasoning: false,
-			input: ["text"],
-			cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1 },
-			contextWindow: 128000,
-			maxTokens: 8192,
-		};
-		const xiaomiModel: Model<"anthropic-messages"> = {
-			id: "mimo-v2.5-pro",
-			name: "Xiaomi MiMo",
-			api: "anthropic-messages",
-			provider: "xiaomi",
-			baseUrl: "https://api.xiaomimimo.com",
-			reasoning: false,
-			input: ["text"],
-			cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1 },
-			contextWindow: 128000,
-			maxTokens: 8192,
-		};
-		const registry = {
-			getModels: () => [...allModels, commandcodeModel, xiaomiModel],
-			hasConfiguredAuth: (provider: string) => provider === "commandcode",
-		} as unknown as Parameters<typeof resolveCliModel>[0]["modelRuntime"];
+	test(
+		"prefers an authenticated exact raw model id over an unauthenticated " +
+			"inferred provider",
+		() => {
+			const commandcodeModel: Model<"anthropic-messages"> = {
+				id: "xiaomi/mimo-v2.5-pro",
+				name: "Xiaomi MiMo via Commandcode",
+				api: "anthropic-messages",
+				provider: "commandcode",
+				baseUrl: "https://example.invalid",
+				reasoning: false,
+				input: ["text"],
+				cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1 },
+				contextWindow: 128000,
+				maxTokens: 8192,
+			};
+			const xiaomiModel: Model<"anthropic-messages"> = {
+				id: "mimo-v2.5-pro",
+				name: "Xiaomi MiMo",
+				api: "anthropic-messages",
+				provider: "xiaomi",
+				baseUrl: "https://api.xiaomimimo.com",
+				reasoning: false,
+				input: ["text"],
+				cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1 },
+				contextWindow: 128000,
+				maxTokens: 8192,
+			};
+			const registry = {
+				getModels: () => [...allModels, commandcodeModel, xiaomiModel],
+				hasConfiguredAuth: (provider: string) => provider === "commandcode",
+			} as unknown as Parameters<typeof resolveCliModel>[0]["modelRuntime"];
 
-		const result = resolveCliModel({
-			cliModel: "xiaomi/mimo-v2.5-pro",
-			modelRuntime: registry,
-		});
+			const result = resolveCliModel({
+				cliModel: "xiaomi/mimo-v2.5-pro",
+				modelRuntime: registry,
+			});
 
-		expect(result.error).toBeUndefined();
-		expect(result.model?.provider).toBe("commandcode");
-		expect(result.model?.id).toBe("xiaomi/mimo-v2.5-pro");
-	});
+			expect(result.error).toBeUndefined();
+			expect(result.model?.provider).toBe("commandcode");
+			expect(result.model?.id).toBe("xiaomi/mimo-v2.5-pro");
+		},
+	);
 
-	test("resolves provider-prefixed fuzzy patterns (openrouter/qwen -> openrouter model)", () => {
-		const registry = {
-			getModels: () => allModels,
-		} as unknown as Parameters<typeof resolveCliModel>[0]["modelRuntime"];
+	test(
+		"resolves provider-prefixed fuzzy patterns (openrouter/qwen -> " +
+			"openrouter model)",
+		() => {
+			const registry = {
+				getModels: () => allModels,
+			} as unknown as Parameters<typeof resolveCliModel>[0]["modelRuntime"];
 
-		const result = resolveCliModel({
-			cliModel: "openrouter/qwen",
-			modelRuntime: registry,
-		});
+			const result = resolveCliModel({
+				cliModel: "openrouter/qwen",
+				modelRuntime: registry,
+			});
 
-		expect(result.error).toBeUndefined();
-		expect(result.model?.provider).toBe("openrouter");
-		expect(result.model?.id).toBe("qwen/qwen3-coder:exacto");
-	});
+			expect(result.error).toBeUndefined();
+			expect(result.model?.provider).toBe("openrouter");
+			expect(result.model?.id).toBe("qwen/qwen3-coder:exacto");
+		},
+	);
 
 	describe("custom model fallback with :thinking suffix (#5552)", () => {
 		const neuralwattModel: Model<"anthropic-messages"> = {
@@ -616,45 +730,64 @@ describe("resolveCliModel", () => {
 
 		const modelsWithNeuralwatt = [...allModels, neuralwattModel];
 
-		test("strips :thinking suffix from custom model id in fallback path", () => {
-			const registry = {
-				getModels: () => modelsWithNeuralwatt,
-			} as unknown as Parameters<typeof resolveCliModel>[0]["modelRuntime"];
+		test(
+			"strips :thinking suffix from " + "custom model id in fallback path",
+			() => {
+				const registry = {
+					getModels: () => modelsWithNeuralwatt,
+				} as unknown as Parameters<
+					typeof resolveCliModel
+				>[0]["modelRuntime"];
 
-			const result = resolveCliModel({
-				cliModel: "neuralwatt/zai-org/GLM-5.1-FP8:high",
-				modelRuntime: registry,
-			});
+				const result = resolveCliModel({
+					cliModel: "neuralwatt/zai-org/GLM-5.1-FP8:high",
+					modelRuntime: registry,
+				});
 
-			expect(result.error).toBeUndefined();
-			expect(result.model?.provider).toBe("neuralwatt");
-			expect(result.model?.id).toBe("zai-org/GLM-5.1-FP8");
-			expect(result.model?.reasoning).toBe(true);
-			expect(result.thinkingLevel).toBe("high");
-		});
+				expect(result.error).toBeUndefined();
+				expect(result.model?.provider).toBe("neuralwatt");
+				expect(result.model?.id).toBe("zai-org/GLM-5.1-FP8");
+				expect(result.model?.reasoning).toBe(true);
+				expect(result.thinkingLevel).toBe("high");
+			},
+		);
 
-		test("custom model without thinking suffix works normally in fallback path", () => {
-			const registry = {
-				getModels: () => modelsWithNeuralwatt,
-			} as unknown as Parameters<typeof resolveCliModel>[0]["modelRuntime"];
+		test(
+			"custom model without thinking suffix works normally in fallback " +
+				"path",
+			() => {
+				const registry = {
+					getModels: () => modelsWithNeuralwatt,
+				} as unknown as Parameters<
+					typeof resolveCliModel
+				>[0]["modelRuntime"];
 
-			const result = resolveCliModel({
-				cliModel: "neuralwatt/zai-org/GLM-5.1-FP8",
-				modelRuntime: registry,
-			});
+				const result = resolveCliModel({
+					cliModel: "neuralwatt/zai-org/GLM-5.1-FP8",
+					modelRuntime: registry,
+				});
 
-			expect(result.error).toBeUndefined();
-			expect(result.model?.provider).toBe("neuralwatt");
-			expect(result.model?.id).toBe("zai-org/GLM-5.1-FP8");
-			expect(result.thinkingLevel).toBeUndefined();
-		});
+				expect(result.error).toBeUndefined();
+				expect(result.model?.provider).toBe("neuralwatt");
+				expect(result.model?.id).toBe("zai-org/GLM-5.1-FP8");
+				expect(result.thinkingLevel).toBeUndefined();
+			},
+		);
 
 		test("all valid thinking levels work in fallback path", () => {
 			const registry = {
 				getModels: () => modelsWithNeuralwatt,
 			} as unknown as Parameters<typeof resolveCliModel>[0]["modelRuntime"];
 
-			for (const level of ["off", "minimal", "low", "medium", "high", "xhigh", "max"]) {
+			for (const level of [
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max",
+			]) {
 				const result = resolveCliModel({
 					cliModel: `neuralwatt/zai-org/GLM-5.1-FP8:${level}`,
 					modelRuntime: registry,
@@ -666,212 +799,241 @@ describe("resolveCliModel", () => {
 			}
 		});
 
-		test("invalid thinking suffix on custom model is treated as part of model id", () => {
-			const registry = {
-				getModels: () => modelsWithNeuralwatt,
-			} as unknown as Parameters<typeof resolveCliModel>[0]["modelRuntime"];
+		test(
+			"invalid thinking suffix on custom model is treated as part of " +
+				"model id",
+			() => {
+				const registry = {
+					getModels: () => modelsWithNeuralwatt,
+				} as unknown as Parameters<
+					typeof resolveCliModel
+				>[0]["modelRuntime"];
 
-			const result = resolveCliModel({
-				cliModel: "neuralwatt/zai-org/GLM-5.1-FP8:banana",
-				modelRuntime: registry,
-			});
+				const result = resolveCliModel({
+					cliModel: "neuralwatt/zai-org/GLM-5.1-FP8:banana",
+					modelRuntime: registry,
+				});
 
-			expect(result.error).toBeUndefined();
-			expect(result.model?.provider).toBe("neuralwatt");
-			expect(result.model?.id).toBe("zai-org/GLM-5.1-FP8:banana");
-			expect(result.thinkingLevel).toBeUndefined();
-		});
+				expect(result.error).toBeUndefined();
+				expect(result.model?.provider).toBe("neuralwatt");
+				expect(result.model?.id).toBe("zai-org/GLM-5.1-FP8:banana");
+				expect(result.thinkingLevel).toBeUndefined();
+			},
+		);
 
-		test("explicit --provider with custom model:thinking strips suffix correctly", () => {
-			const registry = {
-				getModels: () => modelsWithNeuralwatt,
-			} as unknown as Parameters<typeof resolveCliModel>[0]["modelRuntime"];
+		test(
+			"explicit --provider with custom model:thinking strips suffix " +
+				"correctly",
+			() => {
+				const registry = {
+					getModels: () => modelsWithNeuralwatt,
+				} as unknown as Parameters<
+					typeof resolveCliModel
+				>[0]["modelRuntime"];
 
-			const result = resolveCliModel({
-				cliProvider: "neuralwatt",
-				cliModel: "zai-org/GLM-5.1-FP8:high",
-				modelRuntime: registry,
-			});
+				const result = resolveCliModel({
+					cliProvider: "neuralwatt",
+					cliModel: "zai-org/GLM-5.1-FP8:high",
+					modelRuntime: registry,
+				});
 
-			expect(result.error).toBeUndefined();
-			expect(result.model?.provider).toBe("neuralwatt");
-			expect(result.model?.id).toBe("zai-org/GLM-5.1-FP8");
-			expect(result.thinkingLevel).toBe("high");
-		});
+				expect(result.error).toBeUndefined();
+				expect(result.model?.provider).toBe("neuralwatt");
+				expect(result.model?.id).toBe("zai-org/GLM-5.1-FP8");
+				expect(result.thinkingLevel).toBe("high");
+			},
+		);
 
-		test("with explicit --thinking, :suffix is kept as part of model id", () => {
-			const registry = {
-				getModels: () => modelsWithNeuralwatt,
-			} as unknown as Parameters<typeof resolveCliModel>[0]["modelRuntime"];
+		test(
+			"with explicit --thinking, :suffix " + "is kept as part of model id",
+			() => {
+				const registry = {
+					getModels: () => modelsWithNeuralwatt,
+				} as unknown as Parameters<
+					typeof resolveCliModel
+				>[0]["modelRuntime"];
 
-			const result = resolveCliModel({
-				cliModel: "neuralwatt/zai-org/GLM-5.1-FP8:high",
-				cliThinking: "medium",
-				modelRuntime: registry,
-			});
+				const result = resolveCliModel({
+					cliModel: "neuralwatt/zai-org/GLM-5.1-FP8:high",
+					cliThinking: "medium",
+					modelRuntime: registry,
+				});
 
-			expect(result.error).toBeUndefined();
-			expect(result.model?.provider).toBe("neuralwatt");
-			expect(result.model?.id).toBe("zai-org/GLM-5.1-FP8:high");
-			expect(result.thinkingLevel).toBeUndefined();
-		});
+				expect(result.error).toBeUndefined();
+				expect(result.model?.provider).toBe("neuralwatt");
+				expect(result.model?.id).toBe("zai-org/GLM-5.1-FP8:high");
+				expect(result.thinkingLevel).toBeUndefined();
+			},
+		);
 	});
 });
 
 describe("default model selection", () => {
-	test("findInitialModel accepts explicit provider custom model ids", async () => {
-		const registry = {
-			getModels: () => allModels,
-		} as unknown as Parameters<typeof findInitialModel>[0]["modelRuntime"];
+	test(
+		"findInitialModel accepts explicit " + "provider custom model ids",
+		async () => {
+			const registry = {
+				getModels: () => allModels,
+			} as unknown as Parameters<typeof findInitialModel>[0]["modelRuntime"];
 
-		const result = await findInitialModel({
-			cliProvider: "openrouter",
-			cliModel: "openrouter/openai/ghost-model",
-			scopedModels: [],
-			isContinuing: false,
-			modelRuntime: registry,
-		});
+			const result = await findInitialModel({
+				cliProvider: "openrouter",
+				cliModel: "openrouter/openai/ghost-model",
+				scopedModels: [],
+				isContinuing: false,
+				modelRuntime: registry,
+			});
 
-		expect(result.model?.provider).toBe("openrouter");
-		expect(result.model?.id).toBe("openai/ghost-model");
-	});
+			expect(result.model?.provider).toBe("openrouter");
+			expect(result.model?.id).toBe("openai/ghost-model");
+		},
+	);
 
-	test("findInitialModel selects ai-gateway default when available", async () => {
-		const aiGatewayModel: Model<"anthropic-messages"> = {
-			id: "anthropic/claude-opus-4-6",
-			name: "Claude Opus 4.6",
-			api: "anthropic-messages",
-			provider: "vercel-ai-gateway",
-			baseUrl: "https://ai-gateway.vercel.sh",
-			reasoning: true,
-			input: ["text", "image"],
-			cost: { input: 5, output: 15, cacheRead: 0.5, cacheWrite: 5 },
-			contextWindow: 200000,
-			maxTokens: 8192,
-		};
+	test(
+		"findInitialModel selects " + "ai-gateway default when available",
+		async () => {
+			const aiGatewayModel: Model<"anthropic-messages"> = {
+				id: "anthropic/claude-opus-4-6",
+				name: "Claude Opus 4.6",
+				api: "anthropic-messages",
+				provider: "vercel-ai-gateway",
+				baseUrl: "https://ai-gateway.vercel.sh",
+				reasoning: true,
+				input: ["text", "image"],
+				cost: { input: 5, output: 15, cacheRead: 0.5, cacheWrite: 5 },
+				contextWindow: 200000,
+				maxTokens: 8192,
+			};
 
-		const registry = {
-			getAvailableSnapshot: () => [aiGatewayModel],
-		} as unknown as Parameters<typeof findInitialModel>[0]["modelRuntime"];
+			const registry = {
+				getAvailableSnapshot: () => [aiGatewayModel],
+			} as unknown as Parameters<typeof findInitialModel>[0]["modelRuntime"];
 
-		const result = await findInitialModel({
-			scopedModels: [],
-			isContinuing: false,
-			modelRuntime: registry,
-		});
+			const result = await findInitialModel({
+				scopedModels: [],
+				isContinuing: false,
+				modelRuntime: registry,
+			});
 
-		expect(result.model?.provider).toBe("vercel-ai-gateway");
-		expect(result.model?.id).toBe("anthropic/claude-opus-4-6");
-	});
+			expect(result.model?.provider).toBe("vercel-ai-gateway");
+			expect(result.model?.id).toBe("anthropic/claude-opus-4-6");
+		},
+	);
 
-	test("findInitialModel ignores an unauthenticated saved default", async () => {
-		const savedDeepSeekModel: Model<"anthropic-messages"> = {
-			id: "deepseek-v4-flash",
-			name: "DeepSeek V4 Flash",
-			api: "anthropic-messages",
-			provider: "deepseek",
-			baseUrl: "https://api.deepseek.com",
-			reasoning: true,
-			input: ["text"],
-			cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1 },
-			contextWindow: 128000,
-			maxTokens: 8192,
-		};
-		const localDeepSeekModel: Model<"anthropic-messages"> = {
-			...savedDeepSeekModel,
-			provider: "spark-two",
-			baseUrl: "http://spark-two:8000/v1",
-		};
-		const registry = {
-			getModel: (provider: string, modelId: string) =>
-				provider === savedDeepSeekModel.provider && modelId === savedDeepSeekModel.id
-					? savedDeepSeekModel
-					: undefined,
-			hasConfiguredAuth: (provider: string) => provider === "spark-two",
-			getAvailableSnapshot: () => [localDeepSeekModel],
-		} as unknown as Parameters<typeof findInitialModel>[0]["modelRuntime"];
+	test(
+		"findInitialModel ignores an " + "unauthenticated saved default",
+		async () => {
+			const savedDeepSeekModel: Model<"anthropic-messages"> = {
+				id: "deepseek-v4-flash",
+				name: "DeepSeek V4 Flash",
+				api: "anthropic-messages",
+				provider: "deepseek",
+				baseUrl: "https://api.deepseek.com",
+				reasoning: true,
+				input: ["text"],
+				cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1 },
+				contextWindow: 128000,
+				maxTokens: 8192,
+			};
+			const localDeepSeekModel: Model<"anthropic-messages"> = {
+				...savedDeepSeekModel,
+				provider: "spark-two",
+				baseUrl: "http://spark-two:8000/v1",
+			};
+			const registry = {
+				getModel: (provider: string, modelId: string) =>
+					provider === savedDeepSeekModel.provider &&
+					modelId === savedDeepSeekModel.id
+						? savedDeepSeekModel
+						: undefined,
+				hasConfiguredAuth: (provider: string) => provider === "spark-two",
+				getAvailableSnapshot: () => [localDeepSeekModel],
+			} as unknown as Parameters<typeof findInitialModel>[0]["modelRuntime"];
 
-		const result = await findInitialModel({
-			scopedModels: [],
-			isContinuing: false,
-			defaultProvider: "deepseek",
-			defaultModelId: "deepseek-v4-flash",
-			modelRuntime: registry,
-		});
+			const result = await findInitialModel({
+				scopedModels: [],
+				isContinuing: false,
+				defaultProvider: "deepseek",
+				defaultModelId: "deepseek-v4-flash",
+				modelRuntime: registry,
+			});
 
-		expect(result.model?.provider).toBe("spark-two");
-		expect(result.model?.id).toBe("deepseek-v4-flash");
-		expect(result.fallbackMessage).toContain(
-			"Could not restore model deepseek/deepseek-v4-flash",
-		);
-		expect(result.fallbackMessage).toContain("no auth configured");
-		expect(result.fallbackMessage).toContain("spark-two/deepseek-v4-flash");
-	});
+			expect(result.model?.provider).toBe("spark-two");
+			expect(result.model?.id).toBe("deepseek-v4-flash");
+			expect(result.fallbackMessage).toContain("Saved model lacks auth");
+			expect(result.fallbackMessage).toContain(
+				"spark-two/deepseek-v4-flash",
+			);
+		},
+	);
 
-	test("findInitialModel reports a saved default that no longer exists", async () => {
-		const fallback: Model<"anthropic-messages"> = {
-			id: "claude-sonnet-4-6",
-			name: "Claude Sonnet 4.6",
-			api: "anthropic-messages",
-			provider: "tokenharbor",
-			baseUrl: "https://tokenharbor.ai/v1",
-			reasoning: false,
-			input: ["text"],
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-			contextWindow: 1000000,
-			maxTokens: 32000,
-		};
-		const registry = {
-			getModel: () => undefined,
-			hasConfiguredAuth: () => true,
-			getAvailableSnapshot: () => [fallback],
-		} as unknown as Parameters<typeof findInitialModel>[0]["modelRuntime"];
+	test(
+		"findInitialModel reports a saved " + "default that no longer exists",
+		async () => {
+			const fallback: Model<"anthropic-messages"> = {
+				id: "claude-sonnet-4-6",
+				name: "Claude Sonnet 4.6",
+				api: "anthropic-messages",
+				provider: "tokenharbor",
+				baseUrl: "https://tokenharbor.ai/v1",
+				reasoning: false,
+				input: ["text"],
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+				contextWindow: 1000000,
+				maxTokens: 32000,
+			};
+			const registry = {
+				getModel: () => undefined,
+				hasConfiguredAuth: () => true,
+				getAvailableSnapshot: () => [fallback],
+			} as unknown as Parameters<typeof findInitialModel>[0]["modelRuntime"];
 
-		const result = await findInitialModel({
-			scopedModels: [],
-			isContinuing: false,
-			defaultProvider: "tokenharbor",
-			defaultModelId: "claude-haiku-5.5:free",
-			modelRuntime: registry,
-		});
+			const result = await findInitialModel({
+				scopedModels: [],
+				isContinuing: false,
+				defaultProvider: "tokenharbor",
+				defaultModelId: "claude-haiku-5.5:free",
+				modelRuntime: registry,
+			});
 
-		expect(result.model?.id).toBe("claude-sonnet-4-6");
-		expect(result.fallbackMessage).toContain(
-			"Could not restore model tokenharbor/claude-haiku-5.5:free",
-		);
-		expect(result.fallbackMessage).toContain("not in the local model catalog");
-	});
+			expect(result.model?.id).toBe("claude-sonnet-4-6");
+			expect(result.fallbackMessage).toContain("Saved model missing");
+		},
+	);
 
-	test("findInitialModel stays silent when the saved default resolves", async () => {
-		const saved: Model<"anthropic-messages"> = {
-			id: "deepseek-v4-flash",
-			name: "DeepSeek V4 Flash",
-			api: "anthropic-messages",
-			provider: "deepseek",
-			baseUrl: "https://api.deepseek.com",
-			reasoning: true,
-			input: ["text"],
-			cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1 },
-			contextWindow: 128000,
-			maxTokens: 8192,
-		};
-		const registry = {
-			getModel: () => saved,
-			hasConfiguredAuth: () => true,
-			getAvailableSnapshot: () => [saved],
-		} as unknown as Parameters<typeof findInitialModel>[0]["modelRuntime"];
+	test(
+		"findInitialModel stays silent " + "when the saved default resolves",
+		async () => {
+			const saved: Model<"anthropic-messages"> = {
+				id: "deepseek-v4-flash",
+				name: "DeepSeek V4 Flash",
+				api: "anthropic-messages",
+				provider: "deepseek",
+				baseUrl: "https://api.deepseek.com",
+				reasoning: true,
+				input: ["text"],
+				cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1 },
+				contextWindow: 128000,
+				maxTokens: 8192,
+			};
+			const registry = {
+				getModel: () => saved,
+				hasConfiguredAuth: () => true,
+				getAvailableSnapshot: () => [saved],
+			} as unknown as Parameters<typeof findInitialModel>[0]["modelRuntime"];
 
-		const result = await findInitialModel({
-			scopedModels: [],
-			isContinuing: false,
-			defaultProvider: "deepseek",
-			defaultModelId: "deepseek-v4-flash",
-			modelRuntime: registry,
-		});
+			const result = await findInitialModel({
+				scopedModels: [],
+				isContinuing: false,
+				defaultProvider: "deepseek",
+				defaultModelId: "deepseek-v4-flash",
+				modelRuntime: registry,
+			});
 
-		expect(result.model?.id).toBe("deepseek-v4-flash");
-		expect(result.fallbackMessage).toBeUndefined();
-	});
+			expect(result.model?.id).toBe("deepseek-v4-flash");
+			expect(result.fallbackMessage).toBeUndefined();
+		},
+	);
 
 	describe("persisted default model scoping", () => {
 		const tempDirs: string[] = [];
@@ -906,7 +1068,10 @@ describe("default model selection", () => {
 			}
 		});
 
-		async function createSession(options: { scoped: boolean; persistedScope?: string[] }) {
+		async function createSession(options: {
+			scoped: boolean;
+			persistedScope?: string[];
+		}) {
 			const tempDir = join(
 				tmpdir(),
 				`gama-default-scope-${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -936,7 +1101,9 @@ describe("default model selection", () => {
 					},
 				}),
 			);
-			const modelRuntime = getModelRuntime(await createModelRegistry(authStorage, modelsPath));
+			const modelRuntime = getModelRuntime(
+				await createModelRegistry(authStorage, modelsPath),
+			);
 			const agent = new Runner({
 				initialState: {
 					model: sonnet,
@@ -958,33 +1125,47 @@ describe("default model selection", () => {
 			return { session, settingsManager };
 		}
 
-		test("adds a persisted default to an existing scoped model list", async () => {
-			const { session, settingsManager } = await createSession({
-				scoped: true,
-				persistedScope: [`${sonnet.provider}/${sonnet.id}`],
-			});
+		test(
+			"adds a persisted default to " + "an existing scoped model list",
+			async () => {
+				const { session, settingsManager } = await createSession({
+					scoped: true,
+					persistedScope: [`${sonnet.provider}/${sonnet.id}`],
+				});
 
-			await session.setModel(opus, { persist: true });
+				await session.setModel(opus, { persist: true });
 
-			expect(settingsManager.getDefaultProvider()).toBe(opus.provider);
-			expect(settingsManager.getDefaultModel()).toBe(opus.id);
-			expect(
-				session.scopedModels.map((scoped) => `${scoped.model.provider}/${scoped.model.id}`),
-			).toEqual([`${sonnet.provider}/${sonnet.id}`, `${opus.provider}/${opus.id}`]);
-			expect(settingsManager.getEnabledModels()).toEqual([
-				`${sonnet.provider}/${sonnet.id}`,
-				`${opus.provider}/${opus.id}`,
-			]);
-		});
+				expect(settingsManager.getDefaultProvider()).toBe(opus.provider);
+				expect(settingsManager.getDefaultModel()).toBe(opus.id);
+				expect(
+					session.scopedModels.map(
+						(scoped) => `${scoped.model.provider}/${scoped.model.id}`,
+					),
+				).toEqual([
+					`${sonnet.provider}/${sonnet.id}`,
+					`${opus.provider}/${opus.id}`,
+				]);
+				expect(settingsManager.getEnabledModels()).toEqual([
+					`${sonnet.provider}/${sonnet.id}`,
+					`${opus.provider}/${opus.id}`,
+				]);
+			},
+		);
 
-		test("does not create a scoped model list when all models are available", async () => {
-			const { session, settingsManager } = await createSession({ scoped: false });
+		test(
+			"does not create a scoped model " +
+				"list when all models are available",
+			async () => {
+				const { session, settingsManager } = await createSession({
+					scoped: false,
+				});
 
-			await session.setModel(opus, { persist: true });
+				await session.setModel(opus, { persist: true });
 
-			expect(session.scopedModels).toEqual([]);
-			expect(settingsManager.getEnabledModels()).toBeUndefined();
-		});
+				expect(session.scopedModels).toEqual([]);
+				expect(settingsManager.getEnabledModels()).toBeUndefined();
+			},
+		);
 
 		test("keeps session-only model changes out of scope", async () => {
 			const { session, settingsManager } = await createSession({
@@ -995,9 +1176,13 @@ describe("default model selection", () => {
 			await session.setModel(opus, { persist: false });
 
 			expect(
-				session.scopedModels.map((scoped) => `${scoped.model.provider}/${scoped.model.id}`),
+				session.scopedModels.map(
+					(scoped) => `${scoped.model.provider}/${scoped.model.id}`,
+				),
 			).toEqual([`${sonnet.provider}/${sonnet.id}`]);
-			expect(settingsManager.getEnabledModels()).toEqual([`${sonnet.provider}/${sonnet.id}`]);
+			expect(settingsManager.getEnabledModels()).toEqual([
+				`${sonnet.provider}/${sonnet.id}`,
+			]);
 		});
 	});
 });

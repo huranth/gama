@@ -1,5 +1,7 @@
+// NESTED TOOL -----------------------------------------------------------------
+
 import type { AgentTool, AgentToolCall } from "@huranth/gama-agent-core";
-import type { Usage } from "@huranth/gama-ai";
+
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
 import {
@@ -9,30 +11,29 @@ import {
 	NestedToolCallRunner,
 	type NestedToolExecutionEvent,
 } from "../src/core/nested.ts";
+import { usageWithCost } from "./test-helpers.ts";
 
-function usage(input: number, cost: number): Usage {
-	return {
-		input,
-		output: 0,
-		cacheRead: 0,
-		cacheWrite: 0,
-		totalTokens: input,
-		cost: { input: cost, output: 0, cacheRead: 0, cacheWrite: 0, total: cost },
-	};
-}
+// create runner
 
-function createRunner(tools: AgentTool[], options: { sequential?: boolean } = {}) {
+function createRunner(
+	tools: AgentTool[],
+	options: { sequential?: boolean } = {},
+) {
 	const events: NestedToolExecutionEvent[] = [];
 	const host: NestedToolCallHost = {
 		getTools: () => tools,
 		isSequential: () => options.sequential ?? false,
 		runToolCall: async (toolCall, _parentId, signal, onUpdate) => {
-			const tool = tools.find((candidate) => candidate.name === toolCall.name);
+			const tool = tools.find(
+				(candidate) => candidate.name === toolCall.name,
+			);
 			if (!tool) {
 				return {
 					toolCall,
 					result: {
-						content: [{ type: "text", text: `Tool ${toolCall.name} not found` }],
+						content: [
+							{ type: "text", text: `Tool ${toolCall.name} not found` },
+						],
 						details: {},
 					},
 					isError: true,
@@ -54,63 +55,77 @@ function createRunner(tools: AgentTool[], options: { sequential?: boolean } = {}
 }
 
 describe("NestedToolCallRunner", () => {
-	it("assigns ids below the caller, emits events with the parent id, and records the calls", async () => {
-		const echo: AgentTool = {
-			name: "echo",
-			label: "Echo",
-			description: "Echo",
-			parameters: Type.Object({}),
-			async execute(_id, _params, _signal, onUpdate) {
-				onUpdate?.({ content: [{ type: "text", text: "partial" }], details: {} });
-				return { content: [{ type: "text", text: "ok" }], details: {} };
-			},
-		};
-		const { runner, events } = createRunner([echo]);
-		const updates: unknown[] = [];
+	it(
+		"assigns ids below the caller, emits events with the parent id, and " +
+			"records the calls",
+		async () => {
+			const echo: AgentTool = {
+				name: "echo",
+				label: "Echo",
+				description: "Echo",
+				parameters: Type.Object({}),
+				async execute(_id, _params, _signal, onUpdate) {
+					onUpdate?.({
+						content: [{ type: "text", text: "partial" }],
+						details: {},
+					});
+					return { content: [{ type: "text", text: "ok" }], details: {} };
+				},
+			};
+			const { runner, events } = createRunner([echo]);
+			const updates: unknown[] = [];
 
-		const first = await runner.execute(
-			"call",
-			"echo",
-			{ a: 1 },
-			{ onUpdate: (partial) => updates.push(partial) },
-		);
-		const missing = await runner.execute("call", "missing", {});
+			const first = await runner.execute(
+				"call",
+				"echo",
+				{ a: 1 },
+				{ onUpdate: (partial) => updates.push(partial) },
+			);
+			const missing = await runner.execute("call", "missing", {});
 
-		expect(first.toolCall.id).toBe("call/1");
-		expect(missing).toMatchObject({ toolCall: { id: "call/2" }, isError: true });
-		expect(updates).toHaveLength(1);
-		expect(events.map((event) => [event.type, event.toolCallId, event.parentToolCallId])).toEqual(
-			[
+			expect(first.toolCall.id).toBe("call/1");
+			expect(missing).toMatchObject({
+				toolCall: { id: "call/2" },
+				isError: true,
+			});
+			expect(updates).toHaveLength(1);
+			expect(
+				events.map((event) => [
+					event.type,
+					event.toolCallId,
+					event.parentToolCallId,
+				]),
+			).toEqual([
 				["tool_execution_start", "call/1", "call"],
 				["tool_execution_update", "call/1", "call"],
 				["tool_execution_end", "call/1", "call"],
 				["tool_execution_start", "call/2", "call"],
 				["tool_execution_end", "call/2", "call"],
-			],
-		);
-		expect(runner.takeRecord("call")?.calls).toEqual({
-			calls: [
-				{
-					id: "call/1",
-					name: "echo",
-					arguments: { a: 1 },
-					status: "ok",
-					durationMs: expect.any(Number),
-				},
-				{
-					id: "call/2",
-					name: "missing",
-					arguments: {},
-					status: "error",
-					durationMs: expect.any(Number),
-					error: "Tool missing not found",
-				},
-			],
-			complete: true,
-		});
-		expect(runner.takeRecord("call")).toBeUndefined();
-		expect(runner.takeRecord("other")).toBeUndefined();
-	});
+			]);
+			expect(runner.takeRecord("call")?.calls).toEqual({
+				calls: [
+					{
+						id: "call/1",
+						name: "echo",
+						arguments: { a: 1 },
+						status: "ok",
+						durationMs: expect.any(Number),
+					},
+					{
+						id: "call/2",
+						name: "missing",
+						arguments: {},
+						status: "error",
+						durationMs: expect.any(Number),
+						error: "Tool missing not found",
+					},
+				],
+				complete: true,
+			});
+			expect(runner.takeRecord("call")).toBeUndefined();
+			expect(runner.takeRecord("other")).toBeUndefined();
+		},
+	);
 
 	it("records calls of nested tools on the model-issued call", async () => {
 		const leaf: AgentTool = {
@@ -137,10 +152,9 @@ describe("NestedToolCallRunner", () => {
 
 		await runner.execute("call", "middle", {});
 
-		expect(runner.takeRecord("call")?.calls?.calls.map((call) => call.id)).toEqual([
-			"call/1",
-			"call/1/1",
-		]);
+		expect(
+			runner.takeRecord("call")?.calls?.calls.map((call) => call.id),
+		).toEqual(["call/1", "call/1/1"]);
 	});
 
 	it("sums the usage of nested results at every depth", async () => {
@@ -150,7 +164,7 @@ describe("NestedToolCallRunner", () => {
 			description: "Leaf",
 			parameters: Type.Object({}),
 			async execute() {
-				return { content: [], details: {}, usage: usage(10, 0.01) };
+				return { content: [], details: {}, usage: usageWithCost(10, 0.01) };
 			},
 		};
 		const plain: AgentTool = {
@@ -167,7 +181,7 @@ describe("NestedToolCallRunner", () => {
 			parameters: Type.Object({}),
 			async execute(toolCallId) {
 				await runner.execute(toolCallId, "leaf", {});
-				return { content: [], details: {}, usage: usage(5, 0.005) };
+				return { content: [], details: {}, usage: usageWithCost(5, 0.005) };
 			},
 		});
 
@@ -196,23 +210,36 @@ describe("NestedToolCallRunner", () => {
 			executionMode: name === "sequential" ? "sequential" : undefined,
 			async execute() {
 				active++;
-				maxActive = { ...maxActive, [name]: Math.max(maxActive[name], active) };
+				maxActive = {
+					...maxActive,
+					[name]: Math.max(maxActive[name], active),
+				};
 				await new Promise((resolve) => setTimeout(resolve, 5));
 				active--;
 				return { content: [], details: {} };
 			},
 		});
-		const { runner } = createRunner([makeTool("sequential"), makeTool("parallel")]);
+		const { runner } = createRunner([
+			makeTool("sequential"),
+			makeTool("parallel"),
+		]);
 
-		await Promise.all([1, 2, 3].map(() => runner.execute("call", "sequential", {})));
-		await Promise.all([1, 2, 3].map(() => runner.execute("call", "parallel", {})));
+		await Promise.all(
+			[1, 2, 3].map(() => runner.execute("call", "sequential", {})),
+		);
+		await Promise.all(
+			[1, 2, 3].map(() => runner.execute("call", "parallel", {})),
+		);
 
 		expect(maxActive).toEqual({ sequential: 1, parallel: 3 });
 	});
 });
 
 describe("NestedCallRecorder", () => {
-	const call = (id: string, args: AgentToolCall["arguments"]): AgentToolCall => ({
+	const call = (
+		id: string,
+		args: AgentToolCall["arguments"],
+	): AgentToolCall => ({
 		type: "toolCall",
 		id,
 		name: "t",
@@ -238,7 +265,9 @@ describe("NestedCallRecorder", () => {
 		});
 
 		const big = recorder.start(
-			call("b", { text: "x".repeat(NESTED_CALL_LIMITS.maxArgumentBytesPerCall) }),
+			call("b", {
+				text: "x".repeat(NESTED_CALL_LIMITS.maxArgumentBytesPerCall),
+			}),
 		);
 		recorder.finish(big, true, "e".repeat(1000));
 		const snapshot = recorder.snapshot();
@@ -248,21 +277,34 @@ describe("NestedCallRecorder", () => {
 		expect(snapshot?.calls[1].argumentsBytes).toBeGreaterThan(
 			NESTED_CALL_LIMITS.maxArgumentBytesPerCall,
 		);
-		expect(snapshot?.calls[1].error).toHaveLength(NESTED_CALL_LIMITS.maxErrorChars);
+		expect(snapshot?.calls[1].error).toHaveLength(
+			NESTED_CALL_LIMITS.maxErrorChars,
+		);
 
 		for (let i = 0; i < NESTED_CALL_LIMITS.maxCalls; i++)
 			recorder.finish(recorder.start(call(`c${i}`, {})), false, "");
-		expect(recorder.snapshot()?.calls).toHaveLength(NESTED_CALL_LIMITS.maxCalls);
+		expect(recorder.snapshot()?.calls).toHaveLength(
+			NESTED_CALL_LIMITS.maxCalls,
+		);
 	});
 
-	it("caps the total argument size and marks unfinished calls incomplete", () => {
-		const recorder = new NestedCallRecorder();
-		const chunk = { text: "x".repeat(7000) };
-		const records = Array.from({ length: 6 }, (_, i) => recorder.start(call(`c${i}`, chunk)));
-		const snapshot = recorder.snapshot();
-		expect(snapshot?.calls.filter((entry) => entry.arguments !== undefined)).toHaveLength(4);
-		expect(snapshot?.calls.every((entry) => entry.status === "unfinished")).toBe(true);
-		expect(snapshot?.complete).toBe(false);
-		expect(records).toHaveLength(6);
-	});
+	it(
+		"caps the total argument size and " + "marks unfinished calls incomplete",
+		() => {
+			const recorder = new NestedCallRecorder();
+			const chunk = { text: "x".repeat(7000) };
+			const records = Array.from({ length: 6 }, (_, i) =>
+				recorder.start(call(`c${i}`, chunk)),
+			);
+			const snapshot = recorder.snapshot();
+			expect(
+				snapshot?.calls.filter((entry) => entry.arguments !== undefined),
+			).toHaveLength(4);
+			expect(
+				snapshot?.calls.every((entry) => entry.status === "unfinished"),
+			).toBe(true);
+			expect(snapshot?.complete).toBe(false);
+			expect(records).toHaveLength(6);
+		},
+	);
 });

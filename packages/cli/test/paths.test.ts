@@ -1,4 +1,13 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+// PATHS -----------------------------------------------------------------------
+
+import {
+	mkdirSync,
+	mkdtempSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -21,6 +30,8 @@ afterEach(() => {
 		tempDir = "";
 	}
 });
+
+// temp dir
 
 function createTempDir(): string {
 	tempDir = mkdtempSync(join(tmpdir(), "gama-paths-"));
@@ -61,7 +72,9 @@ describe("getCwdRelativePath", () => {
 
 	it("rejects parent-directory traversals", () => {
 		const cwd = join(tmpdir(), "gama-paths-cwd");
-		expect(getCwdRelativePath(join(cwd, "..", "AGENTS.md"), cwd)).toBeUndefined();
+		expect(
+			getCwdRelativePath(join(cwd, "..", "AGENTS.md"), cwd),
+		).toBeUndefined();
 	});
 });
 
@@ -76,7 +89,9 @@ describe("resolvePath", () => {
 
 	it("resolves relative paths against the base directory", () => {
 		const cwd = join(tmpdir(), "gama-paths-cwd");
-		expect(resolvePath("subdir/file.txt", cwd)).toBe(resolve(cwd, "subdir/file.txt"));
+		expect(resolvePath("subdir/file.txt", cwd)).toBe(
+			resolve(cwd, "subdir/file.txt"),
+		);
 		expect(resolvePath("subdir/file.txt", pathToFileURL(cwd).href)).toBe(
 			resolve(cwd, "subdir/file.txt"),
 		);
@@ -85,7 +100,9 @@ describe("resolvePath", () => {
 	it("accepts file URLs", () => {
 		const dir = createTempDir();
 		const filePath = join(dir, "file with spaces.txt");
-		expect(resolvePath(pathToFileURL(filePath).href, join(dir, "base"))).toBe(resolve(filePath));
+		expect(resolvePath(pathToFileURL(filePath).href, join(dir, "base"))).toBe(
+			resolve(filePath),
+		);
 	});
 
 	it("throws for invalid file URLs", () => {
@@ -103,21 +120,26 @@ describe("resolvePath", () => {
 			join(dir, "foo%2Fbar"),
 			join(dir, "malformed%A.md"),
 		]) {
-			expect(resolvePath(filePath, join(dir, "base"))).toBe(resolve(filePath));
+			expect(resolvePath(filePath, join(dir, "base"))).toBe(
+				resolve(filePath),
+			);
 		}
 	});
 
-	it("does not treat Windows file URL pathname strings as native paths", () => {
-		if (process.platform !== "win32") {
-			return;
-		}
+	it(
+		"does not treat Windows file URL " + "pathname strings as native paths",
+		() => {
+			if (process.platform !== "win32") {
+				return;
+			}
 
-		const dir = createTempDir();
-		const filePath = join(dir, "dir", "SKILL.md");
-		const pathname = pathToFileURL(filePath).pathname;
-		expect(pathname).toMatch(/^\/[A-Za-z]:/);
-		expect(resolvePath(pathname, "E:\\project")).toBe(resolve(pathname));
-	});
+			const dir = createTempDir();
+			const filePath = join(dir, "dir", "SKILL.md");
+			const pathname = pathToFileURL(filePath).pathname;
+			expect(pathname).toMatch(/^\/[A-Za-z]:/);
+			expect(resolvePath(pathname, "E:\\project")).toBe(resolve(pathname));
+		},
+	);
 });
 
 describe("normalizeWindowsShellPath", () => {
@@ -143,10 +165,15 @@ describe("normalizeWindowsShellPath", () => {
 		}
 	});
 
-	it.runIf(process.platform === "win32")("is applied by normal path handling on Windows", () => {
-		expect(normalizePath("/c/Users/example")).toBe("C:\\Users\\example");
-		expect(resolvePath("/mnt/c/Users/example", "D:\\work")).toBe(resolve("C:/Users/example"));
-	});
+	it.runIf(process.platform === "win32")(
+		"is applied by normal path handling on Windows",
+		() => {
+			expect(normalizePath("/c/Users/example")).toBe("C:\\Users\\example");
+			expect(resolvePath("/mnt/c/Users/example", "D:\\work")).toBe(
+				resolve("C:/Users/example"),
+			);
+		},
+	);
 });
 
 describe("isLocalPath", () => {

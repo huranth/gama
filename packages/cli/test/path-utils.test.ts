@@ -1,8 +1,21 @@
-import { mkdtempSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+// PATH UTILS ------------------------------------------------------------------
+
+import {
+	mkdtempSync,
+	readdirSync,
+	rmdirSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { expandPath, resolveReadPath, resolveToCwd } from "../src/core/tools/path-utils.ts";
+import {
+	expandPath,
+	resolveReadPath,
+	resolveToCwd,
+} from "../src/core/tools/path-utils.ts";
+import { isPathWithin } from "../src/utils/paths.ts";
 
 describe("path-utils", () => {
 	describe("expandPath", () => {
@@ -31,7 +44,10 @@ describe("path-utils", () => {
 	describe("resolveToCwd", () => {
 		it("resolve absolute paths as-is", () => {
 			const absolutePath = resolve(tmpdir(), "absolute", "path", "file.txt");
-			const result = resolveToCwd(absolutePath, resolve(tmpdir(), "some", "cwd"));
+			const result = resolveToCwd(
+				absolutePath,
+				resolve(tmpdir(), "some", "cwd"),
+			);
 			expect(result).toBe(absolutePath);
 		});
 
@@ -43,7 +59,9 @@ describe("path-utils", () => {
 		it("resolve tilde-prefixed filenames against cwd", () => {
 			const cwd = join(tmpdir(), "gama-path-utils-cwd");
 			expect(resolveToCwd("~draft.md", cwd)).toBe(resolve(cwd, "~draft.md"));
-			expect(resolveToCwd("@~draft.md", cwd)).toBe(resolve(cwd, "~draft.md"));
+			expect(resolveToCwd("@~draft.md", cwd)).toBe(
+				resolve(cwd, "~draft.md"),
+			);
 		});
 	});
 
@@ -61,7 +79,9 @@ describe("path-utils", () => {
 					unlinkSync(join(tempDir, file));
 				}
 				rmdirSync(tempDir);
-			} catch {}
+			} catch {
+				// cleanup
+			}
 		});
 
 		it("resolve existing file path", () => {
@@ -72,19 +92,25 @@ describe("path-utils", () => {
 			expect(result).toBe(join(tempDir, fileName));
 		});
 
-		it("handle NFC vs NFD Unicode normalization (macOS filenames with accents)", () => {
-			const nfdFileName = "file\u0065\u0301.txt";
-			const nfcFileName = "file\u00e9.txt";
+		it(
+			"handle NFC vs NFD Unicode normalization (macOS filenames with " +
+				"accents)",
+			() => {
+				const nfdFileName = "file\u0065\u0301.txt";
+				const nfcFileName = "file\u00e9.txt";
 
-			expect(nfdFileName).not.toBe(nfcFileName);
-			expect(Buffer.from(nfdFileName)).not.toEqual(Buffer.from(nfcFileName));
+				expect(nfdFileName).not.toBe(nfcFileName);
+				expect(Buffer.from(nfdFileName)).not.toEqual(
+					Buffer.from(nfcFileName),
+				);
 
-			writeFileSync(join(tempDir, nfdFileName), "content");
+				writeFileSync(join(tempDir, nfdFileName), "content");
 
-			const result = resolveReadPath(nfcFileName, tempDir);
-			expect(result).toContain(tempDir);
-			expect(result).toMatch(/file.+\.txt$/);
-		});
+				const result = resolveReadPath(nfcFileName, tempDir);
+				expect(result).toContain(tempDir);
+				expect(result).toMatch(/file.+\.txt$/);
+			},
+		);
 
 		it("handle curly quotes vs straight quotes (macOS filenames)", () => {
 			const curlyQuoteName = "Capture d\u2019cran.txt";
@@ -110,26 +136,47 @@ describe("path-utils", () => {
 			expect(result).toBe(join(tempDir, nfcCurlyName));
 		});
 
-		it("handle macOS screenshot AM/PM variant with narrow no-break space", () => {
-			const macosName = "Screenshot 2024-01-01 at 10.00.00\u202FAM.png";
-			const userName = "Screenshot 2024-01-01 at 10.00.00 AM.png";
+		it(
+			"handle macOS screenshot AM/PM " +
+				"variant with narrow no-break space",
+			() => {
+				const macosName = "Screenshot 2024-01-01 at 10.00.00\u202FAM.png";
+				const userName = "Screenshot 2024-01-01 at 10.00.00 AM.png";
 
-			writeFileSync(join(tempDir, macosName), "content");
+				writeFileSync(join(tempDir, macosName), "content");
 
-			const result = resolveReadPath(userName, tempDir);
+				const result = resolveReadPath(userName, tempDir);
 
-			expect(result).toBe(join(tempDir, macosName));
-		});
+				expect(result).toBe(join(tempDir, macosName));
+			},
+		);
 
-		it("handle macOS screenshot lowercase am/pm variant (en_AU locale)", () => {
-			const macosName = "Screenshot 2024-01-01 at 10.00.00\u202Fam.png";
-			const userName = "Screenshot 2024-01-01 at 10.00.00 am.png";
+		it(
+			"handle macOS screenshot lowercase " + "am/pm variant (en_AU locale)",
+			() => {
+				const macosName = "Screenshot 2024-01-01 at 10.00.00\u202Fam.png";
+				const userName = "Screenshot 2024-01-01 at 10.00.00 am.png";
 
-			writeFileSync(join(tempDir, macosName), "content");
+				writeFileSync(join(tempDir, macosName), "content");
 
-			const result = resolveReadPath(userName, tempDir);
+				const result = resolveReadPath(userName, tempDir);
 
-			expect(result).toBe(join(tempDir, macosName));
-		});
+				expect(result).toBe(join(tempDir, macosName));
+			},
+		);
+	});
+});
+
+describe("isPathWithin", () => {
+	it("treats differently cased Windows paths as inside", () => {
+		if (process.platform !== "win32") return;
+
+		expect(isPathWithin("C:/Work/proj/skills/a", "C:/Work/PROJ/skills")).toBe(
+			true,
+		);
+	});
+
+	it("rejects a sibling path", () => {
+		expect(isPathWithin("/work/skills-extra/a", "/work/skills")).toBe(false);
 	});
 });

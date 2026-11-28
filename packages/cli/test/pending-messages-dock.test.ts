@@ -1,3 +1,5 @@
+// PENDING MESSAGES ------------------------------------------------------------
+
 import type { TuiMouseEvent } from "@huranth/gama-tui";
 import { Spacer, visibleWidth } from "@huranth/gama-tui";
 import { describe, expect, test, vi } from "vitest";
@@ -6,6 +8,8 @@ import { QueuedMessagesComponent } from "../src/term/parts/queued-messages.ts";
 import { UserMessageComponent } from "../src/term/parts/user-message.ts";
 import { initTheme } from "../src/term/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
+
+// fake mode
 
 function fakeMode(
 	queued: { steering: string[]; followUp: string[] },
@@ -33,15 +37,22 @@ function fakeMode(
 
 	Object.assign(fakeThis, {
 		getQueuedMessagesComponent: (messages: string[]) =>
-			(TermApp as any).prototype.getQueuedMessagesComponent.call(fakeThis, messages),
+			(TermApp as any).prototype.getQueuedMessagesComponent.call(
+				fakeThis,
+				messages,
+			),
 	});
 
 	return { fakeThis, children };
 }
 
+// render lines
+
 function renderLines(component: QueuedMessagesComponent, width = 60): string[] {
 	return component.render(width).map(stripAnsi);
 }
+
+// click at
 
 function clickAt(
 	component: QueuedMessagesComponent,
@@ -67,7 +78,13 @@ function clickAt(
 	return component.handleMouse(event);
 }
 
-function clickButton(component: QueuedMessagesComponent, row: number, width = 60): void {
+// click button
+
+function clickButton(
+	component: QueuedMessagesComponent,
+	row: number,
+	width = 60,
+): void {
 	expect(clickAt(component, 3, row, width)?.handled).toBe(true);
 }
 
@@ -76,7 +93,10 @@ describe("queued prompt dock", () => {
 		initTheme("dark");
 		const { fakeThis, children } = fakeMode({
 			steering: [],
-			followUp: ["make the footer sticky instead", "also cap output at 20 lines"],
+			followUp: [
+				"make the footer sticky instead",
+				"also cap output at 20 lines",
+			],
 		});
 
 		(TermApp as any).prototype.updatePendingMessagesDisplay.call(fakeThis);
@@ -93,6 +113,7 @@ describe("queued prompt dock", () => {
 		expect(collapsed).toHaveLength(3);
 		expect(collapsedText).not.toContain("queued");
 		expect(collapsedText).toContain("Show");
+		expect(collapsed[1]?.indexOf("Show")).toBe(2);
 		expect(collapsedText).not.toContain("┌");
 		expect(collapsedText).not.toContain("│");
 		expect(collapsedText).not.toContain("└");
@@ -109,6 +130,7 @@ describe("queued prompt dock", () => {
 		expect(expandedText).not.toContain("queued");
 		expect(expandedText).toContain("Hide");
 		expect(expandedText).not.toContain("Show");
+		expect(expanded[1]?.indexOf("Hide")).toBe(2);
 		expect(expandedText).toContain("• make the footer sticky instead");
 		expect(expandedText).toContain("• also cap output at 20 lines");
 		expect(expandedText).not.toContain("┌");
@@ -178,24 +200,30 @@ describe("queued prompt dock", () => {
 		expect(queueText).not.toContain("send this on the next call");
 	});
 
-	test("hides held prompts while a hand view is open and restores them on return", () => {
-		initTheme("dark");
-		const { fakeThis, children } = fakeMode({
-			steering: ["hold this for the next model call"],
-			followUp: ["queue this one"],
-		});
+	test(
+		"hides held prompts while a hand view is open and restores them on " +
+			"return",
+		() => {
+			initTheme("dark");
+			const { fakeThis, children } = fakeMode({
+				steering: ["hold this for the next model call"],
+				followUp: ["queue this one"],
+			});
 
-		fakeThis.handViewId = "hand-1";
-		(TermApp as any).prototype.updatePendingMessagesDisplay.call(fakeThis);
-		expect(children).toHaveLength(0);
+			fakeThis.handViewId = "hand-1";
+			(TermApp as any).prototype.updatePendingMessagesDisplay.call(fakeThis);
+			expect(children).toHaveLength(0);
 
-		fakeThis.handViewId = undefined;
-		(TermApp as any).prototype.updatePendingMessagesDisplay.call(fakeThis);
-		expect(children).toHaveLength(4);
-		expect(stripAnsi((children[1] as UserMessageComponent).render(60).join("\n"))).toContain(
-			"hold this for the next model call",
-		);
-	});
+			fakeThis.handViewId = undefined;
+			(TermApp as any).prototype.updatePendingMessagesDisplay.call(fakeThis);
+			expect(children).toHaveLength(4);
+			expect(
+				stripAnsi(
+					(children[1] as UserMessageComponent).render(60).join("\n"),
+				),
+			).toContain("hold this for the next model call");
+		},
+	);
 
 	test("clears the dock when the queue empties", () => {
 		initTheme("dark");
@@ -206,20 +234,27 @@ describe("queued prompt dock", () => {
 		expect(children.length).toBe(0);
 	});
 
-	test("keeps a streaming !cmd block attached when the dock is rebuilt", () => {
-		initTheme("dark");
-		const bash = { render: () => [] };
-		const empty = fakeMode({ steering: [], followUp: [] }, [bash]);
+	test(
+		"keeps a streaming !cmd block " + "attached when the dock is rebuilt",
+		() => {
+			initTheme("dark");
+			const bash = { render: () => [] };
+			const empty = fakeMode({ steering: [], followUp: [] }, [bash]);
 
-		(TermApp as any).prototype.updatePendingMessagesDisplay.call(empty.fakeThis);
+			(TermApp as any).prototype.updatePendingMessagesDisplay.call(
+				empty.fakeThis,
+			);
 
-		expect(empty.children).toEqual([bash]);
+			expect(empty.children).toEqual([bash]);
 
-		const queued = fakeMode({ steering: [], followUp: ["next"] }, [bash]);
+			const queued = fakeMode({ steering: [], followUp: ["next"] }, [bash]);
 
-		(TermApp as any).prototype.updatePendingMessagesDisplay.call(queued.fakeThis);
+			(TermApp as any).prototype.updatePendingMessagesDisplay.call(
+				queued.fakeThis,
+			);
 
-		expect(queued.children[0]).toBe(bash);
-		expect(queued.children.length).toBe(3);
-	});
+			expect(queued.children[0]).toBe(bash);
+			expect(queued.children.length).toBe(3);
+		},
+	);
 });

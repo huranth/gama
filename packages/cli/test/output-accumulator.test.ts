@@ -1,5 +1,13 @@
+// OUTPUT ACCUMULATOR ----------------------------------------------------------
+
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdtempSync,
+	rmSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -80,7 +88,8 @@ describe("OutputAccumulator temp pruning", () => {
 
 			expect(existsSync(stale)).toBe(false);
 			expect(existsSync(fresh)).toBe(true);
-			if (snapshot.fullOutputPath) rmSync(snapshot.fullOutputPath, { force: true });
+			if (snapshot.fullOutputPath)
+				rmSync(snapshot.fullOutputPath, { force: true });
 		} finally {
 			rmSync(fresh, { force: true });
 			rmSync(stale, { force: true });
