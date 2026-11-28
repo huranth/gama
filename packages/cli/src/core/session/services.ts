@@ -1,7 +1,10 @@
+// SERVICES --------------------------------------------------------------------
+
 import { join } from "node:path";
 import type { ThinkingLevel } from "@huranth/gama-agent-core";
 import type { Model } from "@huranth/gama-ai";
 import { getAgentDir } from "../../config.ts";
+import { errorMessage as toErrorMessage } from "../../utils/errors.ts";
 import { resolvePath } from "../../utils/paths.ts";
 import type { SessionStartEvent, ToolDefinition } from "../ext/index.ts";
 import {
@@ -14,15 +17,18 @@ import {
 	DefaultResourceLoader,
 	type DefaultResourceLoaderOptions,
 	type ResourceLoader,
-	type ResourceLoaderReloadOptions,
 } from "../resource-loader.ts";
 import type { SessionStore } from "../sessions.ts";
 import { SettingsStore } from "../settings.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 export interface AgentSessionRuntimeDiagnostic {
 	type: "info" | "warning" | "error";
 	message: string;
 }
+
+// services options
 
 export interface CreateAgentSessionServicesOptions {
 	cwd: string;
@@ -35,8 +41,9 @@ export interface CreateAgentSessionServicesOptions {
 		DefaultResourceLoaderOptions,
 		"cwd" | "agentDir" | "settingsManager"
 	>;
-	resourceLoaderReloadOptions?: ResourceLoaderReloadOptions;
 }
+
+// created options
 
 export interface CreateAgentSessionFromServicesOptions {
 	services: AgentSessionServices;
@@ -52,6 +59,8 @@ export interface CreateAgentSessionFromServicesOptions {
 	enableHands?: boolean;
 }
 
+// session services
+
 export interface AgentSessionServices {
 	cwd: string;
 	agentDir: string;
@@ -61,7 +70,8 @@ export interface AgentSessionServices {
 	diagnostics: AgentSessionRuntimeDiagnostic[];
 }
 
-// Safe register
+// HELPERS ---------------------------------------------------------------------
+
 function runRegistration(
 	diagnostics: AgentSessionRuntimeDiagnostic[],
 	extensionPath: string,
@@ -70,7 +80,7 @@ function runRegistration(
 	try {
 		register();
 	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
+		const message = toErrorMessage(error);
 
 		diagnostics.push({
 			type: "error",
@@ -79,7 +89,8 @@ function runRegistration(
 	}
 }
 
-// Flag values
+// FLAGS -----------------------------------------------------------------------
+
 function applyExtensionFlagValues(
 	resourceLoader: ResourceLoader,
 	extensionFlagValues: Map<string, boolean | string> | undefined,
@@ -134,6 +145,8 @@ function applyExtensionFlagValues(
 	return diagnostics;
 }
 
+// PROVIDERS -------------------------------------------------------------------
+
 function registerPendingProviders(
 	modelRuntime: ModelHub,
 	runtime: ReturnType<ResourceLoader["getExtensions"]>["runtime"],
@@ -161,6 +174,8 @@ function registerPendingProviders(
 	runtime.pendingVirtualModelRegistrations = [];
 }
 
+// FACTORY ---------------------------------------------------------------------
+
 export async function createAgentSessionFromServices(
 	options: CreateAgentSessionFromServicesOptions,
 ): Promise<CreateAgentSessionResult> {
@@ -183,11 +198,15 @@ export async function createAgentSessionFromServices(
 	});
 }
 
+// session services
+
 export async function createAgentSessionServices(
 	options: CreateAgentSessionServicesOptions,
 ): Promise<AgentSessionServices> {
 	const cwd = resolvePath(options.cwd);
-	const agentDir = options.agentDir ? resolvePath(options.agentDir) : getAgentDir();
+	const agentDir = options.agentDir
+		? resolvePath(options.agentDir)
+		: getAgentDir();
 
 	const modelRuntime =
 		options.modelRuntime ??
@@ -197,7 +216,8 @@ export async function createAgentSessionServices(
 			signal: options.modelRuntimeSignal,
 		}));
 
-	const settingsManager = options.settingsManager ?? SettingsStore.create(cwd, agentDir);
+	const settingsManager =
+		options.settingsManager ?? SettingsStore.create(cwd, agentDir);
 
 	const resourceLoader = new DefaultResourceLoader({
 		...(options.resourceLoaderOptions ?? {}),
@@ -205,7 +225,7 @@ export async function createAgentSessionServices(
 		agentDir,
 		settingsManager,
 	});
-	await resourceLoader.reload(options.resourceLoaderReloadOptions);
+	await resourceLoader.reload();
 
 	const diagnostics: AgentSessionRuntimeDiagnostic[] = [];
 	const runtime = resourceLoader.getExtensions().runtime;
@@ -213,7 +233,9 @@ export async function createAgentSessionServices(
 	registerPendingProviders(modelRuntime, runtime, diagnostics);
 
 	await modelRuntime.refresh({ allowNetwork: false });
-	diagnostics.push(...applyExtensionFlagValues(resourceLoader, options.extensionFlagValues));
+	diagnostics.push(
+		...applyExtensionFlagValues(resourceLoader, options.extensionFlagValues),
+	);
 
 	return {
 		cwd,

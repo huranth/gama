@@ -1,3 +1,5 @@
+// FILES -----------------------------------------------------------------------
+
 import {
 	chmodSync,
 	closeSync,
@@ -21,8 +23,16 @@ import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import type { AgentMessage } from "@huranth/gama-agent-core";
 import type { Message, TextContent } from "@huranth/gama-ai";
-import { getAgentDir as getDefaultAgentDir } from "../../config.ts";
+import lockfile from "proper-lockfile";
+import {
+	getAgentDir as getDefaultAgentDir,
+	SESSION_FILE_EXTENSION,
+	SESSION_FILE_EXTENSIONS,
+} from "../../config.ts";
+import { errorMessage as toErrorMessage } from "../../utils/errors.ts";
+import { PRIVATE_DIR_MODE, PRIVATE_FILE_MODE } from "../../utils/mode.ts";
 import { normalizePath, resolvePath } from "../../utils/paths.ts";
+import { sleepSync } from "../../utils/sleep.ts";
 import {
 	getSessionHeaderCwd,
 	loadEntriesFromFile,
@@ -33,18 +43,18 @@ import {
 import type { SessionHeader, SessionMessageEntry } from "./entries.ts";
 import { serializeSessionFileEntry } from "./entries.ts";
 
-export const SESSION_FILE_EXTENSION = ".gama";
+export { SESSION_FILE_EXTENSION };
 
-const LEGACY_SESSION_FILE_EXTENSION = ".jsonl";
+// CONSTANTS -------------------------------------------------------------------
 
-// Filename limit
 const MAX_SESSION_ID_LENGTH = 200;
 
-const WINDOWS_RESERVED_SESSION_ID = /^(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(?:\.|$)/i;
+const WINDOWS_RESERVED_SESSION_ID =
+	/^(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(?:\.|$)/i;
 
-export const SESSION_FILE_MODE = 0o600;
+export const SESSION_FILE_MODE = PRIVATE_FILE_MODE;
 
-export const SESSION_DIR_MODE = 0o700;
+export const SESSION_DIR_MODE = PRIVATE_DIR_MODE;
 
 export const MAX_CONCURRENT_SESSION_INFO_LOADS = 10;
 
@@ -58,6 +68,20 @@ export const RETRY_RENAME_DELAY_MS = 50;
 
 export const RENAME_ATTEMPTS = 2;
 
+const SESSION_LOCK_RETRIES = 10;
+
+const SESSION_LOCK_RETRY_MS = 20;
+
+const SESSION_LOCK_STALE_MS = 60_000;
+
+export const MAX_SESSION_SEARCH_TEXT_CHARS = 64 * 1024;
+
+const NEWLINE = "\n";
+
+const NEWLINE_BYTE = 0x0a;
+
+// TYPES -----------------------------------------------------------------------
+
 export interface SessionInfo {
 	path: string;
 	id: string;
@@ -69,7 +93,10 @@ export interface SessionInfo {
 	messageCount: number;
 	firstMessage: string;
 	allMessagesText: string;
+	readError?: string;
 }
+
+// list progress
 
 export type SessionListProgress = (
 	loaded: number,
@@ -77,16 +104,22 @@ export type SessionListProgress = (
 	partialSessions?: readonly SessionInfo[],
 ) => void;
 
+// file candidate
+
 export interface SessionFileCandidate {
 	path: string;
 	stats?: Stats;
 }
 
+// GUARDS ----------------------------------------------------------------------
+
 export function isSessionFileName(fileName: string): boolean {
-	return (
-		fileName.endsWith(SESSION_FILE_EXTENSION) || fileName.endsWith(LEGACY_SESSION_FILE_EXTENSION)
+	return SESSION_FILE_EXTENSIONS.some((extension) =>
+		fileName.endsWith(extension),
 	);
 }
+
+// session id
 
 export function assertValidSessionId(id: string): void {
 	if (!/^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/.test(id)) {
@@ -102,12 +135,16 @@ export function assertValidSessionId(id: string): void {
 	}
 }
 
+// PATHS -----------------------------------------------------------------------
+
 export function getDefaultSessionDirPath(
 	_cwd: string,
 	agentDir: string = getDefaultAgentDir(),
 ): string {
 	return join(resolvePath(agentDir), "sessions");
 }
+
+// dir path
 
 function legacySessionDirPath(cwd: string, agentDir: string): string {
 	const resolvedCwd = resolvePath(cwd);
@@ -116,11 +153,17 @@ function legacySessionDirPath(cwd: string, agentDir: string): string {
 	return join(resolvePath(agentDir), "sessions", safePath);
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function removeQuietly(filePath: string): void {
 	try {
 		unlinkSync(filePath);
-	} catch {}
+	} catch {
+		// cleanup
+	}
 }
+
+// file free
 
 export function assertSessionFileFree(filePath: string, _id: string): void {
 	if (existsSync(filePath)) {
@@ -128,17 +171,19 @@ export function assertSessionFileFree(filePath: string, _id: string): void {
 	}
 }
 
+// file mode
+
 export function enforceSessionFileMode(filePath: string): void {
 	if (process.platform === "win32") return;
 
 	try {
 		chmodSync(filePath, SESSION_FILE_MODE);
-	} catch {}
+	} catch {
+		// cleanup
+	}
 }
 
-const NEWLINE = "\n";
-
-const NEWLINE_BYTE = 0x0a;
+// trailing newline
 
 function missingTrailingNewline(filePath: string): boolean {
 	if (!existsSync(filePath)) return false;
@@ -158,61 +203,129 @@ function missingTrailingNewline(filePath: string): boolean {
 	}
 }
 
-export function appendSessionLine(filePath: string, line: string): void {
-	// Torn line.
-	const prefix = missingTrailingNewline(filePath) ? NEWLINE : "";
-	const fd = openSync(filePath, "a", SESSION_FILE_MODE);
+// WRITING ---------------------------------------------------------------------
+
+// locked write
+
+function withSessionLock<T>(filePath: string, write: () => T): T {
+	if (!existsSync(filePath)) return write();
+
+	let release: (() => void) | undefined;
+	let lastError: unknown;
+
+	for (let attempt = 0; attempt < SESSION_LOCK_RETRIES; attempt++) {
+		try {
+			release = lockfile.lockSync(filePath, {
+				realpath: false,
+				stale: SESSION_LOCK_STALE_MS,
+			});
+			break;
+		} catch (error) {
+			lastError = error;
+			if ((error as NodeJS.ErrnoException).code !== "ELOCKED") throw error;
+			// lock busy
+			sleepSync(SESSION_LOCK_RETRY_MS);
+		}
+	}
+
+	if (!release) {
+		throw lastError instanceof Error
+			? lastError
+			: new Error("Session file is locked");
+	}
 
 	try {
-		writeFileSync(fd, `${prefix}${line}`);
-		fsyncSync(fd);
+		return write();
 	} finally {
-		closeSync(fd);
+		release();
 	}
 }
 
-export function writeSessionFileAtomically(filePath: string, lines: string[]): void {
-	const tempPath = join(
-		dirname(filePath),
-		`.${basename(filePath)}.${process.pid}.${Date.now()}.tmp`,
-	);
-	const fd = openSync(tempPath, "wx", SESSION_FILE_MODE);
+// append
 
-	try {
+export function appendSessionLine(
+	filePath: string,
+	line: string,
+	expectedBytes?: number,
+): { size: number; changed: boolean } {
+	return withSessionLock(filePath, () => {
+		const before = statSync(filePath).size;
+		const changed = expectedBytes !== undefined && before !== expectedBytes;
+		const prefix = missingTrailingNewline(filePath) ? NEWLINE : "";
+		const fd = openSync(filePath, "a", SESSION_FILE_MODE);
+
 		try {
-			for (const line of lines) {
-				writeFileSync(fd, line);
-			}
-
+			writeFileSync(fd, `${prefix}${line}`);
 			fsyncSync(fd);
+			return { size: fstatSync(fd).size, changed };
 		} finally {
 			closeSync(fd);
 		}
-	} catch (error) {
-		removeQuietly(tempPath);
-		throw error;
-	}
+	});
+}
 
-	try {
-		renameSync(tempPath, filePath);
-	} catch (error) {
-		removeQuietly(tempPath);
-		throw error;
-	}
+// file atomically
 
-	if (process.platform !== "win32") {
-		let dirFd: number | undefined;
+export function writeSessionFileAtomically(
+	filePath: string,
+	lines: string[],
+	expectedBytes?: number,
+): number {
+	return withSessionLock(filePath, () => {
+		if (
+			expectedBytes !== undefined &&
+			existsSync(filePath) &&
+			statSync(filePath).size !== expectedBytes
+		) {
+			throw new Error("Session changed by another process");
+		}
+
+		const tempPath = join(
+			dirname(filePath),
+			`.${basename(filePath)}.${process.pid}.${Date.now()}.tmp`,
+		);
+		const fd = openSync(tempPath, "wx", SESSION_FILE_MODE);
 
 		try {
-			dirFd = openSync(dirname(filePath), "r");
-			fsyncSync(dirFd);
-		} catch {
-			// Fsync
-		} finally {
-			if (dirFd !== undefined) closeSync(dirFd);
+			try {
+				for (const line of lines) {
+					writeFileSync(fd, line);
+				}
+
+				fsyncSync(fd);
+			} finally {
+				closeSync(fd);
+			}
+		} catch (error) {
+			removeQuietly(tempPath);
+			throw error;
 		}
-	}
+
+		try {
+			renameSync(tempPath, filePath);
+		} catch (error) {
+			removeQuietly(tempPath);
+			throw error;
+		}
+
+		if (process.platform !== "win32") {
+			let dirFd: number | undefined;
+
+			try {
+				dirFd = openSync(dirname(filePath), "r");
+				fsyncSync(dirFd);
+			} catch {
+				// best effort
+			} finally {
+				if (dirFd !== undefined) closeSync(dirFd);
+			}
+		}
+
+		return statSync(filePath).size;
+	});
 }
+
+// MIGRATE ---------------------------------------------------------------------
 
 function migrateLegacySessionDir(cwd: string, agentDir: string): void {
 	const legacyDir = legacySessionDirPath(cwd, agentDir);
@@ -235,14 +348,17 @@ function migrateLegacySessionDir(cwd: string, agentDir: string): void {
 
 				if (!header) continue;
 
-				// Trusted ids
 				try {
 					assertValidSessionId(header.id);
 				} catch {
+					// bad id
 					continue;
 				}
 
-				const targetPath = join(targetDir, `${header.id}${SESSION_FILE_EXTENSION}`);
+				const targetPath = join(
+					targetDir,
+					`${header.id}${SESSION_FILE_EXTENSION}`,
+				);
 				const targetHeader = existsSync(targetPath)
 					? readSessionHeaderForDiscovery(targetPath)
 					: null;
@@ -254,7 +370,6 @@ function migrateLegacySessionDir(cwd: string, agentDir: string): void {
 				if (!targetValid) {
 					writeSessionFileAtomically(targetPath, [serialized]);
 				} else {
-					// Keep source.
 					const targetEntries = loadEntriesFromFile(targetPath);
 					const targetSerialized = targetEntries
 						.map((entry) => `${serializeSessionFileEntry(entry)}\n`)
@@ -263,14 +378,23 @@ function migrateLegacySessionDir(cwd: string, agentDir: string): void {
 				}
 
 				unlinkSync(sourcePath);
-			} catch {}
+			} catch {
+				// skip file
+			}
 		}
 
 		if (readdirSync(legacyDir).length === 0) rmdirSync(legacyDir);
-	} catch {}
+	} catch {
+		// best effort
+	}
 }
 
-export function getDefaultSessionDir(cwd: string, agentDir: string = getDefaultAgentDir()): string {
+// DISCOVERY -------------------------------------------------------------------
+
+export function getDefaultSessionDir(
+	cwd: string,
+	agentDir: string = getDefaultAgentDir(),
+): string {
 	const sessionDir = getDefaultSessionDirPath(cwd, agentDir);
 
 	if (!existsSync(sessionDir)) {
@@ -281,7 +405,12 @@ export function getDefaultSessionDir(cwd: string, agentDir: string = getDefaultA
 	return sessionDir;
 }
 
-export function findMostRecentSession(sessionDir: string, cwd?: string): string | null {
+// DISCOVERY -------------------------------------------------------------------
+
+export function findMostRecentSession(
+	sessionDir: string,
+	cwd?: string,
+): string | null {
 	const resolvedSessionDir = normalizePath(sessionDir);
 	const resolvedCwd = cwd ? resolvePath(cwd) : undefined;
 
@@ -304,20 +433,26 @@ export function findMostRecentSession(sessionDir: string, cwd?: string): string 
 			if (!header) continue;
 
 			const cwdMatches =
-				!resolvedCwd || sessionCwdMatches(getSessionHeaderCwd(header), resolvedCwd);
+				!resolvedCwd ||
+				sessionCwdMatches(getSessionHeaderCwd(header), resolvedCwd);
 
 			if (cwdMatches) return path;
 		}
 
 		return null;
 	} catch {
+		// no sessions
 		return null;
 	}
 }
 
+// message content
+
 function isMessageWithContent(message: AgentMessage): message is Message {
 	return typeof (message as Message).role === "string" && "content" in message;
 }
+
+// text content
 
 function extractTextContent(message: Message): string {
 	const content = message.content;
@@ -332,11 +467,16 @@ function extractTextContent(message: Message): string {
 		.join(" ");
 }
 
-function getMessageActivityTime(entry: SessionMessageEntry): number | undefined {
+// activity time
+
+function getMessageActivityTime(
+	entry: SessionMessageEntry,
+): number | undefined {
 	const message = entry.message;
 
 	if (!isMessageWithContent(message)) return undefined;
-	if (message.role !== "user" && message.role !== "assistant") return undefined;
+	if (message.role !== "user" && message.role !== "assistant")
+		return undefined;
 
 	const msgTimestamp = (message as { timestamp?: number }).timestamp;
 
@@ -347,6 +487,8 @@ function getMessageActivityTime(entry: SessionMessageEntry): number | undefined 
 	const t = new Date(entry.timestamp).getTime();
 	return Number.isNaN(t) ? undefined : t;
 }
+
+// CONCURRENCY -----------------------------------------------------------------
 
 export async function mapWithConcurrency<T, R>(
 	items: T[],
@@ -366,10 +508,37 @@ export async function mapWithConcurrency<T, R>(
 		}
 	};
 
-	const workers = Array.from({ length: Math.min(limit, items.length) }, () => worker());
+	const workers = Array.from({ length: Math.min(limit, items.length) }, () =>
+		worker(),
+	);
 	await Promise.all(workers);
 
 	return results;
+}
+
+// INFO ------------------------------------------------------------------------
+
+// unreadable info
+
+function unreadableSessionInfo(
+	filePath: string,
+	fileStats: Stats | undefined,
+	error: unknown,
+): SessionInfo {
+	const message = toErrorMessage(error);
+	const modified = fileStats?.mtime ?? new Date(0);
+
+	return {
+		path: filePath,
+		id: basename(filePath),
+		cwd: "",
+		created: fileStats?.birthtime ?? modified,
+		modified,
+		messageCount: 0,
+		firstMessage: `(unreadable: ${message})`,
+		allMessagesText: "",
+		readError: message,
+	};
 }
 
 async function buildSessionInfo(
@@ -382,7 +551,7 @@ async function buildSessionInfo(
 		let header: SessionHeader | null = null;
 		let messageCount = 0;
 		let firstMessage = "";
-		const allMessages: string[] = [];
+		let allMessagesText = "";
 		let name: string | undefined;
 		let lastActivityTime: number | undefined;
 
@@ -417,13 +586,26 @@ async function buildSessionInfo(
 				const message = entry.message;
 
 				if (!isMessageWithContent(message)) continue;
-				if (message.role !== "user" && message.role !== "assistant") continue;
+				if (message.role !== "user" && message.role !== "assistant")
+					continue;
 
 				const textContent = extractTextContent(message);
 
 				if (!textContent) continue;
 
-				allMessages.push(textContent);
+				const separator = allMessagesText.length > 0 ? " " : "";
+				const remaining =
+					MAX_SESSION_SEARCH_TEXT_CHARS -
+					allMessagesText.length -
+					separator.length;
+
+				if (remaining > 0) {
+					const piece =
+						textContent.length > remaining
+							? textContent.slice(0, remaining)
+							: textContent;
+					allMessagesText += separator + piece;
+				}
 
 				if (!firstMessage && message.role === "user") {
 					firstMessage = textContent;
@@ -439,7 +621,9 @@ async function buildSessionInfo(
 		const cwd = typeof header.cwd === "string" ? header.cwd : "";
 		const parentSessionPath = header.parentSession;
 		const headerTime =
-			typeof header.timestamp === "string" ? new Date(header.timestamp).getTime() : NaN;
+			typeof header.timestamp === "string"
+				? new Date(header.timestamp).getTime()
+				: NaN;
 
 		let modified = stats.mtime;
 
@@ -459,17 +643,21 @@ async function buildSessionInfo(
 			modified,
 			messageCount,
 			firstMessage: firstMessage || "(no messages)",
-			allMessagesText: allMessages.join(" "),
+			allMessagesText,
 		};
-	} catch {
+	} catch (error) {
 		signal?.throwIfAborted();
-		return null;
+		return unreadableSessionInfo(filePath, fileStats, error);
 	}
 }
+
+// session infos
 
 export function sortSessionInfos(sessions: SessionInfo[]): SessionInfo[] {
 	return sessions.sort((a, b) => b.modified.getTime() - a.modified.getTime());
 }
+
+// infos concurrency
 
 export function buildSessionInfosWithConcurrency(
 	files: SessionFileCandidate[],
@@ -487,6 +675,8 @@ export function buildSessionInfosWithConcurrency(
 		signal,
 	);
 }
+
+// IMPLEMENTATION --------------------------------------------------------------
 
 export async function listSessionsFromDir(
 	dir: string,
@@ -522,7 +712,9 @@ export async function listSessionsFromDir(
 				onProgress?.(
 					loaded,
 					total,
-					publishPartial ? sortSessionInfos([...partialSessions]) : undefined,
+					publishPartial
+						? sortSessionInfos([...partialSessions])
+						: undefined,
 				);
 			},
 			signal,
@@ -531,6 +723,7 @@ export async function listSessionsFromDir(
 		return results.filter((info): info is SessionInfo => info !== null);
 	} catch {
 		signal?.throwIfAborted();
+		// no sessions
 		return [];
 	}
 }

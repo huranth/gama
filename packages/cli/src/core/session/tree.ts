@@ -1,3 +1,5 @@
+// TREE ------------------------------------------------------------------------
+
 import {
 	type ContextEditEntry,
 	generateId,
@@ -5,12 +7,16 @@ import {
 	type SessionEntry,
 } from "./entries.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 export interface SessionTreeNode {
 	entry: SessionEntry;
 	children: SessionTreeNode[];
 	label?: string;
 	labelTimestamp?: string;
 }
+
+// entry index
 
 export function buildEntryIndex(
 	entries: SessionEntry[],
@@ -27,7 +33,8 @@ export function buildEntryIndex(
 	return index;
 }
 
-// Cycle guard
+// walk branch
+
 export function walkBranch(
 	byId: Map<string, SessionEntry>,
 	startId?: string | null,
@@ -46,13 +53,22 @@ export function walkBranch(
 	return path;
 }
 
-export function isValidReplacement(replacement: ContextEditEntry["replacement"]): boolean {
+// GUARDS ----------------------------------------------------------------------
+
+export function isValidReplacement(
+	replacement: ContextEditEntry["replacement"],
+): boolean {
 	if (replacement === null) return true;
 	if (typeof replacement !== "object") return false;
 	if (!("content" in replacement)) return false;
 
-	return typeof replacement.content === "string" || Array.isArray(replacement.content);
+	return (
+		typeof replacement.content === "string" ||
+		Array.isArray(replacement.content)
+	);
 }
+
+// editable entry
 
 export function isEditableEntry(entry: SessionEntry): boolean {
 	if (entry.type === "custom_message") return true;
@@ -63,7 +79,8 @@ export function isEditableEntry(entry: SessionEntry): boolean {
 	return role === "user" || role === "assistant" || role === "toolResult";
 }
 
-// Retarget entry
+// retarget entry
+
 export function retargetEntry(
 	entry: SessionEntry,
 	parentId: string | null,
@@ -74,10 +91,13 @@ export function retargetEntry(
 	const firstKeptEntryId =
 		entry.firstKeptEntryId === entry.id
 			? entry.id
-			: (replacementByLabelId.get(entry.firstKeptEntryId) ?? entry.firstKeptEntryId);
+			: (replacementByLabelId.get(entry.firstKeptEntryId) ??
+				entry.firstKeptEntryId);
 
 	return { ...entry, parentId, firstKeptEntryId };
 }
+
+// LABELS ----------------------------------------------------------------------
 
 export function createLabelEntries(
 	labels: Array<{ targetId: string; label: string; timestamp: string }>,
@@ -105,6 +125,8 @@ export function createLabelEntries(
 	return entries;
 }
 
+// PATH ------------------------------------------------------------------------
+
 export function buildSessionPath(
 	entries: SessionEntry[],
 	leafId?: string | null,
@@ -121,6 +143,8 @@ export function buildSessionPath(
 
 	return walkBranch(index, leaf.id);
 }
+
+// TREE ------------------------------------------------------------------------
 
 export function buildSessionTree(
 	entries: SessionEntry[],
@@ -158,7 +182,9 @@ export function buildSessionTree(
 		const node = stack.pop()!;
 
 		node.children.sort(
-			(a, b) => new Date(a.entry.timestamp).getTime() - new Date(b.entry.timestamp).getTime(),
+			(a, b) =>
+				new Date(a.entry.timestamp).getTime() -
+				new Date(b.entry.timestamp).getTime(),
 		);
 		stack.push(...node.children);
 	}

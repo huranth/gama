@@ -1,3 +1,5 @@
+// SESSION ---------------------------------------------------------------------
+
 import { basename, dirname } from "node:path";
 import {
 	type AfterToolCallContext,
@@ -20,13 +22,12 @@ import {
 	getCurrentSystemMessage,
 	normalizeContext,
 	retryDelayMs,
+	toToolDeclaration,
 } from "@huranth/gama-ai";
 import type {
 	AssistantMessage,
-	AuthResult,
 	ImageContent,
 	Model,
-	ProviderHeaders,
 	SimpleStreamOptions,
 	SystemMessage,
 	TextContent,
@@ -42,13 +43,19 @@ import {
 	modelsAreEqual,
 	type RetryCallbacks,
 	resetApiProviders,
-	streamSimple,
 } from "@huranth/gama-ai/compat";
 import { getThemeByName, theme } from "../../term/theme/theme.ts";
+import { errorMessage as toErrorMessage } from "../../utils/errors.ts";
 import { sleep } from "../../utils/sleep.ts";
 import { normalizeToolResultImages } from "../../utils/tool-result-images.ts";
-import { formatNoApiKeyFoundMessage, formatNoModelSelectedMessage } from "../auth-guidance.ts";
-import { type BashResult, executeBashWithOperations } from "../bash-executor.ts";
+import {
+	formatNoApiKeyFoundMessage,
+	formatNoModelSelectedMessage,
+} from "../auth-guidance.ts";
+import {
+	type BashResult,
+	executeBashWithOperations,
+} from "../bash-executor.ts";
 import { generateBugReportSummary } from "../bug-report.ts";
 import {
 	buildCacheSnapshot,
@@ -56,20 +63,42 @@ import {
 	type CacheSnapshot,
 	type CacheWarmingStatus,
 } from "../cache/index.ts";
-import type { CacheWarmer } from "../cache/warmer.ts";
 import {
+	buildPromptFrame,
+	contextUpdateOf,
+	createContextUpdateMessage,
+	factsEqual,
+	isToolPrefix,
+	PROMPT_FRAME_TYPE,
+	promptFactsOf,
+	readPromptFrame,
+	readToldFacts,
+	toolFingerprint,
+	toolSectionsOf,
+	toolsChanged,
+} from "../cache/prompt-frame.ts";
+import {
+	buildConversationSummaryPrompt,
+	COMPACTION_SUMMARY_MAX_TOKENS,
 	type CompactionPreparation,
 	type CompactionResult,
 	collectEntriesForBranchSummary,
 	compact,
 	completeSummarization,
+	conversationSummaryFromReply,
 	estimateProjectedContextTokens,
 	generateBranchSummary,
+	generateSummaryWithUsage,
+	getCompactionLimitTokens,
+	getCompactionTriggerTokens,
 	getSummarizationFailure,
+	isUsableConversationSummary,
 	prepareCompaction,
 	type SummarizationLineage,
-	shouldCompact,
+	summaryTargetTokens,
+	summaryThresholds,
 } from "../comp/index.ts";
+import { tokenProfileOf } from "../comp/tokens.ts";
 import { DEFAULT_THINKING_LEVEL, THINKING_LEVEL_OPTIONS } from "../defaults.ts";
 import { exportSessionToJsonl } from "../dump.ts";
 import {
@@ -109,13 +138,26 @@ import { exportSessionToHtml, type ToolHtmlRenderer } from "../html/index.ts";
 import { createToolHtmlRenderer } from "../html/tool-renderer.ts";
 import { pickNextModel } from "../model-cycle.ts";
 import type { ModelHub } from "../model-run.ts";
-import { type BashExecutionMessage, type CustomMessage, convertToLlm } from "../msg.ts";
+import {
+	type BashExecutionMessage,
+	type CustomMessage,
+	convertToLlm,
+} from "../msg.ts";
 import { NestedToolCallRunner } from "../nested.ts";
 import { isSyntheticPath } from "../origin.ts";
-import { expandPromptTemplate, type PromptTemplate } from "../prompt-templates.ts";
-import type { ResourceExtensionPaths, ResourceLoader } from "../resource-loader.ts";
+import {
+	expandPromptTemplate,
+	type PromptTemplate,
+} from "../prompt-templates.ts";
+import type {
+	ResourceExtensionPaths,
+	ResourceLoader,
+} from "../resource-loader.ts";
 import { ModelRegistry } from "../roster.ts";
-import { applyBoundaryDrafts, createBoundaryPreviewManager } from "../session-boundary.ts";
+import {
+	applyBoundaryDrafts,
+	createBoundaryPreviewManager,
+} from "../session-boundary.ts";
 import {
 	assertCompactionResult,
 	autoCompactionErrorMessage,
@@ -127,6 +169,7 @@ import {
 } from "../session-runtime/compaction.ts";
 import {
 	type AgentSessionEventListener,
+	type CompactionReason,
 	emitExtensionEvent,
 	emitSessionEvent,
 	makeAgentEndEvent,
@@ -165,14 +208,23 @@ import {
 	getLastAssistantText,
 	recordPromptSummaryUsage,
 } from "../session-runtime/usage.ts";
-import { computeContextUsage, computeSessionStats, type SessionStats } from "../session-stats.ts";
+import {
+	computeContextUsage,
+	computeSessionStats,
+	type SessionStats,
+} from "../session-stats.ts";
 import type {
 	BranchSummaryEntry,
 	CompactionEntry,
+	SessionEntry,
 	SessionProjection,
 	SessionStore,
 } from "../sessions.ts";
-import { type CacheWarmingMode, DEFAULT_TOOL_NAMES, type SettingsStore } from "../settings.ts";
+import {
+	type CacheWarmingMode,
+	DEFAULT_TOOL_NAMES,
+	type SettingsStore,
+} from "../settings.ts";
 import type { SlashCommandInfo } from "../slash-commands.ts";
 import {
 	buildSystemPrompt,
@@ -181,99 +233,77 @@ import {
 	type NormalizedBuildSystemPromptOptions,
 	normalizeBuildSystemPromptOptions,
 } from "../system-prompt.ts";
-import { type BashOperations, createLocalBashOperations } from "../tools/bash.ts";
-import { createAllToolDefinitions, createFileReadTracker } from "../tools/index.ts";
+import {
+	type BashOperations,
+	createLocalBashOperations,
+} from "../tools/bash.ts";
+import {
+	createAllToolDefinitions,
+	createFileReadTracker,
+} from "../tools/index.ts";
 import { createToolDefinitionFromAgentTool } from "../tools/tool-definition-wrapper.ts";
 import { withBuiltInRenderers } from "../tools/ui/index.ts";
 import { combineUsage } from "../usage.ts";
+import { getSummarizationRequestAuth, type RequestAuth } from "./auth.ts";
+import { getLatestCompactionEntry } from "./entries.ts";
 
-export type { AgentSessionEventListener, SessionEvent } from "../session-runtime/events.ts";
+export type {
+	AgentSessionEventListener,
+	SessionEvent,
+} from "../session-runtime/events.ts";
 export type { ParsedSkillBlock } from "../session-runtime/prompt.ts";
 export type { QueuedInputDisposition } from "../session-runtime/queue.ts";
 
-// Optional warmer
-type SessionCacheWarmer = Pick<
-	CacheWarmer,
-	"cancel" | "status" | "onAgentSettled" | "onModeChanged" | "onWarmed"
->;
-
-export interface AgentSessionConfig {
-	agent: Runner;
-	sessionManager: SessionStore;
-	settingsManager: SettingsStore;
-	cwd: string;
-	scopedModels?: Array<{ model: Model<any>; thinkingLevel?: ThinkingLevel }>;
-	resourceLoader: ResourceLoader;
-	customTools?: ToolDefinition[];
-	modelRuntime: ModelHub;
-	cacheWarmer?: SessionCacheWarmer;
-	initialActiveToolNames?: string[];
-	includeAllExtensionToolsOnStart?: boolean;
-	usesDefaultTools?: boolean;
-	allowedToolNames?: string[];
-	excludedToolNames?: string[];
-	baseToolsOverride?: Record<string, AgentTool>;
-	extensionRunnerRef?: { current?: PluginHost };
-	sessionStartEvent?: SessionStartEvent;
-	appendSystemPrompt?: string;
-}
-
-export interface ExtensionBindings {
-	uiContext?: ExtensionUIContext;
-	mode?: ExtensionMode;
-	commandContextActions?: ExtensionCommandContextActions;
-	abortHandler?: () => void;
-	shutdownHandler?: ShutdownHandler;
-	onError?: ExtensionErrorListener;
-}
-
-export type PromptDisposition = QueuedInputDisposition | "started";
-
-export interface PromptOptions {
-	expandPromptTemplates?: boolean;
-	images?: ImageContent[];
-	streamingBehavior?: "steer" | "followUp";
-	source?: InputSource;
-	preflightResult?: (disposition: PromptDisposition) => void;
-}
-
-export interface ModelMutationOptions {
-	persist?: boolean;
-}
-
-export interface ModelCycleResult {
-	model: Model<any>;
-	thinkingLevel: ThinkingLevel;
-	isScoped: boolean;
-}
+import type {
+	AgentSessionConfig,
+	ExtensionBindings,
+	ModelCycleResult,
+	ModelMutationOptions,
+	PromptOptions,
+	SessionCacheWarmer,
+} from "./types.ts";
 
 export { parseSkillBlock } from "../session-runtime/prompt.ts";
 export type { SessionStats } from "../session-stats.ts";
+export type {
+	AgentSessionConfig,
+	ExtensionBindings,
+	ModelCycleResult,
+	ModelMutationOptions,
+	PromptDisposition,
+	PromptOptions,
+	SessionCacheWarmer,
+} from "./types.ts";
 
-function withoutDeletedHeaders(
-	headers: ProviderHeaders | undefined,
-): Record<string, string> | undefined {
-	return headers
-		? Object.fromEntries(
-				Object.entries(headers).filter((entry): entry is [string, string] => entry[1] !== null),
-			)
-		: undefined;
-}
+// CONSTANTS -------------------------------------------------------------------
 
-function activityOutcome(stopReason: AssistantMessage["stopReason"]): AgentActivityOutcome {
+const PROMPT_SUMMARY_MAX_TOKENS = 300;
+
+const COMPACTION_FAILED = "compaction failed";
+
+// HELPERS ---------------------------------------------------------------------
+
+function activityOutcome(
+	stopReason: AssistantMessage["stopReason"],
+): AgentActivityOutcome {
 	if (stopReason === "aborted") return "aborted";
 	if (stopReason === "error") return "error";
 	return "completed";
 }
+
+// LIFECYCLE -------------------------------------------------------------------
 
 export class RunSession {
 	readonly agent: Runner;
 	readonly sessionManager: SessionStore;
 	readonly settingsManager: SettingsStore;
 
-	private _scopedModels: Array<{ model: Model<any>; thinkingLevel?: ThinkingLevel }>;
+	private _scopedModels: Array<{
+		model: Model<any>;
+		thinkingLevel?: ThinkingLevel;
+	}>;
 
-	// Run state
+	// ----------------------------------------------------------------------------
 	private _unsubscribeAgent?: () => void;
 	private _eventListeners: AgentSessionEventListener[] = [];
 	private _isAgentRunActive = false;
@@ -283,29 +313,37 @@ export class RunSession {
 	private _idleWaitPromise: Promise<void> | undefined;
 	private _resolveIdleWait: (() => void) | undefined;
 
-	// Queues
+	// ----------------------------------------------------------------------------
 	private _steeringMessages: string[] = [];
 	private _followUpMessages: string[] = [];
 	private _pendingNextTurnMessages: CustomMessage[] = [];
 	private _pendingCustomMessages: CustomMessage[] = [];
 
-	// Compaction
+	// ----------------------------------------------------------------------------
 	private _compactionAbortController: AbortController | undefined;
 	private _autoCompactionAbortController: AbortController | undefined;
+	private _inlineCompactionAbortController: AbortController | undefined;
+	private _backgroundSummaryAbortController: AbortController | undefined;
+	private _backgroundSummaryPromise: Promise<unknown> | undefined;
+	private _summaryEpoch = 0;
+	private _summaryBaseline:
+		| { compactionId: string; tokens: number }
+		| undefined;
 	private _overflowRecoveryAttempted = false;
+	private _contextLimitNoticeShown = false;
 
 	private _branchSummaryAbortController: AbortController | undefined;
 
-	// Retry
+	// ----------------------------------------------------------------------------
 	private _retryAbortController: AbortController | undefined;
 	private _retryAttempt = 0;
 	private _failedResponse: AssistantMessage | undefined;
 
-	// Bash
+	// ----------------------------------------------------------------------------
 	private readonly _bashAbortControllers = new Set<AbortController>();
 	private _pendingBashMessages: BashExecutionMessage[] = [];
 
-	// Extension runner
+	// ----------------------------------------------------------------------------
 	private _extensionRunner!: PluginHost;
 	private _turnIndex = 0;
 	private readonly _entryIdsByMessage = new WeakMap<object, string>();
@@ -316,10 +354,10 @@ export class RunSession {
 	private _isBeforeSettle = false;
 	private _abortDuringBeforeSettle = false;
 	private _isEmittingAgentSettled = false;
-	private _isDrainingSettledActions = false;
+	private _drainingSettledActions = 0;
 	private readonly _deferredSettledActions: Array<() => Promise<void>> = [];
 
-	// Resources
+	// ----------------------------------------------------------------------------
 	private _resourceLoader: ResourceLoader;
 	private _customTools: ToolDefinition[];
 	private _baseToolDefinitions: Map<string, ToolDefinition> = new Map();
@@ -342,11 +380,12 @@ export class RunSession {
 	private _extensionShutdownHandler?: ShutdownHandler;
 	private _extensionErrorListener?: ExtensionErrorListener;
 	private _extensionErrorUnsubscriber?: () => void;
+	private _onAbort?: () => void;
 
-	// Model
+	// ----------------------------------------------------------------------------
 	private _modelRuntime: ModelHub;
 
-	// Tools
+	// ----------------------------------------------------------------------------
 	private _toolRegistry: Map<string, AgentTool> = new Map();
 	private _nestedToolCalls: NestedToolCallRunner | undefined;
 	private _hiddenDeclarations: ReadonlySet<string> = new Set();
@@ -354,9 +393,11 @@ export class RunSession {
 	private _toolPromptSnippets: Map<string, string> = new Map();
 	private _toolPromptGuidelines: Map<string, string[]> = new Map();
 
-	// Prompt
+	// ----------------------------------------------------------------------------
 	private _baseSystemPromptOptions!: NormalizedBuildSystemPromptOptions;
 	private _runSystemPromptOptions?: NormalizedBuildSystemPromptOptions;
+
+	// setup ----------------------------------------------------------------------
 
 	constructor(config: AgentSessionConfig) {
 		this.agent = config.agent;
@@ -370,7 +411,8 @@ export class RunSession {
 		this._cacheWarmer = config.cacheWarmer;
 
 		if (this._cacheWarmer) {
-			this._cacheWarmer.onWarmed = (entry) => this._emit({ type: "entry_appended", entry });
+			this._cacheWarmer.onWarmed = (entry) =>
+				this._emit({ type: "entry_appended", entry });
 		}
 
 		this._extensionRunnerRef = config.extensionRunnerRef;
@@ -384,6 +426,7 @@ export class RunSession {
 			: undefined;
 		this._baseToolsOverride = config.baseToolsOverride;
 		this._appendSystemPrompt = config.appendSystemPrompt;
+		this._onAbort = config.onAbort;
 		this._sessionStartEvent = config.sessionStartEvent ?? {
 			type: "session_start",
 			reason: "startup",
@@ -399,105 +442,50 @@ export class RunSession {
 
 		this._buildRuntime({
 			activeToolNames: this._initialActiveToolNames,
-			includeAllExtensionTools: config.includeAllExtensionToolsOnStart ?? true,
+			includeAllExtensionTools:
+				config.includeAllExtensionToolsOnStart ?? true,
 		});
-		if (this._initialActiveToolNames === undefined) this._restoreToolsFromTranscript();
+		if (this._initialActiveToolNames === undefined)
+			this._restoreToolsFromTranscript();
 	}
 
 	get modelRuntime(): ModelHub {
 		return this._modelRuntime;
 	}
 
-	private async _getRequiredRequestAuth(
-		model: Model<any>,
-		signal?: AbortSignal,
-	): Promise<{
-		model: Model<any>;
-		apiKey?: string;
-		headers?: Record<string, string>;
-		env?: Record<string, string>;
-	}> {
-		let result: AuthResult | undefined;
+	// auth -----------------------------------------------------------------------
 
-		try {
-			result = await this._modelRuntime.getAuth(model, { signal });
-		} catch (error) {
-			const cause = error instanceof Error ? error.cause : undefined;
-			const needsKey =
-				cause instanceof Error && cause.message === "authHeader requires a resolved API key";
-			if (needsKey) throw new Error(formatNoApiKeyFoundMessage(model.provider));
-
-			throw error;
-		}
-
-		if (!result || (!result.auth.apiKey && !result.auth.headers)) {
-			throw new Error(formatNoApiKeyFoundMessage(model.provider));
-		}
-
-		const requestModel = result.auth.baseUrl ? { ...model, baseUrl: result.auth.baseUrl } : model;
-
-		return {
-			model: requestModel,
-			apiKey: result.auth.apiKey,
-			headers: withoutDeletedHeaders(result.auth.headers),
-			env: result.env,
-		};
-	}
-
-	private async _getSummarizationRequestAuth(
+	private _getSummarizationRequestAuth(
 		selectedModel: Model<any>,
 		signal?: AbortSignal,
-	): Promise<{
-		model: Model<any>;
-		apiKey?: string;
-		headers?: Record<string, string>;
-		env?: Record<string, string>;
-		thinkingLevel: ThinkingLevel;
-	}> {
-		const resolved = isVirtualModel(selectedModel)
-			? await this._modelRuntime.resolveModel(selectedModel, convertToLlm(this.messages), {
-					reason: "direct",
-					thinkingLevel: this.thinkingLevel,
-					signal,
-				})
-			: { model: selectedModel, thinkingLevel: this.thinkingLevel };
-		const { model, thinkingLevel } = resolved;
-
-		if (this.agent.streamFunction === streamSimple) {
-			return { ...(await this._getRequiredRequestAuth(model, signal)), thinkingLevel };
-		}
-
-		try {
-			const result = await this._modelRuntime.getAuth(model, { signal });
-			if (!result) return { model, thinkingLevel };
-
-			const requestModel = result.auth.baseUrl
-				? { ...model, baseUrl: result.auth.baseUrl }
-				: model;
-
-			return {
-				model: requestModel,
-				apiKey: result.auth.apiKey,
-				headers: withoutDeletedHeaders(result.auth.headers),
-				env: result.env,
-				thinkingLevel,
-			};
-		} catch (error) {
-			if (signal?.aborted) throw error;
-
-			return { model, thinkingLevel };
-		}
+	): Promise<RequestAuth & { thinkingLevel: ThinkingLevel }> {
+		return getSummarizationRequestAuth(
+			{
+				modelRuntime: this._modelRuntime,
+				thinkingLevel: this.thinkingLevel,
+				streamFunction: this.agent.streamFunction,
+				messages: this.messages,
+			},
+			selectedModel,
+			signal,
+		);
 	}
+
+	// model ----------------------------------------------------------------------
 
 	private _modelForMessage(message: AssistantMessage): Model<any> | undefined {
 		const model = this.model;
 		if (!model) return undefined;
 
 		if (isVirtualModel(model)) {
-			return this._modelRuntime.getPhysicalModel(message.provider, message.model);
+			return this._modelRuntime.getPhysicalModel(
+				message.provider,
+				message.model,
+			);
 		}
 
-		const isMatch = model.provider === message.provider && model.id === message.model;
+		const isMatch =
+			model.provider === message.provider && model.id === message.model;
 
 		return isMatch ? model : undefined;
 	}
@@ -508,14 +496,22 @@ export class RunSession {
 
 		const getModel = (provider: string, modelId: string) =>
 			this._modelRuntime.getModel(provider, modelId);
-		const recorded = getBranchSelection(this.sessionManager.getBranch(), getModel);
+		const recorded = getBranchSelection(
+			this.sessionManager.getBranch(),
+			getModel,
+		);
 		if (!recorded) return;
 
-		const unchanged = recorded.provider === model.provider && recorded.modelId === model.id;
+		const unchanged =
+			recorded.provider === model.provider && recorded.modelId === model.id;
 		if (unchanged) return;
 
 		const recordedModel = getModel(recorded.provider, recorded.modelId);
-		if (!isVirtualModel(model) && !(recordedModel && isVirtualModel(recordedModel))) return;
+		if (
+			!isVirtualModel(model) &&
+			!(recordedModel && isVirtualModel(recordedModel))
+		)
+			return;
 		this.sessionManager.appendModelChange(model.provider, model.id);
 	}
 
@@ -589,7 +585,9 @@ export class RunSession {
 		return {
 			content: normalizedContent,
 			details: hookResult?.details,
-			structuredContent: hookResult ? hookResult.structuredContent : result.structuredContent,
+			structuredContent: hookResult
+				? hookResult.structuredContent
+				: result.structuredContent,
 			isError: hookResult?.isError ?? isError,
 			usage: hookResult?.usage,
 		};
@@ -610,7 +608,12 @@ export class RunSession {
 					return Promise.resolve({
 						toolCall,
 						result: {
-							content: [{ type: "text", text: "No assistant message issued this call" }],
+							content: [
+								{
+									type: "text",
+									text: "No assistant message issued this call",
+								},
+							],
 							details: {},
 						},
 						isError: true,
@@ -619,9 +622,14 @@ export class RunSession {
 				return runToolCall(toolCall, {
 					tools: this._getCallableTools(),
 					assistantMessage,
-					context: { messages: this.agent.state.messages, tools: this.agent.state.tools },
-					beforeToolCall: (context) => this._beforeToolCall(context, parentId),
-					afterToolCall: (context) => this._afterToolCall(context, parentId),
+					context: {
+						messages: this.agent.state.messages,
+						tools: this.agent.state.tools,
+					},
+					beforeToolCall: (context) =>
+						this._beforeToolCall(context, parentId),
+					afterToolCall: (context) =>
+						this._afterToolCall(context, parentId),
 					signal,
 					onUpdate,
 				});
@@ -631,26 +639,36 @@ export class RunSession {
 				this._emit(event);
 			},
 		});
-		return this._nestedToolCalls.execute(parentToolCallId, name, args, options);
-	}
-
-	private _exceedsCompactionThreshold(model: Model<any>, projection: SessionProjection): boolean {
-		if (model.contextWindow <= 0) return false;
-		return shouldCompact(
-			estimateProjectedContextTokens(projection, this.sessionManager.getBranch()).tokens,
-			model.contextWindow,
-			this.settingsManager.getCompactionSettings(model),
+		return this._nestedToolCalls.execute(
+			parentToolCallId,
+			name,
+			args,
+			options,
 		);
 	}
 
-	private async _compactBeforeNextAssistantResponse(context: AgentContext): Promise<AgentContext> {
-		const projection = this.sessionManager.buildSessionProjection();
+	private async _compactBeforeNextAssistantResponse(
+		context: AgentContext,
+	): Promise<AgentContext> {
 		const model = this.model;
-		if (!model || isVirtualModel(model) || !this._exceedsCompactionThreshold(model, projection)) {
-			return { ...context, messages: projection.messages };
+		if (!model || isVirtualModel(model)) {
+			return {
+				...context,
+				messages: this.sessionManager.buildSessionProjection().messages,
+			};
 		}
-		await this._runAutoCompaction("threshold", false);
-		return { ...context, messages: this.sessionManager.buildSessionProjection().messages };
+		const projection = this.sessionManager.buildSessionProjection();
+		const contextTokens = this._contextTokens(model, projection);
+		if (
+			this._lastPendingSummary() ||
+			this._summaryIsDue(model, contextTokens)
+		) {
+			await this._applySummaryAtContextLimit(model);
+		}
+		return {
+			...context,
+			messages: this.sessionManager.buildSessionProjection().messages,
+		};
 	}
 
 	private _installAgentRequestProjection(): void {
@@ -674,12 +692,19 @@ export class RunSession {
 					},
 					signal,
 				);
-				return { previous, context: previous?.context ?? canonicalContext, projection };
+				const context = previous?.context ?? canonicalContext;
+				return {
+					previous,
+					context,
+					projection,
+				};
 			};
 			let { previous, context, projection } = await prepare();
 			const model = previous?.model ?? this.agent.state.model;
-			const thinkingLevel = previous?.thinkingLevel ?? this.agent.state.thinkingLevel;
-			if (!isVirtualModel(model)) return { ...previous, context, model, thinkingLevel };
+			const thinkingLevel =
+				previous?.thinkingLevel ?? this.agent.state.thinkingLevel;
+			if (!isVirtualModel(model))
+				return { ...previous, context, model, thinkingLevel };
 
 			const lastResponse = context.messages.findLastIndex(
 				(message) => message.role === "assistant",
@@ -710,12 +735,19 @@ export class RunSession {
 					state: route.state,
 				};
 				const entry = this.sessionManager.getEntry(
-					this.sessionManager.appendCustomEntry(VIRTUAL_MODEL_STATE_ENTRY, data),
+					this.sessionManager.appendCustomEntry(
+						VIRTUAL_MODEL_STATE_ENTRY,
+						data,
+					),
 				);
 				if (entry) this._emit({ type: "entry_appended", entry });
 			}
-			if (this._exceedsCompactionThreshold(route.model, projection)) {
-				await this._runAutoCompaction("threshold", false);
+			const routeTokens = this._contextTokens(route.model, projection);
+			if (
+				this._lastPendingSummary() ||
+				this._summaryIsDue(route.model, routeTokens)
+			) {
+				await this._applySummaryAtContextLimit(route.model);
 				({ previous, context } = await prepare());
 			}
 			return {
@@ -759,7 +791,10 @@ export class RunSession {
 			(entries) => this._buildBoundaryContext(entries, "turn_end"),
 		);
 		this._commitBoundaryDrafts(boundary.entries);
-		if (boundary.continue && !this._buildBoundaryContext([], "turn_end").canContinue) {
+		if (
+			boundary.continue &&
+			!this._buildBoundaryContext([], "turn_end").canContinue
+		) {
 			this._reportInvalidBoundaryContinuation("turn_end");
 			return false;
 		}
@@ -790,13 +825,16 @@ export class RunSession {
 						await this.agent.prepareNextTurn?.(signal)
 				: undefined);
 		this.agent.prepareNextTurnWithContext = async (turn, signal) => {
-			const context = await this._compactBeforeNextAssistantResponse(turn.context);
+			const context = await this._compactBeforeNextAssistantResponse(
+				turn.context,
+			);
 			const previousSnapshot = await previousPrepareNextTurnWithContext?.(
 				{ ...turn, context },
 				signal,
 			);
 			const nextContext = previousSnapshot?.context ?? context;
-			const runOptions = this._runSystemPromptOptions ?? this._baseSystemPromptOptions;
+			const runOptions =
+				this._runSystemPromptOptions ?? this._baseSystemPromptOptions;
 			const options = normalizeBuildSystemPromptOptions({
 				...runOptions,
 				selectedTools: this.getActiveToolNames(),
@@ -809,7 +847,11 @@ export class RunSession {
 					...runOptions.toolGuidelines,
 				},
 			});
-			const updateMessage = this._preparePromptAndToolLoadout(options, nextContext.messages);
+			const updateMessages = this._preparePromptAndToolLoadout(
+				options,
+				nextContext.messages,
+				false,
+			);
 			this._runSystemPromptOptions = options;
 
 			return {
@@ -818,8 +860,8 @@ export class RunSession {
 					...nextContext,
 					tools: this.agent.state.tools.slice(),
 				},
-				messages: updateMessage
-					? [...(previousSnapshot?.messages ?? []), updateMessage]
+				messages: updateMessages?.length
+					? [...(previousSnapshot?.messages ?? []), ...updateMessages]
 					: previousSnapshot?.messages,
 				model: this.agent.state.model,
 				thinkingLevel: this.agent.state.thinkingLevel,
@@ -837,20 +879,30 @@ export class RunSession {
 	}
 
 	private _getPendingBoundaryMessages(): AgentMessage[] {
-		return [...this.agent.peekQueuedMessages(), ...this._pendingCustomMessages];
+		return [
+			...this.agent.peekQueuedMessages(),
+			...this._pendingCustomMessages,
+		];
 	}
 
 	private _buildBoundaryContext(
 		drafts: SessionBoundaryDraft[],
 		boundary: "turn_end" | "agent_before_settle",
 	): BoundaryContextPreview {
-		const preview = createBoundaryPreviewManager(this.sessionManager, this._cwd, drafts);
+		const preview = createBoundaryPreviewManager(
+			this.sessionManager,
+			this._cwd,
+			drafts,
+		);
 		const projection = preview.buildSessionProjection();
 		const pendingMessages = this._getPendingBoundaryMessages();
 		const llmMessages = convertToLlm(projection.messages);
 		const finalRole = llmMessages[llmMessages.length - 1]?.role;
-		const hasNonSystemContext = llmMessages.some((message) => message.role !== "system");
-		const contextCanContinue = hasNonSystemContext && finalRole !== "assistant";
+		const hasNonSystemContext = llmMessages.some(
+			(message) => message.role !== "system",
+		);
+		const contextCanContinue =
+			hasNonSystemContext && finalRole !== "assistant";
 		const pendingCustomContext = this._pendingCustomMessages.length > 0;
 		return {
 			contextEntries: projection.entries,
@@ -874,27 +926,53 @@ export class RunSession {
 		}
 	}
 
-	private _reportInvalidBoundaryContinuation(event: "turn_end" | "agent_before_settle"): void {
+	private _reportInvalidBoundaryContinuation(
+		event: "turn_end" | "agent_before_settle",
+	): void {
 		this._extensionRunner.emitError({
 			extensionPath: "<boundary>",
 			event,
-			error: `${event} requested continuation without runnable model context`,
+			error:
+				`${event} requested continuation without runnable model ` +
+				`context`,
 		});
 	}
+
+	// events ---------------------------------------------------------------------
 
 	private _emit(event: SessionEvent): void {
 		emitSessionEvent(this._eventListeners, event);
 	}
 
 	private _emitQueueUpdate(): void {
-		this._emit(makeQueueUpdateEvent(this._steeringMessages, this._followUpMessages));
+		this._emit(
+			makeQueueUpdateEvent(this._steeringMessages, this._followUpMessages),
+		);
+	}
+
+	private async _emitCompacted(
+		entry: CompactionEntry,
+		fromExtension: boolean,
+		reason: CompactionReason,
+		willRetry: boolean,
+	): Promise<void> {
+		await this._extensionRunner.emit({
+			type: "session_compact",
+			compactionEntry: entry,
+			fromExtension,
+			reason,
+			willRetry,
+		});
 	}
 
 	private async _emitSessionCompactFailed(
 		event: Omit<SessionCompactFailedEvent, "type">,
 	): Promise<void> {
 		if (this._extensionRunner.hasHandlers("session_compact_failed")) {
-			await this._extensionRunner.emit({ type: "session_compact_failed", ...event });
+			await this._extensionRunner.emit({
+				type: "session_compact_failed",
+				...event,
+			});
 		}
 	}
 
@@ -911,7 +989,7 @@ export class RunSession {
 		if (
 			!this.isIdle ||
 			this._isEmittingAgentSettled ||
-			this._isDrainingSettledActions ||
+			this._drainingSettledActions > 0 ||
 			!this._resolveIdleWait
 		) {
 			return;
@@ -934,25 +1012,31 @@ export class RunSession {
 				this._isEmittingAgentSettled = false;
 			}
 			const deferred = this._deferredSettledActions.splice(0);
-			this._isDrainingSettledActions = deferred.length > 0;
-			try {
-				for (const action of deferred) {
-					await action();
+			if (deferred.length > 0) {
+				this._drainingSettledActions++;
+				try {
+					for (const action of deferred) {
+						await action();
+					}
+				} finally {
+					this._drainingSettledActions--;
 				}
-			} finally {
-				this._isDrainingSettledActions = false;
 			}
 		} finally {
-			// Never strand
 			this._resolveIdleWaitIfIdle();
 		}
 	}
 
 	private _handleAgentEvent = async (event: AgentEvent): Promise<void> => {
 		if (this._nestedToolCalls) {
-			if (event.type === "message_start" && event.message.role === "toolResult") {
+			if (
+				event.type === "message_start" &&
+				event.message.role === "toolResult"
+			) {
 				const message = event.message;
-				const summary = this._nestedToolCalls.takeRecord(message.toolCallId);
+				const summary = this._nestedToolCalls.takeRecord(
+					message.toolCallId,
+				);
 				if (summary?.calls) message.nestedCalls = summary.calls;
 				if (summary?.usage) {
 					message.usage = message.usage
@@ -967,9 +1051,10 @@ export class RunSession {
 			this._overflowRecoveryAttempted = false;
 			const isSteering = event.message.steering === true;
 			const isFollowUp = event.message.steering === false;
-			// Direct prompt
 			if (isSteering || isFollowUp) {
-				const queue = isSteering ? this._steeringMessages : this._followUpMessages;
+				const queue = isSteering
+					? this._steeringMessages
+					: this._followUpMessages;
 				const messageText = contentText(event.message.content, "");
 				if (consumeQueuedMessage(queue, messageText) > 0) {
 					this._emitQueueUpdate();
@@ -1006,7 +1091,10 @@ export class RunSession {
 			if (event.message.role === "assistant") {
 				const assistantMsg = event.message as AssistantMessage;
 				this._lastAssistantMessage = assistantMsg;
-				if (assistantMsg.stopReason !== "error" && assistantMsg.stopReason !== "length") {
+				if (
+					assistantMsg.stopReason !== "error" &&
+					assistantMsg.stopReason !== "length"
+				) {
 					this._overflowRecoveryAttempted = false;
 				}
 
@@ -1018,6 +1106,19 @@ export class RunSession {
 					});
 					this._retryAttempt = 0;
 				}
+
+				if (
+					assistantMsg.stopReason !== "error" &&
+					assistantMsg.stopReason !== "length"
+				) {
+					const limitsModel = this._limitsModel();
+					if (
+						!limitsModel ||
+						!isContextOverflow(assistantMsg, limitsModel.contextWindow)
+					) {
+						this._startBackgroundSummary();
+					}
+				}
 			}
 		}
 
@@ -1027,7 +1128,9 @@ export class RunSession {
 		}
 	};
 
-	private _willRetryAfterAgentEnd(event: Extract<AgentEvent, { type: "agent_end" }>): boolean {
+	private _willRetryAfterAgentEnd(
+		event: Extract<AgentEvent, { type: "agent_end" }>,
+	): boolean {
 		if (this._agentRunAbortRequested) return false;
 		const settings = this.settingsManager.getRetrySettings();
 		if (!settings.enabled || this._retryAttempt >= settings.maxRetries) {
@@ -1044,12 +1147,15 @@ export class RunSession {
 		return false;
 	}
 
-	private _findPersistedMessageEntryId(message: AgentMessage): string | undefined {
+	private _findPersistedMessageEntryId(
+		message: AgentMessage,
+	): string | undefined {
 		const mapped = this._entryIdsByMessage.get(message);
 		if (mapped) return mapped;
 
 		for (const entry of [...this.sessionManager.getBranch()].reverse()) {
-			if (entry.type === "message" && entry.message === message) return entry.id;
+			if (entry.type === "message" && entry.message === message)
+				return entry.id;
 		}
 
 		const messageIndex = this.agent.state.messages.indexOf(message);
@@ -1074,12 +1180,18 @@ export class RunSession {
 		return undefined;
 	}
 
-	private _omitRecoveryAttempt(message: AssistantMessage, toolResults: AgentMessage[] = []): void {
+	private _omitRecoveryAttempt(
+		message: AssistantMessage,
+		toolResults: AgentMessage[] = [],
+	): void {
 		const targets = [message, ...toolResults];
-		const targetIds = targets.map((target) => this._findPersistedMessageEntryId(target));
+		const targetIds = targets.map((target) =>
+			this._findPersistedMessageEntryId(target),
+		);
 		const unresolvedProjectedTarget = targets.some(
 			(target, index) =>
-				targetIds[index] === undefined && this.agent.state.messages.includes(target),
+				targetIds[index] === undefined &&
+				this.agent.state.messages.includes(target),
 		);
 
 		if (unresolvedProjectedTarget) {
@@ -1110,7 +1222,10 @@ export class RunSession {
 		return undefined;
 	}
 
-	private _replaceMessageInPlace(target: AgentMessage, replacement: AgentMessage): void {
+	private _replaceMessageInPlace(
+		target: AgentMessage,
+		replacement: AgentMessage,
+	): void {
 		if (target === replacement) {
 			return;
 		}
@@ -1132,13 +1247,16 @@ export class RunSession {
 				},
 				dispatchTurnEndBoundary: (message, toolResults) =>
 					this._dispatchTurnEndBoundary(message, toolResults),
-				clearBoundaryDispatched: (message) => this._boundaryDispatchedMessages.delete(message),
+				clearBoundaryDispatched: (message) =>
+					this._boundaryDispatchedMessages.delete(message),
 				replaceMessageInPlace: (target, replacement) =>
 					this._replaceMessageInPlace(target, replacement),
 			},
 			event,
 		);
 	}
+
+	// lifecycle methods
 
 	subscribe(listener: AgentSessionEventListener): () => void {
 		return subscribeToSessionEvents(this._eventListeners, listener);
@@ -1157,30 +1275,39 @@ export class RunSession {
 
 	dispose(): void {
 		try {
-			// Stop loop
 			if (this._isAgentRunActive) this._agentRunAbortRequested = true;
-			if (this._isPreparingPrompt) this._promptPreparationAbortRequested = true;
+			if (this._isPreparingPrompt)
+				this._promptPreparationAbortRequested = true;
 			this.abortRetry();
 			this.abortCompaction();
 			this.abortBranchSummary();
 			this.abortBash();
+			this._onAbort?.();
 			this.agent.abort();
-		} catch {}
+		} catch {
+			// cleanup
+		}
 
 		this._extensionRunner.invalidate(
 			"This extension ctx is stale after session replacement or reload. " +
-				"Do not use a captured gama or command ctx after ctx.newSession(), ctx.fork(), " +
-				"ctx.switchSession(), or ctx.reload(). For newSession, fork, and switchSession, " +
-				"move post-replacement work into withSession and use the ctx passed to withSession. " +
-				"For reload, do not use the old ctx after await ctx.reload().",
+				"Do not use a captured gama or command ctx after " +
+				"ctx.newSession(), ctx.fork(), " +
+				"ctx.switchSession(), or ctx.reload(). For newSession, fork, and " +
+				"switchSession, " +
+				"move post-replacement work into withSession and use the ctx " +
+				"passed to withSession. " +
+				"For reload, do not use the old ctx after await ctx.reload()",
 		);
 		this._disconnectFromAgent();
 		for (const { definition } of this._toolDefinitions.values()) {
 			try {
 				definition.dispose?.();
-			} catch {}
+			} catch {
+				// cleanup
+			}
 		}
 		this._eventListeners = [];
+		this._deferredSettledActions.length = 0;
 		if (this._cacheWarmer) {
 			this._cacheWarmer.onWarmed = undefined;
 			this._cacheWarmer.cancel();
@@ -1195,6 +1322,8 @@ export class RunSession {
 	refreshContext(): void {
 		this._refreshFinalizedContext();
 	}
+
+	// cache ----------------------------------------------------------------------
 
 	get cacheWarmingStatus(): CacheWarmingStatus | undefined {
 		return this._cacheWarmer?.status;
@@ -1217,15 +1346,16 @@ export class RunSession {
 		return this.agent.state.thinkingLevel;
 	}
 
-	// Prompt summary
 	async summarizePrompt(text: string, signal?: AbortSignal): Promise<string> {
 		const model = this.model;
 		if (!model) throw new Error(formatNoModelSelectedMessage());
 		const request = await this._getSummarizationRequestAuth(model, signal);
 		const context = normalizeContext({
 			systemPrompt:
-				"Summarize the user's prompt for a coding agent in one or two sentences. " +
-				"Keep it under 40 words, state the concrete goal, and reply with the summary only.",
+				"Summarize the user's prompt for a coding agent in one or two " +
+				"sentences. " +
+				"Keep it under 40 words, state the concrete goal, and reply with " +
+				"the summary only",
 			messages: [
 				{
 					role: "user",
@@ -1236,8 +1366,10 @@ export class RunSession {
 		});
 		const options: SimpleStreamOptions = {
 			maxTokens: Math.min(
-				300,
-				request.model.maxTokens > 0 ? request.model.maxTokens : Number.POSITIVE_INFINITY,
+				PROMPT_SUMMARY_MAX_TOKENS,
+				request.model.maxTokens > 0
+					? request.model.maxTokens
+					: Number.POSITIVE_INFINITY,
 			),
 			signal,
 			apiKey: request.apiKey,
@@ -1287,10 +1419,14 @@ export class RunSession {
 		);
 	}
 
-	get routedModel(): { model: Model<any>; thinkingLevel?: ThinkingLevel } | undefined {
+	get routedModel():
+		| { model: Model<any>; thinkingLevel?: ThinkingLevel }
+		| undefined {
 		if (!this.model || !isVirtualModel(this.model)) return undefined;
 		const latest = findLatestResponse(this.agent.state.messages);
-		const model = latest && this._modelRuntime.getPhysicalModel(latest.provider, latest.model);
+		const model =
+			latest &&
+			this._modelRuntime.getPhysicalModel(latest.provider, latest.model);
 		return model && { model, thinkingLevel: latest?.thinkingLevel };
 	}
 
@@ -1298,17 +1434,22 @@ export class RunSession {
 		return this._isAgentRunActive;
 	}
 
-	// Prep state
 	get isPreparingPrompt(): boolean {
 		return this._isPreparingPrompt;
 	}
 
 	get isIdle(): boolean {
-		return !this._isAgentRunActive && !this._isPreparingPrompt && !this.isCompacting;
+		return (
+			!this._isAgentRunActive &&
+			!this._isPreparingPrompt &&
+			!this.isCompacting
+		);
 	}
 
 	get systemPrompt(): string {
-		return buildSystemPrompt(this._runSystemPromptOptions ?? this._baseSystemPromptOptions);
+		return buildSystemPrompt(
+			this._runSystemPromptOptions ?? this._baseSystemPromptOptions,
+		);
 	}
 
 	get retryAttempt(): number {
@@ -1324,16 +1465,22 @@ export class RunSession {
 	}
 
 	getAllTools(): ToolInfo[] {
-		return Array.from(this._toolDefinitions.values()).map(({ definition, sourceInfo }) => ({
-			name: definition.name,
-			description: definition.description,
-			parameters: definition.parameters,
-			promptGuidelines: definition.promptGuidelines,
-			exposure: this._getToolExposure(definition.name),
-			...(definition.namespace ? { namespace: definition.namespace } : {}),
-			...(definition.annotations ? { annotations: { ...definition.annotations } } : {}),
-			sourceInfo,
-		}));
+		return Array.from(this._toolDefinitions.values()).map(
+			({ definition, sourceInfo }) => ({
+				name: definition.name,
+				description: definition.description,
+				parameters: definition.parameters,
+				promptGuidelines: definition.promptGuidelines,
+				exposure: this._getToolExposure(definition.name),
+				...(definition.namespace
+					? { namespace: definition.namespace }
+					: {}),
+				...(definition.annotations
+					? { annotations: { ...definition.annotations } }
+					: {}),
+				sourceInfo,
+			}),
+		);
 	}
 
 	getToolDefinition(name: string): ToolDefinition | undefined {
@@ -1344,7 +1491,8 @@ export class RunSession {
 		const previous = this.getActiveToolNames();
 		this._setActiveTools(toolNames);
 		const active = new Set(this.getActiveToolNames());
-		if (previous.some((name) => !active.has(name))) this._pendingToolNames.clear();
+		if (previous.some((name) => !active.has(name)))
+			this._pendingToolNames.clear();
 	}
 
 	private _setActiveTools(toolNames: string[]): void {
@@ -1369,7 +1517,11 @@ export class RunSession {
 	private _getCallableTools(
 		active: ReadonlySet<string> = new Set(this.getActiveToolNames()),
 	): AgentTool[] {
-		return getCallableTools(this._toolRegistry, this._toolDefinitions, active);
+		return getCallableTools(
+			this._toolRegistry,
+			this._toolDefinitions,
+			active,
+		);
 	}
 
 	private _applyToolLoadout(toolNames: string[]): AgentTool[] {
@@ -1390,6 +1542,7 @@ export class RunSession {
 		return (
 			this._autoCompactionAbortController !== undefined ||
 			this._compactionAbortController !== undefined ||
+			this._inlineCompactionAbortController !== undefined ||
 			this._branchSummaryAbortController !== undefined
 		);
 	}
@@ -1418,7 +1571,10 @@ export class RunSession {
 		return this.sessionManager.getSessionName();
 	}
 
-	get scopedModels(): ReadonlyArray<{ model: Model<any>; thinkingLevel?: ThinkingLevel }> {
+	get scopedModels(): ReadonlyArray<{
+		model: Model<any>;
+		thinkingLevel?: ThinkingLevel;
+	}> {
 		return this._scopedModels;
 	}
 
@@ -1433,11 +1589,14 @@ export class RunSession {
 	}
 
 	private _rebuildSystemPrompt(toolNames: string[]): void {
-		const validToolNames = toolNames.filter((name) => this._toolRegistry.has(name));
+		const validToolNames = toolNames.filter((name) =>
+			this._toolRegistry.has(name),
+		);
 		const toolSnippets: Record<string, string> = {};
 		for (const name of this._toolRegistry.keys()) {
 			const snippet = this._toolPromptSnippets.get(name);
-			if (snippet && !this._hiddenDeclarations.has(name)) toolSnippets[name] = snippet;
+			if (snippet && !this._hiddenDeclarations.has(name))
+				toolSnippets[name] = snippet;
 		}
 
 		const loaderSystemPrompt = this._resourceLoader.getSystemPrompt();
@@ -1445,7 +1604,8 @@ export class RunSession {
 		if (this._appendSystemPrompt) appendParts.push(this._appendSystemPrompt);
 		const appendSystemPrompt = appendParts.join("\n\n");
 		const loadedSkills = this._resourceLoader.getSkills().skills;
-		const loadedContextFiles = this._resourceLoader.getAgentsFiles().agentsFiles;
+		const loadedContextFiles =
+			this._resourceLoader.getAgentsFiles().agentsFiles;
 
 		this._baseSystemPromptOptions = normalizeBuildSystemPromptOptions({
 			cwd: this._cwd,
@@ -1459,10 +1619,13 @@ export class RunSession {
 		});
 	}
 
+	// prompt ---------------------------------------------------------------------
+
 	private _preparePromptAndToolLoadout(
 		options: NormalizedBuildSystemPromptOptions,
 		messages: AgentMessage[] = this.agent.state.messages,
-	): SystemMessage | undefined {
+		persist = true,
+	): AgentMessage[] | undefined {
 		options.selectedTools = this._applyToolLoadout(options.selectedTools).map(
 			(tool) => tool.name,
 		);
@@ -1471,13 +1634,122 @@ export class RunSession {
 				([name]) => !this._hiddenDeclarations.has(name),
 			),
 		);
-		const sections = diffSystemPromptSections(
-			getCurrentSystemMessage(messages)?.sections ?? {},
-			buildSystemPromptSections(options),
+
+		const currentSystem = getCurrentSystemMessage(messages);
+		const sections = buildSystemPromptSections(options);
+		const tools = this.agent.state.tools.map(toToolDeclaration);
+		const model = this.model ? `${this.model.provider}/${this.model.id}` : "";
+		const authored =
+			options.forceSystemPrompt !== undefined
+				? `forced\0${options.forceSystemPrompt}`
+				: `custom\0${options.customPrompt ?? ""}\0append\0${options.appendSystemPrompt}`;
+
+		if (options.forceSystemPrompt !== undefined) {
+			const patch = diffSystemPromptSections(
+				currentSystem?.sections ?? {},
+				sections,
+			);
+			return patch
+				? [
+						{
+							role: "system",
+							content: "",
+							sections: patch,
+							timestamp: Date.now(),
+						},
+					]
+				: undefined;
+		}
+
+		const branch = this.sessionManager.getBranch();
+		const frame = readPromptFrame(branch);
+		const saveFrame = (value: ReturnType<typeof buildPromptFrame>): void => {
+			if (persist)
+				this.sessionManager.appendCustomEntry(PROMPT_FRAME_TYPE, value);
+		};
+
+		if (!frame || !currentSystem) {
+			const next = buildPromptFrame({
+				system: buildSystemPrompt(options),
+				sections,
+				tools,
+				authored,
+				model,
+			});
+			saveFrame(next);
+			const patch = currentSystem
+				? diffSystemPromptSections(currentSystem.sections ?? {}, sections)
+				: sections;
+			return Object.keys(patch ?? {}).length > 0
+				? [
+						{
+							role: "system",
+							content: "",
+							sections: patch,
+							timestamp: Date.now(),
+						},
+					]
+				: undefined;
+		}
+
+		const nowFacts = { sections: promptFactsOf(sections), model };
+		const prefix = isToolPrefix(frame.tools, tools);
+		if (frame.authored !== authored || !prefix) {
+			const next = buildPromptFrame({
+				system: buildSystemPrompt(options),
+				sections,
+				tools,
+				authored,
+				model,
+			});
+			saveFrame(next);
+			const patch = diffSystemPromptSections(
+				currentSystem.sections ?? {},
+				sections,
+			);
+			return Object.keys(patch ?? {}).length > 0
+				? [
+						{
+							role: "system",
+							content: "",
+							sections: patch,
+							timestamp: Date.now(),
+						},
+					]
+				: undefined;
+		}
+
+		const told = readToldFacts(branch, frame);
+		if (toolsChanged(frame.tools, tools)) {
+			const next = {
+				...frame,
+				tools,
+				facts: told,
+				fingerprint: toolFingerprint(tools, authored),
+			};
+			saveFrame(next);
+		}
+
+		const updates: AgentMessage[] = [];
+		const toolPatch = diffSystemPromptSections(
+			toolSectionsOf(currentSystem.sections ?? {}),
+			toolSectionsOf(sections),
 		);
-		return sections
-			? { role: "system", content: "", sections, timestamp: Date.now() }
-			: undefined;
+		if (Object.keys(toolPatch ?? {}).length > 0) {
+			updates.push({
+				role: "system",
+				content: "",
+				sections: toolPatch,
+				timestamp: Date.now(),
+			});
+		}
+
+		if (!factsEqual(told, nowFacts)) {
+			const text = contextUpdateOf(told, nowFacts);
+			if (text) updates.push(createContextUpdateMessage(text, nowFacts));
+		}
+
+		return updates.length > 0 ? updates : undefined;
 	}
 
 	private _installHiddenDeclarationsProjection(): void {
@@ -1489,11 +1761,16 @@ export class RunSession {
 			const hidden = this._hiddenDeclarations;
 			if (hidden.size === 0) return transformed;
 			return transformed.map((message) => {
-				if (message.role !== "system" || (!message.toolsAdded && !message.toolsRemoved))
+				if (
+					message.role !== "system" ||
+					(!message.toolsAdded && !message.toolsRemoved)
+				)
 					return message;
 				const { toolsAdded, toolsRemoved, ...rest } = message;
-				const added = toolsAdded?.filter((tool) => !hidden.has(tool.name)) ?? [];
-				const removed = toolsRemoved?.filter((tool) => !hidden.has(tool.name)) ?? [];
+				const added =
+					toolsAdded?.filter((tool) => !hidden.has(tool.name)) ?? [];
+				const removed =
+					toolsRemoved?.filter((tool) => !hidden.has(tool.name)) ?? [];
 				return {
 					...rest,
 					...(added.length > 0 ? { toolsAdded: added } : {}),
@@ -1518,23 +1795,31 @@ export class RunSession {
 				...(current?.toolsAdded ? { toolsAdded: current.toolsAdded } : {}),
 				timestamp: current?.timestamp ?? Date.now(),
 			};
-			return [head, ...transformed.filter((message) => message.role !== "system")];
+			return [
+				head,
+				...transformed.filter((message) => message.role !== "system"),
+			];
 		};
 	}
 
 	private _restoreToolsFromTranscript(): void {
 		this._pendingToolNames.clear();
-		const current = getCurrentSystemMessage(this.sessionManager.buildSessionContext().messages);
+		const current = getCurrentSystemMessage(
+			this.sessionManager.buildSessionContext().messages,
+		);
 		if (!current) return;
 		const names = (current.toolsAdded ?? []).map((tool) => tool.name);
-		this._pendingToolNames = new Set(names.filter((name) => this._isAllowedTool(name)));
+		this._pendingToolNames = new Set(
+			names.filter((name) => this._isAllowedTool(name)),
+		);
 		this._setActiveTools(names);
 	}
 
-	private async _runAgentPrompt(messages: AgentMessage | AgentMessage[]): Promise<void> {
+	private async _runAgentPrompt(
+		messages: AgentMessage | AgentMessage[],
+	): Promise<void> {
 		this._agentRunAbortRequested = false;
 		this._failedResponse = undefined;
-		// Clear stale
 		this._lastAssistantMessage = undefined;
 		this._lastAssistantToolResults = [];
 		this._recordSelection();
@@ -1549,7 +1834,11 @@ export class RunSession {
 					await this.agent.continue();
 					continue;
 				}
-				if (this._agentRunAbortRequested || !(await this._runBeforeSettleBoundary())) break;
+				if (
+					this._agentRunAbortRequested ||
+					!(await this._runBeforeSettleBoundary())
+				)
+					break;
 				if (this._agentRunAbortRequested) break;
 				await this.agent.continue();
 			}
@@ -1557,7 +1846,6 @@ export class RunSession {
 			if (this._agentRunAbortRequested) this._finishCancelledRetry();
 			this._failedResponse = undefined;
 			this._runSystemPromptOptions = undefined;
-			// Flush guard
 			try {
 				this._flushPendingBashMessages();
 				this._flushPendingCustomMessages();
@@ -1580,7 +1868,10 @@ export class RunSession {
 		}
 		if (!message) return this.agent.hasQueuedMessages();
 
-		if (this._isRetryableError(message) && (await this._prepareRetry(message))) {
+		if (
+			this._isRetryableError(message) &&
+			(await this._prepareRetry(message))
+		) {
 			if (this._agentRunAbortRequested) this._finishCancelledRetry();
 			this._failedResponse = message;
 			return !this._agentRunAbortRequested;
@@ -1600,8 +1891,12 @@ export class RunSession {
 			this._retryAttempt = 0;
 		}
 
-		if (await this._checkCompaction(message, true, toolResults)) {
+		if (await this._checkCompaction(message, true, toolResults, true)) {
 			return !this._agentRunAbortRequested;
+		}
+
+		if (message.stopReason !== "error" && message.stopReason !== "length") {
+			this._startBackgroundSummary();
 		}
 
 		return !this._agentRunAbortRequested && this.agent.hasQueuedMessages();
@@ -1615,15 +1910,21 @@ export class RunSession {
 		try {
 			const result = await this._extensionRunner.emitBoundary(
 				{ type: "agent_before_settle", outcome: this._lastActivityOutcome },
-				(entries) => this._buildBoundaryContext(entries, "agent_before_settle"),
+				(entries) =>
+					this._buildBoundaryContext(entries, "agent_before_settle"),
 			);
 			this._commitBoundaryDrafts(result.entries);
 			this._flushPendingCustomMessages();
-			const finalContext = this._buildBoundaryContext([], "agent_before_settle");
+			const finalContext = this._buildBoundaryContext(
+				[],
+				"agent_before_settle",
+			);
 			if (this._abortDuringBeforeSettle) return false;
-			const shouldContinue = result.continue || this.agent.hasQueuedMessages();
+			const shouldContinue =
+				result.continue || this.agent.hasQueuedMessages();
 			if (shouldContinue && !finalContext.canContinue) {
-				if (result.continue) this._reportInvalidBoundaryContinuation("agent_before_settle");
+				if (result.continue)
+					this._reportInvalidBoundaryContinuation("agent_before_settle");
 				return false;
 			}
 			return shouldContinue;
@@ -1637,13 +1938,25 @@ export class RunSession {
 		images: ImageContent[] | undefined,
 		source: InputSource,
 		streamingBehavior?: "steer" | "followUp",
-	): Promise<{ text: string; images: ImageContent[] | undefined } | undefined> {
-		return runInputHandlers(this._extensionRunner, text, images, source, streamingBehavior);
+	): Promise<
+		{ text: string; images: ImageContent[] | undefined } | undefined
+	> {
+		return runInputHandlers(
+			this._extensionRunner,
+			text,
+			images,
+			source,
+			streamingBehavior,
+		);
 	}
+
+	// api ------------------------------------------------------------------------
 
 	async prompt(text: string, options?: PromptOptions): Promise<void> {
 		if (this._isEmittingAgentSettled) {
-			this._deferredSettledActions.push(async () => await this.prompt(text, options));
+			this._deferredSettledActions.push(
+				async () => await this.prompt(text, options),
+			);
 			return;
 		}
 		const expandPromptTemplates = options?.expandPromptTemplates ?? true;
@@ -1656,7 +1969,7 @@ export class RunSession {
 			}
 		}
 
-		if (this.isCompacting) {
+		if (this.isCompacting && !this.isStreaming && !this._isPreparingPrompt) {
 			throw new Error("Compaction running");
 		}
 
@@ -1675,7 +1988,9 @@ export class RunSession {
 		let expandedText = currentText;
 		if (expandPromptTemplates) {
 			expandedText = this._expandSkillCommand(expandedText);
-			expandedText = expandPromptTemplate(expandedText, [...this.promptTemplates]);
+			expandedText = expandPromptTemplate(expandedText, [
+				...this.promptTemplates,
+			]);
 		}
 
 		if (this.isStreaming || this._isPreparingPrompt) {
@@ -1691,11 +2006,11 @@ export class RunSession {
 			return;
 		}
 
-		// Claim run
 		this._isPreparingPrompt = true;
 		let messages: AgentMessage[];
 		let preparationSucceeded = false;
 		let preparationAborted = false;
+		let pendingNextTurn: CustomMessage[] = [];
 		try {
 			this._flushPendingBashMessages();
 			this._flushPendingCustomMessages();
@@ -1706,33 +2021,40 @@ export class RunSession {
 
 			const hasConfiguredAuth =
 				this._modelRuntime.hasConfiguredAuth(this.model.provider) ||
-				(await this._modelRuntime.checkAuth(this.model.provider)) !== undefined;
+				(await this._modelRuntime.checkAuth(this.model.provider)) !==
+					undefined;
 			if (!hasConfiguredAuth) {
 				throw new Error(formatNoApiKeyFoundMessage(this.model.provider));
 			}
 
 			const lastAssistant = this._findLastAssistantMessage();
 			if (lastAssistant) {
-				await this._checkCompaction(lastAssistant, false);
+				await this._checkCompaction(lastAssistant, false, [], true);
 			}
+			await this._prepareSummaryForPrompt();
 
-			const selectedToolsBefore = this._baseSystemPromptOptions.selectedTools;
+			const selectedToolsBefore =
+				this._baseSystemPromptOptions.selectedTools;
 			const result = await this._extensionRunner.emitBeforeAgentStart(
 				expandedText,
 				currentImages,
 				this._baseSystemPromptOptions,
 			);
 			const handlerEditedTools =
-				result.systemPromptOptions.selectedTools.length !== selectedToolsBefore.length ||
+				result.systemPromptOptions.selectedTools.length !==
+					selectedToolsBefore.length ||
 				result.systemPromptOptions.selectedTools.some(
 					(name, index) => name !== selectedToolsBefore[index],
 				);
 			if (!handlerEditedTools)
-				result.systemPromptOptions.selectedTools = this.getActiveToolNames();
+				result.systemPromptOptions.selectedTools =
+					this.getActiveToolNames();
 
 			const normalized = await normalizePromptImages(currentImages, {
-				getAutoResizeImages: () => this.settingsManager.getImageAutoResize(),
-				getResizeOptions: () => this._limitsModel()?.inputLimits?.images?.resize,
+				getAutoResizeImages: () =>
+					this.settingsManager.getImageAutoResize(),
+				getResizeOptions: () =>
+					this._limitsModel()?.inputLimits?.images?.resize,
 			});
 			const userText =
 				normalized.hints.length > 0
@@ -1740,7 +2062,9 @@ export class RunSession {
 					: expandedText;
 
 			messages = [];
-			const userContent: (TextContent | ImageContent)[] = [{ type: "text", text: userText }];
+			const userContent: (TextContent | ImageContent)[] = [
+				{ type: "text", text: userText },
+			];
 			userContent.push(...normalized.images);
 			messages.push({
 				role: "user",
@@ -1748,10 +2072,8 @@ export class RunSession {
 				timestamp: Date.now(),
 			});
 
-			for (const msg of this._pendingNextTurnMessages) {
-				messages.push(msg);
-			}
-			this._pendingNextTurnMessages = [];
+			pendingNextTurn = this._pendingNextTurnMessages.splice(0);
+			messages.push(...pendingNextTurn);
 
 			for (const msg of result.messages) {
 				messages.push({
@@ -1763,15 +2085,20 @@ export class RunSession {
 					timestamp: Date.now(),
 				});
 			}
-			const updateMessage = this._preparePromptAndToolLoadout(result.systemPromptOptions);
+			const updateMessages = this._preparePromptAndToolLoadout(
+				result.systemPromptOptions,
+			);
 			this._runSystemPromptOptions = result.systemPromptOptions;
-			if (updateMessage) messages.unshift(updateMessage);
+			if (updateMessages?.length) messages.unshift(...updateMessages);
 			preparationSucceeded = true;
 		} finally {
 			this._isPreparingPrompt = false;
 			preparationAborted = this._promptPreparationAbortRequested;
 			this._promptPreparationAbortRequested = false;
-			if (preparationAborted || !preparationSucceeded) this._resolveIdleWaitIfIdle();
+			if (preparationAborted || !preparationSucceeded) {
+				this._pendingNextTurnMessages.unshift(...pendingNextTurn);
+				this._resolveIdleWaitIfIdle();
+			}
 		}
 
 		if (preparationAborted) {
@@ -1797,7 +2124,7 @@ export class RunSession {
 			this._extensionRunner.emitError({
 				extensionPath: `command:${commandName}`,
 				event: "command",
-				error: err instanceof Error ? err.message : String(err),
+				error: toErrorMessage(err),
 			});
 			return true;
 		}
@@ -1820,9 +2147,20 @@ export class RunSession {
 			{
 				...this._queueTarget(),
 				isStreaming: this.isStreaming,
-				throwIfExtensionCommand: (value) => this._throwIfExtensionCommand(value),
-				runInputHandlers: (value, inputImages, inputSource, streamingBehavior) =>
-					this._runInputHandlers(value, inputImages, inputSource, streamingBehavior),
+				throwIfExtensionCommand: (value) =>
+					this._throwIfExtensionCommand(value),
+				runInputHandlers: (
+					value,
+					inputImages,
+					inputSource,
+					streamingBehavior,
+				) =>
+					this._runInputHandlers(
+						value,
+						inputImages,
+						inputSource,
+						streamingBehavior,
+					),
 				expandSkillCommand: (value) => this._expandSkillCommand(value),
 				getPromptTemplates: () => this.promptTemplates,
 			},
@@ -1838,7 +2176,12 @@ export class RunSession {
 		images?: ImageContent[],
 		options?: { source?: InputSource },
 	): Promise<QueuedInputDisposition> {
-		return this._queueUserInput(text, images, "steer", options?.source ?? "interactive");
+		return this._queueUserInput(
+			text,
+			images,
+			"steer",
+			options?.source ?? "interactive",
+		);
 	}
 
 	async followUp(
@@ -1846,14 +2189,25 @@ export class RunSession {
 		images?: ImageContent[],
 		options?: { source?: InputSource },
 	): Promise<QueuedInputDisposition> {
-		return this._queueUserInput(text, images, "followUp", options?.source ?? "interactive");
+		return this._queueUserInput(
+			text,
+			images,
+			"followUp",
+			options?.source ?? "interactive",
+		);
 	}
 
-	private async _queueSteer(text: string, images?: ImageContent[]): Promise<void> {
+	private async _queueSteer(
+		text: string,
+		images?: ImageContent[],
+	): Promise<void> {
 		queueSteeringInput(this._queueTarget(), text, images);
 	}
 
-	private async _queueFollowUp(text: string, images?: ImageContent[]): Promise<void> {
+	private async _queueFollowUp(
+		text: string,
+		images?: ImageContent[],
+	): Promise<void> {
 		queueFollowUpInput(this._queueTarget(), text, images);
 	}
 
@@ -1876,9 +2230,17 @@ export class RunSession {
 	}
 
 	async sendCustomMessage<T = unknown>(
-		message: Pick<CustomMessage<T>, "customType" | "content" | "display" | "details">,
-		options?: { triggerTurn?: boolean; deliverAs?: "steer" | "followUp" | "nextTurn" },
+		message: Pick<
+			CustomMessage<T>,
+			"customType" | "content" | "display" | "details"
+		>,
+		options?: {
+			triggerTurn?: boolean;
+			deliverAs?: "steer" | "followUp" | "nextTurn";
+			canDeliver?: () => boolean;
+		},
 	): Promise<void> {
+		if (options?.canDeliver && !options.canDeliver()) return;
 		const appMessage = {
 			role: "custom" as const,
 			customType: message.customType,
@@ -1897,7 +2259,10 @@ export class RunSession {
 			}
 		} else if (options?.triggerTurn) {
 			if (this._isEmittingAgentSettled) {
-				this._deferredSettledActions.push(async () => await this._runAgentPrompt(appMessage));
+				this._deferredSettledActions.push(async () => {
+					if (options?.canDeliver && !options.canDeliver()) return;
+					await this._runAgentPrompt(appMessage);
+				});
 				return;
 			}
 			await this._runAgentPrompt(appMessage);
@@ -1923,7 +2288,6 @@ export class RunSession {
 	private _flushPendingCustomMessages(): void {
 		if (this._pendingCustomMessages.length === 0) return;
 
-		// Drain each
 		while (this._pendingCustomMessages.length > 0) {
 			const appMessage = this._pendingCustomMessages.shift();
 			if (!appMessage) break;
@@ -1934,7 +2298,10 @@ export class RunSession {
 
 	async sendUserMessage(
 		content: string | (TextContent | ImageContent)[],
-		options?: { deliverAs?: "steer" | "followUp"; expandPromptTemplates?: boolean },
+		options?: {
+			deliverAs?: "steer" | "followUp";
+			expandPromptTemplates?: boolean;
+		},
 	): Promise<void> {
 		const { text, images } = parsePromptContent(content);
 
@@ -1958,7 +2325,9 @@ export class RunSession {
 		return { steering, followUp };
 	}
 
-	removeCustomMessages(predicate: (message: CustomMessage) => boolean): number {
+	removeCustomMessages(
+		predicate: (message: CustomMessage) => boolean,
+	): number {
 		let removed = this.agent.removeQueuedMessages(
 			(message) => message.role === "custom" && predicate(message),
 		);
@@ -2002,13 +2371,17 @@ export class RunSession {
 		this.abortCompaction();
 		this.abortBranchSummary();
 		if (this._isBeforeSettle) this._abortDuringBeforeSettle = true;
+		this._onAbort?.();
 		this.agent.abort();
 		await this.waitForIdle();
 	}
 
 	async waitForIdle(): Promise<void> {
-		// Settle wait
-		if (this.isIdle && !this._isEmittingAgentSettled && !this._isDrainingSettledActions) {
+		if (
+			this.isIdle &&
+			!this._isEmittingAgentSettled &&
+			this._drainingSettledActions === 0
+		) {
 			return;
 		}
 		await this._getIdleWaitPromise();
@@ -2037,10 +2410,16 @@ export class RunSession {
 		const previousModel = this.model;
 		this.agent.state.model = nextModel;
 		if (!modelsAreEqual(previousModel, nextModel)) {
-			this.sessionManager.appendModelChange(nextModel.provider, nextModel.id);
+			this.sessionManager.appendModelChange(
+				nextModel.provider,
+				nextModel.id,
+			);
 		}
 		if (options.persist) {
-			this.settingsManager.setDefaultModelAndProvider(nextModel.provider, nextModel.id);
+			this.settingsManager.setDefaultModelAndProvider(
+				nextModel.provider,
+				nextModel.id,
+			);
 			this._addPersistedDefaultToNonEmptyScope(nextModel);
 		}
 
@@ -2049,13 +2428,31 @@ export class RunSession {
 		await this._emitModelSelect(nextModel, previousModel, source);
 	}
 
-	async setModel(model: Model<any>, options: ModelMutationOptions = {}): Promise<void> {
+	async setModel(
+		model: Model<any>,
+		options: ModelMutationOptions = {},
+	): Promise<void> {
 		if (!(await this._modelRuntime.checkAuth(model.provider))) {
 			throw new Error(`Missing API key: ${model.provider}/${model.id}`);
 		}
 
 		const thinkingLevel = this._getThinkingLevelForModelSwitch(model);
 		await this._switchModel(model, thinkingLevel, options, "set");
+	}
+
+	refreshModel(): void {
+		const model = this.model;
+		if (!model) return;
+		const refreshed = this._modelRuntime.getModel(model.provider, model.id);
+		if (!refreshed) return;
+		this.agent.state.model = refreshed;
+		const levels = getSupportedThinkingLevels(refreshed);
+		if (
+			this.thinkingLevel !== "off" &&
+			!levels.includes(this.thinkingLevel)
+		) {
+			this.setThinkingLevel(this.thinkingLevel);
+		}
 	}
 
 	clearModel(): void {
@@ -2065,7 +2462,12 @@ export class RunSession {
 
 	private _addPersistedDefaultToNonEmptyScope(model: Model<any>): void {
 		if (this._scopedModels.length === 0) return;
-		if (this._scopedModels.some((scoped) => modelsAreEqual(scoped.model, model))) return;
+		if (
+			this._scopedModels.some((scoped) =>
+				modelsAreEqual(scoped.model, model),
+			)
+		)
+			return;
 
 		this._scopedModels = [...this._scopedModels, { model }];
 
@@ -2073,7 +2475,11 @@ export class RunSession {
 		if (!enabledModels?.length) return;
 
 		const modelReference = `${model.provider}/${model.id}`;
-		if (enabledModels.some((pattern) => pattern.toLowerCase() === modelReference.toLowerCase()))
+		if (
+			enabledModels.some(
+				(pattern) => pattern.toLowerCase() === modelReference.toLowerCase(),
+			)
+		)
 			return;
 		this.settingsManager.setEnabledModels([...enabledModels, modelReference]);
 	}
@@ -2093,7 +2499,9 @@ export class RunSession {
 		options: ModelMutationOptions,
 	): Promise<ModelCycleResult | undefined> {
 		const availableIds = new Set(
-			this._modelRuntime.getAvailableSnapshot().map((model) => `${model.provider}\0${model.id}`),
+			this._modelRuntime
+				.getAvailableSnapshot()
+				.map((model) => `${model.provider}\0${model.id}`),
 		);
 		const candidates = this._scopedModels.filter((scoped) =>
 			availableIds.has(`${scoped.model.provider}\0${scoped.model.id}`),
@@ -2101,27 +2509,43 @@ export class RunSession {
 		const next = pickNextModel(candidates, this.model, direction);
 		if (!next) return undefined;
 
-		const thinkingLevel = this._getThinkingLevelForModelSwitch(next.model, next.thinkingLevel);
+		const thinkingLevel = this._getThinkingLevelForModelSwitch(
+			next.model,
+			next.thinkingLevel,
+		);
 		await this._switchModel(next.model, thinkingLevel, options, "cycle");
 
-		return { model: next.model, thinkingLevel: this.thinkingLevel, isScoped: true };
+		return {
+			model: next.model,
+			thinkingLevel: this.thinkingLevel,
+			isScoped: true,
+		};
 	}
 
 	private async _cycleAvailableModel(
 		direction: "forward" | "backward",
 		options: ModelMutationOptions,
 	): Promise<ModelCycleResult | undefined> {
-		const candidates = this._modelRuntime.getAvailableSnapshot().map((model) => ({ model }));
+		const candidates = this._modelRuntime
+			.getAvailableSnapshot()
+			.map((model) => ({ model }));
 		const next = pickNextModel(candidates, this.model, direction);
 		if (!next) return undefined;
 
 		const thinkingLevel = this._getThinkingLevelForModelSwitch(next.model);
 		await this._switchModel(next.model, thinkingLevel, options, "cycle");
 
-		return { model: next.model, thinkingLevel: this.thinkingLevel, isScoped: false };
+		return {
+			model: next.model,
+			thinkingLevel: this.thinkingLevel,
+			isScoped: false,
+		};
 	}
 
-	setThinkingLevel(level: ThinkingLevel, options: ModelMutationOptions = {}): void {
+	setThinkingLevel(
+		level: ThinkingLevel,
+		options: ModelMutationOptions = {},
+	): void {
 		const availableLevels = this.getAvailableThinkingLevels();
 		const effectiveLevel = availableLevels.includes(level)
 			? level
@@ -2137,7 +2561,11 @@ export class RunSession {
 
 			const model = this.model;
 			if (model) {
-				this.settingsManager.setModelThinkingLevel(model.provider, model.id, level);
+				this.settingsManager.setModelThinkingLevel(
+					model.provider,
+					model.id,
+					level,
+				);
 			}
 		}
 
@@ -2152,7 +2580,9 @@ export class RunSession {
 		}
 	}
 
-	cycleThinkingLevel(options: ModelMutationOptions = {}): ThinkingLevel | undefined {
+	cycleThinkingLevel(
+		options: ModelMutationOptions = {},
+	): ThinkingLevel | undefined {
 		if (!this.supportsThinking()) return undefined;
 
 		const levels = this.getAvailableThinkingLevels();
@@ -2197,7 +2627,9 @@ export class RunSession {
 	}
 
 	private _clampThinkingLevel(level: ThinkingLevel): ThinkingLevel {
-		return this.model ? (clampThinkingLevel(this.model, level) as ThinkingLevel) : "off";
+		return this.model
+			? (clampThinkingLevel(this.model, level) as ThinkingLevel)
+			: "off";
 	}
 
 	private syncQueueModesFromSettings(): void {
@@ -2215,14 +2647,17 @@ export class RunSession {
 		this.settingsManager.setFollowUpMode(mode);
 	}
 
+	// compaction -----------------------------------------------------------------
+
 	private async _requestExtensionCompaction(
 		preparation: CompactionPreparation,
-		reason: "manual" | "threshold" | "overflow",
+		reason: CompactionReason,
 		willRetry: boolean,
 		customInstructions: string | undefined,
 		signal: AbortSignal,
 	): Promise<CompactionResult | undefined> {
-		if (!this._extensionRunner.hasHandlers("session_before_compact")) return undefined;
+		if (!this._extensionRunner.hasHandlers("session_before_compact"))
+			return undefined;
 
 		const outcome = (await this._extensionRunner.emit({
 			type: "session_before_compact",
@@ -2241,7 +2676,7 @@ export class RunSession {
 	private async _summarizeCompaction(
 		preparation: CompactionPreparation,
 		model: Model<any>,
-		reason: "manual" | "threshold" | "overflow",
+		reason: CompactionReason,
 		willRetry: boolean,
 		customInstructions: string | undefined,
 		signal: AbortSignal,
@@ -2253,11 +2688,13 @@ export class RunSession {
 			customInstructions,
 			signal,
 		);
-		if (extensionResult) return { result: extensionResult, fromExtension: true };
+		if (extensionResult)
+			return { result: extensionResult, fromExtension: true };
 
 		const request = await this._getSummarizationRequestAuth(model, signal);
 		const result = await compact({
 			preparation,
+			allowOverflowFallback: reason !== "manual",
 			model: request.model,
 			apiKey: request.apiKey,
 			headers: request.headers,
@@ -2267,13 +2704,15 @@ export class RunSession {
 			streamFn: this.agent.streamFunction,
 			env: request.env,
 			retry: this.settingsManager.getRetrySettings(),
-			callbacks: this._summarizationRetryCallbacks({ source: "compaction", reason }),
+			callbacks: this._summarizationRetryCallbacks({
+				source: "compaction",
+				reason,
+			}),
 			lineage: this._summarizationLineage(preparation),
 		});
 		return { result, fromExtension: false };
 	}
 
-	// Summary lineage
 	private _summarizationLineage(
 		preparation: CompactionPreparation,
 	): SummarizationLineage | undefined {
@@ -2289,7 +2728,7 @@ export class RunSession {
 	private async _persistCompaction(
 		result: CompactionResult,
 		fromExtension: boolean,
-		reason: "manual" | "threshold" | "overflow",
+		reason: CompactionReason,
 		willRetry: boolean,
 	): Promise<CompactionResult> {
 		assertCompactionResult(result, this.sessionManager.getBranch());
@@ -2306,31 +2745,445 @@ export class RunSession {
 
 		const estimatedTokensAfter = estimateMessagesTokens(
 			this.sessionManager.buildSessionProjection().messages,
+			tokenProfileOf(this.model),
 		);
-		const savedEntry = this.sessionManager.getEntry(compactionId) as CompactionEntry | undefined;
+		const savedEntry = this.sessionManager.getEntry(compactionId) as
+			| CompactionEntry
+			| undefined;
 
 		if (savedEntry) {
-			await this._extensionRunner.emit({
-				type: "session_compact",
-				compactionEntry: savedEntry,
+			await this._emitCompacted(
+				savedEntry,
 				fromExtension,
 				reason,
 				willRetry,
-			});
+			);
 		}
 
 		return { ...result, estimatedTokensAfter };
+	}
+
+	private _contextTokens(
+		model: Model<any>,
+		projection = this.sessionManager.buildSessionProjection(),
+	): number {
+		return estimateProjectedContextTokens(
+			projection,
+			this.sessionManager.getBranch(),
+			tokenProfileOf(model),
+		).tokens;
+	}
+
+	private _summaryTrigger(model: Model<any>): number {
+		const settings = this.settingsManager.getCompactionSettings(model);
+		return getCompactionTriggerTokens(model.contextWindow, settings);
+	}
+
+	private _lastSummaryEntry(): CompactionEntry | undefined {
+		const branch = this.sessionManager.getBranch();
+		for (let i = branch.length - 1; i >= 0; i--) {
+			const entry = branch[i];
+			if (entry.type === "compaction" && entry.anchorEntryId) return entry;
+		}
+		return undefined;
+	}
+
+	private _lastPendingSummary(): CompactionEntry | undefined {
+		const branch = this.sessionManager.getBranch();
+		const latest = getLatestCompactionEntry(branch);
+		const activeIndex = latest ? branch.lastIndexOf(latest) : -1;
+		for (let i = branch.length - 1; i > activeIndex; i--) {
+			const entry = branch[i];
+			if (entry.type !== "compaction" || entry.pending !== true) continue;
+			if (!entry.anchorEntryId) continue;
+			if (branch.some((candidate) => candidate.id === entry.anchorEntryId))
+				return entry;
+		}
+		return undefined;
+	}
+
+	private _lastMessageEntry(
+		entries: readonly SessionEntry[],
+	): SessionEntry | undefined {
+		for (let i = entries.length - 1; i >= 0; i--) {
+			const entry = entries[i];
+			if (entry.type === "message" && entry.message.role !== "system")
+				return entry;
+		}
+		return undefined;
+	}
+
+	private _lastMessageBeforeUser(
+		entries: readonly SessionEntry[],
+	): SessionEntry | undefined {
+		let userIndex = -1;
+		for (let i = entries.length - 1; i >= 0; i--) {
+			const entry = entries[i];
+			if (entry.type === "message" && entry.message.role === "user") {
+				userIndex = i;
+				break;
+			}
+		}
+		if (userIndex < 0) return this._lastMessageEntry(entries);
+		return this._lastMessageEntry(entries.slice(0, userIndex));
+	}
+
+	private _summaryIsDue(model: Model<any>, contextTokens: number): boolean {
+		const trigger = this._summaryTrigger(model);
+		if (trigger <= 0 || contextTokens < trigger) return false;
+
+		const latest = this._lastSummaryEntry();
+		const baseline =
+			latest && this._summaryBaseline?.compactionId === latest.id
+				? this._summaryBaseline
+				: undefined;
+		if (latest && latest.contextTokens === undefined && !baseline)
+			return false;
+		if (latest?.anchorEntryId) {
+			const branch = this.sessionManager.getBranch();
+			if (!branch.some((entry) => entry.id === latest.anchorEntryId))
+				return false;
+		}
+		if (!baseline) return true;
+		if (baseline.tokens < trigger) return true;
+
+		const settings = this.settingsManager.getCompactionSettings(model);
+		const limit = getCompactionLimitTokens(model.contextWindow, settings);
+		const growth = summaryThresholds(limit).growth;
+		return contextTokens >= baseline.tokens + growth;
+	}
+
+	private _setSummaryBaseline(
+		compactionId: string,
+		tokens: number | undefined,
+	): void {
+		this._summaryBaseline =
+			tokens === undefined ? undefined : { compactionId, tokens };
+	}
+
+	private async _generateSummary(input: {
+		model: Model<any>;
+		projection: SessionProjection;
+		reason: CompactionReason;
+		signal: AbortSignal;
+		customInstructions?: string;
+	}): Promise<{ text: string; usage: Usage } | null> {
+		input.signal.throwIfAborted();
+		const request = await this._getSummarizationRequestAuth(
+			input.model,
+			input.signal,
+		);
+		const settings = this.settingsManager.getCompactionSettings(input.model);
+		const limit = getCompactionLimitTokens(
+			input.model.contextWindow,
+			settings,
+		);
+		const prompt = buildConversationSummaryPrompt(summaryTargetTokens(limit));
+		const result = await generateSummaryWithUsage({
+			currentMessages: input.projection.messages,
+			model: request.model,
+			reserveTokens: this.settingsManager.getCompactionReserveTokens(
+				input.model,
+			),
+			prompt: input.customInstructions
+				? `${prompt}\n\nAdditional focus: ${input.customInstructions}`
+				: prompt,
+			maxTokens: COMPACTION_SUMMARY_MAX_TOKENS,
+			apiKey: request.apiKey,
+			headers: request.headers,
+			signal: input.signal,
+			thinkingLevel: request.thinkingLevel,
+			streamFn: this.agent.streamFunction,
+			env: request.env,
+			retry: this.settingsManager.getRetrySettings(),
+			callbacks: this._summarizationRetryCallbacks({
+				source: "compaction",
+				reason: input.reason,
+			}),
+			sessionId: this.sessionManager.getSessionId(),
+			lineage: {
+				messages: input.projection.messages,
+				tools: this.agent.state.tools.map(toToolDeclaration),
+			},
+		});
+		const text = conversationSummaryFromReply(result.text);
+		if (!isUsableConversationSummary(text)) return null;
+		return { text, usage: result.usage };
+	}
+
+	private _startBackgroundSummary(): void {
+		if (this._backgroundSummaryPromise) return;
+		if (this._agentRunAbortRequested) return;
+		if (!this.settingsManager.getCompactionEnabled()) return;
+		if (this._extensionRunner.hasHandlers("session_before_compact")) return;
+		const selected = this.model;
+		if (!selected || isVirtualModel(selected)) return;
+		const model = this._limitsModel();
+		if (!model) return;
+		if (model.contextWindow <= 0) return;
+		if (this._lastPendingSummary()) return;
+
+		const projection = this.sessionManager.buildSessionProjection();
+		const contextTokens = this._contextTokens(model, projection);
+		if (!this._summaryIsDue(model, contextTokens)) return;
+		const anchor = this._lastMessageEntry(this.sessionManager.getBranch());
+		if (!anchor) return;
+
+		const controller = new AbortController();
+		this._backgroundSummaryAbortController = controller;
+		const epoch = this._summaryEpoch;
+		const promise = (async () => {
+			const generated = await this._generateSummary({
+				model,
+				projection,
+				reason: "threshold",
+				signal: controller.signal,
+			});
+			if (
+				!generated ||
+				controller.signal.aborted ||
+				this._summaryEpoch !== epoch
+			)
+				return null;
+			const branch = this.sessionManager.getBranch();
+			if (!branch.some((entry) => entry.id === anchor.id)) return null;
+			this.sessionManager.appendCompaction(
+				generated.text,
+				anchor.id,
+				contextTokens,
+				undefined,
+				false,
+				generated.usage,
+				{ pending: true, anchorEntryId: anchor.id, contextTokens },
+			);
+			return generated;
+		})().catch(() => {
+			// best effort
+			return null;
+		});
+		this._backgroundSummaryPromise = promise;
+		void promise.finally(() => {
+			if (this._backgroundSummaryPromise === promise)
+				this._backgroundSummaryPromise = undefined;
+			if (this._backgroundSummaryAbortController === controller) {
+				this._backgroundSummaryAbortController = undefined;
+			}
+		});
+	}
+
+	private async _applyPendingSummary(
+		pending: CompactionEntry,
+		contextTokens: number | undefined,
+		reason: CompactionReason,
+	): Promise<CompactionResult | undefined> {
+		const branch = this.sessionManager.getBranch();
+		const anchor = pending.anchorEntryId;
+		const anchorIndex = anchor
+			? branch.findIndex((entry) => entry.id === anchor)
+			: -1;
+		if (anchorIndex < 0) return undefined;
+
+		let nextIndex = anchorIndex + 1;
+		while (nextIndex < branch.length) {
+			const entry = branch[nextIndex]!;
+			if (entry.type !== "compaction" || entry.pending !== true) break;
+			nextIndex++;
+		}
+		const next = branch[nextIndex];
+		const tokensBefore =
+			contextTokens ?? pending.contextTokens ?? pending.tokensBefore;
+		const compactionId = this.sessionManager.appendCompaction(
+			pending.summary,
+			next?.id ?? null,
+			tokensBefore,
+			pending.details,
+			false,
+			pending.usage,
+			{
+				anchorEntryId: anchor,
+				contextTokens: pending.contextTokens ?? contextTokens,
+			},
+		);
+		this._summaryEpoch++;
+		this._refreshFinalizedContext();
+		const model = this.model;
+		const result: CompactionResult = {
+			summary: pending.summary,
+			firstKeptEntryId: next?.id ?? compactionId,
+			tokensBefore,
+			estimatedTokensAfter: model
+				? estimateMessagesTokens(
+						this.sessionManager.buildSessionProjection().messages,
+						tokenProfileOf(model),
+					)
+				: undefined,
+			usage: pending.usage,
+			details: pending.details,
+		};
+		this._setSummaryBaseline(compactionId, result.estimatedTokensAfter);
+		const saved = this.sessionManager.getEntry(compactionId) as
+			| CompactionEntry
+			| undefined;
+		if (saved) {
+			await this._emitCompacted(saved, false, reason, false);
+		}
+		return result;
+	}
+
+	private async _compactWithSummary(options: {
+		reason: CompactionReason;
+		signal: AbortSignal;
+		customInstructions?: string;
+		model?: Model<any>;
+	}): Promise<CompactionResult | undefined> {
+		const model = options.model ?? this.model;
+		if (!model) throw new Error(formatNoModelSelectedMessage());
+		const branch = this.sessionManager.getBranch();
+		const projection = this.sessionManager.buildSessionProjection();
+		const contextTokens = this._contextTokens(model, projection);
+
+		if (!options.customInstructions) {
+			const pending = this._lastPendingSummary();
+			if (pending)
+				return this._applyPendingSummary(
+					pending,
+					contextTokens,
+					options.reason,
+				);
+		}
+
+		if (!options.customInstructions && this._backgroundSummaryPromise) {
+			await this._backgroundSummaryPromise;
+			options.signal.throwIfAborted();
+			const pending = this._lastPendingSummary();
+			if (pending)
+				return this._applyPendingSummary(
+					pending,
+					contextTokens,
+					options.reason,
+				);
+		}
+
+		const anchor =
+			options.reason === "manual"
+				? this._lastMessageEntry(branch)
+				: this._lastMessageBeforeUser(branch);
+		if (!anchor) return undefined;
+
+		const generated = await this._generateSummary({
+			model,
+			projection,
+			reason: options.reason,
+			signal: options.signal,
+			customInstructions: options.customInstructions,
+		});
+		if (!generated) throw new Error("Empty summary");
+
+		const next =
+			branch[branch.findIndex((entry) => entry.id === anchor.id) + 1];
+		const compactionId = this.sessionManager.appendCompaction(
+			generated.text,
+			next?.id ?? null,
+			contextTokens,
+			undefined,
+			false,
+			generated.usage,
+			{ anchorEntryId: anchor.id, contextTokens },
+		);
+		this._summaryEpoch++;
+		this._refreshFinalizedContext();
+		const result: CompactionResult = {
+			summary: generated.text,
+			firstKeptEntryId: next?.id ?? compactionId,
+			tokensBefore: contextTokens,
+			estimatedTokensAfter: estimateMessagesTokens(
+				this.sessionManager.buildSessionProjection().messages,
+				tokenProfileOf(model),
+			),
+			usage: generated.usage,
+		};
+		this._setSummaryBaseline(compactionId, result.estimatedTokensAfter);
+		const saved = this.sessionManager.getEntry(compactionId) as
+			| CompactionEntry
+			| undefined;
+		if (saved) {
+			await this._emitCompacted(saved, false, options.reason, false);
+		}
+		return result;
+	}
+
+	private async _applySummaryAtContextLimit(
+		model = this.model,
+	): Promise<boolean> {
+		if (!model || isVirtualModel(model)) return false;
+		if (model.contextWindow <= 0) return false;
+		if (!this.settingsManager.getCompactionEnabled()) return false;
+		if (this._agentRunAbortRequested || this._promptPreparationAbortRequested)
+			return false;
+
+		const projection = this.sessionManager.buildSessionProjection();
+		const contextTokens = this._contextTokens(model, projection);
+		const pending = this._lastPendingSummary();
+		if (pending) {
+			const result = await this._applyPendingSummary(
+				pending,
+				contextTokens,
+				"threshold",
+			);
+			return result !== undefined;
+		}
+		if (contextTokens < this._summaryTrigger(model)) return false;
+
+		if (this._extensionRunner.hasHandlers("session_before_compact")) {
+			return this._runAutoCompaction("threshold", false);
+		}
+
+		if (!this._backgroundSummaryPromise) this._startBackgroundSummary();
+		const background = this._backgroundSummaryPromise;
+		if (background) {
+			await background;
+			const ready = this._lastPendingSummary();
+			if (!ready) return false;
+			const result = await this._applyPendingSummary(
+				ready,
+				contextTokens,
+				"threshold",
+			);
+			return result !== undefined;
+		}
+
+		try {
+			const result = await this._compactWithSummary({
+				reason: "threshold",
+				signal: new AbortController().signal,
+				model,
+			});
+			return result !== undefined;
+		} catch {
+			// no summary
+			return false;
+		}
+	}
+
+	private async _prepareSummaryForPrompt(): Promise<void> {
+		try {
+			await this._applySummaryAtContextLimit();
+		} catch {
+			// best effort
+		}
 	}
 
 	private _prepareManualCompaction(model: Model<any>): CompactionPreparation {
 		return prepareManualCompaction(
 			this.sessionManager.getBranch(),
 			this.settingsManager.getCompactionSettings(model),
+			tokenProfileOf(model),
 		);
 	}
 
-	private _clearManualCompactionState(controller: AbortController | undefined): void {
-		// Keep newer
+	private _clearManualCompactionState(
+		controller: AbortController | undefined,
+	): void {
 		if (controller && this._compactionAbortController !== controller) return;
 		this._compactionAbortController = undefined;
 		this._resolveIdleWaitIfIdle();
@@ -2340,11 +3193,13 @@ export class RunSession {
 		if (this._isPreparingPrompt) {
 			throw new Error("Prompt preparing");
 		}
+		if (this._compactionAbortController)
+			throw new Error("Compaction running");
 		await this.abort();
-		if (this._compactionAbortController) throw new Error("Compaction running");
 		const controller = new AbortController();
 		this._compactionAbortController = controller;
 		const signal = controller.signal;
+		this._contextLimitNoticeShown = false;
 		this._emit({ type: "compaction_start", reason: "manual" });
 		let fromExtension = false;
 
@@ -2352,24 +3207,41 @@ export class RunSession {
 			const model = this.model;
 			if (!model) throw new Error(formatNoModelSelectedMessage());
 
-			const preparation = this._prepareManualCompaction(model);
-			const summarized = await this._summarizeCompaction(
-				preparation,
-				model,
-				"manual",
-				false,
-				customInstructions,
-				signal,
-			);
-			fromExtension = summarized.fromExtension;
-			if (signal.aborted) throw new CompactionCancelled();
+			if (this._extensionRunner.hasHandlers("session_before_compact")) {
+				const preparation = this._prepareManualCompaction(model);
+				const summarized = await this._summarizeCompaction(
+					preparation,
+					model,
+					"manual",
+					false,
+					customInstructions,
+					signal,
+				);
+				fromExtension = summarized.fromExtension;
+				if (signal.aborted) throw new CompactionCancelled();
+				const result = await this._persistCompaction(
+					summarized.result,
+					fromExtension,
+					"manual",
+					false,
+				);
+				this._clearManualCompactionState(controller);
+				this._emit({
+					type: "compaction_end",
+					reason: "manual",
+					result,
+					aborted: false,
+					willRetry: false,
+				});
+				return result;
+			}
 
-			const result = await this._persistCompaction(
-				summarized.result,
-				fromExtension,
-				"manual",
-				false,
-			);
+			const result = await this._compactWithSummary({
+				reason: "manual",
+				signal,
+				customInstructions,
+			});
+			if (!result) throw new Error("Session too small");
 			this._clearManualCompactionState(controller);
 			this._emit({
 				type: "compaction_end",
@@ -2380,7 +3252,7 @@ export class RunSession {
 			});
 			return result;
 		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
+			const message = toErrorMessage(error);
 			const aborted = isCompactionAborted(error, signal);
 			const errorMessage = aborted ? undefined : message;
 			this._clearManualCompactionState(controller);
@@ -2408,41 +3280,65 @@ export class RunSession {
 	abortCompaction(): void {
 		this._compactionAbortController?.abort();
 		this._autoCompactionAbortController?.abort();
+		this._inlineCompactionAbortController?.abort();
+		this._backgroundSummaryAbortController?.abort();
 	}
 
 	abortBranchSummary(): void {
 		this._branchSummaryAbortController?.abort();
 	}
 
+	private _notifyContextLimit(
+		limitTokens: number,
+		contextTokens: number,
+	): void {
+		if (contextTokens < limitTokens) {
+			this._contextLimitNoticeShown = false;
+			return;
+		}
+		if (this._contextLimitNoticeShown) return;
+		this._contextLimitNoticeShown = true;
+		this._emit({ type: "context_limit_reached", limitTokens, contextTokens });
+	}
+
 	private async _checkCompaction(
 		assistantMessage: AssistantMessage,
 		skipAbortedCheck = true,
 		toolResults: AgentMessage[] = [],
+		skipThreshold = false,
 	): Promise<boolean> {
 		return checkCompaction(
 			{
 				getModel: () => this.model,
-				getSettings: () => this.settingsManager.getCompactionSettings(this.model),
+				getSettings: () =>
+					this.settingsManager.getCompactionSettings(this.model),
 				getAgentMessages: () => this.agent.state.messages,
 				getBranch: () => this.sessionManager.getBranch(),
 				getProjection: () => this.sessionManager.buildSessionProjection(),
 				modelForMessage: (message) => this._modelForMessage(message),
-				findMessageEntryId: (message) => this._findPersistedMessageEntryId(message),
+				findMessageEntryId: (message) =>
+					this._findPersistedMessageEntryId(message),
 				getOverflowRecoveryAttempted: () => this._overflowRecoveryAttempted,
 				setOverflowRecoveryAttempted: (value) => {
 					this._overflowRecoveryAttempted = value;
 				},
-				omitRecoveryAttempt: (message, results) => this._omitRecoveryAttempt(message, results),
+				notifyContextLimit: (limitTokens, contextTokens) =>
+					this._notifyContextLimit(limitTokens, contextTokens),
+				omitRecoveryAttempt: (message, results) =>
+					this._omitRecoveryAttempt(message, results),
 				setFailedResponse: (message) => {
 					this._failedResponse = message;
 				},
-				runAutoCompaction: (reason, willRetry) => this._runAutoCompaction(reason, willRetry),
+				runAutoCompaction: (reason, willRetry) =>
+					this._runAutoCompaction(reason, willRetry),
 				emitCompactionEnd: (event) => this._emit(event),
-				emitSessionCompactFailed: (event) => this._emitSessionCompactFailed(event),
+				emitSessionCompactFailed: (event) =>
+					this._emitSessionCompactFailed(event),
 			},
 			assistantMessage,
 			skipAbortedCheck,
 			toolResults,
+			{ skipThreshold },
 		);
 	}
 
@@ -2450,14 +3346,18 @@ export class RunSession {
 		reason: "overflow" | "threshold",
 		willRetry: boolean,
 	): Promise<boolean> {
-		// Abort check
-		if (this._agentRunAbortRequested || this._promptPreparationAbortRequested) return false;
+		if (this._agentRunAbortRequested || this._promptPreparationAbortRequested)
+			return false;
 
 		const model = this.model;
 		if (!model) return false;
 
 		const settings = this.settingsManager.getCompactionSettings(model);
-		const preparation = prepareCompaction(this.sessionManager.getBranch(), settings);
+		const preparation = prepareCompaction(
+			this.sessionManager.getBranch(),
+			settings,
+			tokenProfileOf(model),
+		);
 		if (!preparation) return false;
 
 		const abortController = new AbortController();
@@ -2486,13 +3386,22 @@ export class RunSession {
 				reason,
 				willRetry,
 			);
-			this._emit({ type: "compaction_end", reason, result, aborted: false, willRetry });
+			this._emit({
+				type: "compaction_end",
+				reason,
+				result,
+				aborted: false,
+				willRetry,
+			});
 
 			return willRetry || this.agent.hasQueuedMessages();
 		} catch (error) {
-			const message = error instanceof Error ? error.message : "compaction failed";
+			const message =
+				error instanceof Error ? error.message : COMPACTION_FAILED;
 			const aborted = isCompactionAborted(error, signal);
-			const errorMessage = aborted ? undefined : autoCompactionErrorMessage(reason, message);
+			const errorMessage = aborted
+				? undefined
+				: autoCompactionErrorMessage(reason, message);
 			this._emit({
 				type: "compaction_end",
 				reason,
@@ -2518,12 +3427,15 @@ export class RunSession {
 	}
 
 	setAutoCompactionEnabled(enabled: boolean): void {
+		this._contextLimitNoticeShown = false;
 		this.settingsManager.setCompactionEnabled(enabled);
 	}
 
 	get autoCompactionEnabled(): boolean {
 		return this.settingsManager.getCompactionEnabled();
 	}
+
+	// extensions -----------------------------------------------------------------
 
 	async bindExtensions(bindings: ExtensionBindings): Promise<void> {
 		if (bindings.uiContext !== undefined) {
@@ -2552,7 +3464,9 @@ export class RunSession {
 		);
 	}
 
-	private async extendResourcesFromExtensions(reason: "startup" | "reload"): Promise<void> {
+	private async extendResourcesFromExtensions(
+		reason: "startup" | "reload",
+	): Promise<void> {
 		if (!this._extensionRunner.hasHandlers("resources_discover")) {
 			return;
 		}
@@ -2560,7 +3474,11 @@ export class RunSession {
 		const { skillPaths, promptPaths, themePaths } =
 			await this._extensionRunner.emitResourcesDiscover(this._cwd, reason);
 
-		if (skillPaths.length === 0 && promptPaths.length === 0 && themePaths.length === 0) {
+		if (
+			skillPaths.length === 0 &&
+			promptPaths.length === 0 &&
+			themePaths.length === 0
+		) {
 			return;
 		}
 
@@ -2578,7 +3496,12 @@ export class RunSession {
 		entries: Array<{ path: string; extensionPath: string }>,
 	): Array<{
 		path: string;
-		metadata: { source: string; scope: "temporary"; origin: "top-level"; baseDir?: string };
+		metadata: {
+			source: string;
+			scope: "temporary";
+			origin: "top-level";
+			baseDir?: string;
+		};
 	}> {
 		return entries.map((entry) => {
 			const source = this.getExtensionSourceLabel(entry.extensionPath);
@@ -2622,7 +3545,10 @@ export class RunSession {
 			return;
 		}
 
-		const refreshedModel = this._modelRuntime.getModel(currentModel.provider, currentModel.id);
+		const refreshedModel = this._modelRuntime.getModel(
+			currentModel.provider,
+			currentModel.id,
+		);
 		if (!refreshedModel || refreshedModel === currentModel) {
 			return;
 		}
@@ -2641,12 +3567,14 @@ export class RunSession {
 					sourceInfo: command.sourceInfo,
 				}));
 
-			const templates: SlashCommandInfo[] = this.promptTemplates.map((template) => ({
-				name: template.name,
-				description: template.description,
-				source: "prompt",
-				sourceInfo: template.sourceInfo,
-			}));
+			const templates: SlashCommandInfo[] = this.promptTemplates.map(
+				(template) => ({
+					name: template.name,
+					description: template.description,
+					source: "prompt",
+					sourceInfo: template.sourceInfo,
+				}),
+			);
 
 			const skills: SlashCommandInfo[] = this._resourceLoader
 				.getSkills()
@@ -2660,28 +3588,35 @@ export class RunSession {
 			return [...extensionCommands, ...templates, ...skills];
 		};
 
+		const forward = (promise: Promise<unknown>, event: string): void => {
+			promise.catch((err) => {
+				runner.emitError({
+					extensionPath: "<runtime>",
+					event,
+					error: toErrorMessage(err),
+				});
+			});
+		};
+
 		runner.bindCore(
 			{
 				sendMessage: (message, options) => {
-					this.sendCustomMessage(message, options).catch((err) => {
-						runner.emitError({
-							extensionPath: "<runtime>",
-							event: "send_message",
-							error: err instanceof Error ? err.message : String(err),
-						});
-					});
+					forward(
+						this.sendCustomMessage(message, options),
+						"send_message",
+					);
 				},
 				sendUserMessage: (content, options) => {
-					this.sendUserMessage(content, options).catch((err) => {
-						runner.emitError({
-							extensionPath: "<runtime>",
-							event: "send_user_message",
-							error: err instanceof Error ? err.message : String(err),
-						});
-					});
+					forward(
+						this.sendUserMessage(content, options),
+						"send_user_message",
+					);
 				},
 				appendEntry: (customType, data) => {
-					const entryId = this.sessionManager.appendCustomEntry(customType, data);
+					const entryId = this.sessionManager.appendCustomEntry(
+						customType,
+						data,
+					);
 					const entry = this.sessionManager.getEntry(entryId);
 					if (entry) {
 						this._emit({ type: "entry_appended", entry });
@@ -2703,7 +3638,8 @@ export class RunSession {
 				refreshTools: () => this._refreshToolRegistry(),
 				getCommands,
 				setModel: async (model) => {
-					if (!this._modelRuntime.hasConfiguredAuth(model.provider)) return false;
+					if (!this._modelRuntime.hasConfiguredAuth(model.provider))
+						return false;
 					await this.setModel(model);
 					return true;
 				},
@@ -2714,7 +3650,6 @@ export class RunSession {
 				getModel: () => this.model,
 				getScopedModels: () => this._scopedModels,
 				isIdle: () => this.isIdle,
-				isProjectTrusted: () => this.settingsManager.isProjectTrusted(),
 				getSignal: () => this.agent.signal,
 				abort: () => {
 					if (this._extensionAbortHandler) {
@@ -2731,10 +3666,15 @@ export class RunSession {
 				compact: (options) => {
 					void (async () => {
 						try {
-							const result = await this.compact(options?.customInstructions);
+							const result = await this.compact(
+								options?.customInstructions,
+							);
 							options?.onComplete?.(result);
 						} catch (error) {
-							const err = error instanceof Error ? error : new Error(String(error));
+							const err =
+								error instanceof Error
+									? error
+									: new Error(String(error));
 							options?.onError?.(err);
 						}
 					})();
@@ -2775,7 +3715,9 @@ export class RunSession {
 		includeAllExtensionTools?: boolean;
 	}): void {
 		const previousActivatedOnRegistration = new Set(
-			[...this._toolRegistry.keys()].filter((name) => this._isActivatedOnRegistration(name)),
+			[...this._toolRegistry.keys()].filter((name) =>
+				this._isActivatedOnRegistration(name),
+			),
 		);
 		const previousActiveToolNames = this.getActiveToolNames();
 		const allowedToolNames = this._allowedToolNames;
@@ -2792,18 +3734,24 @@ export class RunSession {
 		this._toolRegistry = built.registry;
 
 		const nextActiveToolNames = (
-			options?.activeToolNames ? [...options.activeToolNames] : [...previousActiveToolNames]
+			options?.activeToolNames
+				? [...options.activeToolNames]
+				: [...previousActiveToolNames]
 		).filter((name) => this._isAllowedTool(name));
 
 		if (allowedToolNames) {
 			for (const toolName of this._toolRegistry.keys()) {
-				if (allowedToolNames.has(toolName) && this._isDeclarable(toolName)) {
+				if (
+					allowedToolNames.has(toolName) &&
+					this._isDeclarable(toolName)
+				) {
 					nextActiveToolNames.push(toolName);
 				}
 			}
 		} else if (options?.includeAllExtensionTools) {
 			for (const tool of built.extensionTools) {
-				if (this._isActivatedOnRegistration(tool.name)) nextActiveToolNames.push(tool.name);
+				if (this._isActivatedOnRegistration(tool.name))
+					nextActiveToolNames.push(tool.name);
 			}
 		} else if (!options?.activeToolNames) {
 			for (const toolName of this._toolRegistry.keys()) {
@@ -2850,7 +3798,10 @@ export class RunSession {
 				});
 
 		this._baseToolDefinitions = new Map(
-			Object.entries(baseToolDefinitions).map(([name, tool]) => [name, tool as ToolDefinition]),
+			Object.entries(baseToolDefinitions).map(([name, tool]) => [
+				name,
+				tool as ToolDefinition,
+			]),
 		);
 
 		const extensionsResult = this._resourceLoader.getExtensions();
@@ -2876,17 +3827,23 @@ export class RunSession {
 		const defaultActiveToolNames = this._baseToolsOverride
 			? Object.keys(this._baseToolsOverride)
 			: [...DEFAULT_TOOL_NAMES];
-		const baseActiveToolNames = options.activeToolNames ?? defaultActiveToolNames;
+		const baseActiveToolNames =
+			options.activeToolNames ?? defaultActiveToolNames;
 		this._refreshToolRegistry({
 			activeToolNames: baseActiveToolNames,
 			includeAllExtensionTools: options.includeAllExtensionTools,
 		});
 	}
 
-	async reload(options?: { beforeSessionStart?: () => void | Promise<void> }): Promise<void> {
+	async reload(options?: {
+		beforeSessionStart?: () => void | Promise<void>;
+	}): Promise<void> {
 		const oldRunner = this._extensionRunner;
 		const previousFlagValues = oldRunner.getFlagValues();
-		await emitSessionShutdownEvent(oldRunner, { type: "session_shutdown", reason: "reload" });
+		await emitSessionShutdownEvent(oldRunner, {
+			type: "session_shutdown",
+			reason: "reload",
+		});
 		oldRunner.invalidate();
 		const previousDefaultTools = new Set(
 			this._usesDefaultTools
@@ -2898,9 +3855,9 @@ export class RunSession {
 		resetApiProviders();
 		await this._resourceLoader.reload();
 		const addedDefaultTools = this._usesDefaultTools
-			? (this.settingsManager.getDefaultTools() ?? DEFAULT_TOOL_NAMES).filter(
-					(name) => !previousDefaultTools.has(name),
-				)
+			? (
+					this.settingsManager.getDefaultTools() ?? DEFAULT_TOOL_NAMES
+				).filter((name) => !previousDefaultTools.has(name))
 			: [];
 		for (const name of this.getActiveToolNames()) {
 			this._pendingToolNames.add(name);
@@ -2918,10 +3875,15 @@ export class RunSession {
 			this._extensionErrorListener;
 		if (hasBindings) {
 			await options?.beforeSessionStart?.();
-			await this._extensionRunner.emit({ type: "session_start", reason: "reload" });
+			await this._extensionRunner.emit({
+				type: "session_start",
+				reason: "reload",
+			});
 			await this.extendResourcesFromExtensions("reload");
 		}
 	}
+
+	// retry ----------------------------------------------------------------------
 
 	private _isRetryableError(message: AssistantMessage): boolean {
 		if (
@@ -2937,7 +3899,10 @@ export class RunSession {
 	private _summarizationRetryCallbacks(
 		source:
 			| { source: "branchSummary" }
-			| { source: "compaction"; reason: "manual" | "threshold" | "overflow" },
+			| {
+					source: "compaction";
+					reason: CompactionReason;
+			  },
 	): RetryCallbacks {
 		return {
 			onRetryScheduled: (attempt, maxAttempts, delayMs, errorMessage) => {
@@ -2947,6 +3912,10 @@ export class RunSession {
 					maxAttempts,
 					delayMs,
 					errorMessage,
+					source: source.source,
+					...(source.source === "compaction"
+						? { reason: source.reason }
+						: {}),
 				});
 			},
 			onRetryAttemptStart: () => {
@@ -2998,11 +3967,26 @@ export class RunSession {
 			errorMessage: message.errorMessage || "Unknown error",
 		});
 
-		this._omitRecoveryAttempt(message);
+		const attempt = this._retryAttempt;
+		try {
+			this._omitRecoveryAttempt(message);
+		} catch (error) {
+			if (this._retryAbortController === controller)
+				this._retryAbortController = undefined;
+			this._retryAttempt = 0;
+			this._emit({
+				type: "auto_retry_end",
+				success: false,
+				attempt,
+				finalError: toErrorMessage(error),
+			});
+			throw error;
+		}
 
 		try {
 			await sleep(delayMs, controller.signal);
 		} catch {
+			// aborted
 			this._finishCancelledRetry();
 			return false;
 		} finally {
@@ -3016,6 +4000,11 @@ export class RunSession {
 
 	abortRetry(): void {
 		this._retryAbortController?.abort();
+		if (this._retryAttempt === 0 || !this._isAgentRunActive) return;
+
+		this._agentRunAbortRequested = true;
+		this._onAbort?.();
+		this.agent.abort();
 	}
 
 	get isRetrying(): boolean {
@@ -3033,7 +4022,11 @@ export class RunSession {
 	async executeBash(
 		command: string,
 		onChunk?: (chunk: string) => void,
-		options?: { excludeFromContext?: boolean; id?: string; operations?: BashOperations },
+		options?: {
+			excludeFromContext?: boolean;
+			id?: string;
+			operations?: BashOperations;
+		},
 	): Promise<BashResult> {
 		const abortController = new AbortController();
 		this._bashAbortControllers.add(abortController);
@@ -3050,7 +4043,11 @@ export class RunSession {
 				{
 					onChunk: (delta) => {
 						onChunk?.(delta);
-						this._emit({ type: "bash_execution_update", id: options?.id, delta });
+						this._emit({
+							type: "bash_execution_update",
+							id: options?.id,
+							delta,
+						});
 					},
 					signal: abortController.signal,
 				},
@@ -3105,7 +4102,6 @@ export class RunSession {
 	private _flushPendingBashMessages(): void {
 		if (this._pendingBashMessages.length === 0) return;
 
-		// Drain each
 		try {
 			while (this._pendingBashMessages.length > 0) {
 				const bashMessage = this._pendingBashMessages.shift();
@@ -3127,6 +4123,8 @@ export class RunSession {
 		this._emit(event);
 		void this._extensionRunner.emit(event);
 	}
+
+	// tree -----------------------------------------------------------------------
 
 	async navigateTree(
 		targetId: string,
@@ -3167,11 +4165,12 @@ export class RunSession {
 			throw new Error(`Entry not found: ${targetId}`);
 		}
 
-		const { entries: entriesToSummarize, commonAncestorId } = collectEntriesForBranchSummary(
-			this.sessionManager,
-			oldLeafId,
-			targetId,
-		);
+		const { entries: entriesToSummarize, commonAncestorId } =
+			collectEntriesForBranchSummary(
+				this.sessionManager,
+				oldLeafId,
+				targetId,
+			);
 
 		let customInstructions = options.customInstructions;
 		let replaceInstructions = options.replaceInstructions;
@@ -3191,7 +4190,9 @@ export class RunSession {
 		this._branchSummaryAbortController = new AbortController();
 
 		try {
-			let extensionSummary: { summary: string; details?: unknown; usage?: Usage } | undefined;
+			let extensionSummary:
+				| { summary: string; details?: unknown; usage?: Usage }
+				| undefined;
 			let fromExtension = false;
 
 			if (this._extensionRunner.hasHandlers("session_before_tree")) {
@@ -3224,19 +4225,29 @@ export class RunSession {
 			let summaryText: string | undefined;
 			let summaryDetails: unknown;
 			let summaryUsage: Usage | undefined;
-			if (options.summarize && entriesToSummarize.length > 0 && !extensionSummary) {
+			if (
+				options.summarize &&
+				entriesToSummarize.length > 0 &&
+				!extensionSummary
+			) {
 				const signal = this._branchSummaryAbortController.signal;
-				const branchSummarySettings = this.settingsManager.getBranchSummarySettings();
+				const branchSummarySettings =
+					this.settingsManager.getBranchSummarySettings();
 				try {
 					const result = await generateBranchSummary(entriesToSummarize, {
-						...(await this._getSummarizationRequestAuth(this.model!, signal)),
+						...(await this._getSummarizationRequestAuth(
+							this.model!,
+							signal,
+						)),
 						signal,
 						customInstructions,
 						replaceInstructions,
 						reserveTokens: branchSummarySettings.reserveTokens,
 						streamFn: this.agent.streamFunction,
 						retry: this.settingsManager.getRetrySettings(),
-						callbacks: this._summarizationRetryCallbacks({ source: "branchSummary" }),
+						callbacks: this._summarizationRetryCallbacks({
+							source: "branchSummary",
+						}),
 						sessionId: this.sessionId,
 					});
 					if (result.aborted) {
@@ -3252,7 +4263,10 @@ export class RunSession {
 						modifiedFiles: result.modifiedFiles || [],
 					};
 				} catch (error) {
-					if (signal.aborted || (error instanceof Error && error.name === "AbortError")) {
+					if (
+						signal.aborted ||
+						(error instanceof Error && error.name === "AbortError")
+					) {
 						return { cancelled: true, aborted: true };
 					}
 					throw error;
@@ -3266,7 +4280,10 @@ export class RunSession {
 			let newLeafId: string | null;
 			let editorText: string | undefined;
 
-			if (targetEntry.type === "message" && targetEntry.message.role === "user") {
+			if (
+				targetEntry.type === "message" &&
+				targetEntry.message.role === "user"
+			) {
 				newLeafId = targetEntry.parentId;
 				editorText = contentText(targetEntry.message.content, "");
 			} else if (targetEntry.type === "custom_message") {
@@ -3285,7 +4302,9 @@ export class RunSession {
 					fromExtension,
 					summaryUsage,
 				);
-				summaryEntry = this.sessionManager.getEntry(summaryId) as BranchSummaryEntry;
+				summaryEntry = this.sessionManager.getEntry(
+					summaryId,
+				) as BranchSummaryEntry;
 
 				if (label) {
 					this.sessionManager.appendLabelChange(summaryId, label);
@@ -3347,7 +4366,8 @@ export class RunSession {
 	cacheSnapshot(): CacheSnapshot {
 		return buildCacheSnapshot({
 			entries: this.sessionManager.getEntries(),
-			resolveModel: (provider, modelId) => this._modelRuntime.getModel(provider, modelId),
+			resolveModel: (provider, modelId) =>
+				this._modelRuntime.getModel(provider, modelId),
 			retention: this.settingsManager.getCacheRetention(),
 			assumedWindowMs: this.settingsManager.getCacheTtlMs(),
 		});
@@ -3357,7 +4377,8 @@ export class RunSession {
 		return buildCacheHealth(this.sessionManager.getEntries(), {
 			cost: this.model?.cost ?? FREE_COST,
 			retention: this.settingsManager.getCacheRetention(),
-			resolveModel: (provider, modelId) => this._modelRuntime.getModel(provider, modelId),
+			resolveModel: (provider, modelId) =>
+				this._modelRuntime.getModel(provider, modelId),
 		});
 	}
 
@@ -3369,12 +4390,20 @@ export class RunSession {
 			model.contextWindow ?? 0,
 			this.sessionManager.buildSessionProjection(),
 			this.sessionManager.getBranch(),
+			tokenProfileOf(model),
 		);
 	}
 
-	async exportToHtml(outputPath?: string, options: { themeName?: string } = {}): Promise<string> {
-		const themeName = [options.themeName, this.settingsManager.getTheme()].find(
-			(candidate) => candidate !== undefined && getThemeByName(candidate) !== undefined,
+	async exportToHtml(
+		outputPath?: string,
+		options: { themeName?: string } = {},
+	): Promise<string> {
+		const themeName = [
+			options.themeName,
+			this.settingsManager.getTheme(),
+		].find(
+			(candidate) =>
+				candidate !== undefined && getThemeByName(candidate) !== undefined,
 		);
 
 		const toolRenderer: ToolHtmlRenderer = createToolHtmlRenderer({
@@ -3397,7 +4426,10 @@ export class RunSession {
 		return exportSessionToJsonl(this.sessionManager, outputPath);
 	}
 
-	async summarizeForBugReport(options: { hint?: string; signal: AbortSignal }): Promise<string> {
+	async summarizeForBugReport(options: {
+		hint?: string;
+		signal: AbortSignal;
+	}): Promise<string> {
 		const model = this.model;
 		if (!model) {
 			throw new Error("No model selected");
@@ -3420,10 +4452,14 @@ export class RunSession {
 	createReplacedSessionContext(): ReplacedSessionContext {
 		const context = Object.defineProperties(
 			{},
-			Object.getOwnPropertyDescriptors(this._extensionRunner.createCommandContext()),
+			Object.getOwnPropertyDescriptors(
+				this._extensionRunner.createCommandContext(),
+			),
 		) as ReplacedSessionContext;
-		context.sendMessage = (message, options) => this.sendCustomMessage(message, options);
-		context.sendUserMessage = (content, options) => this.sendUserMessage(content, options);
+		context.sendMessage = (message, options) =>
+			this.sendCustomMessage(message, options);
+		context.sendUserMessage = (content, options) =>
+			this.sendUserMessage(content, options);
 		return context;
 	}
 

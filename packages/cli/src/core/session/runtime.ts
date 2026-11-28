@@ -1,8 +1,15 @@
-import { constants, copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
+// RUNTIME ---------------------------------------------------------------------
+
+import {
+	constants,
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	rmSync,
+} from "node:fs";
 import { basename, join, parse, resolve } from "node:path";
 import { resolvePath } from "../../utils/paths.ts";
 import type {
-	ProjectTrustContext,
 	ReplacedSessionContext,
 	SessionShutdownEvent,
 	SessionStartEvent,
@@ -11,25 +18,41 @@ import { emitSessionShutdownEvent } from "../ext/runner.ts";
 import type { CreateAgentSessionResult } from "../kit.ts";
 import { assertSessionCwdExists } from "../session-cwd.ts";
 import { SessionStore } from "../sessions.ts";
-import type { AgentSessionRuntimeDiagnostic, AgentSessionServices } from "./services.ts";
+import { SESSION_DIR_MODE } from "./files.ts";
+import type {
+	AgentSessionRuntimeDiagnostic,
+	AgentSessionServices,
+} from "./services.ts";
 import type { RunSession } from "./session.ts";
 
-export interface CreateAgentSessionRuntimeResult extends CreateAgentSessionResult {
+// TYPES -----------------------------------------------------------------------
+
+export interface CreateAgentSessionRuntimeResult
+	extends CreateAgentSessionResult {
 	services: AgentSessionServices;
 	diagnostics: AgentSessionRuntimeDiagnostic[];
 }
+
+// runtime factory
 
 export type CreateAgentSessionRuntimeFactory = (options: {
 	cwd: string;
 	agentDir: string;
 	sessionManager: SessionStore;
 	sessionStartEvent?: SessionStartEvent;
-	projectTrustContext?: ProjectTrustContext;
 }) => Promise<CreateAgentSessionRuntimeResult>;
+
+// CONSTANTS -------------------------------------------------------------------
 
 const IMPORT_SUFFIX_START = 1;
 
-function extractUserMessageText(content: string | Array<{ type: string; text?: string }>): string {
+const INVALID_FORK_ENTRY = "Invalid forking entry";
+
+// HELPERS ---------------------------------------------------------------------
+
+function extractUserMessageText(
+	content: string | Array<{ type: string; text?: string }>,
+): string {
 	if (typeof content === "string") return content;
 
 	return content
@@ -40,6 +63,8 @@ function extractUserMessageText(content: string | Array<{ type: string; text?: s
 		.map((part) => part.text)
 		.join("");
 }
+
+// PATHS -----------------------------------------------------------------------
 
 function uniqueSessionPath(sessionDir: string, fileName: string): string {
 	const { name, ext } = parse(fileName);
@@ -54,6 +79,8 @@ function uniqueSessionPath(sessionDir: string, fileName: string): string {
 	return target;
 }
 
+// ERRORS ----------------------------------------------------------------------
+
 export class SessionImportFileNotFoundError extends Error {
 	readonly filePath: string;
 
@@ -63,6 +90,10 @@ export class SessionImportFileNotFoundError extends Error {
 		this.filePath = filePath;
 	}
 }
+
+// RUNTIME STATE ---------------------------------------------------------------
+
+// session runtime
 
 export class SessionRuntime {
 	private rebindSession?: (session: RunSession) => Promise<void>;
@@ -87,7 +118,7 @@ export class SessionRuntime {
 		this._modelFallbackMessage = _modelFallbackMessage;
 	}
 
-	// Getters
+	// ----------------------------------------------------------------------------
 	get services(): AgentSessionServices {
 		return this._services;
 	}
@@ -108,8 +139,10 @@ export class SessionRuntime {
 		return this._modelFallbackMessage;
 	}
 
-	// Mutators
-	setRebindSession(rebindSession?: (session: RunSession) => Promise<void>): void {
+	// ----------------------------------------------------------------------------
+	setRebindSession(
+		rebindSession?: (session: RunSession) => Promise<void>,
+	): void {
 		this.rebindSession = rebindSession;
 	}
 
@@ -121,7 +154,7 @@ export class SessionRuntime {
 		await this.teardownCurrent("quit");
 	}
 
-	// Guards
+	// ----------------------------------------------------------------------------
 	private async emitBeforeSwitch(
 		reason: "new" | "resume",
 		targetSessionFile?: string,
@@ -160,7 +193,7 @@ export class SessionRuntime {
 		return { cancelled: result?.cancel === true };
 	}
 
-	// Lifecycle
+	// ----------------------------------------------------------------------------
 	private async teardownCurrent(
 		reason: SessionShutdownEvent["reason"],
 		targetSessionFile?: string,
@@ -173,8 +206,11 @@ export class SessionRuntime {
 			targetSessionFile,
 		});
 
-		this.beforeSessionInvalidate?.();
-		this.session.dispose();
+		try {
+			this.beforeSessionInvalidate?.();
+		} finally {
+			this.session.dispose();
+		}
 	}
 
 	private apply(result: CreateAgentSessionRuntimeResult): void {
@@ -189,14 +225,16 @@ export class SessionRuntime {
 		sessionManager: SessionStore,
 		cwd: string,
 		previousSessionFile: string | undefined,
-		projectTrustContext?: ProjectTrustContext,
 	): Promise<void> {
 		const next = await this.createRuntime({
 			cwd,
 			agentDir: this.services.agentDir,
 			sessionManager,
-			sessionStartEvent: { type: "session_start", reason, previousSessionFile },
-			projectTrustContext,
+			sessionStartEvent: {
+				type: "session_start",
+				reason,
+				previousSessionFile,
+			},
 		});
 
 		try {
@@ -231,13 +269,12 @@ export class SessionRuntime {
 		}
 	}
 
-	// Switch
+	// ----------------------------------------------------------------------------
 	async switchSession(
 		sessionPath: string,
 		options?: {
 			cwdOverride?: string;
 			withSession?: (ctx: ReplacedSessionContext) => Promise<void>;
-			projectTrustContextFactory?: (cwd: string) => ProjectTrustContext;
 		},
 	): Promise<{ cancelled: boolean }> {
 		const beforeResult = await this.emitBeforeSwitch("resume", sessionPath);
@@ -247,25 +284,27 @@ export class SessionRuntime {
 		}
 
 		const previousSessionFile = this.session.sessionFile;
-		const sessionManager = SessionStore.open(sessionPath, undefined, options?.cwdOverride);
+		const sessionManager = SessionStore.open(
+			sessionPath,
+			undefined,
+			options?.cwdOverride,
+		);
 		assertSessionCwdExists(sessionManager, this.cwd);
 
 		const cwd = sessionManager.getCwd();
-		const projectTrustContext = options?.projectTrustContextFactory?.(cwd);
 
 		await this.startSession(
 			"resume",
 			sessionManager,
 			cwd,
 			previousSessionFile,
-			projectTrustContext,
 		);
 		await this.finishSessionReplacement(options?.withSession);
 
 		return { cancelled: false };
 	}
 
-	// Create
+	// ----------------------------------------------------------------------------
 	async newSession(options?: {
 		parentSession?: string;
 		setup?: (sessionManager: SessionStore) => Promise<void>;
@@ -289,7 +328,12 @@ export class SessionRuntime {
 			sessionManager.newSession({ parentSession: options.parentSession });
 		}
 
-		await this.startSession("new", sessionManager, this.cwd, previousSessionFile);
+		await this.startSession(
+			"new",
+			sessionManager,
+			this.cwd,
+			previousSessionFile,
+		);
 
 		try {
 			if (options?.setup) {
@@ -307,7 +351,10 @@ export class SessionRuntime {
 				);
 				await this.finishSessionReplacement();
 			} catch (restoreError) {
-				throw new AggregateError([error, restoreError], "Session replacement failed");
+				throw new AggregateError(
+					[error, restoreError],
+					"Session replacement failed",
+				);
 			}
 			throw error;
 		}
@@ -315,7 +362,7 @@ export class SessionRuntime {
 		return { cancelled: false };
 	}
 
-	// Fork
+	// ----------------------------------------------------------------------------
 	async fork(
 		entryId: string,
 		options?: {
@@ -336,14 +383,17 @@ export class SessionRuntime {
 		const selectedEntry = this.session.sessionManager.getEntry(entryId);
 
 		if (!selectedEntry) {
-			throw new Error("Invalid forking entry");
+			throw new Error(INVALID_FORK_ENTRY);
 		}
 
 		if (position === "at") {
 			targetLeafId = selectedEntry.id;
 		} else {
-			if (selectedEntry.type !== "message" || selectedEntry.message.role !== "user") {
-				throw new Error("Invalid forking entry");
+			if (
+				selectedEntry.type !== "message" ||
+				selectedEntry.message.role !== "user"
+			) {
+				throw new Error(INVALID_FORK_ENTRY);
 			}
 
 			targetLeafId = selectedEntry.parentId;
@@ -381,8 +431,12 @@ export class SessionRuntime {
 				throw new Error("Session not saved");
 			}
 
-			const sessionManager = SessionStore.open(currentSessionFile, sessionDir);
-			const forkedSessionPath = sessionManager.createBranchedSession(targetLeafId);
+			const sessionManager = SessionStore.open(
+				currentSessionFile,
+				sessionDir,
+			);
+			const forkedSessionPath =
+				sessionManager.createBranchedSession(targetLeafId);
 
 			if (!forkedSessionPath) {
 				throw new Error("Fork failed");
@@ -422,8 +476,11 @@ export class SessionRuntime {
 		return { cancelled: false, selectedText };
 	}
 
-	// Import
-	async importFromJsonl(inputPath: string, cwdOverride?: string): Promise<{ cancelled: boolean }> {
+	// ----------------------------------------------------------------------------
+	async importFromJsonl(
+		inputPath: string,
+		cwdOverride?: string,
+	): Promise<{ cancelled: boolean }> {
 		const resolvedPath = resolvePath(inputPath);
 
 		if (!existsSync(resolvedPath)) {
@@ -433,7 +490,7 @@ export class SessionRuntime {
 		const sessionDir = this.session.sessionManager.getSessionDir();
 
 		if (!existsSync(sessionDir)) {
-			mkdirSync(sessionDir, { recursive: true });
+			mkdirSync(sessionDir, { recursive: true, mode: SESSION_DIR_MODE });
 		}
 
 		const fileName = basename(resolvedPath);
@@ -443,7 +500,10 @@ export class SessionRuntime {
 			? storedPath
 			: uniqueSessionPath(sessionDir, fileName);
 
-		const beforeResult = await this.emitBeforeSwitch("resume", destinationPath);
+		const beforeResult = await this.emitBeforeSwitch(
+			"resume",
+			destinationPath,
+		);
 
 		if (beforeResult.cancelled) {
 			return beforeResult;
@@ -460,7 +520,11 @@ export class SessionRuntime {
 		let sessionManager: SessionStore;
 
 		try {
-			sessionManager = SessionStore.open(destinationPath, sessionDir, cwdOverride);
+			sessionManager = SessionStore.open(
+				destinationPath,
+				sessionDir,
+				cwdOverride,
+			);
 			assertSessionCwdExists(sessionManager, this.cwd);
 		} catch (error) {
 			if (copied) rmSync(destinationPath, { force: true });
@@ -477,6 +541,8 @@ export class SessionRuntime {
 		return { cancelled: false };
 	}
 }
+
+// FACTORY ---------------------------------------------------------------------
 
 export async function createAgentSessionRuntime(
 	createRuntime: CreateAgentSessionRuntimeFactory,

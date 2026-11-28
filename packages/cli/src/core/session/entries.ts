@@ -1,3 +1,5 @@
+// ENTRIES ---------------------------------------------------------------------
+
 import { randomUUID } from "node:crypto";
 import type { AgentMessage } from "@huranth/gama-agent-core";
 import {
@@ -12,12 +14,15 @@ import {
 } from "@huranth/gama-ai";
 import type { CustomMessage } from "../msg.ts";
 
+// MIGRATION -------------------------------------------------------------------
+
 export const CURRENT_SESSION_VERSION = 3;
 
-// Id attempts
 const ID_ATTEMPTS = 100;
 
 const SHORT_ID_LENGTH = 8;
+
+// TYPES -----------------------------------------------------------------------
 
 export interface SessionHeader {
 	type: "session";
@@ -28,10 +33,14 @@ export interface SessionHeader {
 	parentSession?: string;
 }
 
+// session options
+
 export interface NewSessionOptions {
 	id?: string;
 	parentSession?: string;
 }
+
+// entry base
 
 export interface SessionEntryBase {
 	type: string;
@@ -40,21 +49,29 @@ export interface SessionEntryBase {
 	timestamp: string;
 }
 
+// message entry
+
 export interface SessionMessageEntry extends SessionEntryBase {
 	type: "message";
 	message: AgentMessage;
 }
+
+// change entry
 
 export interface ThinkingLevelChangeEntry extends SessionEntryBase {
 	type: "thinking_level_change";
 	thinkingLevel: string;
 }
 
+// change entry
+
 export interface ModelChangeEntry extends SessionEntryBase {
 	type: "model_change";
 	provider: string;
 	modelId: string;
 }
+
+// usage entry
 
 export interface UsageEntry extends SessionEntryBase {
 	type: "usage";
@@ -63,7 +80,11 @@ export interface UsageEntry extends SessionEntryBase {
 	model: string;
 	usage: Usage;
 	note?: string;
+	handId?: string;
+	handKind?: string;
 }
+
+// compaction entry
 
 export interface CompactionEntry<T = unknown> extends SessionEntryBase {
 	type: "compaction";
@@ -74,7 +95,12 @@ export interface CompactionEntry<T = unknown> extends SessionEntryBase {
 	usage?: Usage;
 	fromHook?: boolean;
 	systemMessage?: SystemMessage;
+	pending?: boolean;
+	anchorEntryId?: string;
+	contextTokens?: number;
 }
+
+// summary entry
 
 export interface BranchSummaryEntry<T = unknown> extends SessionEntryBase {
 	type: "branch_summary";
@@ -85,11 +111,15 @@ export interface BranchSummaryEntry<T = unknown> extends SessionEntryBase {
 	fromHook?: boolean;
 }
 
+// custom entry
+
 export interface CustomEntry<T = unknown> extends SessionEntryBase {
 	type: "custom";
 	customType: string;
 	data?: T;
 }
+
+// label entry
 
 export interface LabelEntry extends SessionEntryBase {
 	type: "label";
@@ -97,10 +127,14 @@ export interface LabelEntry extends SessionEntryBase {
 	label: string | undefined;
 }
 
+// info entry
+
 export interface SessionInfoEntry extends SessionEntryBase {
 	type: "session_info";
 	name?: string;
 }
+
+// message entry
 
 export interface CustomMessageEntry<T = unknown> extends SessionEntryBase {
 	type: "custom_message";
@@ -110,17 +144,23 @@ export interface CustomMessageEntry<T = unknown> extends SessionEntryBase {
 	display: boolean;
 }
 
+// editable content
+
 export type ContextEditableContent =
 	| UserMessage["content"]
 	| AssistantMessage["content"]
 	| ToolResultMessage["content"]
 	| CustomMessage["content"];
 
+// edit entry
+
 export interface ContextEditEntry extends SessionEntryBase {
 	type: "context_edit";
 	targetId: string;
 	replacement: { content: ContextEditableContent } | null;
 }
+
+// session entry
 
 export type SessionEntry =
 	| SessionMessageEntry
@@ -135,11 +175,17 @@ export type SessionEntry =
 	| LabelEntry
 	| SessionInfoEntry;
 
+// file entry
+
 export type FileEntry = SessionHeader | SessionEntry;
+
+// IDS -------------------------------------------------------------------------
 
 export function createSessionId(): string {
 	return uuidv7();
 }
+
+// generate id
 
 export function generateId(byId: { has(id: string): boolean }): string {
 	for (let i = 0; i < ID_ATTEMPTS; i++) {
@@ -150,9 +196,10 @@ export function generateId(byId: { has(id: string): boolean }): string {
 	return randomUUID();
 }
 
+// SERIALIZE -------------------------------------------------------------------
+
 export function serializeSessionFileEntry(entry: FileEntry): string {
 	if (entry.type === "session") {
-		// Legacy keys
 		const diskHeader = {
 			$gama: "session",
 			type: "session",
@@ -169,15 +216,39 @@ export function serializeSessionFileEntry(entry: FileEntry): string {
 	return JSON.stringify(entry);
 }
 
-export function getLatestCompactionEntry(entries: SessionEntry[]): CompactionEntry | null {
+// COMPACTION ------------------------------------------------------------------
+
+function findLatestCompaction(
+	entries: SessionEntry[],
+	pending: boolean,
+): CompactionEntry | null {
 	for (let i = entries.length - 1; i >= 0; i--) {
-		if (entries[i].type === "compaction") {
-			return entries[i] as CompactionEntry;
+		const entry = entries[i];
+		if (entry.type === "compaction" && (entry.pending === true) === pending) {
+			return entry;
 		}
 	}
 
 	return null;
 }
+
+// compaction
+
+export function getLatestCompactionEntry(
+	entries: SessionEntry[],
+): CompactionEntry | null {
+	return findLatestCompaction(entries, false);
+}
+
+// compaction entry
+
+export function getLatestPendingCompactionEntry(
+	entries: SessionEntry[],
+): CompactionEntry | null {
+	return findLatestCompaction(entries, true);
+}
+
+// MIGRATE ---------------------------------------------------------------------
 
 function migrateV1ToV2(entries: FileEntry[]): void {
 	const ids = new Set<string>();
@@ -195,7 +266,9 @@ function migrateV1ToV2(entries: FileEntry[]): void {
 		prevId = entry.id;
 
 		if (entry.type === "compaction") {
-			const comp = entry as CompactionEntry & { firstKeptEntryIndex?: number };
+			const comp = entry as CompactionEntry & {
+				firstKeptEntryIndex?: number;
+			};
 
 			if (typeof comp.firstKeptEntryIndex === "number") {
 				const targetEntry = entries[comp.firstKeptEntryIndex];
@@ -210,6 +283,8 @@ function migrateV1ToV2(entries: FileEntry[]): void {
 	}
 }
 
+// migrate v2
+
 function migrateV2ToV3(entries: FileEntry[]): void {
 	for (const entry of entries) {
 		if (entry.type === "session") {
@@ -220,15 +295,22 @@ function migrateV2ToV3(entries: FileEntry[]): void {
 		if (entry.type === "message") {
 			const msgEntry = entry as SessionMessageEntry;
 
-			if (msgEntry.message && (msgEntry.message as { role: string }).role === "hookMessage") {
+			if (
+				msgEntry.message &&
+				(msgEntry.message as { role: string }).role === "hookMessage"
+			) {
 				(msgEntry.message as { role: string }).role = "custom";
 			}
 		}
 	}
 }
 
+// API -------------------------------------------------------------------------
+
 export function migrateToCurrentVersion(entries: FileEntry[]): boolean {
-	const header = entries.find((e) => e.type === "session") as SessionHeader | undefined;
+	const header = entries.find((e) => e.type === "session") as
+		| SessionHeader
+		| undefined;
 	const version = header?.version ?? 1;
 
 	if (version >= CURRENT_SESSION_VERSION) return false;
@@ -238,6 +320,8 @@ export function migrateToCurrentVersion(entries: FileEntry[]): boolean {
 
 	return true;
 }
+
+// session entries
 
 export function migrateSessionEntries(entries: FileEntry[]): void {
 	migrateToCurrentVersion(entries);
