@@ -1,3 +1,5 @@
+// 7290 JSON -------------------------------------------------------------------
+
 import { fauxAssistantMessage } from "@huranth/gama-ai";
 import { afterEach, describe, expect, it } from "vitest";
 import { toJsonEvent } from "../../../src/json-event.ts";
@@ -31,14 +33,20 @@ describe("regression #7290: JSON event streams stay linear", () => {
 			expect(update).not.toHaveProperty("message");
 			expect(update.assistantMessageEvent).not.toHaveProperty("partial");
 		}
-		return updates.reduce((bytes, event) => bytes + Buffer.byteLength(JSON.stringify(event)), 0);
+		return updates.reduce(
+			(bytes, event) => bytes + Buffer.byteLength(JSON.stringify(event)),
+			0,
+		);
 	}
 
-	it("emits delta-only message updates whose size scales linearly", async () => {
-		const smallBytes = await measureUpdateBytes("x".repeat(2_000));
-		const largeBytes = await measureUpdateBytes("x".repeat(4_000));
+	it(
+		"emits delta-only message updates " + "whose size scales linearly",
+		async () => {
+			const smallBytes = await measureUpdateBytes("x".repeat(2_000));
+			const largeBytes = await measureUpdateBytes("x".repeat(4_000));
 
-		expect(largeBytes).toBeGreaterThan(smallBytes);
-		expect(largeBytes / smallBytes).toBeLessThan(2.2);
-	});
+			expect(largeBytes).toBeGreaterThan(smallBytes);
+			expect(largeBytes / smallBytes).toBeLessThan(2.2);
+		},
+	);
 });

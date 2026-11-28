@@ -1,3 +1,5 @@
+// 6324 BRANCH -----------------------------------------------------------------
+
 import { createReplyStream } from "@huranth/gama-ai";
 import { afterEach, describe, expect, it } from "vitest";
 import { assistantMsg, userMsg } from "../../test-helpers.ts";
@@ -37,7 +39,13 @@ describe("issue #6324 branch summary ambient auth", () => {
 						cacheRead: 0,
 						cacheWrite: 0,
 						totalTokens: 2,
-						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.25 },
+						cost: {
+							input: 0,
+							output: 0,
+							cacheRead: 0,
+							cacheWrite: 0,
+							total: 0.25,
+						},
 					},
 					stopReason: "stop",
 					timestamp: Date.now(),
@@ -46,12 +54,16 @@ describe("issue #6324 branch summary ambient auth", () => {
 			return stream;
 		};
 
-		const targetId = harness.sessionManager.appendMessage(userMsg("first branch"));
+		const targetId = harness.sessionManager.appendMessage(
+			userMsg("first branch"),
+		);
 		harness.sessionManager.appendMessage(assistantMsg("first reply"));
 		harness.sessionManager.appendMessage(userMsg("abandoned branch work"));
 		harness.sessionManager.appendMessage(assistantMsg("abandoned reply"));
 
-		const result = await harness.session.navigateTree(targetId, { summarize: true });
+		const result = await harness.session.navigateTree(targetId, {
+			summarize: true,
+		});
 
 		expect(result.cancelled).toBe(false);
 		expect(streamCallCount).toBe(1);

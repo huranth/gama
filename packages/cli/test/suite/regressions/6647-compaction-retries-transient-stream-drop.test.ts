@@ -1,6 +1,13 @@
+// 6647 COMPACTION -------------------------------------------------------------
+
 import type { StreamFn } from "@huranth/gama-agent-core";
-import { type AssistantMessage, createReplyStream, fauxAssistantMessage } from "@huranth/gama-ai";
+import {
+	type AssistantMessage,
+	createReplyStream,
+	fauxAssistantMessage,
+} from "@huranth/gama-ai";
 import { afterEach, describe, expect, it } from "vitest";
+import { createUsage } from "../../test-helpers.ts";
 import { createHarness, type Harness } from "../harness.ts";
 
 describe("#6647 compaction retries transient summarization failures", () => {
@@ -12,19 +19,10 @@ describe("#6647 compaction retries transient summarization failures", () => {
 		}
 	});
 
-	function createUsage(totalTokens: number) {
-		return {
-			input: totalTokens,
-			output: 0,
-			cacheRead: 0,
-			cacheWrite: 0,
-			totalTokens,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-		};
-	}
-
 	function seedCompactableSession(harness: Harness): void {
-		harness.settingsManager.applyOverrides({ compaction: { keepRecentTokens: 1 } });
+		harness.settingsManager.applyOverrides({
+			compaction: { keepRecentTokens: 1 },
+		});
 		const now = Date.now();
 		harness.sessionManager.appendMessage({
 			role: "user",
@@ -33,18 +31,27 @@ describe("#6647 compaction retries transient summarization failures", () => {
 		});
 		const model = harness.getModel();
 		const assistant: AssistantMessage = {
-			...fauxAssistantMessage("", { stopReason: "stop", timestamp: now - 500 }),
+			...fauxAssistantMessage("", {
+				stopReason: "stop",
+				timestamp: now - 500,
+			}),
 			api: model.api,
 			provider: model.provider,
 			model: model.id,
 			usage: createUsage(100),
 		};
-		assistant.content = [{ type: "text", text: "assistant response to compact" }];
+		assistant.content = [
+			{ type: "text", text: "assistant response to compact" },
+		];
 		harness.sessionManager.appendMessage(assistant);
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages =
+			harness.sessionManager.buildSessionContext().messages;
 	}
 
-	function useScriptedStreamFn(harness: Harness, script: AssistantMessage[]): () => number {
+	function useScriptedStreamFn(
+		harness: Harness,
+		script: AssistantMessage[],
+	): () => number {
 		let callCount = 0;
 		const streamFunction: StreamFn = (model) => {
 			const message = script[callCount] ?? script[script.length - 1]!;
@@ -64,10 +71,21 @@ describe("#6647 compaction retries transient summarization failures", () => {
 						errorMessage: "Scripted response ended without a stop reason",
 					};
 					stream.push({ type: "error", reason: "error", error });
-				} else if (response.stopReason === "error" || response.stopReason === "aborted") {
-					stream.push({ type: "error", reason: response.stopReason, error: response });
+				} else if (
+					response.stopReason === "error" ||
+					response.stopReason === "aborted"
+				) {
+					stream.push({
+						type: "error",
+						reason: response.stopReason,
+						error: response,
+					});
 				} else {
-					stream.push({ type: "done", reason: response.stopReason, message: response });
+					stream.push({
+						type: "done",
+						reason: response.stopReason,
+						message: response,
+					});
 				}
 			});
 			return stream;
@@ -76,42 +94,54 @@ describe("#6647 compaction retries transient summarization failures", () => {
 		return () => callCount;
 	}
 
-	it("retries a transient `terminated` summarization error and compacts successfully", async () => {
-		const harness = await createHarness({ withConfiguredAuth: false });
-		harnesses.push(harness);
-		seedCompactableSession(harness);
-		harness.settingsManager.applyOverrides({
-			retry: { enabled: true, maxRetries: 3, baseDelayMs: 0 },
-		});
+	it(
+		"retries a transient `terminated` summarization error and compacts " +
+			"successfully",
+		async () => {
+			const harness = await createHarness({ withConfiguredAuth: false });
+			harnesses.push(harness);
+			seedCompactableSession(harness);
+			harness.settingsManager.applyOverrides({
+				retry: { enabled: true, maxRetries: 3, baseDelayMs: 0 },
+			});
 
-		const model = harness.getModel();
-		const error = (errorMessage: string): AssistantMessage => ({
-			...fauxAssistantMessage("", { stopReason: "error", errorMessage }),
-			usage: createUsage(10),
-		});
-		const success: AssistantMessage = {
-			...fauxAssistantMessage("recovered summary"),
-			usage: createUsage(10),
-		};
-		const getCallCount = useScriptedStreamFn(harness, [
-			error("terminated"),
-			error("terminated"),
-			success,
-		]);
+			const model = harness.getModel();
+			const error = (errorMessage: string): AssistantMessage => ({
+				...fauxAssistantMessage("", { stopReason: "error", errorMessage }),
+				usage: createUsage(10),
+			});
+			const success: AssistantMessage = {
+				...fauxAssistantMessage(
+					`## Objective\n- recovered summary\n${"- detail\n".repeat(40)}`,
+				),
+				usage: createUsage(10),
+			};
+			const getCallCount = useScriptedStreamFn(harness, [
+				error("terminated"),
+				error("terminated"),
+				success,
+			]);
 
-		const result = await harness.session.compact();
+			const result = await harness.session.compact();
 
-		expect(result.summary).toContain("recovered summary");
-		expect(getCallCount()).toBe(3);
-		const starts = harness.eventsOfType("summarization_retry_scheduled");
-		const ends = harness.eventsOfType("summarization_retry_finished");
-		expect(starts).toHaveLength(2);
-		expect(ends).toHaveLength(1);
-		expect(starts[0]).toMatchObject({ attempt: 1, maxAttempts: 3, errorMessage: "terminated" });
-		expect(starts[1]).toMatchObject({ attempt: 2, maxAttempts: 3 });
-		expect(ends[0]).toMatchObject({ type: "summarization_retry_finished" });
-		expect(model.id).toBeTruthy();
-	});
+			expect(result.summary).toContain("recovered summary");
+			expect(getCallCount()).toBe(3);
+			const starts = harness.eventsOfType("summarization_retry_scheduled");
+			const ends = harness.eventsOfType("summarization_retry_finished");
+			expect(starts).toHaveLength(2);
+			expect(ends).toHaveLength(1);
+			expect(starts[0]).toMatchObject({
+				attempt: 1,
+				maxAttempts: 3,
+				errorMessage: "terminated",
+			});
+			expect(starts[1]).toMatchObject({ attempt: 2, maxAttempts: 3 });
+			expect(ends[0]).toMatchObject({
+				type: "summarization_retry_finished",
+			});
+			expect(model.id).toBeTruthy();
+		},
+	);
 
 	it("does not retry a non-retryable error (insufficient_quota)", async () => {
 		const harness = await createHarness({ withConfiguredAuth: false });
@@ -122,14 +152,21 @@ describe("#6647 compaction retries transient summarization failures", () => {
 		});
 
 		const error: AssistantMessage = {
-			...fauxAssistantMessage("", { stopReason: "error", errorMessage: "insufficient_quota" }),
+			...fauxAssistantMessage("", {
+				stopReason: "error",
+				errorMessage: "insufficient_quota",
+			}),
 			usage: createUsage(10),
 		};
 		const getCallCount = useScriptedStreamFn(harness, [error]);
 
-		await expect(harness.session.compact()).rejects.toThrow("insufficient_quota");
+		await expect(harness.session.compact()).rejects.toThrow(
+			"insufficient_quota",
+		);
 		expect(getCallCount()).toBe(1);
-		expect(harness.eventsOfType("summarization_retry_scheduled")).toHaveLength(0);
+		expect(
+			harness.eventsOfType("summarization_retry_scheduled"),
+		).toHaveLength(0);
 	});
 
 	it("does not retry when retry is disabled", async () => {
@@ -141,14 +178,19 @@ describe("#6647 compaction retries transient summarization failures", () => {
 		});
 
 		const error: AssistantMessage = {
-			...fauxAssistantMessage("", { stopReason: "error", errorMessage: "terminated" }),
+			...fauxAssistantMessage("", {
+				stopReason: "error",
+				errorMessage: "terminated",
+			}),
 			usage: createUsage(10),
 		};
 		const getCallCount = useScriptedStreamFn(harness, [error]);
 
 		await expect(harness.session.compact()).rejects.toThrow("terminated");
 		expect(getCallCount()).toBe(1);
-		expect(harness.eventsOfType("summarization_retry_scheduled")).toHaveLength(0);
+		expect(
+			harness.eventsOfType("summarization_retry_scheduled"),
+		).toHaveLength(0);
 	});
 
 	it("stops retrying after maxRetries and reports failure", async () => {
@@ -160,7 +202,10 @@ describe("#6647 compaction retries transient summarization failures", () => {
 		});
 
 		const error: AssistantMessage = {
-			...fauxAssistantMessage("", { stopReason: "error", errorMessage: "terminated" }),
+			...fauxAssistantMessage("", {
+				stopReason: "error",
+				errorMessage: "terminated",
+			}),
 			usage: createUsage(10),
 		};
 		const getCallCount = useScriptedStreamFn(harness, [error, error, error]);
@@ -183,7 +228,10 @@ describe("#6647 compaction retries transient summarization failures", () => {
 		});
 
 		const error: AssistantMessage = {
-			...fauxAssistantMessage("", { stopReason: "error", errorMessage: "terminated" }),
+			...fauxAssistantMessage("", {
+				stopReason: "error",
+				errorMessage: "terminated",
+			}),
 			usage: createUsage(10),
 		};
 		useScriptedStreamFn(harness, [error, error, error]);

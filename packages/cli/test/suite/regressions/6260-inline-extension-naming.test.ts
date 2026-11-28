@@ -1,9 +1,13 @@
+// 6260 INLINE -----------------------------------------------------------------
+
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DefaultResourceLoader } from "../../../src/core/resource-loader.ts";
 import type { ExtensionAPI } from "../../../src/index.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const noop: (gama: ExtensionAPI) => void = () => {};
 
@@ -87,7 +91,9 @@ describe("inline extension naming", () => {
 			noSkills: true,
 			noPromptTemplates: true,
 			noThemes: true,
-			extensionFactories: [{ name: "built-in", factory: noop, hidden: true }],
+			extensionFactories: [
+				{ name: "built-in", factory: noop, hidden: true },
+			],
 		});
 
 		await loader.reload();

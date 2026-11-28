@@ -1,3 +1,5 @@
+// 6904 DNS --------------------------------------------------------------------
+
 import { fauxAssistantMessage } from "@huranth/gama-ai";
 import { describe, expect, it } from "vitest";
 import { createHarness } from "../harness.ts";
@@ -13,7 +15,10 @@ describe("issue #6904 DNS transport failure retry", () => {
 		});
 		try {
 			harness.setResponses([
-				fauxAssistantMessage("", { stopReason: "error", errorMessage: wrappedDnsLookupError }),
+				fauxAssistantMessage("", {
+					stopReason: "error",
+					errorMessage: wrappedDnsLookupError,
+				}),
 				fauxAssistantMessage("recovered after DNS retry"),
 			]);
 
@@ -21,11 +26,15 @@ describe("issue #6904 DNS transport failure retry", () => {
 
 			expect(harness.faux.state.callCount).toBe(2);
 			expect(
-				harness.eventsOfType("auto_retry_start").map((event) => event.errorMessage),
+				harness
+					.eventsOfType("auto_retry_start")
+					.map((event) => event.errorMessage),
 			).toEqual([wrappedDnsLookupError]);
-			expect(harness.eventsOfType("auto_retry_end").map((event) => event.success)).toEqual([
-				true,
-			]);
+			expect(
+				harness
+					.eventsOfType("auto_retry_end")
+					.map((event) => event.success),
+			).toEqual([true]);
 		} finally {
 			harness.cleanup();
 		}

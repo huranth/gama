@@ -1,3 +1,5 @@
+// 6596 TASKKILL ---------------------------------------------------------------
+
 import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { join } from "node:path";
@@ -12,13 +14,22 @@ vi.mock("child_process", async (importOriginal) => {
 
 import { killProcessTree } from "../../../src/utils/shell.ts";
 
+// windows platform
+
 function withWindowsPlatform(test: () => void): void {
-	const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform");
+	const platformDescriptor = Object.getOwnPropertyDescriptor(
+		process,
+		"platform",
+	);
 	try {
-		Object.defineProperty(process, "platform", { configurable: true, value: "win32" });
+		Object.defineProperty(process, "platform", {
+			configurable: true,
+			value: "win32",
+		});
 		test();
 	} finally {
-		if (platformDescriptor) Object.defineProperty(process, "platform", platformDescriptor);
+		if (platformDescriptor)
+			Object.defineProperty(process, "platform", platformDescriptor);
 	}
 }
 
@@ -27,26 +38,31 @@ afterEach(() => {
 });
 
 describe("issue #6596 taskkill spawn failures", () => {
-	it("uses System32 taskkill and consumes its asynchronous spawn error", () => {
-		const child = new EventEmitter() as ChildProcess;
-		const previousSystemRoot = process.env.SystemRoot;
-		process.env.SystemRoot = "C:\\CustomWindows";
-		spawnMock.mockReturnValue(child);
+	it(
+		"uses System32 taskkill and consumes " + "its asynchronous spawn error",
+		() => {
+			const child = new EventEmitter() as ChildProcess;
+			const previousSystemRoot = process.env.SystemRoot;
+			process.env.SystemRoot = "C:\\CustomWindows";
+			spawnMock.mockReturnValue(child);
 
-		try {
-			withWindowsPlatform(() => {
-				killProcessTree(1234);
-			});
-		} finally {
-			if (previousSystemRoot === undefined) delete process.env.SystemRoot;
-			else process.env.SystemRoot = previousSystemRoot;
-		}
+			try {
+				withWindowsPlatform(() => {
+					killProcessTree(1234);
+				});
+			} finally {
+				if (previousSystemRoot === undefined) delete process.env.SystemRoot;
+				else process.env.SystemRoot = previousSystemRoot;
+			}
 
-		expect(spawnMock).toHaveBeenCalledWith(
-			join("C:\\CustomWindows", "System32", "taskkill.exe"),
-			["/F", "/T", "/PID", "1234"],
-			{ detached: true, stdio: "ignore", windowsHide: true },
-		);
-		expect(() => child.emit("error", new Error("spawn taskkill ENOENT"))).not.toThrow();
-	});
+			expect(spawnMock).toHaveBeenCalledWith(
+				join("C:\\CustomWindows", "System32", "taskkill.exe"),
+				["/F", "/T", "/PID", "1234"],
+				{ detached: true, stdio: "ignore", windowsHide: true },
+			);
+			expect(() =>
+				child.emit("error", new Error("spawn taskkill ENOENT")),
+			).not.toThrow();
+		},
+	);
 });

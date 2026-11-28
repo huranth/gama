@@ -1,6 +1,10 @@
+// 7301 STALLED ----------------------------------------------------------------
+
 import type { Models } from "@huranth/gama-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHarness, type Harness } from "../harness.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 interface Deferred {
 	promise: Promise<void>;
@@ -8,12 +12,16 @@ interface Deferred {
 	reject(error: Error): void;
 }
 
+// credential list
+
 interface StalledCredentialList {
 	started: Promise<void>;
 	release(): void;
 	fail(error: Error): void;
 	getCallCount(): number;
 }
+
+// create deferred
 
 function createDeferred(): Deferred {
 	let resolvePromise = () => {};
@@ -24,6 +32,8 @@ function createDeferred(): Deferred {
 	});
 	return { promise, resolve: resolvePromise, reject: rejectPromise };
 }
+
+// credential list
 
 function stallNextCredentialList(harness: Harness): StalledCredentialList {
 	const originalList = harness.authStorage.list.bind(harness.authStorage);
@@ -50,11 +60,15 @@ function stallNextCredentialList(harness: Harness): StalledCredentialList {
 	};
 }
 
+// recovery refresh
+
 async function waitForRecoveryRefresh(
 	stalledList: StalledCredentialList,
 	harness: Harness,
 ): Promise<void> {
-	const refresh = harness.session.modelRuntime.refresh({ allowNetwork: false });
+	const refresh = harness.session.modelRuntime.refresh({
+		allowNetwork: false,
+	});
 	await vi.waitFor(() => expect(stalledList.getCallCount()).toBe(2));
 	await refresh;
 }
@@ -70,61 +84,76 @@ describe("issue #7301 stalled availability refresh", () => {
 		harness = undefined;
 	});
 
-	it("recovers without letting the stalled refresh overwrite the newer snapshot", async () => {
-		harness = await createHarness({ withConfiguredAuth: false });
-		const runtime = harness.session.modelRuntime;
-		await harness.authStorage.modify("stale-provider", async () => ({
-			type: "api_key",
-			key: "stale-key",
-		}));
-		await runtime.refresh({ allowNetwork: false });
-		expect(runtime.getProviderAuthStatus("stale-provider")).toEqual({
-			configured: true,
-			source: "stored",
-		});
+	it(
+		"recovers without letting the stalled refresh overwrite the newer " +
+			"snapshot",
+		async () => {
+			harness = await createHarness({ withConfiguredAuth: false });
+			const runtime = harness.session.modelRuntime;
+			await harness.authStorage.modify("stale-provider", async () => ({
+				type: "api_key",
+				key: "stale-key",
+			}));
+			await runtime.refresh({ allowNetwork: false });
+			expect(runtime.getProviderAuthStatus("stale-provider")).toEqual({
+				configured: true,
+				source: "stored",
+			});
 
-		stalledList = stallNextCredentialList(harness);
-		const staleRefresh = runtime.getAvailable();
-		await stalledList.started;
+			stalledList = stallNextCredentialList(harness);
+			const staleRefresh = runtime.getAvailable();
+			await stalledList.started;
 
-		await harness.authStorage.delete("stale-provider");
-		await harness.authStorage.modify("current-provider", async () => ({
-			type: "api_key",
-			key: "current-key",
-		}));
-		await waitForRecoveryRefresh(stalledList, harness);
-		expect(runtime.getProviderAuthStatus("stale-provider")).toEqual({ configured: false });
-		expect(runtime.getProviderAuthStatus("current-provider")).toEqual({
-			configured: true,
-			source: "stored",
-		});
+			await harness.authStorage.delete("stale-provider");
+			await harness.authStorage.modify("current-provider", async () => ({
+				type: "api_key",
+				key: "current-key",
+			}));
+			await waitForRecoveryRefresh(stalledList, harness);
+			expect(runtime.getProviderAuthStatus("stale-provider")).toEqual({
+				configured: false,
+			});
+			expect(runtime.getProviderAuthStatus("current-provider")).toEqual({
+				configured: true,
+				source: "stored",
+			});
 
-		stalledList.release();
-		await staleRefresh;
-		expect(runtime.getProviderAuthStatus("stale-provider")).toEqual({ configured: false });
-		expect(runtime.getProviderAuthStatus("current-provider")).toEqual({
-			configured: true,
-			source: "stored",
-		});
-	});
-
-	it("does not let a stale failure overwrite newer availability error state", async () => {
-		harness = await createHarness({ withConfiguredAuth: false });
-		const runtime = harness.session.modelRuntime;
-		stalledList = stallNextCredentialList(harness);
-		const staleRefresh = runtime.getAvailable();
-		await stalledList.started;
-
-		await waitForRecoveryRefresh(stalledList, harness);
-		expect(runtime.getError()).toBeUndefined();
-
-		stalledList.fail(new Error("stale credential list failure"));
-		await expect(staleRefresh).rejects.toThrow("stale credential list failure");
-		expect(runtime.getError()).toBeUndefined();
-	});
+			stalledList.release();
+			await staleRefresh;
+			expect(runtime.getProviderAuthStatus("stale-provider")).toEqual({
+				configured: false,
+			});
+			expect(runtime.getProviderAuthStatus("current-provider")).toEqual({
+				configured: true,
+				source: "stored",
+			});
+		},
+	);
 
 	it(
-		"does not let a stale provider-scoped failure overwrite a newer " + "availability pass",
+		"does not let a stale failure overwrite " +
+			"newer availability error state",
+		async () => {
+			harness = await createHarness({ withConfiguredAuth: false });
+			const runtime = harness.session.modelRuntime;
+			stalledList = stallNextCredentialList(harness);
+			const staleRefresh = runtime.getAvailable();
+			await stalledList.started;
+
+			await waitForRecoveryRefresh(stalledList, harness);
+			expect(runtime.getError()).toBeUndefined();
+
+			stalledList.fail(new Error("stale credential list failure"));
+			await expect(staleRefresh).rejects.toThrow(
+				"stale credential list failure",
+			);
+			expect(runtime.getError()).toBeUndefined();
+		},
+	);
+
+	it(
+		"does not let a stale provider-scoped failure overwrite a newer " +
+			"availability pass",
 		async () => {
 			harness = await createHarness();
 			const runtime = harness.session.modelRuntime;
@@ -134,7 +163,8 @@ describe("issue #7301 stalled availability refresh", () => {
 			const gate = createDeferred();
 			let stall = true;
 			models.getAvailable = async (providerId, options) => {
-				if (!providerId || !stall) return originalGetAvailable(providerId, options);
+				if (!providerId || !stall)
+					return originalGetAvailable(providerId, options);
 				stall = false;
 				started.resolve();
 				await gate.promise;
@@ -147,7 +177,9 @@ describe("issue #7301 stalled availability refresh", () => {
 			expect(runtime.getError()).toBeUndefined();
 
 			gate.resolve();
-			await expect(staleRefresh).rejects.toThrow("stale provider availability failure");
+			await expect(staleRefresh).rejects.toThrow(
+				"stale provider availability failure",
+			);
 			expect(runtime.getError()).toBeUndefined();
 		},
 	);

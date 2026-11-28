@@ -1,3 +1,5 @@
+// 6999 MODELS -----------------------------------------------------------------
+
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,9 +10,17 @@ import { AuthStorage } from "../../../src/core/vault.ts";
 import { ModelSelectorComponent } from "../../../src/term/parts/model-selector.ts";
 import { initTheme } from "../../../src/term/theme/theme.ts";
 import { stripAnsi } from "../../../src/utils/ansi.ts";
-import { createModelRegistry, getModelRuntime } from "../../model-run-test-utils.ts";
+import {
+	createModelRegistry,
+	getModelRuntime,
+} from "../../model-run-test-utils.ts";
 
-function observeRefreshRender(): { tui: TUI; renderedAfterRefresh: Promise<void> } {
+// observe refresh
+
+function observeRefreshRender(): {
+	tui: TUI;
+	renderedAfterRefresh: Promise<void>;
+} {
 	let renderCount = 0;
 	let resolveRefreshRender = () => {};
 	const renderedAfterRefresh = new Promise<void>((resolve) => {
@@ -26,6 +36,8 @@ function observeRefreshRender(): { tui: TUI; renderedAfterRefresh: Promise<void>
 		renderedAfterRefresh,
 	};
 }
+
+// models json
 
 function modelsJson(provider: string, model: string): Record<string, unknown> {
 	return {
@@ -59,13 +71,19 @@ describe("issue #6999 models.json hot reload", () => {
 	it("reloads models.json when opening /model", async () => {
 		tempDir = mkdtempSync(join(tmpdir(), "gama-models-json-hot-reload-"));
 		const modelsPath = join(tempDir, "models.json");
-		writeFileSync(modelsPath, JSON.stringify(modelsJson("old-provider", "old-model")));
+		writeFileSync(
+			modelsPath,
+			JSON.stringify(modelsJson("old-provider", "old-model")),
+		);
 		const modelRuntime = getModelRuntime(
 			await createModelRegistry(AuthStorage.inMemory(), modelsPath),
 		);
 		expect(modelRuntime.getModel("old-provider", "old-model")).toBeDefined();
 
-		writeFileSync(modelsPath, JSON.stringify(modelsJson("new-provider", "new-model")));
+		writeFileSync(
+			modelsPath,
+			JSON.stringify(modelsJson("new-provider", "new-model")),
+		);
 		const { tui, renderedAfterRefresh } = observeRefreshRender();
 		const selector = new ModelSelectorComponent(
 			tui,
