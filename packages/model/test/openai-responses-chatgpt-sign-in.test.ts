@@ -1,3 +1,5 @@
+// OPENAI RESPONSES ------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import type { Model } from "../src/types.ts";
 import { normalizeContext } from "../src/utils/transcript.ts";
@@ -18,9 +20,13 @@ const model: Model<"openai-responses"> = {
 
 const context = normalizeContext({
 	systemPrompt: "",
-	messages: [{ role: "user", content: [{ type: "text", text: "hi" }], timestamp: 0 }],
+	messages: [
+		{ role: "user", content: [{ type: "text", text: "hi" }], timestamp: 0 },
+	],
 	tools: [],
 });
+
+// capture payload
 
 async function capturePayload(
 	apiKey: string,
@@ -51,10 +57,19 @@ describe("OpenAI Responses with Sign in with ChatGPT", () => {
 	});
 
 	it("sends prompt_cache_options only for API keys", async () => {
-		const explicitCacheModel = { ...model, compat: { supportsExplicitPromptCacheMode: true } };
+		const explicitCacheModel = {
+			...model,
+			compat: { supportsExplicitPromptCacheMode: true },
+		};
 
-		const signInPayload = await capturePayload("chatgpt-access-token", explicitCacheModel);
-		const apiKeyPayload = await capturePayload("sk-proj-test", explicitCacheModel);
+		const signInPayload = await capturePayload(
+			"chatgpt-access-token",
+			explicitCacheModel,
+		);
+		const apiKeyPayload = await capturePayload(
+			"sk-proj-test",
+			explicitCacheModel,
+		);
 
 		expect(signInPayload.prompt_cache_options).toBeUndefined();
 		expect(apiKeyPayload.prompt_cache_options).toEqual({ mode: "explicit" });

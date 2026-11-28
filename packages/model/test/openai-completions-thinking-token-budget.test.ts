@@ -1,6 +1,14 @@
+// OPENAI COMPLETIONS ----------------------------------------------------------
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { streamSimple } from "../src/compat.ts";
-import type { Model, SimpleStreamOptions, ThinkingBudgets } from "../src/types.ts";
+import type {
+	Model,
+	SimpleStreamOptions,
+	ThinkingBudgets,
+} from "../src/types.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const mockState = vi.hoisted(() => ({
 	lastParams: undefined as unknown,
@@ -25,7 +33,9 @@ vi.mock("openai", () => {
 							};
 						},
 					};
-					const promise = Promise.resolve(stream) as Promise<typeof stream> & {
+					const promise = Promise.resolve(stream) as Promise<
+						typeof stream
+					> & {
 						withResponse: () => Promise<{
 							data: typeof stream;
 							response: { status: number; headers: Headers };
@@ -44,6 +54,8 @@ vi.mock("openai", () => {
 	return { default: FakeOpenAI };
 });
 
+// TYPES -----------------------------------------------------------------------
+
 type CapturedParams = {
 	thinking_token_budget?: number;
 	thinking_budget?: number;
@@ -51,6 +63,8 @@ type CapturedParams = {
 	thinking?: unknown;
 	chat_template_kwargs?: Record<string, unknown>;
 };
+
+// vllm model
 
 function vllmModel(
 	compat: Model<"openai-completions">["compat"] = {
@@ -72,6 +86,8 @@ function vllmModel(
 		compat,
 	};
 }
+
+// capture
 
 async function capture(
 	model: Model<"openai-completions">,
@@ -113,15 +129,18 @@ describe("openai-completions thinking token budget", () => {
 		expect(params.thinking_token_budget).toBe(4096);
 	});
 
-	it("omits the budget when neither the field nor the alias is set", async () => {
-		const params = await capture(vllmModel({ thinkingFormat: "zai" }), {
-			reasoning: "medium",
-			thinkingBudgets: { medium: 4096 },
-		});
-		expect(params.thinking_token_budget).toBeUndefined();
-		expect(params.thinking_budget).toBeUndefined();
-		expect(params.thinking_budget_tokens).toBeUndefined();
-	});
+	it(
+		"omits the budget when neither " + "the field nor the alias is set",
+		async () => {
+			const params = await capture(vllmModel({ thinkingFormat: "zai" }), {
+				reasoning: "medium",
+				thinkingBudgets: { medium: 4096 },
+			});
+			expect(params.thinking_token_budget).toBeUndefined();
+			expect(params.thinking_budget).toBeUndefined();
+			expect(params.thinking_budget_tokens).toBeUndefined();
+		},
+	);
 
 	it("omits the budget when thinking is off", async () => {
 		const params = await capture(vllmModel(), {
@@ -136,30 +155,44 @@ describe("openai-completions thinking token budget", () => {
 			reasoning: "xhigh",
 			thinkingBudgets: { high: 8192 },
 		});
-		const max = await capture(vllmModel(), { reasoning: "max", thinkingBudgets: { high: 8192 } });
+		const max = await capture(vllmModel(), {
+			reasoning: "max",
+			thinkingBudgets: { high: 8192 },
+		});
 		expect(xhigh.thinking_token_budget).toBe(8192);
 		expect(max.thinking_token_budget).toBe(8192);
 	});
 
-	it("leaves room for the answer when the budget meets the response ceiling", async () => {
-		const params = await capture(vllmModel(), { reasoning: "high" });
-		expect(params.thinking_token_budget).toBe(16384 - 1024);
-	});
+	it(
+		"leaves room for the answer when the " +
+			"budget meets the response ceiling",
+		async () => {
+			const params = await capture(vllmModel(), { reasoning: "high" });
+			expect(params.thinking_token_budget).toBe(16384 - 1024);
+		},
+	);
 
-	it("uses the caller max_tokens as the ceiling when it is lower than the model cap", async () => {
-		const params = await capture(vllmModel(), {
-			reasoning: "high",
-			thinkingBudgets: { high: 8192 },
-			maxTokens: 4096,
-		});
-		expect(params.thinking_token_budget).toBe(4096 - 1024);
-	});
+	it(
+		"uses the caller max_tokens as the ceiling when it is lower than the " +
+			"model cap",
+		async () => {
+			const params = await capture(vllmModel(), {
+				reasoning: "high",
+				thinkingBudgets: { high: 8192 },
+				maxTokens: 4096,
+			});
+			expect(params.thinking_token_budget).toBe(4096 - 1024);
+		},
+	);
 
 	it.each(["thinking_budget", "thinking_budget_tokens"] as const)(
 		"sends %s when thinkingTokenBudgetField is set",
 		async (field) => {
 			const params = await capture(
-				vllmModel({ thinkingFormat: "qwen", thinkingTokenBudgetField: field }),
+				vllmModel({
+					thinkingFormat: "qwen",
+					thinkingTokenBudgetField: field,
+				}),
 				{
 					reasoning: "medium",
 					thinkingBudgets: { medium: 4096 },
@@ -183,35 +216,45 @@ describe("openai-completions thinking token budget", () => {
 		expect(params.thinking_token_budget).toBeUndefined();
 	});
 
-	it("puts the clamped budget in chat_template_kwargs when $var is thinking.budget", async () => {
-		const params = await capture(
-			vllmModel({
-				thinkingFormat: "chat-template",
-				chatTemplateKwargs: {
-					enable_thinking: { $var: "thinking.enabled" },
-					thinking_budget: { $var: "thinking.budget" },
-				},
-			}),
-			{ reasoning: "high" },
-		);
-		expect(params.chat_template_kwargs).toEqual({
-			enable_thinking: true,
-			thinking_budget: 16384 - 1024,
-		});
-		expect(params.thinking_token_budget).toBeUndefined();
-	});
+	it(
+		"puts the clamped budget in chat_template_kwargs when $var is " +
+			"thinking.budget",
+		async () => {
+			const params = await capture(
+				vllmModel({
+					thinkingFormat: "chat-template",
+					chatTemplateKwargs: {
+						enable_thinking: { $var: "thinking.enabled" },
+						thinking_budget: { $var: "thinking.budget" },
+					},
+				}),
+				{ reasoning: "high" },
+			);
+			expect(params.chat_template_kwargs).toEqual({
+				enable_thinking: true,
+				thinking_budget: 16384 - 1024,
+			});
+			expect(params.thinking_token_budget).toBeUndefined();
+		},
+	);
 
-	it("omits thinking.budget from chat_template_kwargs when thinking is off", async () => {
-		const params = await capture(
-			vllmModel({
-				thinkingFormat: "chat-template",
-				chatTemplateKwargs: {
-					enable_thinking: { $var: "thinking.enabled" },
-					thinking_budget: { $var: "thinking.budget" },
-				},
-			}),
-			{ reasoning: undefined },
-		);
-		expect(params.chat_template_kwargs).toEqual({ enable_thinking: false });
-	});
+	it(
+		"omits thinking.budget from " +
+			"chat_template_kwargs when thinking is off",
+		async () => {
+			const params = await capture(
+				vllmModel({
+					thinkingFormat: "chat-template",
+					chatTemplateKwargs: {
+						enable_thinking: { $var: "thinking.enabled" },
+						thinking_budget: { $var: "thinking.budget" },
+					},
+				}),
+				{ reasoning: undefined },
+			);
+			expect(params.chat_template_kwargs).toEqual({
+				enable_thinking: false,
+			});
+		},
+	);
 });

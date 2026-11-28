@@ -1,3 +1,5 @@
+// OPENAI COMPLETIONS ----------------------------------------------------------
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Model } from "../src/types.ts";
 import { normalizeContext } from "../src/utils/transcript.ts";
@@ -20,7 +22,9 @@ vi.mock("openai", () => {
 							}
 						},
 					};
-					const promise = Promise.resolve(stream) as Promise<typeof stream> & {
+					const promise = Promise.resolve(stream) as Promise<
+						typeof stream
+					> & {
 						withResponse: () => Promise<{
 							data: typeof stream;
 							response: { status: number; headers: Headers };
@@ -62,10 +66,15 @@ describe("OpenAI completions raw stop reasons", () => {
 
 	it("preserves raw finish reasons for successful stops", async () => {
 		mockState.chunks = [
-			{ id: "chatcmpl-1", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+			{
+				id: "chatcmpl-1",
+				choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+			},
 		];
 
-		const message = await streamOpenAICompletions(model, context, { apiKey: "test" }).result();
+		const message = await streamOpenAICompletions(model, context, {
+			apiKey: "test",
+		}).result();
 
 		expect(message.stopReason).toBe("stop");
 		expect(message.rawStopReason).toBe("stop");
@@ -74,13 +83,20 @@ describe("OpenAI completions raw stop reasons", () => {
 
 	it("preserves raw finish reasons for provider error stops", async () => {
 		mockState.chunks = [
-			{ id: "chatcmpl-2", choices: [{ index: 0, delta: {}, finish_reason: "content_filter" }] },
+			{
+				id: "chatcmpl-2",
+				choices: [{ index: 0, delta: {}, finish_reason: "content_filter" }],
+			},
 		];
 
-		const message = await streamOpenAICompletions(model, context, { apiKey: "test" }).result();
+		const message = await streamOpenAICompletions(model, context, {
+			apiKey: "test",
+		}).result();
 
 		expect(message.stopReason).toBe("error");
 		expect(message.rawStopReason).toBe("content_filter");
-		expect(message.errorMessage).toBe("Provider finish_reason: content_filter");
+		expect(message.errorMessage).toBe(
+			"Provider finish_reason: content_filter",
+		);
 	});
 });

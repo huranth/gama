@@ -1,3 +1,5 @@
+// OPENAI CODEX ----------------------------------------------------------------
+
 import { mkdtempSync } from "node:fs";
 import { arch, platform, release, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,11 +16,18 @@ import {
 	streamSimple as streamSimpleOpenAICodexResponses,
 } from "../src/wire/openai-codex-responses.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const originalAgentDir = process.env.GAMA_CODING_AGENT_DIR;
+
+// part added
 
 function contentPartAdded(): string {
 	const part = { type: "output_text", text: "" };
-	return `data: ${JSON.stringify({ type: "response.content_part.added", part })}`;
+	return (
+		`data: ` +
+		`${JSON.stringify({ type: "response.content_part.added", part })}`
+	);
 }
 
 afterEach(() => {
@@ -34,13 +43,19 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
+// mock token
+
 function mockToken(accountId = "acc_test"): string {
 	const payload = Buffer.from(
-		JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: accountId } }),
+		JSON.stringify({
+			"https://api.openai.com/auth": { chatgpt_account_id: accountId },
+		}),
 		"utf8",
 	).toString("base64");
 	return `aaa.${payload}.bbb`;
 }
+
+// request body
 
 function decodeCodexRequestBody(
 	body: RequestInit["body"] | undefined,
@@ -49,13 +64,14 @@ function decodeCodexRequestBody(
 		return JSON.parse(body) as Record<string, unknown>;
 	}
 	if (body instanceof Uint8Array) {
-		return JSON.parse(Buffer.from(zstdDecompressSync(body)).toString("utf8")) as Record<
-			string,
-			unknown
-		>;
+		return JSON.parse(
+			Buffer.from(zstdDecompressSync(body)).toString("utf8"),
+		) as Record<string, unknown>;
 	}
 	return null;
 }
+
+// build ssepayload
 
 function buildSSEPayload({
 	status,
@@ -66,7 +82,8 @@ function buildSSEPayload({
 	includeDone?: boolean;
 	endTurn?: boolean;
 }): string {
-	const terminalType = status === "incomplete" ? "response.incomplete" : "response.completed";
+	const terminalType =
+		status === "incomplete" ? "response.incomplete" : "response.completed";
 	const events = [
 		`data: ${JSON.stringify({
 			type: "response.output_item.added",
@@ -79,7 +96,8 @@ function buildSSEPayload({
 			},
 		})}`,
 		contentPartAdded(),
-		`data: ${JSON.stringify({ type: "response.output_text.delta", delta: "Hello" })}`,
+		`data: ` +
+			`${JSON.stringify({ type: "response.output_text.delta", delta: "Hello" })}`,
 		`data: ${JSON.stringify({
 			type: "response.output_item.done",
 			item: {
@@ -95,7 +113,8 @@ function buildSSEPayload({
 			response: {
 				status,
 				end_turn: endTurn,
-				incomplete_details: status === "incomplete" ? { reason: "max_output_tokens" } : null,
+				incomplete_details:
+					status === "incomplete" ? { reason: "max_output_tokens" } : null,
 				usage: {
 					input_tokens: 5,
 					output_tokens: 3,
@@ -112,6 +131,8 @@ function buildSSEPayload({
 
 	return `${events.join("\n\n")}\n\n`;
 }
+
+// codex model
 
 function codexModel(): Model<"openai-codex-responses"> {
 	return {
@@ -134,7 +155,9 @@ describe("openai-codex streaming", () => {
 		process.env.GAMA_CODING_AGENT_DIR = tempDir;
 
 		const payload = Buffer.from(
-			JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acc_test" } }),
+			JSON.stringify({
+				"https://api.openai.com/auth": { chatgpt_account_id: "acc_test" },
+			}),
 			"utf8",
 		).toString("base64");
 		const token = `aaa.${payload}.bbb`;
@@ -151,7 +174,8 @@ describe("openai-codex streaming", () => {
 				},
 			})}`,
 			contentPartAdded(),
-			`data: ${JSON.stringify({ type: "response.output_text.delta", delta: "Hello" })}`,
+			`data: ` +
+				`${JSON.stringify({ type: "response.output_text.delta", delta: "Hello" })}`,
 			`data: ${JSON.stringify({
 				type: "response.output_item.done",
 				item: {
@@ -184,30 +208,48 @@ describe("openai-codex streaming", () => {
 			},
 		});
 
-		const fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
-			const url = typeof input === "string" ? input : input.toString();
-			if (url === "https://api.github.com/repos/openai/codex/releases/latest") {
-				return new Response(JSON.stringify({ tag_name: "rust-v0.0.0" }), { status: 200 });
-			}
-			if (url.startsWith("https://raw.githubusercontent.com/openai/codex/")) {
-				return new Response("PROMPT", { status: 200, headers: { etag: '"etag"' } });
-			}
-			if (url === "https://chatgpt.com/backend-api/codex/responses") {
-				const headers = init?.headers instanceof Headers ? init.headers : undefined;
-				expect(headers?.get("Authorization")).toBe(`Bearer ${token}`);
-				expect(headers?.get("chatgpt-account-id")).toBe("acc_test");
-				expect(headers?.get("OpenAI-Beta")).toBe("responses=experimental");
-				expect(headers?.get("originator")).toBe("gama");
-				expect(headers?.get("User-Agent")).toBe(`gama (${platform()} ${release()}; ${arch()})`);
-				expect(headers?.get("accept")).toBe("text/event-stream");
-				expect(headers?.has("x-api-key")).toBe(false);
-				return new Response(stream, {
-					status: 200,
-					headers: { "content-type": "text/event-stream" },
-				});
-			}
-			return new Response("not found", { status: 404 });
-		});
+		const fetchMock = vi.fn(
+			async (input: string | URL, init?: RequestInit) => {
+				const url = typeof input === "string" ? input : input.toString();
+				if (
+					url ===
+					"https://api.github.com/repos/openai/codex/releases/latest"
+				) {
+					return new Response(
+						JSON.stringify({ tag_name: "rust-v0.0.0" }),
+						{ status: 200 },
+					);
+				}
+				if (
+					url.startsWith("https://raw.githubusercontent.com/openai/codex/")
+				) {
+					return new Response("PROMPT", {
+						status: 200,
+						headers: { etag: '"etag"' },
+					});
+				}
+				if (url === "https://chatgpt.com/backend-api/codex/responses") {
+					const headers =
+						init?.headers instanceof Headers ? init.headers : undefined;
+					expect(headers?.get("Authorization")).toBe(`Bearer ${token}`);
+					expect(headers?.get("chatgpt-account-id")).toBe("acc_test");
+					expect(headers?.get("OpenAI-Beta")).toBe(
+						"responses=experimental",
+					);
+					expect(headers?.get("originator")).toBe("gama");
+					expect(headers?.get("User-Agent")).toBe(
+						`gama (${platform()} ${release()}; ${arch()})`,
+					);
+					expect(headers?.get("accept")).toBe("text/event-stream");
+					expect(headers?.has("x-api-key")).toBe(false);
+					return new Response(stream, {
+						status: 200,
+						headers: { "content-type": "text/event-stream" },
+					});
+				}
+				return new Response("not found", { status: 404 });
+			},
+		);
 
 		vi.stubGlobal("fetch", fetchMock);
 
@@ -215,7 +257,9 @@ describe("openai-codex streaming", () => {
 
 		const context = normalizeContext({
 			systemPrompt: "You are a helpful assistant.",
-			messages: [{ role: "user", content: "Say hello", timestamp: Date.now() }],
+			messages: [
+				{ role: "user", content: "Say hello", timestamp: Date.now() },
+			],
 		});
 
 		const providerEvents: unknown[] = [];
@@ -237,13 +281,17 @@ describe("openai-codex streaming", () => {
 			}
 			if (event.type === "done") {
 				sawDone = true;
-				expect(event.message.content.find((c) => c.type === "text")?.text).toBe("Hello");
+				expect(
+					event.message.content.find((c) => c.type === "text")?.text,
+				).toBe("Hello");
 			}
 		}
 
 		expect(sawTextDelta).toBe(true);
 		expect(sawDone).toBe(true);
-		expect(providerEvents.map((event) => (event as { type?: string }).type)).toEqual([
+		expect(
+			providerEvents.map((event) => (event as { type?: string }).type),
+		).toEqual([
 			"response.output_item.added",
 			"response.content_part.added",
 			"response.output_text.delta",
@@ -253,172 +301,254 @@ describe("openai-codex streaming", () => {
 		expect(providerEventModels).toEqual([model, model, model, model, model]);
 	});
 
-	it("processes a terminal SSE event without a trailing blank line", async () => {
-		const token = mockToken();
-		const sse = buildSSEPayload({ status: "completed" }).trimEnd();
-		const model = codexModel();
-		const context = normalizeContext({
-			systemPrompt: "You are a helpful assistant.",
-			messages: [{ role: "user", content: "Say hello", timestamp: Date.now() }],
-		});
-		const resultStream = streamOpenAICodexResponses(model, context, {
-			apiKey: token,
-			transport: "sse",
-			fetch: async () =>
-				new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } }),
-		});
-		const result = await resultStream.result();
-
-		expect(result.stopReason).toBe("stop");
-		expect(result.content.find((content) => content.type === "text")?.text).toBe("Hello");
-	});
-
-	it("completes after response.completed even when the SSE body stays open", async () => {
-		const tempDir = mkdtempSync(join(tmpdir(), "gama-codex-stream-"));
-		process.env.GAMA_CODING_AGENT_DIR = tempDir;
-		const token = mockToken();
-		const encoder = new TextEncoder();
-		const sse = buildSSEPayload({ status: "completed", includeDone: true, endTurn: false });
-
-		const stream = new ReadableStream<Uint8Array>({
-			start(controller) {
-				controller.enqueue(encoder.encode(sse));
-			},
-		});
-
-		const fetchMock = vi.fn(async (input: string | URL) => {
-			const url = typeof input === "string" ? input : input.toString();
-			if (url === "https://api.github.com/repos/openai/codex/releases/latest") {
-				return new Response(JSON.stringify({ tag_name: "rust-v0.0.0" }), { status: 200 });
-			}
-			if (url.startsWith("https://raw.githubusercontent.com/openai/codex/")) {
-				return new Response("PROMPT", { status: 200, headers: { etag: '"etag"' } });
-			}
-			if (url === "https://chatgpt.com/backend-api/codex/responses") {
-				return new Response(stream, {
-					status: 200,
-					headers: { "content-type": "text/event-stream" },
-				});
-			}
-			return new Response("not found", { status: 404 });
-		});
-		vi.stubGlobal("fetch", fetchMock);
-
-		const model = codexModel();
-
-		const context = normalizeContext({
-			systemPrompt: "You are a helpful assistant.",
-			messages: [{ role: "user", content: "Say hello", timestamp: Date.now() }],
-		});
-
-		const result = await Promise.race([
-			streamOpenAICodexResponses(model, context, { apiKey: token, transport: "sse" }).result(),
-			new Promise<never>((_, reject) => {
-				setTimeout(() => reject(new Error("Timed out waiting for completed SSE stream")), 1000);
-			}),
-		]);
-
-		expect(result.content.find((c) => c.type === "text")?.text).toBe("Hello");
-		expect(result.stopReason).toBe("stop");
-		expect(result.endTurn).toBe(false);
-	});
-
-	it("maps response.incomplete to stopReason length even when the SSE body stays open", async () => {
-		const tempDir = mkdtempSync(join(tmpdir(), "gama-codex-stream-"));
-		process.env.GAMA_CODING_AGENT_DIR = tempDir;
-		const token = mockToken();
-		const encoder = new TextEncoder();
-		const sse = buildSSEPayload({ status: "incomplete" });
-
-		const stream = new ReadableStream<Uint8Array>({
-			start(controller) {
-				controller.enqueue(encoder.encode(sse));
-			},
-		});
-
-		const fetchMock = vi.fn(async (input: string | URL) => {
-			const url = typeof input === "string" ? input : input.toString();
-			if (url === "https://api.github.com/repos/openai/codex/releases/latest") {
-				return new Response(JSON.stringify({ tag_name: "rust-v0.0.0" }), { status: 200 });
-			}
-			if (url.startsWith("https://raw.githubusercontent.com/openai/codex/")) {
-				return new Response("PROMPT", { status: 200, headers: { etag: '"etag"' } });
-			}
-			if (url === "https://chatgpt.com/backend-api/codex/responses") {
-				return new Response(stream, {
-					status: 200,
-					headers: { "content-type": "text/event-stream" },
-				});
-			}
-			return new Response("not found", { status: 404 });
-		});
-		vi.stubGlobal("fetch", fetchMock);
-
-		const model = codexModel();
-
-		const context = normalizeContext({
-			systemPrompt: "You are a helpful assistant.",
-			messages: [{ role: "user", content: "Say hello", timestamp: Date.now() }],
-		});
-
-		const result = await Promise.race([
-			streamOpenAICodexResponses(model, context, { apiKey: token, transport: "sse" }).result(),
-			new Promise<never>((_, reject) => {
-				setTimeout(
-					() => reject(new Error("Timed out waiting for incomplete SSE stream")),
-					1000,
-				);
-			}),
-		]);
-
-		expect(result.content.find((c) => c.type === "text")?.text).toBe("Hello");
-		expect(result.stopReason).toBe("length");
-	});
-
-	it("aborts SSE fetch after the HTTP timeout when headers do not arrive", async () => {
-		const token = mockToken();
-
-		const fetchMock = vi.fn((input: string | URL, init?: RequestInit) => {
-			const url = typeof input === "string" ? input : input.toString();
-			if (url !== "https://chatgpt.com/backend-api/codex/responses") {
-				throw new Error(`Unexpected URL: ${url}`);
-			}
-
-			const signal = init?.signal;
-			if (!signal) {
-				throw new Error("Expected SSE fetch to receive an abort signal");
-			}
-
-			return new Promise<Response>((_, reject) => {
-				const onAbort = () => {
-					const reason = signal.reason;
-					reject(reason instanceof Error ? reason : new Error("SSE fetch aborted"));
-				};
-				if (signal.aborted) {
-					onAbort();
-					return;
-				}
-				signal.addEventListener("abort", onAbort, { once: true });
+	it(
+		"processes a terminal SSE event " + "without a trailing blank line",
+		async () => {
+			const token = mockToken();
+			const sse = buildSSEPayload({ status: "completed" }).trimEnd();
+			const model = codexModel();
+			const context = normalizeContext({
+				systemPrompt: "You are a helpful assistant.",
+				messages: [
+					{ role: "user", content: "Say hello", timestamp: Date.now() },
+				],
 			});
-		});
-		vi.stubGlobal("fetch", fetchMock);
+			const resultStream = streamOpenAICodexResponses(model, context, {
+				apiKey: token,
+				transport: "sse",
+				fetch: async () =>
+					new Response(sse, {
+						status: 200,
+						headers: { "content-type": "text/event-stream" },
+					}),
+			});
+			const result = await resultStream.result();
 
-		const model = codexModel();
-		const context = normalizeContext({
-			systemPrompt: "You are a helpful assistant.",
-			messages: [{ role: "user", content: "Say hello", timestamp: Date.now() }],
-		});
+			expect(result.stopReason).toBe("stop");
+			expect(
+				result.content.find((content) => content.type === "text")?.text,
+			).toBe("Hello");
+		},
+	);
 
-		const result = await streamOpenAICodexResponses(model, context, {
-			apiKey: token,
-			transport: "sse",
-			timeoutMs: 10,
-		}).result();
+	it(
+		"completes after response.completed " +
+			"even when the SSE body stays open",
+		async () => {
+			const tempDir = mkdtempSync(join(tmpdir(), "gama-codex-stream-"));
+			process.env.GAMA_CODING_AGENT_DIR = tempDir;
+			const token = mockToken();
+			const encoder = new TextEncoder();
+			const sse = buildSSEPayload({
+				status: "completed",
+				includeDone: true,
+				endTurn: false,
+			});
 
-		expect(fetchMock).toHaveBeenCalledTimes(1);
-		expect(result.stopReason).toBe("error");
-		expect(result.errorMessage).toBe("Headers timeout: 10ms");
-	});
+			const stream = new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(encoder.encode(sse));
+				},
+			});
+
+			const fetchMock = vi.fn(async (input: string | URL) => {
+				const url = typeof input === "string" ? input : input.toString();
+				if (
+					url ===
+					"https://api.github.com/repos/openai/codex/releases/latest"
+				) {
+					return new Response(
+						JSON.stringify({ tag_name: "rust-v0.0.0" }),
+						{
+							status: 200,
+						},
+					);
+				}
+				if (
+					url.startsWith("https://raw.githubusercontent.com/openai/codex/")
+				) {
+					return new Response("PROMPT", {
+						status: 200,
+						headers: { etag: '"etag"' },
+					});
+				}
+				if (url === "https://chatgpt.com/backend-api/codex/responses") {
+					return new Response(stream, {
+						status: 200,
+						headers: { "content-type": "text/event-stream" },
+					});
+				}
+				return new Response("not found", { status: 404 });
+			});
+			vi.stubGlobal("fetch", fetchMock);
+
+			const model = codexModel();
+
+			const context = normalizeContext({
+				systemPrompt: "You are a helpful assistant.",
+				messages: [
+					{ role: "user", content: "Say hello", timestamp: Date.now() },
+				],
+			});
+
+			const result = await Promise.race([
+				streamOpenAICodexResponses(model, context, {
+					apiKey: token,
+					transport: "sse",
+				}).result(),
+				new Promise<never>((_, reject) => {
+					setTimeout(
+						() =>
+							reject(
+								new Error("Timed out waiting for completed SSE stream"),
+							),
+						1000,
+					);
+				}),
+			]);
+
+			expect(result.content.find((c) => c.type === "text")?.text).toBe(
+				"Hello",
+			);
+			expect(result.stopReason).toBe("stop");
+			expect(result.endTurn).toBe(false);
+		},
+	);
+
+	it(
+		"maps response.incomplete to stopReason length even when the SSE body " +
+			"stays open",
+		async () => {
+			const tempDir = mkdtempSync(join(tmpdir(), "gama-codex-stream-"));
+			process.env.GAMA_CODING_AGENT_DIR = tempDir;
+			const token = mockToken();
+			const encoder = new TextEncoder();
+			const sse = buildSSEPayload({ status: "incomplete" });
+
+			const stream = new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(encoder.encode(sse));
+				},
+			});
+
+			const fetchMock = vi.fn(async (input: string | URL) => {
+				const url = typeof input === "string" ? input : input.toString();
+				if (
+					url ===
+					"https://api.github.com/repos/openai/codex/releases/latest"
+				) {
+					return new Response(
+						JSON.stringify({ tag_name: "rust-v0.0.0" }),
+						{
+							status: 200,
+						},
+					);
+				}
+				if (
+					url.startsWith("https://raw.githubusercontent.com/openai/codex/")
+				) {
+					return new Response("PROMPT", {
+						status: 200,
+						headers: { etag: '"etag"' },
+					});
+				}
+				if (url === "https://chatgpt.com/backend-api/codex/responses") {
+					return new Response(stream, {
+						status: 200,
+						headers: { "content-type": "text/event-stream" },
+					});
+				}
+				return new Response("not found", { status: 404 });
+			});
+			vi.stubGlobal("fetch", fetchMock);
+
+			const model = codexModel();
+
+			const context = normalizeContext({
+				systemPrompt: "You are a helpful assistant.",
+				messages: [
+					{ role: "user", content: "Say hello", timestamp: Date.now() },
+				],
+			});
+
+			const result = await Promise.race([
+				streamOpenAICodexResponses(model, context, {
+					apiKey: token,
+					transport: "sse",
+				}).result(),
+				new Promise<never>((_, reject) => {
+					setTimeout(
+						() =>
+							reject(
+								new Error(
+									"Timed out waiting for incomplete SSE stream",
+								),
+							),
+						1000,
+					);
+				}),
+			]);
+
+			expect(result.content.find((c) => c.type === "text")?.text).toBe(
+				"Hello",
+			);
+			expect(result.stopReason).toBe("length");
+		},
+	);
+
+	it(
+		"aborts SSE fetch after the HTTP " + "timeout when headers do not arrive",
+		async () => {
+			const token = mockToken();
+
+			const fetchMock = vi.fn((input: string | URL, init?: RequestInit) => {
+				const url = typeof input === "string" ? input : input.toString();
+				if (url !== "https://chatgpt.com/backend-api/codex/responses") {
+					throw new Error(`Unexpected URL: ${url}`);
+				}
+
+				const signal = init?.signal;
+				if (!signal) {
+					throw new Error("Expected SSE fetch to receive an abort signal");
+				}
+
+				return new Promise<Response>((_, reject) => {
+					const onAbort = () => {
+						const reason = signal.reason;
+						reject(
+							reason instanceof Error
+								? reason
+								: new Error("SSE fetch aborted"),
+						);
+					};
+					if (signal.aborted) {
+						onAbort();
+						return;
+					}
+					signal.addEventListener("abort", onAbort, { once: true });
+				});
+			});
+			vi.stubGlobal("fetch", fetchMock);
+
+			const model = codexModel();
+			const context = normalizeContext({
+				systemPrompt: "You are a helpful assistant.",
+				messages: [
+					{ role: "user", content: "Say hello", timestamp: Date.now() },
+				],
+			});
+
+			const result = await streamOpenAICodexResponses(model, context, {
+				apiKey: token,
+				transport: "sse",
+				timeoutMs: 10,
+			}).result();
+
+			expect(fetchMock).toHaveBeenCalledTimes(1);
+			expect(result.stopReason).toBe("error");
+			expect(result.errorMessage).toBe("Headers timeout: 10ms");
+		},
+	);
 
 	it("aborts SSE body reads after response headers arrive", async () => {
 		const token = mockToken();
@@ -443,13 +573,15 @@ describe("openai-codex streaming", () => {
 							},
 						})}`,
 						contentPartAdded(),
-						`data: ${JSON.stringify({ type: "response.output_text.delta", delta: "one" })}`,
+						`data: ` +
+							`${JSON.stringify({ type: "response.output_text.delta", delta: "one" })}`,
 					].join("\n\n")}\n\n`,
 				);
 				timers.push(
 					setTimeout(() => {
 						enqueue(
-							`data: ${JSON.stringify({ type: "response.output_text.delta", delta: "two" })}\n\n`,
+							`data: ` +
+								`${JSON.stringify({ type: "response.output_text.delta", delta: "two" })}\n\n`,
 						);
 					}, 10),
 				);
@@ -465,7 +597,9 @@ describe("openai-codex streaming", () => {
 										id: "msg_1",
 										role: "assistant",
 										status: "completed",
-										content: [{ type: "output_text", text: "onetwo" }],
+										content: [
+											{ type: "output_text", text: "onetwo" },
+										],
 									},
 								})}`,
 								`data: ${JSON.stringify({
@@ -508,7 +642,9 @@ describe("openai-codex streaming", () => {
 		const model = codexModel();
 		const context = normalizeContext({
 			systemPrompt: "You are a helpful assistant.",
-			messages: [{ role: "user", content: "Say hello", timestamp: Date.now() }],
+			messages: [
+				{ role: "user", content: "Say hello", timestamp: Date.now() },
+			],
 		});
 		const controller = new AbortController();
 		const events: string[] = [];
@@ -519,7 +655,11 @@ describe("openai-codex streaming", () => {
 			signal: controller.signal,
 		});
 		for await (const event of resultStream) {
-			events.push(event.type === "text_delta" ? `text_delta:${event.delta}` : event.type);
+			events.push(
+				event.type === "text_delta"
+					? `text_delta:${event.delta}`
+					: event.type,
+			);
 			if (event.type === "text_delta" && event.delta === "one") {
 				controller.abort();
 			}
@@ -533,106 +673,135 @@ describe("openai-codex streaming", () => {
 		expect(cancelled).toBe(true);
 	});
 
-	it("sets session-id headers and prompt_cache_key when sessionId is provided", async () => {
-		const tempDir = mkdtempSync(join(tmpdir(), "gama-codex-stream-"));
-		process.env.GAMA_CODING_AGENT_DIR = tempDir;
+	it(
+		"sets session-id headers and prompt_cache_key when sessionId is " +
+			"provided",
+		async () => {
+			const tempDir = mkdtempSync(join(tmpdir(), "gama-codex-stream-"));
+			process.env.GAMA_CODING_AGENT_DIR = tempDir;
 
-		const payload = Buffer.from(
-			JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acc_test" } }),
-			"utf8",
-		).toString("base64");
-		const token = `aaa.${payload}.bbb`;
-
-		const sse = `${[
-			`data: ${JSON.stringify({
-				type: "response.output_item.added",
-				item: {
-					type: "message",
-					id: "msg_1",
-					role: "assistant",
-					status: "in_progress",
-					content: [],
-				},
-			})}`,
-			contentPartAdded(),
-			`data: ${JSON.stringify({ type: "response.output_text.delta", delta: "Hello" })}`,
-			`data: ${JSON.stringify({
-				type: "response.output_item.done",
-				item: {
-					type: "message",
-					id: "msg_1",
-					role: "assistant",
-					status: "completed",
-					content: [{ type: "output_text", text: "Hello" }],
-				},
-			})}`,
-			`data: ${JSON.stringify({
-				type: "response.completed",
-				response: {
-					status: "completed",
-					usage: {
-						input_tokens: 5,
-						output_tokens: 3,
-						total_tokens: 8,
-						input_tokens_details: { cached_tokens: 0 },
+			const payload = Buffer.from(
+				JSON.stringify({
+					"https://api.openai.com/auth": {
+						chatgpt_account_id: "acc_test",
 					},
+				}),
+				"utf8",
+			).toString("base64");
+			const token = `aaa.${payload}.bbb`;
+
+			const sse = `${[
+				`data: ${JSON.stringify({
+					type: "response.output_item.added",
+					item: {
+						type: "message",
+						id: "msg_1",
+						role: "assistant",
+						status: "in_progress",
+						content: [],
+					},
+				})}`,
+				contentPartAdded(),
+				`data: ` +
+					`${JSON.stringify({ type: "response.output_text.delta", delta: "Hello" })}`,
+				`data: ${JSON.stringify({
+					type: "response.output_item.done",
+					item: {
+						type: "message",
+						id: "msg_1",
+						role: "assistant",
+						status: "completed",
+						content: [{ type: "output_text", text: "Hello" }],
+					},
+				})}`,
+				`data: ${JSON.stringify({
+					type: "response.completed",
+					response: {
+						status: "completed",
+						usage: {
+							input_tokens: 5,
+							output_tokens: 3,
+							total_tokens: 8,
+							input_tokens_details: { cached_tokens: 0 },
+						},
+					},
+				})}`,
+			].join("\n\n")}\n\n`;
+
+			const encoder = new TextEncoder();
+			const stream = new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(encoder.encode(sse));
+					controller.close();
 				},
-			})}`,
-		].join("\n\n")}\n\n`;
+			});
 
-		const encoder = new TextEncoder();
-		const stream = new ReadableStream<Uint8Array>({
-			start(controller) {
-				controller.enqueue(encoder.encode(sse));
-				controller.close();
-			},
-		});
+			const sessionId = "test-session-123";
+			let capturedHeaders: Headers | undefined;
+			let capturedBody: Record<string, unknown> | null | undefined;
+			const fetchMock = vi.fn(
+				async (input: string | URL, init?: RequestInit) => {
+					const url = typeof input === "string" ? input : input.toString();
+					if (
+						url ===
+						"https://api.github.com/repos/openai/codex/releases/latest"
+					) {
+						return new Response(
+							JSON.stringify({ tag_name: "rust-v0.0.0" }),
+							{ status: 200 },
+						);
+					}
+					if (
+						url.startsWith(
+							"https://raw.githubusercontent.com/openai/codex/",
+						)
+					) {
+						return new Response("PROMPT", {
+							status: 200,
+							headers: { etag: '"etag"' },
+						});
+					}
+					if (url === "https://chatgpt.com/backend-api/codex/responses") {
+						capturedHeaders =
+							init?.headers instanceof Headers
+								? init.headers
+								: undefined;
+						capturedBody = decodeCodexRequestBody(init?.body);
 
-		const sessionId = "test-session-123";
-		let capturedHeaders: Headers | undefined;
-		let capturedBody: Record<string, unknown> | null | undefined;
-		const fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
-			const url = typeof input === "string" ? input : input.toString();
-			if (url === "https://api.github.com/repos/openai/codex/releases/latest") {
-				return new Response(JSON.stringify({ tag_name: "rust-v0.0.0" }), { status: 200 });
-			}
-			if (url.startsWith("https://raw.githubusercontent.com/openai/codex/")) {
-				return new Response("PROMPT", { status: 200, headers: { etag: '"etag"' } });
-			}
-			if (url === "https://chatgpt.com/backend-api/codex/responses") {
-				capturedHeaders = init?.headers instanceof Headers ? init.headers : undefined;
-				capturedBody = decodeCodexRequestBody(init?.body);
+						return new Response(stream, {
+							status: 200,
+							headers: { "content-type": "text/event-stream" },
+						});
+					}
+					return new Response("not found", { status: 404 });
+				},
+			);
 
-				return new Response(stream, {
-					status: 200,
-					headers: { "content-type": "text/event-stream" },
-				});
-			}
-			return new Response("not found", { status: 404 });
-		});
+			vi.stubGlobal("fetch", fetchMock);
 
-		vi.stubGlobal("fetch", fetchMock);
+			const model = codexModel();
 
-		const model = codexModel();
+			const context = normalizeContext({
+				systemPrompt: "You are a helpful assistant.",
+				messages: [
+					{ role: "user", content: "Say hello", timestamp: Date.now() },
+				],
+			});
 
-		const context = normalizeContext({
-			systemPrompt: "You are a helpful assistant.",
-			messages: [{ role: "user", content: "Say hello", timestamp: Date.now() }],
-		});
+			const streamResult = streamOpenAICodexResponses(model, context, {
+				apiKey: token,
+				sessionId,
+				transport: "sse",
+			});
+			const result = await streamResult.result();
 
-		const streamResult = streamOpenAICodexResponses(model, context, {
-			apiKey: token,
-			sessionId,
-			transport: "sse",
-		});
-		const result = await streamResult.result();
-
-		expect(result.errorMessage).toBeUndefined();
-		expect(capturedHeaders?.get("session-id")).toBe(sessionId);
-		expect(capturedHeaders?.has("session_id")).toBe(false);
-		expect(capturedHeaders?.get("x-client-request-id")).toBe(sessionId);
-		expect(capturedBody?.prompt_cache_key).toBe(sessionId);
-	});
+			expect(result.errorMessage).toBeUndefined();
+			expect(capturedHeaders?.get("session-id")).toBe(sessionId);
+			expect(capturedHeaders?.has("session_id")).toBe(false);
+			expect(capturedHeaders?.get("x-client-request-id")).toBe(sessionId);
+			expect(capturedBody?.prompt_cache_key).toBe(sessionId);
+		},
+	);
 
 	it("omits SSE cache affinity when cacheRetention is none", async () => {
 		const token = mockToken();
@@ -642,16 +811,24 @@ describe("openai-codex streaming", () => {
 		vi.stubGlobal(
 			"fetch",
 			vi.fn(async (_input: string | URL, init?: RequestInit) => {
-				capturedHeaders = init?.headers instanceof Headers ? init.headers : undefined;
+				capturedHeaders =
+					init?.headers instanceof Headers ? init.headers : undefined;
 				capturedBody = decodeCodexRequestBody(init?.body);
 				return new Response(
 					new ReadableStream<Uint8Array>({
 						start(controller) {
-							controller.enqueue(encoder.encode(buildSSEPayload({ status: "completed" })));
+							controller.enqueue(
+								encoder.encode(
+									buildSSEPayload({ status: "completed" }),
+								),
+							);
 							controller.close();
 						},
 					}),
-					{ status: 200, headers: { "content-type": "text/event-stream" } },
+					{
+						status: 200,
+						headers: { "content-type": "text/event-stream" },
+					},
 				);
 			}),
 		);
@@ -659,7 +836,9 @@ describe("openai-codex streaming", () => {
 		const model = codexModel();
 		const context = normalizeContext({
 			systemPrompt: "You are a helpful assistant.",
-			messages: [{ role: "user", content: "Say hello", timestamp: Date.now() }],
+			messages: [
+				{ role: "user", content: "Say hello", timestamp: Date.now() },
+			],
 		});
 
 		await streamOpenAICodexResponses(model, context, {
@@ -687,12 +866,17 @@ describe("openai-codex streaming", () => {
 						new ReadableStream<Uint8Array>({
 							start(controller) {
 								controller.enqueue(
-									encoder.encode(buildSSEPayload({ status: "completed" })),
+									encoder.encode(
+										buildSSEPayload({ status: "completed" }),
+									),
 								);
 								controller.close();
 							},
 						}),
-						{ status: 200, headers: { "content-type": "text/event-stream" } },
+						{
+							status: 200,
+							headers: { "content-type": "text/event-stream" },
+						},
 					),
 			),
 		);
@@ -700,7 +884,9 @@ describe("openai-codex streaming", () => {
 		const model = codexModel();
 		const context = normalizeContext({
 			systemPrompt: "You are a helpful assistant.",
-			messages: [{ role: "user", content: "Say hello", timestamp: Date.now() }],
+			messages: [
+				{ role: "user", content: "Say hello", timestamp: Date.now() },
+			],
 		});
 
 		await streamOpenAICodexResponses(model, context, {
@@ -723,15 +909,23 @@ describe("openai-codex streaming", () => {
 		vi.stubGlobal(
 			"fetch",
 			vi.fn(async (_input: string | URL, init?: RequestInit) => {
-				capturedHeaders = init?.headers instanceof Headers ? init.headers : undefined;
+				capturedHeaders =
+					init?.headers instanceof Headers ? init.headers : undefined;
 				return new Response(
 					new ReadableStream<Uint8Array>({
 						start(controller) {
-							controller.enqueue(encoder.encode(buildSSEPayload({ status: "completed" })));
+							controller.enqueue(
+								encoder.encode(
+									buildSSEPayload({ status: "completed" }),
+								),
+							);
 							controller.close();
 						},
 					}),
-					{ status: 200, headers: { "content-type": "text/event-stream" } },
+					{
+						status: 200,
+						headers: { "content-type": "text/event-stream" },
+					},
 				);
 			}),
 		);
@@ -739,7 +933,9 @@ describe("openai-codex streaming", () => {
 		const model = codexModel();
 		const context = normalizeContext({
 			systemPrompt: "You are a helpful assistant.",
-			messages: [{ role: "user", content: "Say hello", timestamp: Date.now() }],
+			messages: [
+				{ role: "user", content: "Say hello", timestamp: Date.now() },
+			],
 		});
 
 		await streamOpenAICodexResponses(model, context, {
@@ -752,66 +948,89 @@ describe("openai-codex streaming", () => {
 		expect(capturedHeaders?.get("x-client-request-id")).toBe("x".repeat(64));
 	});
 
-	it("preserves gpt-5.5 xhigh reasoning effort from simple options", async () => {
-		const tempDir = mkdtempSync(join(tmpdir(), "gama-codex-stream-"));
-		process.env.GAMA_CODING_AGENT_DIR = tempDir;
-		const token = mockToken();
-		const sse = buildSSEPayload({ status: "completed" });
-		const encoder = new TextEncoder();
-		const stream = new ReadableStream<Uint8Array>({
-			start(controller) {
-				controller.enqueue(encoder.encode(sse));
-				controller.close();
-			},
-		});
-		let requestedReasoning: unknown;
+	it(
+		"preserves gpt-5.5 xhigh reasoning " + "effort from simple options",
+		async () => {
+			const tempDir = mkdtempSync(join(tmpdir(), "gama-codex-stream-"));
+			process.env.GAMA_CODING_AGENT_DIR = tempDir;
+			const token = mockToken();
+			const sse = buildSSEPayload({ status: "completed" });
+			const encoder = new TextEncoder();
+			const stream = new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(encoder.encode(sse));
+					controller.close();
+				},
+			});
+			let requestedReasoning: unknown;
 
-		const fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
-			const url = typeof input === "string" ? input : input.toString();
-			if (url === "https://api.github.com/repos/openai/codex/releases/latest") {
-				return new Response(JSON.stringify({ tag_name: "rust-v0.0.0" }), { status: 200 });
-			}
-			if (url.startsWith("https://raw.githubusercontent.com/openai/codex/")) {
-				return new Response("PROMPT", { status: 200, headers: { etag: '"etag"' } });
-			}
-			if (url === "https://chatgpt.com/backend-api/codex/responses") {
-				const body = decodeCodexRequestBody(init?.body);
-				requestedReasoning = body?.reasoning;
-				return new Response(stream, {
-					status: 200,
-					headers: { "content-type": "text/event-stream" },
-				});
-			}
-			return new Response("not found", { status: 404 });
-		});
-		vi.stubGlobal("fetch", fetchMock);
+			const fetchMock = vi.fn(
+				async (input: string | URL, init?: RequestInit) => {
+					const url = typeof input === "string" ? input : input.toString();
+					if (
+						url ===
+						"https://api.github.com/repos/openai/codex/releases/latest"
+					) {
+						return new Response(
+							JSON.stringify({ tag_name: "rust-v0.0.0" }),
+							{ status: 200 },
+						);
+					}
+					if (
+						url.startsWith(
+							"https://raw.githubusercontent.com/openai/codex/",
+						)
+					) {
+						return new Response("PROMPT", {
+							status: 200,
+							headers: { etag: '"etag"' },
+						});
+					}
+					if (url === "https://chatgpt.com/backend-api/codex/responses") {
+						const body = decodeCodexRequestBody(init?.body);
+						requestedReasoning = body?.reasoning;
+						return new Response(stream, {
+							status: 200,
+							headers: { "content-type": "text/event-stream" },
+						});
+					}
+					return new Response("not found", { status: 404 });
+				},
+			);
+			vi.stubGlobal("fetch", fetchMock);
 
-		const model: Model<"openai-codex-responses"> = {
-			id: "gpt-5.5",
-			name: "GPT-5.5",
-			api: "openai-codex-responses",
-			provider: "openai-codex",
-			baseUrl: "https://chatgpt.com/backend-api",
-			reasoning: true,
-			thinkingLevelMap: { xhigh: "xhigh" },
-			input: ["text"],
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-			contextWindow: 400000,
-			maxTokens: 128000,
-		};
-		const context = normalizeContext({
-			systemPrompt: "You are a helpful assistant.",
-			messages: [{ role: "user", content: "Say hello", timestamp: Date.now() }],
-		});
+			const model: Model<"openai-codex-responses"> = {
+				id: "gpt-5.5",
+				name: "GPT-5.5",
+				api: "openai-codex-responses",
+				provider: "openai-codex",
+				baseUrl: "https://chatgpt.com/backend-api",
+				reasoning: true,
+				thinkingLevelMap: { xhigh: "xhigh" },
+				input: ["text"],
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+				contextWindow: 400000,
+				maxTokens: 128000,
+			};
+			const context = normalizeContext({
+				systemPrompt: "You are a helpful assistant.",
+				messages: [
+					{ role: "user", content: "Say hello", timestamp: Date.now() },
+				],
+			});
 
-		await streamSimpleOpenAICodexResponses(model, context, {
-			apiKey: token,
-			reasoning: "xhigh",
-			transport: "sse",
-		}).result();
+			await streamSimpleOpenAICodexResponses(model, context, {
+				apiKey: token,
+				reasoning: "xhigh",
+				transport: "sse",
+			}).result();
 
-		expect(requestedReasoning).toEqual({ effort: "xhigh", summary: "auto" });
-	});
+			expect(requestedReasoning).toEqual({
+				effort: "xhigh",
+				summary: "auto",
+			});
+		},
+	);
 
 	it("forwards required tool choice", async () => {
 		const token = mockToken();
@@ -822,7 +1041,9 @@ describe("openai-codex streaming", () => {
 		vi.stubGlobal(
 			"fetch",
 			vi.fn(async (_input: string | URL, init?: RequestInit) => {
-				requestedToolChoice = decodeCodexRequestBody(init?.body)?.tool_choice;
+				requestedToolChoice = decodeCodexRequestBody(
+					init?.body,
+				)?.tool_choice;
 				return new Response(
 					new ReadableStream<Uint8Array>({
 						start(controller) {
@@ -830,7 +1051,10 @@ describe("openai-codex streaming", () => {
 							controller.close();
 						},
 					}),
-					{ status: 200, headers: { "content-type": "text/event-stream" } },
+					{
+						status: 200,
+						headers: { "content-type": "text/event-stream" },
+					},
 				);
 			}),
 		);
@@ -872,79 +1096,96 @@ describe("openai-codex streaming", () => {
 		expect(requestedToolChoice).toBe("required");
 	});
 
-	it("sets Codex strict mode explicitly and honors constrained sampling", async () => {
-		const token = mockToken();
-		const encoder = new TextEncoder();
-		const sse = buildSSEPayload({ status: "completed" });
-		let requestedTools:
-			| Array<{ type?: string; name?: string; strict?: boolean | null }>
-			| undefined;
+	it(
+		"sets Codex strict mode explicitly " + "and honors constrained sampling",
+		async () => {
+			const token = mockToken();
+			const encoder = new TextEncoder();
+			const sse = buildSSEPayload({ status: "completed" });
+			let requestedTools:
+				| Array<{ type?: string; name?: string; strict?: boolean | null }>
+				| undefined;
 
-		vi.stubGlobal(
-			"fetch",
-			vi.fn(
-				async () =>
-					new Response(
-						new ReadableStream<Uint8Array>({
-							start(controller) {
-								controller.enqueue(encoder.encode(sse));
-								controller.close();
+			vi.stubGlobal(
+				"fetch",
+				vi.fn(
+					async () =>
+						new Response(
+							new ReadableStream<Uint8Array>({
+								start(controller) {
+									controller.enqueue(encoder.encode(sse));
+									controller.close();
+								},
+							}),
+							{
+								status: 200,
+								headers: { "content-type": "text/event-stream" },
 							},
-						}),
-						{ status: 200, headers: { "content-type": "text/event-stream" } },
-					),
-			),
-		);
-
-		const model: Model<"openai-codex-responses"> = {
-			id: "gpt-5.5",
-			name: "GPT-5.5",
-			api: "openai-codex-responses",
-			provider: "openai-codex",
-			baseUrl: "https://chatgpt.com/backend-api",
-			reasoning: true,
-			input: ["text"],
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-			contextWindow: 400000,
-			maxTokens: 128000,
-		};
-
-		await streamOpenAICodexResponses(
-			model,
-			normalizeContext({
-				messages: [{ role: "user", content: "Use a tool", timestamp: Date.now() }],
-				tools: [
-					{
-						name: "optional",
-						description: "Optional constrained sampling",
-						parameters: Type.Object({ value: Type.String() }),
-						constrainedSampling: false,
-					},
-					{
-						name: "strict",
-						description: "Strict constrained sampling",
-						parameters: Type.Object(
-							{ value: Type.String() },
-							{ additionalProperties: false },
 						),
-						constrainedSampling: { type: "json_schema", strict: "prefer" },
-					},
-				],
-			}),
-			{
-				apiKey: token,
-				transport: "sse",
-				onPayload: (payload) => {
-					requestedTools = (payload as { tools?: typeof requestedTools }).tools;
-				},
-			},
-		).result();
+				),
+			);
 
-		expect(requestedTools).toMatchObject([
-			{ type: "function", name: "optional", strict: null },
-			{ type: "function", name: "strict", strict: true },
-		]);
-	});
+			const model: Model<"openai-codex-responses"> = {
+				id: "gpt-5.5",
+				name: "GPT-5.5",
+				api: "openai-codex-responses",
+				provider: "openai-codex",
+				baseUrl: "https://chatgpt.com/backend-api",
+				reasoning: true,
+				input: ["text"],
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+				contextWindow: 400000,
+				maxTokens: 128000,
+			};
+
+			await streamOpenAICodexResponses(
+				model,
+				normalizeContext({
+					messages: [
+						{
+							role: "user",
+							content: "Use a tool",
+							timestamp: Date.now(),
+						},
+					],
+					tools: [
+						{
+							name: "optional",
+							description: "Optional constrained sampling",
+							parameters: Type.Object({ value: Type.String() }),
+							constrainedSampling: false,
+						},
+						{
+							name: "strict",
+							description: "Strict constrained sampling",
+							parameters: Type.Object(
+								{ value: Type.String() },
+								{ additionalProperties: false },
+							),
+							constrainedSampling: {
+								type: "json_schema",
+								strict: "prefer",
+							},
+						},
+					],
+				}),
+				{
+					apiKey: token,
+					transport: "sse",
+					onPayload: (payload) => {
+						requestedTools = (
+							payload as { tools?: typeof requestedTools }
+						).tools;
+					},
+				},
+			).result();
+
+			expect(requestedTools).toMatchObject([
+				{ type: "function", name: "optional", strict: null },
+				{ type: "function", name: "strict", strict: true },
+			]);
+		},
+	);
 
 	it.each(["gpt-5.3-codex", "gpt-5.4", "gpt-5.5"])(
 		"clamps %s minimal reasoning effort to low",
@@ -953,7 +1194,11 @@ describe("openai-codex streaming", () => {
 			process.env.GAMA_CODING_AGENT_DIR = tempDir;
 
 			const payload = Buffer.from(
-				JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acc_test" } }),
+				JSON.stringify({
+					"https://api.openai.com/auth": {
+						chatgpt_account_id: "acc_test",
+					},
+				}),
 				"utf8",
 			).toString("base64");
 			const token = `aaa.${payload}.bbb`;
@@ -970,7 +1215,8 @@ describe("openai-codex streaming", () => {
 					},
 				})}`,
 				contentPartAdded(),
-				`data: ${JSON.stringify({ type: "response.output_text.delta", delta: "Hello" })}`,
+				`data: ` +
+					`${JSON.stringify({ type: "response.output_text.delta", delta: "Hello" })}`,
 				`data: ${JSON.stringify({
 					type: "response.output_item.done",
 					item: {
@@ -1004,25 +1250,40 @@ describe("openai-codex streaming", () => {
 				},
 			});
 
-			const fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
-				const url = typeof input === "string" ? input : input.toString();
-				if (url === "https://api.github.com/repos/openai/codex/releases/latest") {
-					return new Response(JSON.stringify({ tag_name: "rust-v0.0.0" }), { status: 200 });
-				}
-				if (url.startsWith("https://raw.githubusercontent.com/openai/codex/")) {
-					return new Response("PROMPT", { status: 200, headers: { etag: '"etag"' } });
-				}
-				if (url === "https://chatgpt.com/backend-api/codex/responses") {
-					const body = decodeCodexRequestBody(init?.body);
-					requestedReasoning = body?.reasoning;
+			const fetchMock = vi.fn(
+				async (input: string | URL, init?: RequestInit) => {
+					const url = typeof input === "string" ? input : input.toString();
+					if (
+						url ===
+						"https://api.github.com/repos/openai/codex/releases/latest"
+					) {
+						return new Response(
+							JSON.stringify({ tag_name: "rust-v0.0.0" }),
+							{ status: 200 },
+						);
+					}
+					if (
+						url.startsWith(
+							"https://raw.githubusercontent.com/openai/codex/",
+						)
+					) {
+						return new Response("PROMPT", {
+							status: 200,
+							headers: { etag: '"etag"' },
+						});
+					}
+					if (url === "https://chatgpt.com/backend-api/codex/responses") {
+						const body = decodeCodexRequestBody(init?.body);
+						requestedReasoning = body?.reasoning;
 
-					return new Response(stream, {
-						status: 200,
-						headers: { "content-type": "text/event-stream" },
-					});
-				}
-				return new Response("not found", { status: 404 });
-			});
+						return new Response(stream, {
+							status: 200,
+							headers: { "content-type": "text/event-stream" },
+						});
+					}
+					return new Response("not found", { status: 404 });
+				},
+			);
 
 			vi.stubGlobal("fetch", fetchMock);
 
@@ -1038,12 +1299,16 @@ describe("openai-codex streaming", () => {
 				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 				contextWindow: 400000,
 				maxTokens: 128000,
-				...(modelId === "gpt-5.5" ? { compat: { priorityServiceTierMultiplier: 2.5 } } : {}),
+				...(modelId === "gpt-5.5"
+					? { compat: { priorityServiceTierMultiplier: 2.5 } }
+					: {}),
 			};
 
 			const context = normalizeContext({
 				systemPrompt: "You are a helpful assistant.",
-				messages: [{ role: "user", content: "Say hello", timestamp: Date.now() }],
+				messages: [
+					{ role: "user", content: "Say hello", timestamp: Date.now() },
+				],
 			});
 
 			const streamResult = streamOpenAICodexResponses(model, context, {
@@ -1079,7 +1344,8 @@ describe("openai-codex streaming", () => {
 					},
 				})}`,
 				contentPartAdded(),
-				`data: ${JSON.stringify({ type: "response.output_text.delta", delta: "Hello" })}`,
+				`data: ` +
+					`${JSON.stringify({ type: "response.output_text.delta", delta: "Hello" })}`,
 				`data: ${JSON.stringify({
 					type: "response.output_item.done",
 					item: {
@@ -1115,11 +1381,22 @@ describe("openai-codex streaming", () => {
 
 			const fetchMock = vi.fn(async (input: string | URL) => {
 				const url = typeof input === "string" ? input : input.toString();
-				if (url === "https://api.github.com/repos/openai/codex/releases/latest") {
-					return new Response(JSON.stringify({ tag_name: "rust-v0.0.0" }), { status: 200 });
+				if (
+					url ===
+					"https://api.github.com/repos/openai/codex/releases/latest"
+				) {
+					return new Response(
+						JSON.stringify({ tag_name: "rust-v0.0.0" }),
+						{ status: 200 },
+					);
 				}
-				if (url.startsWith("https://raw.githubusercontent.com/openai/codex/")) {
-					return new Response("PROMPT", { status: 200, headers: { etag: '"etag"' } });
+				if (
+					url.startsWith("https://raw.githubusercontent.com/openai/codex/")
+				) {
+					return new Response("PROMPT", {
+						status: 200,
+						headers: { etag: '"etag"' },
+					});
 				}
 				if (url === "https://chatgpt.com/backend-api/codex/responses") {
 					return new Response(stream, {
@@ -1142,12 +1419,16 @@ describe("openai-codex streaming", () => {
 				cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
 				contextWindow: 400000,
 				maxTokens: 128000,
-				...(modelId === "gpt-5.5" ? { compat: { priorityServiceTierMultiplier: 2.5 } } : {}),
+				...(modelId === "gpt-5.5"
+					? { compat: { priorityServiceTierMultiplier: 2.5 } }
+					: {}),
 			};
 
 			const context = normalizeContext({
 				systemPrompt: "You are a helpful assistant.",
-				messages: [{ role: "user", content: "Say hello", timestamp: Date.now() }],
+				messages: [
+					{ role: "user", content: "Say hello", timestamp: Date.now() },
+				],
 			});
 
 			const result = await streamOpenAICodexResponses(model, context, {
@@ -1162,229 +1443,293 @@ describe("openai-codex streaming", () => {
 		},
 	);
 
-	it("does not set session-id headers when sessionId is not provided", async () => {
-		const tempDir = mkdtempSync(join(tmpdir(), "gama-codex-stream-"));
-		process.env.GAMA_CODING_AGENT_DIR = tempDir;
-		let capturedHeaders: Headers | undefined;
+	it(
+		"does not set session-id headers " + "when sessionId is not provided",
+		async () => {
+			const tempDir = mkdtempSync(join(tmpdir(), "gama-codex-stream-"));
+			process.env.GAMA_CODING_AGENT_DIR = tempDir;
+			let capturedHeaders: Headers | undefined;
 
-		const payload = Buffer.from(
-			JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acc_test" } }),
-			"utf8",
-		).toString("base64");
-		const token = `aaa.${payload}.bbb`;
-
-		const sse = `${[
-			`data: ${JSON.stringify({
-				type: "response.output_item.added",
-				item: {
-					type: "message",
-					id: "msg_1",
-					role: "assistant",
-					status: "in_progress",
-					content: [],
-				},
-			})}`,
-			contentPartAdded(),
-			`data: ${JSON.stringify({ type: "response.output_text.delta", delta: "Hello" })}`,
-			`data: ${JSON.stringify({
-				type: "response.output_item.done",
-				item: {
-					type: "message",
-					id: "msg_1",
-					role: "assistant",
-					status: "completed",
-					content: [{ type: "output_text", text: "Hello" }],
-				},
-			})}`,
-			`data: ${JSON.stringify({
-				type: "response.completed",
-				response: {
-					status: "completed",
-					usage: {
-						input_tokens: 5,
-						output_tokens: 3,
-						total_tokens: 8,
-						input_tokens_details: { cached_tokens: 0 },
+			const payload = Buffer.from(
+				JSON.stringify({
+					"https://api.openai.com/auth": {
+						chatgpt_account_id: "acc_test",
 					},
-				},
-			})}`,
-		].join("\n\n")}\n\n`;
+				}),
+				"utf8",
+			).toString("base64");
+			const token = `aaa.${payload}.bbb`;
 
-		const encoder = new TextEncoder();
-		const stream = new ReadableStream<Uint8Array>({
-			start(controller) {
-				controller.enqueue(encoder.encode(sse));
-				controller.close();
-			},
-		});
-
-		const fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
-			const url = typeof input === "string" ? input : input.toString();
-			if (url === "https://api.github.com/repos/openai/codex/releases/latest") {
-				return new Response(JSON.stringify({ tag_name: "rust-v0.0.0" }), { status: 200 });
-			}
-			if (url.startsWith("https://raw.githubusercontent.com/openai/codex/")) {
-				return new Response("PROMPT", { status: 200, headers: { etag: '"etag"' } });
-			}
-			if (url === "https://chatgpt.com/backend-api/codex/responses") {
-				capturedHeaders = init?.headers instanceof Headers ? init.headers : undefined;
-
-				return new Response(stream, {
-					status: 200,
-					headers: { "content-type": "text/event-stream" },
-				});
-			}
-			return new Response("not found", { status: 404 });
-		});
-
-		vi.stubGlobal("fetch", fetchMock);
-
-		const model = codexModel();
-
-		const context = normalizeContext({
-			systemPrompt: "You are a helpful assistant.",
-			messages: [{ role: "user", content: "Say hello", timestamp: Date.now() }],
-		});
-
-		const streamResult = streamOpenAICodexResponses(model, context, {
-			apiKey: token,
-			transport: "sse",
-		});
-		const result = await streamResult.result();
-
-		expect(result.errorMessage).toBeUndefined();
-		expect(capturedHeaders?.has("session-id")).toBe(false);
-		expect(capturedHeaders?.has("session_id")).toBe(false);
-		expect(capturedHeaders?.has("x-client-request-id")).toBe(false);
-	});
-	it("forwards auto transport and raw provider events from streamSimple", async () => {
-		const token = mockToken();
-		const sentBodies: unknown[] = [];
-		const providerEvents: unknown[] = [];
-		const providerEventModels: Model<Api>[] = [];
-		let capturedWebSocketHeaders: Record<string, string> | undefined;
-
-		const fetchMock = vi.fn(async () => new Response("unexpected fetch", { status: 500 }));
-		vi.stubGlobal("fetch", fetchMock);
-
-		class MockWebSocket {
-			private listeners = new Map<string, Set<(event: unknown) => void>>();
-
-			constructor(
-				_url: string,
-				protocols?: string | string[] | { headers?: Record<string, string> },
-			) {
-				if (protocols && typeof protocols === "object" && !Array.isArray(protocols)) {
-					capturedWebSocketHeaders = protocols.headers;
-				}
-				queueMicrotask(() => this.dispatch("open", {}));
-			}
-
-			addEventListener(type: string, listener: (event: unknown) => void): void {
-				let listeners = this.listeners.get(type);
-				if (!listeners) {
-					listeners = new Set();
-					this.listeners.set(type, listeners);
-				}
-				listeners.add(listener);
-			}
-
-			removeEventListener(type: string, listener: (event: unknown) => void): void {
-				this.listeners.get(type)?.delete(listener);
-			}
-
-			send(data: string): void {
-				sentBodies.push(JSON.parse(data));
-				const events = [
-					{
-						type: "response.output_item.added",
-						item: {
-							type: "message",
-							id: "msg_1",
-							role: "assistant",
-							status: "in_progress",
-							content: [],
+			const sse = `${[
+				`data: ${JSON.stringify({
+					type: "response.output_item.added",
+					item: {
+						type: "message",
+						id: "msg_1",
+						role: "assistant",
+						status: "in_progress",
+						content: [],
+					},
+				})}`,
+				contentPartAdded(),
+				`data: ` +
+					`${JSON.stringify({ type: "response.output_text.delta", delta: "Hello" })}`,
+				`data: ${JSON.stringify({
+					type: "response.output_item.done",
+					item: {
+						type: "message",
+						id: "msg_1",
+						role: "assistant",
+						status: "completed",
+						content: [{ type: "output_text", text: "Hello" }],
+					},
+				})}`,
+				`data: ${JSON.stringify({
+					type: "response.completed",
+					response: {
+						status: "completed",
+						usage: {
+							input_tokens: 5,
+							output_tokens: 3,
+							total_tokens: 8,
+							input_tokens_details: { cached_tokens: 0 },
 						},
 					},
-					{ type: "response.content_part.added", part: { type: "output_text", text: "" } },
-					{ type: "response.output_text.delta", delta: "Hello" },
-					{
-						type: "response.output_item.done",
-						item: {
-							type: "message",
-							id: "msg_1",
-							role: "assistant",
-							status: "completed",
-							content: [{ type: "output_text", text: "Hello" }],
-						},
-					},
-					{
-						type: "response.done",
-						response: {
-							status: "completed",
-							end_turn: false,
-							usage: {
-								input_tokens: 5,
-								output_tokens: 3,
-								total_tokens: 8,
-								input_tokens_details: { cached_tokens: 0 },
+				})}`,
+			].join("\n\n")}\n\n`;
+
+			const encoder = new TextEncoder();
+			const stream = new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(encoder.encode(sse));
+					controller.close();
+				},
+			});
+
+			const fetchMock = vi.fn(
+				async (input: string | URL, init?: RequestInit) => {
+					const url = typeof input === "string" ? input : input.toString();
+					if (
+						url ===
+						"https://api.github.com/repos/openai/codex/releases/latest"
+					) {
+						return new Response(
+							JSON.stringify({ tag_name: "rust-v0.0.0" }),
+							{ status: 200 },
+						);
+					}
+					if (
+						url.startsWith(
+							"https://raw.githubusercontent.com/openai/codex/",
+						)
+					) {
+						return new Response("PROMPT", {
+							status: 200,
+							headers: { etag: '"etag"' },
+						});
+					}
+					if (url === "https://chatgpt.com/backend-api/codex/responses") {
+						capturedHeaders =
+							init?.headers instanceof Headers
+								? init.headers
+								: undefined;
+
+						return new Response(stream, {
+							status: 200,
+							headers: { "content-type": "text/event-stream" },
+						});
+					}
+					return new Response("not found", { status: 404 });
+				},
+			);
+
+			vi.stubGlobal("fetch", fetchMock);
+
+			const model = codexModel();
+
+			const context = normalizeContext({
+				systemPrompt: "You are a helpful assistant.",
+				messages: [
+					{ role: "user", content: "Say hello", timestamp: Date.now() },
+				],
+			});
+
+			const streamResult = streamOpenAICodexResponses(model, context, {
+				apiKey: token,
+				transport: "sse",
+			});
+			const result = await streamResult.result();
+
+			expect(result.errorMessage).toBeUndefined();
+			expect(capturedHeaders?.has("session-id")).toBe(false);
+			expect(capturedHeaders?.has("session_id")).toBe(false);
+			expect(capturedHeaders?.has("x-client-request-id")).toBe(false);
+		},
+	);
+	it(
+		"forwards auto transport and raw " + "provider events from streamSimple",
+		async () => {
+			const token = mockToken();
+			const sentBodies: unknown[] = [];
+			const providerEvents: unknown[] = [];
+			const providerEventModels: Model<Api>[] = [];
+			let capturedWebSocketHeaders: Record<string, string> | undefined;
+
+			const fetchMock = vi.fn(
+				async () => new Response("unexpected fetch", { status: 500 }),
+			);
+			vi.stubGlobal("fetch", fetchMock);
+
+			class MockWebSocket {
+				private listeners = new Map<
+					string,
+					Set<(event: unknown) => void>
+				>();
+
+				constructor(
+					_url: string,
+					protocols?:
+						| string
+						| string[]
+						| { headers?: Record<string, string> },
+				) {
+					if (
+						protocols &&
+						typeof protocols === "object" &&
+						!Array.isArray(protocols)
+					) {
+						capturedWebSocketHeaders = protocols.headers;
+					}
+					queueMicrotask(() => this.dispatch("open", {}));
+				}
+
+				addEventListener(
+					type: string,
+					listener: (event: unknown) => void,
+				): void {
+					let listeners = this.listeners.get(type);
+					if (!listeners) {
+						listeners = new Set();
+						this.listeners.set(type, listeners);
+					}
+					listeners.add(listener);
+				}
+
+				removeEventListener(
+					type: string,
+					listener: (event: unknown) => void,
+				): void {
+					this.listeners.get(type)?.delete(listener);
+				}
+
+				send(data: string): void {
+					sentBodies.push(JSON.parse(data));
+					const events = [
+						{
+							type: "response.output_item.added",
+							item: {
+								type: "message",
+								id: "msg_1",
+								role: "assistant",
+								status: "in_progress",
+								content: [],
 							},
 						},
-					},
-				];
-				queueMicrotask(() => {
-					for (const event of events) {
-						this.dispatch("message", { data: JSON.stringify(event) });
+						{
+							type: "response.content_part.added",
+							part: { type: "output_text", text: "" },
+						},
+						{ type: "response.output_text.delta", delta: "Hello" },
+						{
+							type: "response.output_item.done",
+							item: {
+								type: "message",
+								id: "msg_1",
+								role: "assistant",
+								status: "completed",
+								content: [{ type: "output_text", text: "Hello" }],
+							},
+						},
+						{
+							type: "response.done",
+							response: {
+								status: "completed",
+								end_turn: false,
+								usage: {
+									input_tokens: 5,
+									output_tokens: 3,
+									total_tokens: 8,
+									input_tokens_details: { cached_tokens: 0 },
+								},
+							},
+						},
+					];
+					queueMicrotask(() => {
+						for (const event of events) {
+							this.dispatch("message", { data: JSON.stringify(event) });
+						}
+					});
+				}
+
+				close(): void {}
+
+				private dispatch(type: string, event: unknown): void {
+					for (const listener of this.listeners.get(type) ?? []) {
+						listener(event);
 					}
-				});
-			}
-
-			close(): void {}
-
-			private dispatch(type: string, event: unknown): void {
-				for (const listener of this.listeners.get(type) ?? []) {
-					listener(event);
 				}
 			}
-		}
 
-		vi.stubGlobal("WebSocket", MockWebSocket);
+			vi.stubGlobal("WebSocket", MockWebSocket);
 
-		const model = codexModel();
-		const context = normalizeContext({
-			systemPrompt: "You are a helpful assistant.",
-			messages: [{ role: "user", content: "Say hello", timestamp: 1 }],
-		});
+			const model = codexModel();
+			const context = normalizeContext({
+				systemPrompt: "You are a helpful assistant.",
+				messages: [{ role: "user", content: "Say hello", timestamp: 1 }],
+			});
 
-		const result = await streamSimpleOpenAICodexResponses(model, context, {
-			apiKey: token,
-			sessionId: "session-auto",
-			transport: "auto",
-			onProviderStreamEvent: (event, eventModel) => {
-				providerEvents.push(event);
-				providerEventModels.push(eventModel);
-			},
-		}).result();
+			const result = await streamSimpleOpenAICodexResponses(model, context, {
+				apiKey: token,
+				sessionId: "session-auto",
+				transport: "auto",
+				onProviderStreamEvent: (event, eventModel) => {
+					providerEvents.push(event);
+					providerEventModels.push(eventModel);
+				},
+			}).result();
 
-		expect(result.endTurn).toBe(false);
-		expect(sentBodies).toHaveLength(1);
-		expect(providerEvents.map((event) => (event as { type?: string }).type)).toEqual([
-			"response.output_item.added",
-			"response.content_part.added",
-			"response.output_text.delta",
-			"response.output_item.done",
-			"response.done",
-		]);
-		expect(providerEventModels).toEqual([model, model, model, model, model]);
-		expect(capturedWebSocketHeaders?.["session-id"]).toBe("session-auto");
-		expect(capturedWebSocketHeaders?.session_id).toBeUndefined();
-		expect(capturedWebSocketHeaders?.["x-client-request-id"]).toBe("session-auto");
-		expect(global.fetch).not.toHaveBeenCalled();
-		expect(getOpenAICodexWebSocketDebugStats("session-auto")).toMatchObject({
-			cachedContextRequests: 1,
-			fullContextRequests: 1,
-		});
-	});
+			expect(result.endTurn).toBe(false);
+			expect(sentBodies).toHaveLength(1);
+			expect(
+				providerEvents.map((event) => (event as { type?: string }).type),
+			).toEqual([
+				"response.output_item.added",
+				"response.content_part.added",
+				"response.output_text.delta",
+				"response.output_item.done",
+				"response.done",
+			]);
+			expect(providerEventModels).toEqual([
+				model,
+				model,
+				model,
+				model,
+				model,
+			]);
+			expect(capturedWebSocketHeaders?.["session-id"]).toBe("session-auto");
+			expect(capturedWebSocketHeaders?.session_id).toBeUndefined();
+			expect(capturedWebSocketHeaders?.["x-client-request-id"]).toBe(
+				"session-auto",
+			);
+			expect(global.fetch).not.toHaveBeenCalled();
+			expect(
+				getOpenAICodexWebSocketDebugStats("session-auto"),
+			).toMatchObject({
+				cachedContextRequests: 1,
+				fullContextRequests: 1,
+			});
+		},
+	);
 
 	it("scopes cached websockets to the authenticated account", async () => {
 		const connectedHeaders: Record<string, string>[] = [];
@@ -1397,17 +1742,25 @@ describe("openai-codex streaming", () => {
 
 			constructor(
 				_url: string,
-				protocols?: string | string[] | { headers?: Record<string, string> },
+				protocols?:
+					| string
+					| string[]
+					| { headers?: Record<string, string> },
 			) {
 				const headers =
-					protocols && typeof protocols === "object" && !Array.isArray(protocols)
+					protocols &&
+					typeof protocols === "object" &&
+					!Array.isArray(protocols)
 						? protocols.headers
 						: undefined;
 				connectedHeaders.push(headers ?? {});
 				queueMicrotask(() => this.dispatch("open", {}));
 			}
 
-			addEventListener(type: string, listener: (event: unknown) => void): void {
+			addEventListener(
+				type: string,
+				listener: (event: unknown) => void,
+			): void {
 				let listeners = this.listeners.get(type);
 				if (!listeners) {
 					listeners = new Set();
@@ -1416,7 +1769,10 @@ describe("openai-codex streaming", () => {
 				listeners.add(listener);
 			}
 
-			removeEventListener(type: string, listener: (event: unknown) => void): void {
+			removeEventListener(
+				type: string,
+				listener: (event: unknown) => void,
+			): void {
 				this.listeners.get(type)?.delete(listener);
 			}
 
@@ -1428,7 +1784,11 @@ describe("openai-codex streaming", () => {
 							response: {
 								id: `resp_${++responseId}`,
 								status: "completed",
-								usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
+								usage: {
+									input_tokens: 1,
+									output_tokens: 1,
+									total_tokens: 2,
+								},
 							},
 						}),
 					});
@@ -1454,7 +1814,10 @@ describe("openai-codex streaming", () => {
 
 		const model = codexModel();
 		const context = normalizeContext({ systemPrompt: "", messages: [] });
-		const options = { sessionId: "shared-session", transport: "websocket-cached" as const };
+		const options = {
+			sessionId: "shared-session",
+			transport: "websocket-cached" as const,
+		};
 
 		await streamOpenAICodexResponses(model, context, {
 			...options,
@@ -1469,19 +1832,20 @@ describe("openai-codex streaming", () => {
 			apiKey: mockToken("account-a"),
 		}).result();
 
-		expect(connectedHeaders.map((headers) => headers["chatgpt-account-id"])).toEqual([
-			"account-a",
-			"account-b",
-		]);
+		expect(
+			connectedHeaders.map((headers) => headers["chatgpt-account-id"]),
+		).toEqual(["account-a", "account-b"]);
 		expect(connectedHeaders.map((headers) => headers.authorization)).toEqual([
 			`Bearer ${mockToken("account-a")}`,
 			`Bearer ${mockToken("account-b")}`,
 		]);
 		expect(global.fetch).not.toHaveBeenCalled();
-		expect(getOpenAICodexWebSocketDebugStats("shared-session")).toMatchObject({
-			connectionsCreated: 2,
-			connectionsReused: 1,
-		});
+		expect(getOpenAICodexWebSocketDebugStats("shared-session")).toMatchObject(
+			{
+				connectionsCreated: 2,
+				connectionsReused: 1,
+			},
+		);
 	});
 
 	it("closes one-shot websockets when cacheRetention is none", async () => {
@@ -1498,7 +1862,10 @@ describe("openai-codex streaming", () => {
 				queueMicrotask(() => this.dispatch("open", {}));
 			}
 
-			addEventListener(type: string, listener: (event: unknown) => void): void {
+			addEventListener(
+				type: string,
+				listener: (event: unknown) => void,
+			): void {
 				let listeners = this.listeners.get(type);
 				if (!listeners) {
 					listeners = new Set();
@@ -1507,7 +1874,10 @@ describe("openai-codex streaming", () => {
 				listeners.add(listener);
 			}
 
-			removeEventListener(type: string, listener: (event: unknown) => void): void {
+			removeEventListener(
+				type: string,
+				listener: (event: unknown) => void,
+			): void {
 				this.listeners.get(type)?.delete(listener);
 			}
 
@@ -1520,7 +1890,11 @@ describe("openai-codex streaming", () => {
 							response: {
 								id: `resp_${connections}`,
 								status: "completed",
-								usage: { input_tokens: 5, output_tokens: 3, total_tokens: 8 },
+								usage: {
+									input_tokens: 5,
+									output_tokens: 3,
+									total_tokens: 8,
+								},
 							},
 						}),
 					});
@@ -1562,8 +1936,12 @@ describe("openai-codex streaming", () => {
 		expect(connections).toBe(2);
 		expect(closedConnections).toBe(2);
 		expect(sentBodies).toHaveLength(2);
-		expect(sentBodies.every((body) => body.prompt_cache_key === undefined)).toBe(true);
-		expect(getOpenAICodexWebSocketDebugStats("one-off-summary")).toBeUndefined();
+		expect(
+			sentBodies.every((body) => body.prompt_cache_key === undefined),
+		).toBe(true);
+		expect(
+			getOpenAICodexWebSocketDebugStats("one-off-summary"),
+		).toBeUndefined();
 		expect(global.fetch).not.toHaveBeenCalled();
 	});
 
@@ -1594,7 +1972,10 @@ describe("openai-codex streaming", () => {
 		class MockWebSocket {
 			private listeners = new Map<string, Set<(event: unknown) => void>>();
 
-			addEventListener(type: string, listener: (event: unknown) => void): void {
+			addEventListener(
+				type: string,
+				listener: (event: unknown) => void,
+			): void {
 				let listeners = this.listeners.get(type);
 				if (!listeners) {
 					listeners = new Set();
@@ -1603,7 +1984,10 @@ describe("openai-codex streaming", () => {
 				listeners.add(listener);
 			}
 
-			removeEventListener(type: string, listener: (event: unknown) => void): void {
+			removeEventListener(
+				type: string,
+				listener: (event: unknown) => void,
+			): void {
 				this.listeners.get(type)?.delete(listener);
 			}
 
@@ -1633,9 +2017,13 @@ describe("openai-codex streaming", () => {
 		await vi.advanceTimersByTimeAsync(50);
 
 		const result = await resultPromise;
-		expect(result.content.find((content) => content.type === "text")?.text).toBe("Hello");
+		expect(
+			result.content.find((content) => content.type === "text")?.text,
+		).toBe("Hello");
 		expect(fetchMock).toHaveBeenCalledTimes(1);
-		expect(getOpenAICodexWebSocketDebugStats("ws-connect-timeout")).toMatchObject({
+		expect(
+			getOpenAICodexWebSocketDebugStats("ws-connect-timeout"),
+		).toMatchObject({
 			websocketFailures: 1,
 			sseFallbacks: 1,
 			websocketFallbackActive: true,
@@ -1643,158 +2031,194 @@ describe("openai-codex streaming", () => {
 		});
 	});
 
-	it("reconnects once when the connection limit is reached before output", async () => {
-		const token = mockToken();
-		let connections = 0;
+	it(
+		"reconnects once when the connection " + "limit is reached before output",
+		async () => {
+			const token = mockToken();
+			let connections = 0;
 
-		const fetchMock = vi.fn();
-		vi.stubGlobal("fetch", fetchMock);
+			const fetchMock = vi.fn();
+			vi.stubGlobal("fetch", fetchMock);
 
-		class MockWebSocket extends EventTarget {
-			private readonly limitReached = connections++ === 0;
+			class MockWebSocket extends EventTarget {
+				private readonly limitReached = connections++ === 0;
 
-			constructor() {
-				super();
-				queueMicrotask(() => this.dispatchEvent(new Event("open")));
+				constructor() {
+					super();
+					queueMicrotask(() => this.dispatchEvent(new Event("open")));
+				}
+
+				send(): void {
+					const event = this.limitReached
+						? {
+								type: "error",
+								error: { code: "websocket_connection_limit_reached" },
+							}
+						: {
+								type: "response.completed",
+								response: {
+									id: "resp_1",
+									status: "completed",
+									usage: {
+										input_tokens: 5,
+										output_tokens: 3,
+										total_tokens: 8,
+									},
+								},
+							};
+					queueMicrotask(() => {
+						this.dispatchEvent(
+							Object.assign(new Event("message"), {
+								data: JSON.stringify(event),
+							}),
+						);
+					});
+				}
+
+				close(): void {}
 			}
 
-			send(): void {
-				const event = this.limitReached
-					? { type: "error", error: { code: "websocket_connection_limit_reached" } }
-					: {
-							type: "response.completed",
-							response: {
-								id: "resp_1",
-								status: "completed",
-								usage: { input_tokens: 5, output_tokens: 3, total_tokens: 8 },
-							},
-						};
-				queueMicrotask(() => {
-					this.dispatchEvent(
-						Object.assign(new Event("message"), { data: JSON.stringify(event) }),
-					);
-				});
-			}
+			vi.stubGlobal("WebSocket", MockWebSocket);
 
-			close(): void {}
-		}
+			const model = codexModel();
 
-		vi.stubGlobal("WebSocket", MockWebSocket);
+			const result = await streamOpenAICodexResponses(
+				model,
+				normalizeContext({ systemPrompt: "", messages: [] }),
+				{
+					apiKey: token,
+				},
+			).result();
 
-		const model = codexModel();
+			expect(result.stopReason).toBe("stop");
+			expect(connections).toBe(2);
+			expect(fetchMock).not.toHaveBeenCalled();
+		},
+	);
 
-		const result = await streamOpenAICodexResponses(
-			model,
-			normalizeContext({ systemPrompt: "", messages: [] }),
-			{
-				apiKey: token,
-			},
-		).result();
+	it(
+		"falls back to SSE when a websocket " + "is idle before the first event",
+		async () => {
+			vi.useFakeTimers();
+			const token = mockToken();
+			const sentBodies: unknown[] = [];
+			const encoder = new TextEncoder();
+			const sse = buildSSEPayload({ status: "completed" });
 
-		expect(result.stopReason).toBe("stop");
-		expect(connections).toBe(2);
-		expect(fetchMock).not.toHaveBeenCalled();
-	});
+			const fetchMock = vi.fn(async (input: string | URL) => {
+				const url = typeof input === "string" ? input : input.toString();
+				if (url !== "https://chatgpt.com/backend-api/codex/responses") {
+					throw new Error(`Unexpected URL: ${url}`);
+				}
 
-	it("falls back to SSE when a websocket is idle before the first event", async () => {
-		vi.useFakeTimers();
-		const token = mockToken();
-		const sentBodies: unknown[] = [];
-		const encoder = new TextEncoder();
-		const sse = buildSSEPayload({ status: "completed" });
-
-		const fetchMock = vi.fn(async (input: string | URL) => {
-			const url = typeof input === "string" ? input : input.toString();
-			if (url !== "https://chatgpt.com/backend-api/codex/responses") {
-				throw new Error(`Unexpected URL: ${url}`);
-			}
-
-			return new Response(
-				new ReadableStream<Uint8Array>({
-					start(controller) {
-						controller.enqueue(encoder.encode(sse));
-						controller.close();
+				return new Response(
+					new ReadableStream<Uint8Array>({
+						start(controller) {
+							controller.enqueue(encoder.encode(sse));
+							controller.close();
+						},
+					}),
+					{
+						status: 200,
+						headers: { "content-type": "text/event-stream" },
 					},
-				}),
-				{ status: 200, headers: { "content-type": "text/event-stream" } },
-			);
-		});
-		vi.stubGlobal("fetch", fetchMock);
+				);
+			});
+			vi.stubGlobal("fetch", fetchMock);
 
-		class MockWebSocket {
-			static OPEN = 1;
-			readyState = MockWebSocket.OPEN;
-			private listeners = new Map<string, Set<(event: unknown) => void>>();
+			class MockWebSocket {
+				static OPEN = 1;
+				readyState = MockWebSocket.OPEN;
+				private listeners = new Map<
+					string,
+					Set<(event: unknown) => void>
+				>();
 
-			constructor(
-				_url: string,
-				_protocols?: string | string[] | { headers?: Record<string, string> },
-			) {
-				queueMicrotask(() => this.dispatch("open", {}));
-			}
-
-			addEventListener(type: string, listener: (event: unknown) => void): void {
-				let listeners = this.listeners.get(type);
-				if (!listeners) {
-					listeners = new Set();
-					this.listeners.set(type, listeners);
+				constructor(
+					_url: string,
+					_protocols?:
+						| string
+						| string[]
+						| { headers?: Record<string, string> },
+				) {
+					queueMicrotask(() => this.dispatch("open", {}));
 				}
-				listeners.add(listener);
-			}
 
-			removeEventListener(type: string, listener: (event: unknown) => void): void {
-				this.listeners.get(type)?.delete(listener);
-			}
+				addEventListener(
+					type: string,
+					listener: (event: unknown) => void,
+				): void {
+					let listeners = this.listeners.get(type);
+					if (!listeners) {
+						listeners = new Set();
+						this.listeners.set(type, listeners);
+					}
+					listeners.add(listener);
+				}
 
-			send(data: string): void {
-				sentBodies.push(JSON.parse(data));
-			}
+				removeEventListener(
+					type: string,
+					listener: (event: unknown) => void,
+				): void {
+					this.listeners.get(type)?.delete(listener);
+				}
 
-			close(): void {
-				this.readyState = 3;
-			}
+				send(data: string): void {
+					sentBodies.push(JSON.parse(data));
+				}
 
-			private dispatch(type: string, event: unknown): void {
-				for (const listener of this.listeners.get(type) ?? []) {
-					listener(event);
+				close(): void {
+					this.readyState = 3;
+				}
+
+				private dispatch(type: string, event: unknown): void {
+					for (const listener of this.listeners.get(type) ?? []) {
+						listener(event);
+					}
 				}
 			}
-		}
 
-		vi.stubGlobal("WebSocket", MockWebSocket);
+			vi.stubGlobal("WebSocket", MockWebSocket);
 
-		const model = codexModel();
-		const context = normalizeContext({
-			systemPrompt: "You are a helpful assistant.",
-			messages: [{ role: "user", content: "Say hello", timestamp: 1 }],
-		});
+			const model = codexModel();
+			const context = normalizeContext({
+				systemPrompt: "You are a helpful assistant.",
+				messages: [{ role: "user", content: "Say hello", timestamp: 1 }],
+			});
 
-		const resultPromise = streamOpenAICodexResponses(model, context, {
-			apiKey: token,
-			sessionId: "ws-idle-before-start",
-			transport: "auto",
-			timeoutMs: 50,
-		}).result();
+			const resultPromise = streamOpenAICodexResponses(model, context, {
+				apiKey: token,
+				sessionId: "ws-idle-before-start",
+				transport: "auto",
+				timeoutMs: 50,
+			}).result();
 
-		await vi.advanceTimersByTimeAsync(0);
-		expect(sentBodies).toHaveLength(1);
-		await vi.advanceTimersByTimeAsync(50);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(sentBodies).toHaveLength(1);
+			await vi.advanceTimersByTimeAsync(50);
 
-		const result = await resultPromise;
-		expect(result.content.find((content) => content.type === "text")?.text).toBe("Hello");
-		expect(fetchMock).toHaveBeenCalledTimes(1);
-		expect(getOpenAICodexWebSocketDebugStats("ws-idle-before-start")).toMatchObject({
-			websocketFailures: 1,
-			sseFallbacks: 1,
-			websocketFallbackActive: true,
-		});
-	});
+			const result = await resultPromise;
+			expect(
+				result.content.find((content) => content.type === "text")?.text,
+			).toBe("Hello");
+			expect(fetchMock).toHaveBeenCalledTimes(1);
+			expect(
+				getOpenAICodexWebSocketDebugStats("ws-idle-before-start"),
+			).toMatchObject({
+				websocketFailures: 1,
+				sseFallbacks: 1,
+				websocketFallbackActive: true,
+			});
+		},
+	);
 
 	it("errors when a websocket is idle after the stream started", async () => {
 		vi.useFakeTimers();
 		const token = mockToken();
 
-		const fetchMock = vi.fn(async () => new Response("unexpected fetch", { status: 500 }));
+		const fetchMock = vi.fn(
+			async () => new Response("unexpected fetch", { status: 500 }),
+		);
 		vi.stubGlobal("fetch", fetchMock);
 
 		class MockWebSocket {
@@ -1804,12 +2228,18 @@ describe("openai-codex streaming", () => {
 
 			constructor(
 				_url: string,
-				_protocols?: string | string[] | { headers?: Record<string, string> },
+				_protocols?:
+					| string
+					| string[]
+					| { headers?: Record<string, string> },
 			) {
 				queueMicrotask(() => this.dispatch("open", {}));
 			}
 
-			addEventListener(type: string, listener: (event: unknown) => void): void {
+			addEventListener(
+				type: string,
+				listener: (event: unknown) => void,
+			): void {
 				let listeners = this.listeners.get(type);
 				if (!listeners) {
 					listeners = new Set();
@@ -1818,7 +2248,10 @@ describe("openai-codex streaming", () => {
 				listeners.add(listener);
 			}
 
-			removeEventListener(type: string, listener: (event: unknown) => void): void {
+			removeEventListener(
+				type: string,
+				listener: (event: unknown) => void,
+			): void {
 				this.listeners.get(type)?.delete(listener);
 			}
 
@@ -1873,105 +2306,125 @@ describe("openai-codex streaming", () => {
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
-	it("opens a fresh cached websocket before the backend connection age limit", async () => {
-		vi.useFakeTimers();
-		const startedAt = new Date("2026-07-03T00:00:00Z");
-		vi.setSystemTime(startedAt);
-		const token = mockToken();
-		const sentConnectionIds: number[] = [];
-		let connections = 0;
+	it(
+		"opens a fresh cached websocket before " +
+			"the backend connection age limit",
+		async () => {
+			vi.useFakeTimers();
+			const startedAt = new Date("2026-07-03T00:00:00Z");
+			vi.setSystemTime(startedAt);
+			const token = mockToken();
+			const sentConnectionIds: number[] = [];
+			let connections = 0;
 
-		class MockWebSocket {
-			static OPEN = 1;
-			static CLOSED = 3;
-			readyState = MockWebSocket.OPEN;
-			private readonly connectionId = ++connections;
-			private listeners = new Map<string, Set<(event: unknown) => void>>();
+			class MockWebSocket {
+				static OPEN = 1;
+				static CLOSED = 3;
+				readyState = MockWebSocket.OPEN;
+				private readonly connectionId = ++connections;
+				private listeners = new Map<
+					string,
+					Set<(event: unknown) => void>
+				>();
 
-			constructor(
-				_url: string,
-				_protocols?: string | string[] | { headers?: Record<string, string> },
-			) {
-				queueMicrotask(() => this.dispatch("open", {}));
-			}
-
-			addEventListener(type: string, listener: (event: unknown) => void): void {
-				let listeners = this.listeners.get(type);
-				if (!listeners) {
-					listeners = new Set();
-					this.listeners.set(type, listeners);
+				constructor(
+					_url: string,
+					_protocols?:
+						| string
+						| string[]
+						| { headers?: Record<string, string> },
+				) {
+					queueMicrotask(() => this.dispatch("open", {}));
 				}
-				listeners.add(listener);
-			}
 
-			removeEventListener(type: string, listener: (event: unknown) => void): void {
-				this.listeners.get(type)?.delete(listener);
-			}
+				addEventListener(
+					type: string,
+					listener: (event: unknown) => void,
+				): void {
+					let listeners = this.listeners.get(type);
+					if (!listeners) {
+						listeners = new Set();
+						this.listeners.set(type, listeners);
+					}
+					listeners.add(listener);
+				}
 
-			send(): void {
-				sentConnectionIds.push(this.connectionId);
-				const responseId = `resp_${this.connectionId}`;
-				queueMicrotask(() => {
-					this.dispatch("message", {
-						data: JSON.stringify({
-							type: "response.completed",
-							response: {
-								id: responseId,
-								status: "completed",
-								usage: { input_tokens: 5, output_tokens: 3, total_tokens: 8 },
-							},
-						}),
+				removeEventListener(
+					type: string,
+					listener: (event: unknown) => void,
+				): void {
+					this.listeners.get(type)?.delete(listener);
+				}
+
+				send(): void {
+					sentConnectionIds.push(this.connectionId);
+					const responseId = `resp_${this.connectionId}`;
+					queueMicrotask(() => {
+						this.dispatch("message", {
+							data: JSON.stringify({
+								type: "response.completed",
+								response: {
+									id: responseId,
+									status: "completed",
+									usage: {
+										input_tokens: 5,
+										output_tokens: 3,
+										total_tokens: 8,
+									},
+								},
+							}),
+						});
 					});
-				});
-			}
+				}
 
-			close(): void {
-				this.readyState = MockWebSocket.CLOSED;
-			}
+				close(): void {
+					this.readyState = MockWebSocket.CLOSED;
+				}
 
-			private dispatch(type: string, event: unknown): void {
-				for (const listener of this.listeners.get(type) ?? []) {
-					listener(event);
+				private dispatch(type: string, event: unknown): void {
+					for (const listener of this.listeners.get(type) ?? []) {
+						listener(event);
+					}
 				}
 			}
-		}
 
-		vi.stubGlobal("WebSocket", MockWebSocket);
+			vi.stubGlobal("WebSocket", MockWebSocket);
 
-		const model = codexModel();
-		const sessionId = "aged-ws-session";
-		const firstContext = normalizeContext({
-			systemPrompt: "You are a helpful assistant.",
-			messages: [{ role: "user", content: "Say hello", timestamp: 1 }],
-		});
+			const model = codexModel();
+			const sessionId = "aged-ws-session";
+			const firstContext = normalizeContext({
+				systemPrompt: "You are a helpful assistant.",
+				messages: [{ role: "user", content: "Say hello", timestamp: 1 }],
+			});
 
-		const first = await streamOpenAICodexResponses(model, firstContext, {
-			apiKey: token,
-			sessionId,
-			transport: "websocket-cached",
-		}).result();
-		vi.setSystemTime(new Date(startedAt.getTime() + 56 * 60 * 1000));
-		const secondContext = normalizeContext({
-			messages: [
-				...firstContext.messages,
-				first,
-				{ role: "user", content: "Now finish", timestamp: 2 },
-			],
-		});
+			const first = await streamOpenAICodexResponses(model, firstContext, {
+				apiKey: token,
+				sessionId,
+				transport: "websocket-cached",
+			}).result();
+			vi.setSystemTime(new Date(startedAt.getTime() + 56 * 60 * 1000));
+			const secondContext = normalizeContext({
+				messages: [
+					...firstContext.messages,
+					first,
+					{ role: "user", content: "Now finish", timestamp: 2 },
+				],
+			});
 
-		await streamOpenAICodexResponses(model, secondContext, {
-			apiKey: token,
-			sessionId,
-			transport: "websocket-cached",
-		}).result();
+			await streamOpenAICodexResponses(model, secondContext, {
+				apiKey: token,
+				sessionId,
+				transport: "websocket-cached",
+			}).result();
 
-		expect(connections).toBe(2);
-		expect(sentConnectionIds).toEqual([1, 2]);
-		expect(getOpenAICodexWebSocketDebugStats(sessionId)).toMatchObject({
-			connectionsCreated: 2,
-			connectionsReused: 0,
-		});
-	});
+			expect(connections).toBe(2);
+			expect(sentConnectionIds).toEqual([1, 2]);
+			expect(getOpenAICodexWebSocketDebugStats(sessionId)).toMatchObject({
+				connectionsCreated: 2,
+				connectionsReused: 0,
+			});
+		},
+	);
 
 	it("sends only response input deltas in websocket-cached mode", async () => {
 		const token = mockToken();
@@ -1984,12 +2437,18 @@ describe("openai-codex streaming", () => {
 
 			constructor(
 				_url: string,
-				_protocols?: string | string[] | { headers?: Record<string, string> },
+				_protocols?:
+					| string
+					| string[]
+					| { headers?: Record<string, string> },
 			) {
 				queueMicrotask(() => this.dispatch("open", {}));
 			}
 
-			addEventListener(type: string, listener: (event: unknown) => void): void {
+			addEventListener(
+				type: string,
+				listener: (event: unknown) => void,
+			): void {
 				let listeners = this.listeners.get(type);
 				if (!listeners) {
 					listeners = new Set();
@@ -1998,7 +2457,10 @@ describe("openai-codex streaming", () => {
 				listeners.add(listener);
 			}
 
-			removeEventListener(type: string, listener: (event: unknown) => void): void {
+			removeEventListener(
+				type: string,
+				listener: (event: unknown) => void,
+			): void {
 				this.listeners.get(type)?.delete(listener);
 			}
 
@@ -2106,11 +2568,15 @@ describe("openai-codex streaming", () => {
 			],
 		};
 
-		const first = await streamOpenAICodexResponses(model, normalizeContext(firstContext), {
-			apiKey: token,
-			sessionId: "session-1",
-			transport: "websocket-cached",
-		}).result();
+		const first = await streamOpenAICodexResponses(
+			model,
+			normalizeContext(firstContext),
+			{
+				apiKey: token,
+				sessionId: "session-1",
+				transport: "websocket-cached",
+			},
+		).result();
 
 		const secondContext = normalizeContext({
 			...firstContext,
@@ -2148,13 +2614,23 @@ describe("openai-codex streaming", () => {
 		expect(firstBody.store).toBe(false);
 		expect(firstBody.previous_response_id).toBeUndefined();
 		expect(firstBody.input).toEqual([
-			{ role: "user", content: [{ type: "input_text", text: "Use the tool" }] },
+			{
+				role: "user",
+				content: [{ type: "input_text", text: "Use the tool" }],
+			},
 		]);
 		expect(secondBody.store).toBe(false);
 		expect(secondBody.previous_response_id).toBe("resp_1");
 		expect(secondBody.input).toEqual([
-			{ type: "custom_tool_call_output", call_id: "call_1", output: "real result" },
-			{ role: "user", content: [{ type: "input_text", text: "Now finish" }] },
+			{
+				type: "custom_tool_call_output",
+				call_id: "call_1",
+				output: "real result",
+			},
+			{
+				role: "user",
+				content: [{ type: "input_text", text: "Now finish" }],
+			},
 		]);
 		expect(getOpenAICodexWebSocketDebugStats("session-1")).toMatchObject({
 			requests: 2,
@@ -2181,12 +2657,17 @@ describe("openai-codex streaming", () => {
 						new ReadableStream<Uint8Array>({
 							start(controller) {
 								controller.enqueue(
-									encoder.encode(buildSSEPayload({ status: "completed" })),
+									encoder.encode(
+										buildSSEPayload({ status: "completed" }),
+									),
 								);
 								controller.close();
 							},
 						}),
-						{ status: 200, headers: { "content-type": "text/event-stream" } },
+						{
+							status: 200,
+							headers: { "content-type": "text/event-stream" },
+						},
 					),
 			);
 			vi.stubGlobal("fetch", fetchMock);
@@ -2202,16 +2683,25 @@ describe("openai-codex streaming", () => {
 				static CLOSED = 3;
 				readyState = MockWebSocket.OPEN;
 				private readonly connectionId = ++connections;
-				private listeners = new Map<string, Set<(event: unknown) => void>>();
+				private listeners = new Map<
+					string,
+					Set<(event: unknown) => void>
+				>();
 
 				constructor(
 					_url: string,
-					_protocols?: string | string[] | { headers?: Record<string, string> },
+					_protocols?:
+						| string
+						| string[]
+						| { headers?: Record<string, string> },
 				) {
 					queueMicrotask(() => this.dispatch("open", {}));
 				}
 
-				addEventListener(type: string, listener: (event: unknown) => void): void {
+				addEventListener(
+					type: string,
+					listener: (event: unknown) => void,
+				): void {
 					let listeners = this.listeners.get(type);
 					if (!listeners) {
 						listeners = new Set();
@@ -2220,12 +2710,18 @@ describe("openai-codex streaming", () => {
 					listeners.add(listener);
 				}
 
-				removeEventListener(type: string, listener: (event: unknown) => void): void {
+				removeEventListener(
+					type: string,
+					listener: (event: unknown) => void,
+				): void {
 					this.listeners.get(type)?.delete(listener);
 				}
 
 				send(data: string): void {
-					const body = JSON.parse(data) as { input: unknown[]; previous_response_id?: string };
+					const body = JSON.parse(data) as {
+						input: unknown[];
+						previous_response_id?: string;
+					};
 					sentBodies.push({ ...body, connectionId: this.connectionId });
 					if (sentBodies.length === 2) {
 						this.dispatchEvents([
@@ -2245,7 +2741,11 @@ describe("openai-codex streaming", () => {
 								},
 								code_review_rate_limits: null,
 								additional_rate_limits: null,
-								credits: { has_credits: false, unlimited: false, balance: "0" },
+								credits: {
+									has_credits: false,
+									unlimited: false,
+									balance: "0",
+								},
 								promo: null,
 							},
 							{
@@ -2253,7 +2753,8 @@ describe("openai-codex streaming", () => {
 								status: 400,
 								error: {
 									code: "previous_response_not_found",
-									message: "Previous response with id 'resp_1' not found.",
+									message:
+										"Previous response with id 'resp_1' not found.",
 									param: "previous_response_id",
 								},
 							},
@@ -2262,17 +2763,30 @@ describe("openai-codex streaming", () => {
 					}
 					if (sentBodies.length === 3 && recoveryTransport === "sse") {
 						queueMicrotask(() =>
-							this.dispatch("error", { message: "retry websocket failed" }),
+							this.dispatch("error", {
+								message: "retry websocket failed",
+							}),
 						);
 						return;
 					}
 
 					const response =
 						sentBodies.length === 1
-							? { responseId: "resp_1", messageId: "msg_1", text: "Hello" }
-							: { responseId: "resp_2", messageId: "msg_2", text: "Recovered" };
+							? {
+									responseId: "resp_1",
+									messageId: "msg_1",
+									text: "Hello",
+								}
+							: {
+									responseId: "resp_2",
+									messageId: "msg_2",
+									text: "Recovered",
+								};
 					this.dispatchEvents([
-						{ type: "response.created", response: { id: response.responseId } },
+						{
+							type: "response.created",
+							response: { id: response.responseId },
+						},
 						{
 							type: "response.output_item.added",
 							output_index: 0,
@@ -2300,7 +2814,11 @@ describe("openai-codex streaming", () => {
 							response: {
 								id: response.responseId,
 								status: "completed",
-								usage: { input_tokens: 5, output_tokens: 3, total_tokens: 8 },
+								usage: {
+									input_tokens: 5,
+									output_tokens: 3,
+									total_tokens: 8,
+								},
 							},
 						},
 					]);
@@ -2357,9 +2875,9 @@ describe("openai-codex streaming", () => {
 			const second = await secondStream.result();
 
 			expect(second.stopReason).toBe("stop");
-			expect(second.content.find((content) => content.type === "text")?.text).toBe(
-				recoveryTransport === "sse" ? "Hello" : "Recovered",
-			);
+			expect(
+				second.content.find((content) => content.type === "text")?.text,
+			).toBe(recoveryTransport === "sse" ? "Hello" : "Recovered");
 			expect(eventTypes.filter((type) => type === "start")).toHaveLength(1);
 			expect(eventTypes).not.toContain("error");
 			expect(connections).toBe(2);
@@ -2367,7 +2885,10 @@ describe("openai-codex streaming", () => {
 			expect(sentBodies.map((body) => body.connectionId)).toEqual([1, 1, 2]);
 			expect(sentBodies[1].previous_response_id).toBe("resp_1");
 			expect(sentBodies[1].input).toEqual([
-				{ role: "user", content: [{ type: "input_text", text: "Now finish" }] },
+				{
+					role: "user",
+					content: [{ type: "input_text", text: "Now finish" }],
+				},
 			]);
 			expect(sentBodies[2].previous_response_id).toBeUndefined();
 			expect(sentBodies[2].input).toHaveLength(3);
@@ -2375,7 +2896,9 @@ describe("openai-codex streaming", () => {
 				role: "user",
 				content: [{ type: "input_text", text: "Now finish" }],
 			});
-			expect(fetchMock).toHaveBeenCalledTimes(recoveryTransport === "sse" ? 1 : 0);
+			expect(fetchMock).toHaveBeenCalledTimes(
+				recoveryTransport === "sse" ? 1 : 0,
+			);
 			expect(getOpenAICodexWebSocketDebugStats(sessionId)).toMatchObject({
 				requests: 3,
 				connectionsCreated: 2,
@@ -2391,7 +2914,10 @@ describe("openai-codex streaming", () => {
 	it.each([
 		[
 			"retry-after-ms",
-			() => ({ "content-type": "application/json", "retry-after-ms": "1500" }),
+			() => ({
+				"content-type": "application/json",
+				"retry-after-ms": "1500",
+			}),
 			1500,
 		],
 		[
@@ -2407,63 +2933,81 @@ describe("openai-codex streaming", () => {
 			}),
 			45_000,
 		],
-	] as const)("uses %s for SSE retries", async (_name, makeHeaders, expectedDelay) => {
-		vi.useFakeTimers();
-		vi.setSystemTime(new Date("2026-05-13T00:00:00Z"));
-		const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
-		const token = mockToken();
-		const encoder = new TextEncoder();
-		const sse = buildSSEPayload({ status: "completed" });
-		let codexRequests = 0;
+	] as const)(
+		"uses %s for SSE retries",
+		async (_name, makeHeaders, expectedDelay) => {
+			vi.useFakeTimers();
+			vi.setSystemTime(new Date("2026-05-13T00:00:00Z"));
+			const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+			const token = mockToken();
+			const encoder = new TextEncoder();
+			const sse = buildSSEPayload({ status: "completed" });
+			let codexRequests = 0;
 
-		const fetchMock = vi.fn(async (input: string | URL) => {
-			const url = typeof input === "string" ? input : input.toString();
-			if (url !== "https://chatgpt.com/backend-api/codex/responses") {
-				throw new Error(`Unexpected URL: ${url}`);
-			}
+			const fetchMock = vi.fn(async (input: string | URL) => {
+				const url = typeof input === "string" ? input : input.toString();
+				if (url !== "https://chatgpt.com/backend-api/codex/responses") {
+					throw new Error(`Unexpected URL: ${url}`);
+				}
 
-			codexRequests++;
-			if (codexRequests === 1) {
+				codexRequests++;
+				if (codexRequests === 1) {
+					return new Response(
+						JSON.stringify({
+							error: {
+								code: "rate_limit_exceeded",
+								message: "rate limited",
+							},
+						}),
+						{
+							status: 429,
+							headers: makeHeaders(),
+						},
+					);
+				}
+
 				return new Response(
-					JSON.stringify({ error: { code: "rate_limit_exceeded", message: "rate limited" } }),
+					new ReadableStream<Uint8Array>({
+						start(controller) {
+							controller.enqueue(encoder.encode(sse));
+							controller.close();
+						},
+					}),
 					{
-						status: 429,
-						headers: makeHeaders(),
+						status: 200,
+						headers: { "content-type": "text/event-stream" },
 					},
 				);
-			}
+			});
+			vi.stubGlobal("fetch", fetchMock);
 
-			return new Response(
-				new ReadableStream<Uint8Array>({
-					start(controller) {
-						controller.enqueue(encoder.encode(sse));
-						controller.close();
-					},
-				}),
-				{ status: 200, headers: { "content-type": "text/event-stream" } },
+			const model = codexModel();
+			const context = normalizeContext({
+				systemPrompt: "You are a helpful assistant.",
+				messages: [
+					{ role: "user", content: "Say hello", timestamp: Date.now() },
+				],
+			});
+
+			const resultPromise = streamOpenAICodexResponses(model, context, {
+				apiKey: token,
+				transport: "sse",
+				maxRetries: 1,
+			}).result();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(setTimeoutSpy).toHaveBeenCalledWith(
+				expect.any(Function),
+				expectedDelay,
 			);
-		});
-		vi.stubGlobal("fetch", fetchMock);
 
-		const model = codexModel();
-		const context = normalizeContext({
-			systemPrompt: "You are a helpful assistant.",
-			messages: [{ role: "user", content: "Say hello", timestamp: Date.now() }],
-		});
-
-		const resultPromise = streamOpenAICodexResponses(model, context, {
-			apiKey: token,
-			transport: "sse",
-			maxRetries: 1,
-		}).result();
-		await vi.advanceTimersByTimeAsync(0);
-		expect(setTimeoutSpy).toHaveBeenCalledWith(expect.any(Function), expectedDelay);
-
-		await vi.advanceTimersToNextTimerAsync();
-		const result = await resultPromise;
-		expect(result.content.find((content) => content.type === "text")?.text).toBe("Hello");
-		expect(codexRequests).toBe(2);
-	});
+			await vi.advanceTimersToNextTimerAsync();
+			const result = await resultPromise;
+			expect(
+				result.content.find((content) => content.type === "text")?.text,
+			).toBe("Hello");
+			expect(codexRequests).toBe(2);
+		},
+	);
 
 	it.each([429, 503])(
 		"fails immediately when a %i retry delay exceeds the limit",
@@ -2473,11 +3017,17 @@ describe("openai-codex streaming", () => {
 				async () =>
 					new Response(
 						JSON.stringify({
-							error: { code: "temporarily_unavailable", message: "retry later" },
+							error: {
+								code: "temporarily_unavailable",
+								message: "retry later",
+							},
 						}),
 						{
 							status,
-							headers: { "content-type": "application/json", "retry-after": "2" },
+							headers: {
+								"content-type": "application/json",
+								"retry-after": "2",
+							},
 						},
 					),
 			);
@@ -2486,7 +3036,9 @@ describe("openai-codex streaming", () => {
 			const model = codexModel();
 			const context = normalizeContext({
 				systemPrompt: "You are a helpful assistant.",
-				messages: [{ role: "user", content: "Say hello", timestamp: Date.now() }],
+				messages: [
+					{ role: "user", content: "Say hello", timestamp: Date.now() },
+				],
 			});
 
 			const result = await streamOpenAICodexResponses(model, context, {
@@ -2510,24 +3062,30 @@ describe("openai-codex streaming", () => {
 		let capturedEncoding: string | null = null;
 		let capturedBody: Uint8Array | string | undefined;
 
-		const fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
-			const url = typeof input === "string" ? input : input.toString();
-			if (url !== "https://chatgpt.com/backend-api/codex/responses") {
-				throw new Error(`Unexpected URL: ${url}`);
-			}
-			const headers = init?.headers instanceof Headers ? init.headers : undefined;
-			capturedEncoding = headers?.get("content-encoding") ?? null;
-			capturedBody = init?.body as Uint8Array | string | undefined;
-			return new Response(
-				new ReadableStream<Uint8Array>({
-					start(controller) {
-						controller.enqueue(encoder.encode(sse));
-						controller.close();
+		const fetchMock = vi.fn(
+			async (input: string | URL, init?: RequestInit) => {
+				const url = typeof input === "string" ? input : input.toString();
+				if (url !== "https://chatgpt.com/backend-api/codex/responses") {
+					throw new Error(`Unexpected URL: ${url}`);
+				}
+				const headers =
+					init?.headers instanceof Headers ? init.headers : undefined;
+				capturedEncoding = headers?.get("content-encoding") ?? null;
+				capturedBody = init?.body as Uint8Array | string | undefined;
+				return new Response(
+					new ReadableStream<Uint8Array>({
+						start(controller) {
+							controller.enqueue(encoder.encode(sse));
+							controller.close();
+						},
+					}),
+					{
+						status: 200,
+						headers: { "content-type": "text/event-stream" },
 					},
-				}),
-				{ status: 200, headers: { "content-type": "text/event-stream" } },
-			);
-		});
+				);
+			},
+		);
 		vi.stubGlobal("fetch", fetchMock);
 
 		const model = codexModel();
@@ -2545,7 +3103,9 @@ describe("openai-codex streaming", () => {
 		expect(capturedEncoding).toBe("zstd");
 		expect(capturedBody).toBeInstanceOf(Uint8Array);
 		const decoded = JSON.parse(
-			Buffer.from(zstdDecompressSync(capturedBody as Uint8Array)).toString("utf8"),
+			Buffer.from(zstdDecompressSync(capturedBody as Uint8Array)).toString(
+				"utf8",
+			),
 		) as {
 			input: Array<{ content: Array<{ text: string }> }>;
 		};
@@ -2566,72 +3126,91 @@ describe("openai-codex streaming", () => {
 		expect(capturedBody).toBeInstanceOf(Uint8Array);
 	});
 
-	it("uses exponential backoff across repeated SSE retries without retry headers", async () => {
-		vi.useFakeTimers();
-		vi.setSystemTime(new Date("2026-05-13T00:00:00Z"));
-		const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
-		const token = mockToken();
-		const encoder = new TextEncoder();
-		const sse = buildSSEPayload({ status: "completed" });
-		let codexRequests = 0;
+	it(
+		"uses exponential backoff across repeated SSE retries without retry " +
+			"headers",
+		async () => {
+			vi.useFakeTimers();
+			vi.setSystemTime(new Date("2026-05-13T00:00:00Z"));
+			const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+			const token = mockToken();
+			const encoder = new TextEncoder();
+			const sse = buildSSEPayload({ status: "completed" });
+			let codexRequests = 0;
 
-		const fetchMock = vi.fn(async (input: string | URL) => {
-			const url = typeof input === "string" ? input : input.toString();
-			if (url !== "https://chatgpt.com/backend-api/codex/responses") {
-				throw new Error(`Unexpected URL: ${url}`);
-			}
+			const fetchMock = vi.fn(async (input: string | URL) => {
+				const url = typeof input === "string" ? input : input.toString();
+				if (url !== "https://chatgpt.com/backend-api/codex/responses") {
+					throw new Error(`Unexpected URL: ${url}`);
+				}
 
-			codexRequests++;
-			if (codexRequests <= 3) {
+				codexRequests++;
+				if (codexRequests <= 3) {
+					return new Response(
+						JSON.stringify({
+							error: {
+								code: "rate_limit_exceeded",
+								message: "rate limited",
+							},
+						}),
+						{
+							status: 429,
+							headers: { "content-type": "application/json" },
+						},
+					);
+				}
+
 				return new Response(
-					JSON.stringify({ error: { code: "rate_limit_exceeded", message: "rate limited" } }),
+					new ReadableStream<Uint8Array>({
+						start(controller) {
+							controller.enqueue(encoder.encode(sse));
+							controller.close();
+						},
+					}),
 					{
-						status: 429,
-						headers: { "content-type": "application/json" },
+						status: 200,
+						headers: { "content-type": "text/event-stream" },
 					},
 				);
-			}
+			});
+			vi.stubGlobal("fetch", fetchMock);
 
-			return new Response(
-				new ReadableStream<Uint8Array>({
-					start(controller) {
-						controller.enqueue(encoder.encode(sse));
-						controller.close();
-					},
-				}),
-				{ status: 200, headers: { "content-type": "text/event-stream" } },
-			);
-		});
-		vi.stubGlobal("fetch", fetchMock);
+			const model = codexModel();
+			const context = normalizeContext({
+				systemPrompt: "You are a helpful assistant.",
+				messages: [
+					{ role: "user", content: "Say hello", timestamp: Date.now() },
+				],
+			});
 
-		const model = codexModel();
-		const context = normalizeContext({
-			systemPrompt: "You are a helpful assistant.",
-			messages: [{ role: "user", content: "Say hello", timestamp: Date.now() }],
-		});
+			const retryTimeoutDelays = () =>
+				setTimeoutSpy.mock.calls
+					.map((call) => call[1])
+					.filter(
+						(delay): delay is number =>
+							delay === 1000 || delay === 2000 || delay === 4000,
+					);
 
-		const retryTimeoutDelays = () =>
-			setTimeoutSpy.mock.calls
-				.map((call) => call[1])
-				.filter((delay): delay is number => delay === 1000 || delay === 2000 || delay === 4000);
+			const resultPromise = streamOpenAICodexResponses(model, context, {
+				apiKey: token,
+				transport: "sse",
+				maxRetries: 3,
+			}).result();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(retryTimeoutDelays()).toEqual([1000]);
 
-		const resultPromise = streamOpenAICodexResponses(model, context, {
-			apiKey: token,
-			transport: "sse",
-			maxRetries: 3,
-		}).result();
-		await vi.advanceTimersByTimeAsync(0);
-		expect(retryTimeoutDelays()).toEqual([1000]);
+			await vi.advanceTimersToNextTimerAsync();
+			expect(retryTimeoutDelays()).toEqual([1000, 2000]);
 
-		await vi.advanceTimersToNextTimerAsync();
-		expect(retryTimeoutDelays()).toEqual([1000, 2000]);
+			await vi.advanceTimersToNextTimerAsync();
+			expect(retryTimeoutDelays()).toEqual([1000, 2000, 4000]);
 
-		await vi.advanceTimersToNextTimerAsync();
-		expect(retryTimeoutDelays()).toEqual([1000, 2000, 4000]);
-
-		await vi.advanceTimersToNextTimerAsync();
-		const result = await resultPromise;
-		expect(result.content.find((content) => content.type === "text")?.text).toBe("Hello");
-		expect(codexRequests).toBe(4);
-	});
+			await vi.advanceTimersToNextTimerAsync();
+			const result = await resultPromise;
+			expect(
+				result.content.find((content) => content.type === "text")?.text,
+			).toBe("Hello");
+			expect(codexRequests).toBe(4);
+		},
+	);
 });

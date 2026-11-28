@@ -1,7 +1,11 @@
+// OPENAI COMPLETIONS ----------------------------------------------------------
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssistantMessage, Model } from "../src/types.ts";
 import { normalizeContext } from "../src/utils/transcript.ts";
 import { stream as streamOpenAICompletions } from "../src/wire/openai-completions.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const mockState = vi.hoisted(() => ({
 	payloads: [] as Array<Record<string, unknown>>,
@@ -22,11 +26,15 @@ vi.mock("openai", () => {
 							};
 							yield {
 								id: "chatcmpl-test",
-								choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+								choices: [
+									{ index: 0, delta: {}, finish_reason: "stop" },
+								],
 							};
 						},
 					};
-					const promise = Promise.resolve(stream) as Promise<typeof stream> & {
+					const promise = Promise.resolve(stream) as Promise<
+						typeof stream
+					> & {
 						withResponse: () => Promise<{
 							data: typeof stream;
 							response: { status: number; headers: Headers };
@@ -48,6 +56,8 @@ vi.mock("openai", () => {
 	return { default: FakeOpenAI };
 });
 
+// model
+
 function model(): Model<"openai-completions"> {
 	return {
 		id: "test-model",
@@ -63,11 +73,17 @@ function model(): Model<"openai-completions"> {
 	};
 }
 
+// assistant reasoning
+
 function assistantWithReasoning(): AssistantMessage {
 	return {
 		role: "assistant",
 		content: [
-			{ type: "thinking", thinking: "internal plan", thinkingSignature: "reasoning_content" },
+			{
+				type: "thinking",
+				thinking: "internal plan",
+				thinkingSignature: "reasoning_content",
+			},
 			{ type: "text", text: "previous answer" },
 		],
 		api: "openai-completions",
@@ -88,20 +104,36 @@ function assistantWithReasoning(): AssistantMessage {
 
 const context = normalizeContext({
 	messages: [
-		{ role: "user", content: [{ type: "text", text: "first" }], timestamp: 0 },
+		{
+			role: "user",
+			content: [{ type: "text", text: "first" }],
+			timestamp: 0,
+		},
 		assistantWithReasoning(),
-		{ role: "user", content: [{ type: "text", text: "second" }], timestamp: 2 },
+		{
+			role: "user",
+			content: [{ type: "text", text: "second" }],
+			timestamp: 2,
+		},
 	],
 	tools: [],
 });
 
+// assistant payload
+
 function assistantPayload(payload: Record<string, unknown> | undefined) {
-	const messages = payload?.messages as Array<Record<string, unknown>> | undefined;
+	const messages = payload?.messages as
+		| Array<Record<string, unknown>>
+		| undefined;
 	return messages?.find((message) => message.role === "assistant");
 }
 
+// consume
+
 async function consume() {
-	return await streamOpenAICompletions(model(), context, { apiKey: "test" }).result();
+	return await streamOpenAICompletions(model(), context, {
+		apiKey: "test",
+	}).result();
 }
 
 describe("openai-completions reasoning compatibility", () => {
@@ -110,34 +142,38 @@ describe("openai-completions reasoning compatibility", () => {
 		mockState.errors = [];
 	});
 
-	it("retries once without reasoning fields when the provider rejects them", async () => {
-		const body = JSON.stringify({
-			type: "invalid_request_error",
-			code: "COMPATIBILITY_ERROR",
-			message: "unsupported:reasoning_content",
-		});
-		mockState.errors = [
-			Object.assign(new Error(`400: ${body}`), {
-				status: 400,
-				body,
-				headers: new Headers(),
-			}),
-		];
+	it(
+		"retries once without reasoning fields " +
+			"when the provider rejects them",
+		async () => {
+			const body = JSON.stringify({
+				type: "invalid_request_error",
+				code: "COMPATIBILITY_ERROR",
+				message: "unsupported:reasoning_content",
+			});
+			mockState.errors = [
+				Object.assign(new Error(`400: ${body}`), {
+					status: 400,
+					body,
+					headers: new Headers(),
+				}),
+			];
 
-		const result = await consume();
+			const result = await consume();
 
-		expect(result.stopReason).toBe("stop");
-		expect(mockState.payloads).toHaveLength(2);
+			expect(result.stopReason).toBe("stop");
+			expect(mockState.payloads).toHaveLength(2);
 
-		const first = assistantPayload(mockState.payloads[0]);
-		expect(first?.reasoning_content).toBe("internal plan");
+			const first = assistantPayload(mockState.payloads[0]);
+			expect(first?.reasoning_content).toBe("internal plan");
 
-		const retried = assistantPayload(mockState.payloads[1]);
-		expect(retried?.reasoning).toBeUndefined();
-		expect(retried?.reasoning_content).toBeUndefined();
-		expect(retried?.reasoning_text).toBeUndefined();
-		expect(retried?.reasoning_details).toBeUndefined();
-	});
+			const retried = assistantPayload(mockState.payloads[1]);
+			expect(retried?.reasoning).toBeUndefined();
+			expect(retried?.reasoning_content).toBeUndefined();
+			expect(retried?.reasoning_text).toBeUndefined();
+			expect(retried?.reasoning_details).toBeUndefined();
+		},
+	);
 
 	it("does not retry unrelated bad requests", async () => {
 		const body = JSON.stringify({

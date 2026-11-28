@@ -1,8 +1,12 @@
+// OPENAI COMPLETIONS ----------------------------------------------------------
+
 import { Type } from "typebox";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssistantMessage, Model, Tool } from "../src/types.ts";
 import { normalizeContext } from "../src/utils/transcript.ts";
 import { stream as streamOpenAICompletions } from "../src/wire/openai-completions.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const mockState = vi.hoisted(() => ({
 	chunkSets: [] as unknown[][],
@@ -23,7 +27,9 @@ vi.mock("openai", () => {
 							}
 						},
 					};
-					const result = Promise.resolve(stream) as Promise<typeof stream> & {
+					const result = Promise.resolve(stream) as Promise<
+						typeof stream
+					> & {
 						withResponse: () => Promise<{
 							data: typeof stream;
 							response: { status: number; headers: Headers };
@@ -41,7 +47,11 @@ vi.mock("openai", () => {
 	return { default: FakeOpenAI };
 });
 
-const reasoningDetail = { type: "reasoning.encrypted", id: "call_1", data: "encrypted-signature" };
+const reasoningDetail = {
+	type: "reasoning.encrypted",
+	id: "call_1",
+	data: "encrypted-signature",
+};
 const signedReasoningTextDetail = {
 	type: "reasoning.text",
 	text: "I should call the read tool.",
@@ -63,6 +73,8 @@ const readTool: Tool = {
 	parameters: Type.Object({ path: Type.String() }),
 };
 
+// model
+
 function model(): Model<"openai-completions"> {
 	return {
 		id: "google/gemini-test",
@@ -78,13 +90,20 @@ function model(): Model<"openai-completions"> {
 	};
 }
 
-function chunk(delta: Record<string, unknown>, finishReason: string | null = null): unknown {
+// chunk
+
+function chunk(
+	delta: Record<string, unknown>,
+	finishReason: string | null = null,
+): unknown {
 	return {
 		id: "chatcmpl-test",
 		model: "google/gemini-test",
 		choices: [{ index: 0, delta, finish_reason: finishReason }],
 	};
 }
+
+// call chunk
 
 function toolCallChunk(): unknown {
 	return chunk({
@@ -99,6 +118,8 @@ function toolCallChunk(): unknown {
 	});
 }
 
+// aicompletions stream
+
 async function runOpenAICompletionsStream(
 	messages: AssistantMessage[] = [],
 ): Promise<AssistantMessage> {
@@ -111,12 +132,18 @@ async function runOpenAICompletionsStream(
 	).result();
 }
 
+// assistant payload
+
 function getAssistantPayload(
 	payload: unknown,
 ): { reasoning?: unknown; reasoning_details?: unknown } | undefined {
 	const messages = (
 		payload as {
-			messages?: Array<{ role?: string; reasoning?: unknown; reasoning_details?: unknown }>;
+			messages?: Array<{
+				role?: string;
+				reasoning?: unknown;
+				reasoning_details?: unknown;
+			}>;
 		}
 	).messages;
 	return messages?.find((message) => message.role === "assistant");
@@ -139,13 +166,17 @@ describe("openai-completions reasoning_details streaming", () => {
 		];
 
 		const assistantMessage = await runOpenAICompletionsStream();
-		const thinking = assistantMessage.content.find((block) => block.type === "thinking");
+		const thinking = assistantMessage.content.find(
+			(block) => block.type === "thinking",
+		);
 		expect(thinking).toEqual({
 			type: "thinking",
 			thinking: "",
 			thinkingSignature: JSON.stringify([reasoningDetail]),
 		});
-		const toolCall = assistantMessage.content.find((block) => block.type === "toolCall");
+		const toolCall = assistantMessage.content.find(
+			(block) => block.type === "toolCall",
+		);
 		expect(toolCall).toEqual({
 			type: "toolCall",
 			id: "call_1",
@@ -155,136 +186,161 @@ describe("openai-completions reasoning_details streaming", () => {
 
 		await runOpenAICompletionsStream([assistantMessage]);
 
-		expect(getAssistantPayload(mockState.payloads[1])?.reasoning_details).toEqual([
-			reasoningDetail,
-		]);
+		expect(
+			getAssistantPayload(mockState.payloads[1])?.reasoning_details,
+		).toEqual([reasoningDetail]);
 	});
 
-	it("falls back to encrypted signatures for older stored assistant messages", async () => {
-		mockState.chunkSets = [
-			[
-				chunk({ reasoning_details: [reasoningDetail] }),
-				toolCallChunk(),
-				chunk({}, "tool_calls"),
-			],
-			[chunk({ content: "ok" }), chunk({}, "stop")],
-		];
+	it(
+		"falls back to encrypted signatures " +
+			"for older stored assistant messages",
+		async () => {
+			mockState.chunkSets = [
+				[
+					chunk({ reasoning_details: [reasoningDetail] }),
+					toolCallChunk(),
+					chunk({}, "tool_calls"),
+				],
+				[chunk({ content: "ok" }), chunk({}, "stop")],
+			];
 
-		const assistantMessage = await runOpenAICompletionsStream();
-		assistantMessage.content = assistantMessage.content.filter(
-			(block) => block.type !== "thinking",
-		);
-		const toolCall = assistantMessage.content.find((block) => block.type === "toolCall");
-		if (!toolCall || toolCall.type !== "toolCall") throw new Error("Expected tool call");
-		toolCall.thoughtSignature = JSON.stringify(reasoningDetail);
+			const assistantMessage = await runOpenAICompletionsStream();
+			assistantMessage.content = assistantMessage.content.filter(
+				(block) => block.type !== "thinking",
+			);
+			const toolCall = assistantMessage.content.find(
+				(block) => block.type === "toolCall",
+			);
+			if (!toolCall || toolCall.type !== "toolCall")
+				throw new Error("Expected tool call");
+			toolCall.thoughtSignature = JSON.stringify(reasoningDetail);
 
-		await runOpenAICompletionsStream([assistantMessage]);
+			await runOpenAICompletionsStream([assistantMessage]);
 
-		expect(getAssistantPayload(mockState.payloads[1])?.reasoning_details).toEqual([
-			reasoningDetail,
-		]);
-	});
+			expect(
+				getAssistantPayload(mockState.payloads[1])?.reasoning_details,
+			).toEqual([reasoningDetail]);
+		},
+	);
 
-	it("preserves signed text and summary reasoning_details in their original sequence", async () => {
-		mockState.chunkSets = [
-			[
-				chunk({
-					reasoning: signedReasoningTextDetail.text,
-					reasoning_details: [signedReasoningTextDetail],
-				}),
-				chunk({ reasoning_details: [reasoningDetail, reasoningSummaryDetail] }),
-				toolCallChunk(),
-				chunk({}, "tool_calls"),
-			],
-			[chunk({ content: "ok" }), chunk({}, "stop")],
-		];
+	it(
+		"preserves signed text and summary reasoning_details in their original " +
+			"sequence",
+		async () => {
+			mockState.chunkSets = [
+				[
+					chunk({
+						reasoning: signedReasoningTextDetail.text,
+						reasoning_details: [signedReasoningTextDetail],
+					}),
+					chunk({
+						reasoning_details: [reasoningDetail, reasoningSummaryDetail],
+					}),
+					toolCallChunk(),
+					chunk({}, "tool_calls"),
+				],
+				[chunk({ content: "ok" }), chunk({}, "stop")],
+			];
 
-		const assistantMessage = await runOpenAICompletionsStream();
-		const expectedReasoningDetails = [
-			signedReasoningTextDetail,
-			reasoningDetail,
-			reasoningSummaryDetail,
-		];
-		const thinking = assistantMessage.content.find((block) => block.type === "thinking");
-		expect(thinking).toEqual({
-			type: "thinking",
-			thinking: signedReasoningTextDetail.text,
-			thinkingSignature: JSON.stringify(expectedReasoningDetails),
-		});
+			const assistantMessage = await runOpenAICompletionsStream();
+			const expectedReasoningDetails = [
+				signedReasoningTextDetail,
+				reasoningDetail,
+				reasoningSummaryDetail,
+			];
+			const thinking = assistantMessage.content.find(
+				(block) => block.type === "thinking",
+			);
+			expect(thinking).toEqual({
+				type: "thinking",
+				thinking: signedReasoningTextDetail.text,
+				thinkingSignature: JSON.stringify(expectedReasoningDetails),
+			});
 
-		await runOpenAICompletionsStream([assistantMessage]);
+			await runOpenAICompletionsStream([assistantMessage]);
 
-		const payload = getAssistantPayload(mockState.payloads[1]);
-		expect(payload?.reasoning_details).toEqual(expectedReasoningDetails);
-		expect(payload?.reasoning).toBeUndefined();
-	});
+			const payload = getAssistantPayload(mockState.payloads[1]);
+			expect(payload?.reasoning_details).toEqual(expectedReasoningDetails);
+			expect(payload?.reasoning).toBeUndefined();
+		},
+	);
 
-	it("merges consecutive text and summary reasoning_details deltas before replay", async () => {
-		const textDelta = { type: "reasoning.text", text: "The", index: 0 };
-		const textDeltaWithSignature = {
-			type: "reasoning.text",
-			text: " user wants the time.",
-			signature: "sha256:text-signature",
-			format: "openai-responses-v1",
-			index: 0,
-		};
-		const summaryDelta = { type: "reasoning.summary", summary: "Looked", index: 0 };
-		const summaryDeltaWithFormat = {
-			type: "reasoning.summary",
-			summary: " up time.",
-			format: "openai-responses-v1",
-			index: 0,
-		};
-		const laterSummaryDelta = {
-			type: "reasoning.summary",
-			summary: "After encrypted block.",
-			format: "openai-responses-v1",
-			index: 0,
-		};
-		const expectedReasoningDetails = [
-			{
+	it(
+		"merges consecutive text and summary reasoning_details deltas before " +
+			"replay",
+		async () => {
+			const textDelta = { type: "reasoning.text", text: "The", index: 0 };
+			const textDeltaWithSignature = {
 				type: "reasoning.text",
-				text: "The user wants the time.",
-				index: 0,
+				text: " user wants the time.",
 				signature: "sha256:text-signature",
 				format: "openai-responses-v1",
-			},
-			{
-				type: "reasoning.summary",
-				summary: "Looked up time.",
 				index: 0,
+			};
+			const summaryDelta = {
+				type: "reasoning.summary",
+				summary: "Looked",
+				index: 0,
+			};
+			const summaryDeltaWithFormat = {
+				type: "reasoning.summary",
+				summary: " up time.",
 				format: "openai-responses-v1",
-			},
-			reasoningDetail,
-			laterSummaryDelta,
-		];
+				index: 0,
+			};
+			const laterSummaryDelta = {
+				type: "reasoning.summary",
+				summary: "After encrypted block.",
+				format: "openai-responses-v1",
+				index: 0,
+			};
+			const expectedReasoningDetails = [
+				{
+					type: "reasoning.text",
+					text: "The user wants the time.",
+					index: 0,
+					signature: "sha256:text-signature",
+					format: "openai-responses-v1",
+				},
+				{
+					type: "reasoning.summary",
+					summary: "Looked up time.",
+					index: 0,
+					format: "openai-responses-v1",
+				},
+				reasoningDetail,
+				laterSummaryDelta,
+			];
 
-		mockState.chunkSets = [
-			[
-				chunk({ reasoning_details: [textDelta] }),
-				chunk({ reasoning_details: [textDeltaWithSignature] }),
-				chunk({ reasoning_details: [summaryDelta] }),
-				chunk({ reasoning_details: [summaryDeltaWithFormat] }),
-				chunk({ reasoning_details: [reasoningDetail] }),
-				chunk({ reasoning_details: [laterSummaryDelta] }),
-				toolCallChunk(),
-				chunk({}, "tool_calls"),
-			],
-			[chunk({ content: "ok" }), chunk({}, "stop")],
-		];
+			mockState.chunkSets = [
+				[
+					chunk({ reasoning_details: [textDelta] }),
+					chunk({ reasoning_details: [textDeltaWithSignature] }),
+					chunk({ reasoning_details: [summaryDelta] }),
+					chunk({ reasoning_details: [summaryDeltaWithFormat] }),
+					chunk({ reasoning_details: [reasoningDetail] }),
+					chunk({ reasoning_details: [laterSummaryDelta] }),
+					toolCallChunk(),
+					chunk({}, "tool_calls"),
+				],
+				[chunk({ content: "ok" }), chunk({}, "stop")],
+			];
 
-		const assistantMessage = await runOpenAICompletionsStream();
-		const thinking = assistantMessage.content.find((block) => block.type === "thinking");
-		expect(thinking).toEqual({
-			type: "thinking",
-			thinking: "",
-			thinkingSignature: JSON.stringify(expectedReasoningDetails),
-		});
+			const assistantMessage = await runOpenAICompletionsStream();
+			const thinking = assistantMessage.content.find(
+				(block) => block.type === "thinking",
+			);
+			expect(thinking).toEqual({
+				type: "thinking",
+				thinking: "",
+				thinkingSignature: JSON.stringify(expectedReasoningDetails),
+			});
 
-		await runOpenAICompletionsStream([assistantMessage]);
+			await runOpenAICompletionsStream([assistantMessage]);
 
-		expect(getAssistantPayload(mockState.payloads[1])?.reasoning_details).toEqual(
-			expectedReasoningDetails,
-		);
-	});
+			expect(
+				getAssistantPayload(mockState.payloads[1])?.reasoning_details,
+			).toEqual(expectedReasoningDetails);
+		},
+	);
 });

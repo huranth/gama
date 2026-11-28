@@ -1,3 +1,5 @@
+// OPENAI RESPONSES ------------------------------------------------------------
+
 import type { ResponseStreamEvent } from "openai/resources/responses/responses.js";
 import { describe, expect, it } from "vitest";
 import type { Api, AssistantMessage, Model, ToolCall } from "../src/types.ts";
@@ -8,6 +10,9 @@ import {
 	parseReasoningSignature,
 	processResponsesStream,
 } from "../src/wire/openai-responses-shared.ts";
+import { createOutput } from "./helpers.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const model: Model<"openai-responses"> = {
 	id: "gpt-5.4",
@@ -21,26 +26,6 @@ const model: Model<"openai-responses"> = {
 	contextWindow: 400000,
 	maxTokens: 128000,
 };
-
-function createOutput(): AssistantMessage {
-	return {
-		role: "assistant",
-		content: [],
-		api: model.api,
-		provider: model.provider,
-		model: model.id,
-		usage: {
-			input: 0,
-			output: 0,
-			cacheRead: 0,
-			cacheWrite: 0,
-			totalTokens: 0,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-		},
-		stopReason: "pending",
-		timestamp: Date.now(),
-	};
-}
 
 async function* createFunctionCallEvents(): AsyncIterable<ResponseStreamEvent> {
 	yield {
@@ -108,95 +93,125 @@ async function* createCustomToolCallEvents(): AsyncIterable<ResponseStreamEvent>
 	} as ResponseStreamEvent;
 }
 
+// tool call
+
 function getToolCall(output: AssistantMessage): ToolCall {
 	const block = output.content[0];
-	if (!block || block.type !== "toolCall") throw new Error("Expected toolCall block");
+	if (!block || block.type !== "toolCall")
+		throw new Error("Expected toolCall block");
 	return block;
 }
 
 describe("OpenAI Responses terminal messages", () => {
 	it("omits an absent error message", async () => {
-		const output = createOutput();
-		await processResponsesStream(createFunctionCallEvents(), output, new ReplyStream(), model);
+		const output = createOutput(model);
+		await processResponsesStream(
+			createFunctionCallEvents(),
+			output,
+			new ReplyStream(),
+			model,
+		);
 
 		expect(output).not.toHaveProperty("errorMessage");
 	});
 
 	it("skips a malformed reasoning signature instead of throwing", () => {
-		expect(parseReasoningSignature('{"type":"reasoning","summary":[')).toBeUndefined();
+		expect(
+			parseReasoningSignature('{"type":"reasoning","summary":['),
+		).toBeUndefined();
 		expect(parseReasoningSignature("not json")).toBeUndefined();
 	});
 
 	it("parses a stored reasoning signature", () => {
-		const stored = parseReasoningSignature('{"type":"reasoning","id":"rs_1"}');
+		const stored = parseReasoningSignature(
+			'{"type":"reasoning","id":"rs_1"}',
+		);
 
 		expect(stored?.id).toBe("rs_1");
 	});
 });
 
 describe("OpenAI Responses tool-call namespaces", () => {
-	it("round-trips a function namespace received only on output_item.done", async () => {
-		const output = createOutput();
-		await processResponsesStream(createFunctionCallEvents(), output, new ReplyStream(), model);
+	it(
+		"round-trips a function namespace " + "received only on output_item.done",
+		async () => {
+			const output = createOutput(model);
+			await processResponsesStream(
+				createFunctionCallEvents(),
+				output,
+				new ReplyStream(),
+				model,
+			);
 
-		const toolCall = getToolCall(output);
-		expect(toolCall).toMatchObject({
-			id: "call_test|fc_test",
-			name: "lookup",
-			arguments: { value: "hello" },
-			namespace: "dynamic_tools",
-		});
+			const toolCall = getToolCall(output);
+			expect(toolCall).toMatchObject({
+				id: "call_test|fc_test",
+				name: "lookup",
+				arguments: { value: "hello" },
+				namespace: "dynamic_tools",
+			});
 
-		const replayed = convertResponsesMessages(
-			model,
-			normalizeContext({ messages: [output] }),
-			new Set(["openai"]),
-		).find((item) => item.type === "function_call");
-		expect(replayed).toMatchObject({
-			type: "function_call",
-			id: "fc_test",
-			call_id: "call_test",
-			name: "lookup",
-			arguments: '{"value":"hello"}',
-			namespace: "dynamic_tools",
-		});
-	});
+			const replayed = convertResponsesMessages(
+				model,
+				normalizeContext({ messages: [output] }),
+				new Set(["openai"]),
+			).find((item) => item.type === "function_call");
+			expect(replayed).toMatchObject({
+				type: "function_call",
+				id: "fc_test",
+				call_id: "call_test",
+				name: "lookup",
+				arguments: '{"value":"hello"}',
+				namespace: "dynamic_tools",
+			});
+		},
+	);
 
-	it("round-trips a custom-tool namespace received only on output_item.done", async () => {
-		const output = createOutput();
-		const grammarToolInputProperties = new Map([["query", "input"]]);
-		await processResponsesStream(createCustomToolCallEvents(), output, new ReplyStream(), model, {
-			grammarToolInputProperties,
-		});
+	it(
+		"round-trips a custom-tool namespace " +
+			"received only on output_item.done",
+		async () => {
+			const output = createOutput(model);
+			const grammarToolInputProperties = new Map([["query", "input"]]);
+			await processResponsesStream(
+				createCustomToolCallEvents(),
+				output,
+				new ReplyStream(),
+				model,
+				{
+					grammarToolInputProperties,
+				},
+			);
 
-		const toolCall = getToolCall(output);
-		expect(toolCall).toMatchObject({
-			id: "call_test|ctc_test",
-			name: "query",
-			arguments: { input: "hello" },
-			namespace: "dynamic_tools",
-		});
+			const toolCall = getToolCall(output);
+			expect(toolCall).toMatchObject({
+				id: "call_test|ctc_test",
+				name: "query",
+				arguments: { input: "hello" },
+				namespace: "dynamic_tools",
+			});
 
-		const replayed = convertResponsesMessages(
-			model,
-			normalizeContext({ messages: [output] }),
-			new Set(["openai"]),
-			{
-				grammarToolInputProperties,
-			},
-		).find((item) => item.type === "custom_tool_call");
-		expect(replayed).toMatchObject({
-			type: "custom_tool_call",
-			id: "ctc_test",
-			call_id: "call_test",
-			name: "query",
-			input: "hello",
-			namespace: "dynamic_tools",
-		});
-	});
+			const replayed = convertResponsesMessages(
+				model,
+				normalizeContext({ messages: [output] }),
+				new Set(["openai"]),
+				{
+					grammarToolInputProperties,
+				},
+			).find((item) => item.type === "custom_tool_call");
+			expect(replayed).toMatchObject({
+				type: "custom_tool_call",
+				id: "ctc_test",
+				call_id: "call_test",
+				name: "query",
+				input: "hello",
+				namespace: "dynamic_tools",
+			});
+		},
+	);
 
 	it("drops namespaces when the target cannot replay their load items", () => {
-		const output = createOutput();
+		const output = createOutput(model);
 		output.content.push(
 			{
 				type: "toolCall",
@@ -234,8 +249,12 @@ describe("OpenAI Responses tool-call namespaces", () => {
 					grammarToolInputProperties: new Map([["query", "input"]]),
 				},
 			);
-			const functionCall = replayed.find((item) => item.type === "function_call");
-			const customToolCall = replayed.find((item) => item.type === "custom_tool_call");
+			const functionCall = replayed.find(
+				(item) => item.type === "function_call",
+			);
+			const customToolCall = replayed.find(
+				(item) => item.type === "custom_tool_call",
+			);
 			expect(functionCall).toBeDefined();
 			expect(functionCall).not.toHaveProperty("namespace");
 			expect(customToolCall).toBeDefined();
@@ -244,7 +263,7 @@ describe("OpenAI Responses tool-call namespaces", () => {
 	});
 
 	it("does not add a namespace to ordinary function calls", () => {
-		const output = createOutput();
+		const output = createOutput(model);
 		output.content.push({
 			type: "toolCall",
 			id: "call_test|fc_test",

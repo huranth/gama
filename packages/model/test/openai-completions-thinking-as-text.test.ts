@@ -1,3 +1,5 @@
+// OPENAI COMPLETIONS ----------------------------------------------------------
+
 import { once } from "node:events";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -15,6 +17,8 @@ import {
 	type ResolvedOpenAICompletionsCompat,
 	stream as streamOpenAICompletions,
 } from "../src/wire/openai-completions.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const emptyUsage: Usage = {
 	input: 0,
@@ -56,7 +60,11 @@ const compat = {
 	sendPromptCacheKey: false,
 } satisfies ResolvedOpenAICompletionsCompat;
 
-function buildModel(baseUrl = "http://127.0.0.1:1"): Model<"openai-completions"> {
+// build model
+
+function buildModel(
+	baseUrl = "http://127.0.0.1:1",
+): Model<"openai-completions"> {
 	return {
 		id: "repro-model",
 		name: "Repro Model",
@@ -72,7 +80,11 @@ function buildModel(baseUrl = "http://127.0.0.1:1"): Model<"openai-completions">
 	};
 }
 
-function buildAssistant(content: AssistantMessage["content"]): AssistantMessage {
+// build assistant
+
+function buildAssistant(
+	content: AssistantMessage["content"],
+): AssistantMessage {
 	return {
 		role: "assistant",
 		content,
@@ -85,6 +97,8 @@ function buildAssistant(content: AssistantMessage["content"]): AssistantMessage 
 	};
 }
 
+// build context
+
 function buildContext(assistant: AssistantMessage): Context {
 	return {
 		messages: [
@@ -95,6 +109,8 @@ function buildContext(assistant: AssistantMessage): Context {
 	};
 }
 
+// collect events
+
 async function collectEvents(
 	stream: AsyncIterable<AssistantMessageEvent>,
 ): Promise<AssistantMessageEvent[]> {
@@ -104,6 +120,8 @@ async function collectEvents(
 	}
 	return events;
 }
+
+// TYPES -----------------------------------------------------------------------
 
 interface ChatCompletionsRequestBody {
 	model: string;
@@ -123,122 +141,140 @@ describe("openai-completions thinking-as-text replay", () => {
 		}
 	});
 
-	it("serializes same-model thinking-plus-text replay as assistant text parts", () => {
-		const messages = convertMessages(
-			buildModel(),
-			normalizeContext(
-				buildContext(
-					buildAssistant([
-						{ type: "thinking", thinking: "internal reasoning" },
-						{ type: "text", text: "visible answer" },
-					]),
-				),
-			),
-			compat,
-		);
-
-		expect(messages[1]).toEqual({
-			role: "assistant",
-			content: [
-				{ type: "text", text: "internal reasoning" },
-				{ type: "text", text: "visible answer" },
-			],
-		});
-	});
-
-	it("serializes same-model thinking-only replay as assistant text parts", () => {
-		const messages = convertMessages(
-			buildModel(),
-			normalizeContext(
-				buildContext(buildAssistant([{ type: "thinking", thinking: "internal reasoning" }])),
-			),
-			compat,
-		);
-
-		expect(messages[1]).toEqual({
-			role: "assistant",
-			content: [{ type: "text", text: "internal reasoning" }],
-		});
-	});
-
-	it("reaches the endpoint when replay contains both thinking and text", async () => {
-		const requestBodies: ChatCompletionsRequestBody[] = [];
-		const server = http.createServer(async (req, res) => {
-			if (req.method !== "POST" || req.url !== "/chat/completions") {
-				res.writeHead(404).end();
-				return;
-			}
-
-			let body = "";
-			for await (const chunk of req) {
-				body += chunk.toString();
-			}
-			requestBodies.push(JSON.parse(body) as ChatCompletionsRequestBody);
-
-			res.writeHead(200, {
-				"content-type": "text/event-stream",
-				"cache-control": "no-cache",
-				connection: "keep-alive",
-			});
-			res.write(
-				`data: ${JSON.stringify({
-					id: "chatcmpl-repro",
-					object: "chat.completion.chunk",
-					created: 0,
-					model: "repro-model",
-					choices: [
-						{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: null },
-					],
-				})}\n\n`,
-			);
-			res.write(
-				`data: ${JSON.stringify({
-					id: "chatcmpl-repro",
-					object: "chat.completion.chunk",
-					created: 0,
-					model: "repro-model",
-					choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-					usage: { prompt_tokens: 1, completion_tokens: 1 },
-				})}\n\n`,
-			);
-			res.write("data: [DONE]\n\n");
-			res.end();
-		});
-
-		server.listen(0, "127.0.0.1");
-		await once(server, "listening");
-
-		try {
-			const { port } = server.address() as AddressInfo;
-			const events = await collectEvents(
-				streamOpenAICompletions(
-					buildModel(`http://127.0.0.1:${port}`),
-					normalizeContext(
-						buildContext(
-							buildAssistant([
-								{ type: "thinking", thinking: "internal reasoning" },
-								{ type: "text", text: "visible answer" },
-							]),
-						),
+	it(
+		"serializes same-model thinking-plus-text replay as assistant text " +
+			"parts",
+		() => {
+			const messages = convertMessages(
+				buildModel(),
+				normalizeContext(
+					buildContext(
+						buildAssistant([
+							{ type: "thinking", thinking: "internal reasoning" },
+							{ type: "text", text: "visible answer" },
+						]),
 					),
-					{ apiKey: "test-key" },
 				),
+				compat,
 			);
 
-			expect(requestBodies).toHaveLength(1);
-			expect(requestBodies[0]?.messages[1]).toEqual({
+			expect(messages[1]).toEqual({
 				role: "assistant",
 				content: [
 					{ type: "text", text: "internal reasoning" },
 					{ type: "text", text: "visible answer" },
 				],
 			});
+		},
+	);
 
-			const terminalEvent = events.at(-1);
-			expect(terminalEvent?.type).toBe("done");
-		} finally {
-			server.close();
-			await once(server, "close");
-		}
-	});
+	it(
+		"serializes same-model thinking-only " + "replay as assistant text parts",
+		() => {
+			const messages = convertMessages(
+				buildModel(),
+				normalizeContext(
+					buildContext(
+						buildAssistant([
+							{ type: "thinking", thinking: "internal reasoning" },
+						]),
+					),
+				),
+				compat,
+			);
+
+			expect(messages[1]).toEqual({
+				role: "assistant",
+				content: [{ type: "text", text: "internal reasoning" }],
+			});
+		},
+	);
+
+	it(
+		"reaches the endpoint when replay " + "contains both thinking and text",
+		async () => {
+			const requestBodies: ChatCompletionsRequestBody[] = [];
+			const server = http.createServer(async (req, res) => {
+				if (req.method !== "POST" || req.url !== "/chat/completions") {
+					res.writeHead(404).end();
+					return;
+				}
+
+				let body = "";
+				for await (const chunk of req) {
+					body += chunk.toString();
+				}
+				requestBodies.push(JSON.parse(body) as ChatCompletionsRequestBody);
+
+				res.writeHead(200, {
+					"content-type": "text/event-stream",
+					"cache-control": "no-cache",
+					connection: "keep-alive",
+				});
+				res.write(
+					`data: ${JSON.stringify({
+						id: "chatcmpl-repro",
+						object: "chat.completion.chunk",
+						created: 0,
+						model: "repro-model",
+						choices: [
+							{
+								index: 0,
+								delta: { role: "assistant", content: "ok" },
+								finish_reason: null,
+							},
+						],
+					})}\n\n`,
+				);
+				res.write(
+					`data: ${JSON.stringify({
+						id: "chatcmpl-repro",
+						object: "chat.completion.chunk",
+						created: 0,
+						model: "repro-model",
+						choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+						usage: { prompt_tokens: 1, completion_tokens: 1 },
+					})}\n\n`,
+				);
+				res.write("data: [DONE]\n\n");
+				res.end();
+			});
+
+			server.listen(0, "127.0.0.1");
+			await once(server, "listening");
+
+			try {
+				const { port } = server.address() as AddressInfo;
+				const events = await collectEvents(
+					streamOpenAICompletions(
+						buildModel(`http://127.0.0.1:${port}`),
+						normalizeContext(
+							buildContext(
+								buildAssistant([
+									{ type: "thinking", thinking: "internal reasoning" },
+									{ type: "text", text: "visible answer" },
+								]),
+							),
+						),
+						{ apiKey: "test-key" },
+					),
+				);
+
+				expect(requestBodies).toHaveLength(1);
+				expect(requestBodies[0]?.messages[1]).toEqual({
+					role: "assistant",
+					content: [
+						{ type: "text", text: "internal reasoning" },
+						{ type: "text", text: "visible answer" },
+					],
+				});
+
+				const terminalEvent = events.at(-1);
+				expect(terminalEvent?.type).toBe("done");
+			} finally {
+				server.close();
+				await once(server, "close");
+			}
+		},
+	);
 });

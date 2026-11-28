@@ -1,7 +1,11 @@
+// OPENAI COMPLETIONS ----------------------------------------------------------
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Model } from "../src/types.ts";
 import { normalizeContext } from "../src/utils/transcript.ts";
 import { stream as streamOpenAICompletions } from "../src/wire/openai-completions.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const mockState = vi.hoisted(() => ({
 	requestOptions: [] as unknown[],
@@ -22,11 +26,15 @@ vi.mock("openai", () => {
 							};
 							yield {
 								id: "chatcmpl-test",
-								choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+								choices: [
+									{ index: 0, delta: {}, finish_reason: "stop" },
+								],
 							};
 						},
 					};
-					const promise = Promise.resolve(stream) as Promise<typeof stream> & {
+					const promise = Promise.resolve(stream) as Promise<
+						typeof stream
+					> & {
 						withResponse: () => Promise<{
 							data: typeof stream;
 							response: { status: number; headers: Headers };
@@ -63,12 +71,22 @@ const model: Model<"openai-completions"> = {
 
 const context = normalizeContext({
 	systemPrompt: "",
-	messages: [{ role: "user", content: [{ type: "text", text: "hi" }], timestamp: 0 }],
+	messages: [
+		{ role: "user", content: [{ type: "text", text: "hi" }], timestamp: 0 },
+	],
 	tools: [],
 });
 
-async function consume(options?: { maxRetries?: number; maxRetryDelayMs?: number }) {
-	const stream = streamOpenAICompletions(model, context, { apiKey: "test", ...options });
+// consume
+
+async function consume(options?: {
+	maxRetries?: number;
+	maxRetryDelayMs?: number;
+}) {
+	const stream = streamOpenAICompletions(model, context, {
+		apiKey: "test",
+		...options,
+	});
 	for await (const _event of stream) {
 		void _event;
 	}
@@ -87,53 +105,64 @@ describe("openai-completions provider retries", () => {
 
 	it("disables SDK retries by default", async () => {
 		await consume();
-		expect(mockState.requestOptions).toEqual([expect.objectContaining({ maxRetries: 0 })]);
-	});
-
-	it("honors provider retries while keeping SDK retries disabled", async () => {
-		vi.useFakeTimers();
-		mockState.requestErrors = [
-			Object.assign(new Error("rate limited"), {
-				status: 429,
-				headers: new Headers({ "retry-after-ms": "100" }),
-			}),
-			Object.assign(new Error("server error"), {
-				status: 500,
-				headers: new Headers({ "retry-after-ms": "100" }),
-			}),
-		];
-
-		const result = consume({ maxRetries: 2, maxRetryDelayMs: 100 });
-		await vi.advanceTimersByTimeAsync(0);
-		expect(mockState.requestOptions).toHaveLength(1);
-		await vi.advanceTimersByTimeAsync(99);
-		expect(mockState.requestOptions).toHaveLength(1);
-		await vi.advanceTimersByTimeAsync(1);
-		expect(mockState.requestOptions).toHaveLength(2);
-		await vi.advanceTimersByTimeAsync(99);
-		expect(mockState.requestOptions).toHaveLength(2);
-		await vi.advanceTimersByTimeAsync(1);
-		await result;
-
 		expect(mockState.requestOptions).toEqual([
-			expect.objectContaining({ maxRetries: 0 }),
-			expect.objectContaining({ maxRetries: 0 }),
 			expect.objectContaining({ maxRetries: 0 }),
 		]);
 	});
 
-	it("fails immediately when a provider-requested retry delay exceeds the limit", async () => {
-		mockState.requestErrors = [
-			Object.assign(new Error("rate limited"), {
-				status: 429,
-				headers: new Headers({ "retry-after": "277403" }),
-			}),
-		];
+	it(
+		"honors provider retries while " + "keeping SDK retries disabled",
+		async () => {
+			vi.useFakeTimers();
+			mockState.requestErrors = [
+				Object.assign(new Error("rate limited"), {
+					status: 429,
+					headers: new Headers({ "retry-after-ms": "100" }),
+				}),
+				Object.assign(new Error("server error"), {
+					status: 500,
+					headers: new Headers({ "retry-after-ms": "100" }),
+				}),
+			];
 
-		const result = await consume({ maxRetries: 2, maxRetryDelayMs: 1000 });
+			const result = consume({ maxRetries: 2, maxRetryDelayMs: 100 });
+			await vi.advanceTimersByTimeAsync(0);
+			expect(mockState.requestOptions).toHaveLength(1);
+			await vi.advanceTimersByTimeAsync(99);
+			expect(mockState.requestOptions).toHaveLength(1);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(mockState.requestOptions).toHaveLength(2);
+			await vi.advanceTimersByTimeAsync(99);
+			expect(mockState.requestOptions).toHaveLength(2);
+			await vi.advanceTimersByTimeAsync(1);
+			await result;
 
-		expect(result.stopReason).toBe("error");
-		expect(result.errorMessage).toBe("Delay too long: 277403s (max: 1s)");
-		expect(mockState.requestOptions).toEqual([expect.objectContaining({ maxRetries: 0 })]);
-	});
+			expect(mockState.requestOptions).toEqual([
+				expect.objectContaining({ maxRetries: 0 }),
+				expect.objectContaining({ maxRetries: 0 }),
+				expect.objectContaining({ maxRetries: 0 }),
+			]);
+		},
+	);
+
+	it(
+		"fails immediately when a provider-requested retry delay exceeds the " +
+			"limit",
+		async () => {
+			mockState.requestErrors = [
+				Object.assign(new Error("rate limited"), {
+					status: 429,
+					headers: new Headers({ "retry-after": "277403" }),
+				}),
+			];
+
+			const result = await consume({ maxRetries: 2, maxRetryDelayMs: 1000 });
+
+			expect(result.stopReason).toBe("error");
+			expect(result.errorMessage).toBe("Delay too long: 277403s (max: 1s)");
+			expect(mockState.requestOptions).toEqual([
+				expect.objectContaining({ maxRetries: 0 }),
+			]);
+		},
+	);
 });

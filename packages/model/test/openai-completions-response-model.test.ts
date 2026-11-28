@@ -1,6 +1,10 @@
+// OPENAI COMPLETIONS ----------------------------------------------------------
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { complete } from "../src/compat.ts";
 import type { Model } from "../src/types.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const mockState = vi.hoisted(() => ({
 	chunks: [] as unknown[],
@@ -19,7 +23,9 @@ vi.mock("openai", () => {
 							}
 						},
 					};
-					const promise = Promise.resolve(stream) as Promise<typeof stream> & {
+					const promise = Promise.resolve(stream) as Promise<
+						typeof stream
+					> & {
 						withResponse: () => Promise<{
 							data: typeof stream;
 							response: { status: number; headers: Headers };
@@ -36,6 +42,8 @@ vi.mock("openai", () => {
 	}
 	return { default: FakeOpenAI };
 });
+
+// router auto
 
 function openRouterAuto(): Model<"openai-completions"> {
 	return {
@@ -57,72 +65,94 @@ describe("openai-completions responseModel", () => {
 		mockState.chunks = [];
 	});
 
-	it("surfaces routed chunk.model on responseModel without changing model", async () => {
-		mockState.chunks = [
-			{
-				id: "chatcmpl-1",
-				model: "anthropic/claude-opus-4.8",
-				choices: [{ index: 0, delta: { content: "hi" } }],
-			},
-			{
-				id: "chatcmpl-1",
-				model: "anthropic/claude-opus-4.8",
-				choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-				usage: {
-					prompt_tokens: 10,
-					completion_tokens: 5,
-					prompt_tokens_details: { cached_tokens: 0 },
-					completion_tokens_details: { reasoning_tokens: 0 },
+	it(
+		"surfaces routed chunk.model on " +
+			"responseModel without changing model",
+		async () => {
+			mockState.chunks = [
+				{
+					id: "chatcmpl-1",
+					model: "anthropic/claude-opus-4.8",
+					choices: [{ index: 0, delta: { content: "hi" } }],
 				},
-			},
-		];
-
-		const message = await complete(
-			openRouterAuto(),
-			{ messages: [{ role: "user", content: "hi", timestamp: Date.now() }] },
-			{ apiKey: "test" },
-		);
-
-		expect(message.model).toBe("openrouter/auto");
-		expect(message.responseModel).toBe("anthropic/claude-opus-4.8");
-		expect(message.provider).toBe("openrouter");
-		expect(message.stopReason).toBe("stop");
-	});
-
-	it("leaves responseModel undefined when chunks echo the requested id", async () => {
-		mockState.chunks = [
-			{
-				id: "chatcmpl-2",
-				model: "openrouter/auto",
-				choices: [{ index: 0, delta: { content: "hi" } }],
-			},
-			{
-				id: "chatcmpl-2",
-				model: "openrouter/auto",
-				choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-				usage: {
-					prompt_tokens: 1,
-					completion_tokens: 1,
-					prompt_tokens_details: { cached_tokens: 0 },
-					completion_tokens_details: { reasoning_tokens: 0 },
+				{
+					id: "chatcmpl-1",
+					model: "anthropic/claude-opus-4.8",
+					choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+					usage: {
+						prompt_tokens: 10,
+						completion_tokens: 5,
+						prompt_tokens_details: { cached_tokens: 0 },
+						completion_tokens_details: { reasoning_tokens: 0 },
+					},
 				},
-			},
-		];
+			];
 
-		const message = await complete(
-			openRouterAuto(),
-			{ messages: [{ role: "user", content: "hi", timestamp: Date.now() }] },
-			{ apiKey: "test" },
-		);
+			const message = await complete(
+				openRouterAuto(),
+				{
+					messages: [
+						{ role: "user", content: "hi", timestamp: Date.now() },
+					],
+				},
+				{ apiKey: "test" },
+			);
 
-		expect(message.model).toBe("openrouter/auto");
-		expect(message.responseModel).toBeUndefined();
-	});
+			expect(message.model).toBe("openrouter/auto");
+			expect(message.responseModel).toBe("anthropic/claude-opus-4.8");
+			expect(message.provider).toBe("openrouter");
+			expect(message.stopReason).toBe("stop");
+		},
+	);
+
+	it(
+		"leaves responseModel undefined " + "when chunks echo the requested id",
+		async () => {
+			mockState.chunks = [
+				{
+					id: "chatcmpl-2",
+					model: "openrouter/auto",
+					choices: [{ index: 0, delta: { content: "hi" } }],
+				},
+				{
+					id: "chatcmpl-2",
+					model: "openrouter/auto",
+					choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+					usage: {
+						prompt_tokens: 1,
+						completion_tokens: 1,
+						prompt_tokens_details: { cached_tokens: 0 },
+						completion_tokens_details: { reasoning_tokens: 0 },
+					},
+				},
+			];
+
+			const message = await complete(
+				openRouterAuto(),
+				{
+					messages: [
+						{ role: "user", content: "hi", timestamp: Date.now() },
+					],
+				},
+				{ apiKey: "test" },
+			);
+
+			expect(message.model).toBe("openrouter/auto");
+			expect(message.responseModel).toBeUndefined();
+		},
+	);
 
 	it("ignores empty or missing chunk.model", async () => {
 		mockState.chunks = [
-			{ id: "chatcmpl-3", choices: [{ index: 0, delta: { content: "hi" } }] },
-			{ id: "chatcmpl-3", model: "", choices: [{ index: 0, delta: { content: "!" } }] },
+			{
+				id: "chatcmpl-3",
+				choices: [{ index: 0, delta: { content: "hi" } }],
+			},
+			{
+				id: "chatcmpl-3",
+				model: "",
+				choices: [{ index: 0, delta: { content: "!" } }],
+			},
 			{
 				id: "chatcmpl-3",
 				choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
