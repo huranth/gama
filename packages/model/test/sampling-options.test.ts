@@ -1,6 +1,10 @@
+// SAMPLING OPTIONS ------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import { stream, streamSimple } from "../src/compat.ts";
 import type { Api, Context, Model, StreamOptions } from "../src/types.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 interface SamplingPayload {
 	temperature?: number;
@@ -9,6 +13,8 @@ interface SamplingPayload {
 	min_p?: number;
 }
 
+// payload captured
+
 class PayloadCaptured extends Error {
 	constructor() {
 		super("payload captured");
@@ -16,13 +22,20 @@ class PayloadCaptured extends Error {
 	}
 }
 
+// make context
+
 function makeContext(): Context {
 	return {
 		messages: [{ role: "user", content: "Hello", timestamp: Date.now() }],
 	};
 }
 
-function makeModel(api: Api, samplingParams?: Record<string, unknown>): Model<Api> {
+// make model
+
+function makeModel(
+	api: Api,
+	samplingParams?: Record<string, unknown>,
+): Model<Api> {
 	return {
 		id: "custom-model",
 		name: "Custom Model",
@@ -38,6 +51,8 @@ function makeModel(api: Api, samplingParams?: Record<string, unknown>): Model<Ap
 	};
 }
 
+// capturing options
+
 function capturingOptions(onCapture: (payload: SamplingPayload) => void) {
 	return {
 		apiKey: "fake-key",
@@ -47,6 +62,8 @@ function capturingOptions(onCapture: (payload: SamplingPayload) => void) {
 		},
 	};
 }
+
+// capture payload
 
 async function capturePayload(
 	model: Model<Api>,
@@ -79,19 +96,30 @@ describe("sampling params", () => {
 		expect(payload.min_p).toBe(0);
 	});
 
-	it("omits sampling params when neither options nor model set them", async () => {
-		const payload = await capturePayload(makeModel("openai-completions"));
+	it(
+		"omits sampling params when " + "neither options nor model set them",
+		async () => {
+			const payload = await capturePayload(makeModel("openai-completions"));
 
-		expect(payload.temperature).toBeUndefined();
-		expect(payload.top_p).toBeUndefined();
-	});
+			expect(payload.temperature).toBeUndefined();
+			expect(payload.top_p).toBeUndefined();
+		},
+	);
 
-	it.each(["openai-completions", "openai-responses", "azure-openai-responses"] as const)(
-		"applies model-level sampling params with request keys taking precedence for %s",
+	it.each([
+		"openai-completions",
+		"openai-responses",
+		"azure-openai-responses",
+	] as const)(
+		"applies model-level sampling params with request keys taking " +
+			"precedence for %s",
 		async (api) => {
-			const payload = await capturePayload(makeModel(api, { top_p: 0.95, min_p: 0.05 }), {
-				samplingParams: { top_p: 0.5 },
-			});
+			const payload = await capturePayload(
+				makeModel(api, { top_p: 0.95, min_p: 0.05 }),
+				{
+					samplingParams: { top_p: 0.5 },
+				},
+			);
 
 			expect(payload.top_p).toBe(0.5);
 			expect(payload.min_p).toBe(0.05);

@@ -1,5 +1,11 @@
+// TEXT ------------------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
-import { type AssistantMessage, contentText, type ToolResultMessage } from "../src/index.ts";
+import {
+	type AssistantMessage,
+	contentText,
+	type ToolResultMessage,
+} from "../src/index.ts";
 
 const content: AssistantMessage["content"] = [
 	{ type: "thinking", thinking: "reasoning" },

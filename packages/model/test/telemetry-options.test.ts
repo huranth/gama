@@ -1,4 +1,9 @@
-import { NOOP_TELEMETRY_CONTEXT, type TelemetryContext } from "@huranth/gama-telemetry";
+// TELEMETRY OPTIONS -----------------------------------------------------------
+
+import {
+	NOOP_TELEMETRY_CONTEXT,
+	type TelemetryContext,
+} from "@huranth/gama-telemetry";
 import { describe, expect, it } from "vitest";
 import { generateImages } from "../src/images.ts";
 import { registerImagesApiProvider } from "../src/images-api-registry.ts";
@@ -14,9 +19,13 @@ import { ReplyStream } from "../src/utils/event-stream.ts";
 import { normalizeContext } from "../src/utils/transcript.ts";
 import { buildBaseOptions } from "../src/wire/simple-options.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const telemetryContext: TelemetryContext = NOOP_TELEMETRY_CONTEXT;
 const context = normalizeContext({ messages: [] });
-const imagesContext: ImagesContext = { input: [{ type: "text", text: "circle" }] };
+const imagesContext: ImagesContext = {
+	input: [{ type: "text", text: "circle" }],
+};
 
 const model: Model<"telemetry-test"> = {
 	id: "model",
@@ -43,6 +52,8 @@ const imageModel: ImageModel<"telemetry-test-images"> = {
 	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 };
 
+// completed stream
+
 function completedStream(requestModel: Model<string>): ReplyStream {
 	const stream = new ReplyStream();
 	queueMicrotask(() => {
@@ -61,7 +72,13 @@ function completedStream(requestModel: Model<string>): ReplyStream {
 					cacheRead: 0,
 					cacheWrite: 0,
 					totalTokens: 0,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					cost: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						total: 0,
+					},
 				},
 				stopReason: "stop",
 				timestamp: 0,
@@ -72,13 +89,18 @@ function completedStream(requestModel: Model<string>): ReplyStream {
 }
 
 describe("ProviderRequestOptions.telemetryContext", () => {
-	it("is inherited by every request option surface and simple-stream conversion", () => {
-		const options = { telemetryContext } satisfies ProviderRequestOptions;
-		expect(options.telemetryContext).toBe(telemetryContext);
-		expect(buildBaseOptions(model, context, { telemetryContext }).telemetryContext).toBe(
-			telemetryContext,
-		);
-	});
+	it(
+		"is inherited by every request option surface and simple-stream " +
+			"conversion",
+		() => {
+			const options = { telemetryContext } satisfies ProviderRequestOptions;
+			expect(options.telemetryContext).toBe(telemetryContext);
+			expect(
+				buildBaseOptions(model, context, { telemetryContext })
+					.telemetryContext,
+			).toBe(telemetryContext);
+		},
+	);
 
 	it("survives provider and Models stream/deferred dispatch", async () => {
 		const observed: Array<TelemetryContext | undefined> = [];
@@ -90,7 +112,9 @@ describe("ProviderRequestOptions.telemetryContext", () => {
 		};
 		const provider = createProvider({
 			id: model.provider,
-			auth: { apiKey: { name: "Test", resolve: async () => ({ auth: {} }) } },
+			auth: {
+				apiKey: { name: "Test", resolve: async () => ({ auth: {} }) },
+			},
 			models: [model],
 			api: {
 				stream: (requestModel, _context, options) => {
@@ -112,8 +136,12 @@ describe("ProviderRequestOptions.telemetryContext", () => {
 		});
 
 		await provider.stream(model, context, { telemetryContext }).result();
-		await provider.streamSimple(model, context, { telemetryContext }).result();
-		await provider.fetchDeferred!(model, handle, { telemetryContext }).result();
+		await provider
+			.streamSimple(model, context, { telemetryContext })
+			.result();
+		await provider.fetchDeferred!(model, handle, {
+			telemetryContext,
+		}).result();
 		await provider.cancelDeferred!(model, handle, { telemetryContext });
 
 		const models = createModels();
@@ -149,7 +177,9 @@ describe("ProviderRequestOptions.telemetryContext", () => {
 		models.setProvider(
 			createProvider({
 				id: imageModel.provider,
-				auth: { apiKey: { name: "Test", resolve: async () => ({ auth: {} }) } },
+				auth: {
+					apiKey: { name: "Test", resolve: async () => ({ auth: {} }) },
+				},
 				models: [imageModel],
 				images: {
 					[imageModel.api]: {
@@ -168,7 +198,9 @@ describe("ProviderRequestOptions.telemetryContext", () => {
 				},
 			}),
 		);
-		await models.generateImages(imageModel, imagesContext, { telemetryContext });
+		await models.generateImages(imageModel, imagesContext, {
+			telemetryContext,
+		});
 
 		expect(observed).toEqual([telemetryContext, telemetryContext]);
 	});

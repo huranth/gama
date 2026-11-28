@@ -1,8 +1,13 @@
+// UUID ------------------------------------------------------------------------
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { uuidv7 } from "../src/utils/uuid.ts";
 
-const UUID_V7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const UUID_V7_RE =
+	/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const TIMESTAMP = 0x0123456789ab;
+
+// parse timestamp
 
 function parseTimestamp(uuid: string): number {
 	return Number.parseInt(uuid.replaceAll("-", "").slice(0, 12), 16);
@@ -39,7 +44,10 @@ describe("uuidv7", () => {
 			TIMESTAMP,
 			TIMESTAMP + 1,
 		]);
-		expect(followers.map(parseTimestamp)).toEqual([followerTimestamp, followerTimestamp]);
+		expect(followers.map(parseTimestamp)).toEqual([
+			followerTimestamp,
+			followerTimestamp,
+		]);
 		expect(new Set(followers)).toHaveLength(followers.length);
 	});
 
@@ -51,10 +59,10 @@ describe("uuidv7", () => {
 			},
 		});
 
-		expect([uuidv7(TIMESTAMP).slice(-8), uuidv7(TIMESTAMP).slice(-8)]).toEqual([
-			"01010101",
-			"02020202",
-		]);
+		expect([
+			uuidv7(TIMESTAMP).slice(-8),
+			uuidv7(TIMESTAMP).slice(-8),
+		]).toEqual(["01010101", "02020202"]);
 	});
 
 	it.each([0, 2 ** 48 - 1])("accepts timestamp boundary %s", (timestamp) => {
