@@ -1,3 +1,5 @@
+// TOOL ------------------------------------------------------------------------
+
 import { Type } from "typebox";
 import type {
 	ExtensionAPI,
@@ -7,6 +9,8 @@ import type {
 	ToolNamespace,
 } from "../../core/ext/types.ts";
 import { isRecord } from "../../utils/json.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const STOP_WORDS: ReadonlySet<string> = new Set([
 	"a",
@@ -32,40 +36,59 @@ const STOP_WORDS: ReadonlySet<string> = new Set([
 	"with",
 ]);
 
+// TYPES AND CONSTANTS ---------------------------------------------------------
+
 export interface ToolSearchDocument {
 	name: string;
 	text: string;
 }
+
+// search match
 
 export interface ToolSearchMatch {
 	name: string;
 	score: number;
 }
 
+// tool ranker
+
 export interface ToolRanker {
-	rank(query: string, documents: readonly ToolSearchDocument[], limit: number): ToolSearchMatch[];
+	rank(
+		query: string,
+		documents: readonly ToolSearchDocument[],
+		limit: number,
+	): ToolSearchMatch[];
 }
+
+// result tool
 
 export interface ToolSearchResultTool {
 	name: string;
 	description: string;
 }
 
+// tool details
+
 export interface ToolSearchToolDetails {
 	loaded: string[];
 }
 
+// tool options
+
 export interface ToolSearchToolOptions {
-	tools?: Pick<ExtensionAPI, "getAllTools" | "getActiveTools" | "setActiveTools">;
+	tools?: Pick<
+		ExtensionAPI,
+		"getAllTools" | "getActiveTools" | "setActiveTools"
+	>;
 }
 
 export const DEFAULT_TOOL_SEARCH_LIMIT = 8;
 
 export const toolSearchSchema = Type.Object({
-	query: Type.String({ description: "Search query for deferred tools." }),
+	query: Type.String({ description: "Search query for deferred tools" }),
 	limit: Type.Optional(
 		Type.Number({
-			description: `Maximum number of tools to return. Defaults to ${DEFAULT_TOOL_SEARCH_LIMIT}.`,
+			description: `Max tools to return, ${DEFAULT_TOOL_SEARCH_LIMIT} if omitted`,
 		}),
 	),
 });
@@ -73,18 +96,26 @@ export const toolSearchSchema = Type.Object({
 export const TOOL_SEARCH_TOOL_NAME = "tool_search";
 
 export const TOOL_SEARCH_DESCRIPTION =
-	"# Tool discovery\n\nSearches over deferred tool metadata with BM25 and exposes " +
-	"matching tools for the next model call.\n\nSome of the tools, such as tools of " +
-	"MCP servers, not provided upfront, may need this " +
-	`tool (\`${TOOL_SEARCH_TOOL_NAME}\`) to search for the required tools. ` +
-	`For MCP tool discovery, always use \`${TOOL_SEARCH_TOOL_NAME}\`.`;
+	"# Tool discovery\n\nSearches deferred tool metadata with BM25 and exposes " +
+	"the " +
+	"matches for the next model call.\n\nSome tools, such as MCP server tools, " +
+	"are not " +
+	`loaded upfront and need this tool (\`${TOOL_SEARCH_TOOL_NAME}\`) to be ` +
+	`found. ` +
+	`For MCP tool discovery, always use \`${TOOL_SEARCH_TOOL_NAME}\``;
+
+// RANKING ---------------------------------------------------------------------
 
 function stem(term: string): string {
 	if (term.length > 4 && term.endsWith("ies")) return `${term.slice(0, -3)}y`;
-	if (term.length > 4 && /(ches|shes|sses|xes|zes)$/.test(term)) return term.slice(0, -2);
-	if (term.length > 3 && term.endsWith("s") && !term.endsWith("ss")) return term.slice(0, -1);
+	if (term.length > 4 && /(ches|shes|sses|xes|zes)$/.test(term))
+		return term.slice(0, -2);
+	if (term.length > 3 && term.endsWith("s") && !term.endsWith("ss"))
+		return term.slice(0, -1);
 	return term;
 }
+
+// tokenize
 
 export function tokenize(text: string): string[] {
 	return text
@@ -96,9 +127,13 @@ export function tokenize(text: string): string[] {
 		.map(stem);
 }
 
+// GUARDS ----------------------------------------------------------------------
+
 function isSearchable(exposure: ToolExposure): boolean {
-	return exposure === "codemode" || exposure === "deferred";
+	return exposure === "deferred";
 }
+
+// schema text
 
 function schemaText(schema: unknown, parts: string[]): void {
 	if (!isRecord(schema)) return;
@@ -122,6 +157,8 @@ function schemaText(schema: unknown, parts: string[]): void {
 	}
 }
 
+// SETUP -----------------------------------------------------------------------
+
 export function createToolSearchDocument(
 	tool: Pick<ToolInfo, "name" | "description" | "parameters">,
 	namespace?: ToolNamespace,
@@ -129,11 +166,20 @@ export function createToolSearchDocument(
 	const parts = [tool.name, tool.name.replaceAll("_", " "), tool.description];
 	schemaText(tool.parameters, parts);
 	if (namespace) {
-		parts.push(namespace.name, namespace.description ?? "", namespace.instructions ?? "");
+		parts.push(
+			namespace.name,
+			namespace.description ?? "",
+			namespace.instructions ?? "",
+		);
 	}
 
-	return { name: tool.name, text: parts.filter((part) => part.trim()).join(" ") };
+	return {
+		name: tool.name,
+		text: parts.filter((part) => part.trim()).join(" "),
+	};
 }
+
+// API -------------------------------------------------------------------------
 
 export function createToolSearchToolDefinition(
 	options: ToolSearchToolOptions = {},
@@ -142,7 +188,8 @@ export function createToolSearchToolDefinition(
 		name: TOOL_SEARCH_TOOL_NAME,
 		label: TOOL_SEARCH_TOOL_NAME,
 		description: TOOL_SEARCH_DESCRIPTION,
-		promptSnippet: "Search for tools that are not loaded yet and load the matches",
+		promptSnippet:
+			"Search for tools that are not loaded yet and load the matches",
 		parameters: toolSearchSchema,
 		exposure: "model-only",
 		async execute(_toolCallId, { query, limit }) {
@@ -152,14 +199,21 @@ export function createToolSearchToolDefinition(
 				throw new Error("Invalid limit");
 			}
 
-			const tools = options.tools ? searchAndLoad(options.tools, query, max) : [];
+			const tools = options.tools
+				? searchAndLoad(options.tools, query, max)
+				: [];
 			const text =
 				tools.length === 0
 					? "No matches"
-					: `Loaded ${tools.length} tool${tools.length === 1 ? "" : "s"}. ` +
+					: `Loaded ${tools.length} ` +
+						`tool${tools.length === 1 ? "" : "s"}. ` +
 						"They are available from your next call:\n" +
 						`${tools
-							.map((tool) => `- ${tool.name}: ${tool.description.trim().split(/\r?\n/)[0]}`)
+							.map(
+								(tool) =>
+									`- ${tool.name}: ` +
+									`${tool.description.trim().split(/\r?\n/)[0]}`,
+							)
 							.join("\n")}`;
 			return {
 				content: [{ type: "text", text }],
@@ -168,6 +222,8 @@ export function createToolSearchToolDefinition(
 		},
 	};
 }
+
+// CLASSES ---------------------------------------------------------------------
 
 export class Bm25Ranker implements ToolRanker {
 	private readonly k1: number;
@@ -178,9 +234,14 @@ export class Bm25Ranker implements ToolRanker {
 		this.b = options.b ?? 0.75;
 	}
 
-	rank(query: string, documents: readonly ToolSearchDocument[], limit: number): ToolSearchMatch[] {
+	rank(
+		query: string,
+		documents: readonly ToolSearchDocument[],
+		limit: number,
+	): ToolSearchMatch[] {
 		const queryTerms = [...new Set(tokenize(query))];
-		if (queryTerms.length === 0 || documents.length === 0 || limit <= 0) return [];
+		if (queryTerms.length === 0 || documents.length === 0 || limit <= 0)
+			return [];
 
 		const termCounts = documents.map((document) => {
 			const counts = new Map<string, number>();
@@ -193,14 +254,19 @@ export class Bm25Ranker implements ToolRanker {
 			[...counts.values()].reduce((sum, count) => sum + count, 0),
 		);
 		const averageLength =
-			lengths.reduce((sum, length) => sum + length, 0) / documents.length || 1;
+			lengths.reduce((sum, length) => sum + length, 0) / documents.length ||
+			1;
 
 		const idf = new Map(
 			queryTerms.map((term) => {
-				const frequency = termCounts.filter((counts) => counts.has(term)).length;
+				const frequency = termCounts.filter((counts) =>
+					counts.has(term),
+				).length;
 				return [
 					term,
-					Math.log(1 + (documents.length - frequency + 0.5) / (frequency + 0.5)),
+					Math.log(
+						1 + (documents.length - frequency + 0.5) / (frequency + 0.5),
+					),
 				] as const;
 			}),
 		);
@@ -208,14 +274,17 @@ export class Bm25Ranker implements ToolRanker {
 		const matches: ToolSearchMatch[] = [];
 
 		documents.forEach((document, index) => {
-			const norm = this.k1 * (1 - this.b + (this.b * lengths[index]) / averageLength);
+			const norm =
+				this.k1 * (1 - this.b + (this.b * lengths[index]) / averageLength);
 			let score = 0;
 
 			for (const term of queryTerms) {
 				const count = termCounts[index].get(term);
 				if (!count) continue;
 
-				const termScore = (idf.get(term) ?? 0) * ((count * (this.k1 + 1)) / (count + norm));
+				const termScore =
+					(idf.get(term) ?? 0) *
+					((count * (this.k1 + 1)) / (count + norm));
 				score += termScore;
 			}
 
@@ -226,6 +295,8 @@ export class Bm25Ranker implements ToolRanker {
 	}
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function searchAndLoad(
 	tools: NonNullable<ToolSearchToolOptions["tools"]>,
 	query: string,
@@ -234,10 +305,15 @@ function searchAndLoad(
 	const active = tools.getActiveTools();
 	const candidates = tools
 		.getAllTools()
-		.filter((tool) => isSearchable(tool.exposure) && !active.includes(tool.name));
-	const documents = candidates.map((tool) => createToolSearchDocument(tool, tool.namespace));
+		.filter(
+			(tool) => isSearchable(tool.exposure) && !active.includes(tool.name),
+		);
+	const documents = candidates.map((tool) =>
+		createToolSearchDocument(tool, tool.namespace),
+	);
 	const matches = new Bm25Ranker().rank(query, documents, limit);
-	if (matches.length > 0) tools.setActiveTools([...active, ...matches.map((match) => match.name)]);
+	if (matches.length > 0)
+		tools.setActiveTools([...active, ...matches.map((match) => match.name)]);
 
 	const byName = new Map(candidates.map((tool) => [tool.name, tool]));
 
