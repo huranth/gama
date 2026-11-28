@@ -1,15 +1,21 @@
+// REGRESSION REGIONAL ---------------------------------------------------------
+
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { visibleWidth, wrapTextWithAnsi } from "../src/utils.ts";
 
 describe("regional indicator width regression", () => {
-	it("treats partial flag grapheme as full-width to avoid streaming render drift", () => {
-		const partialFlag = "🇨";
-		const listLine = "      - 🇨";
+	it(
+		"treats partial flag grapheme as full-width to avoid streaming render " +
+			"drift",
+		() => {
+			const partialFlag = "🇨";
+			const listLine = "      - 🇨";
 
-		assert.strictEqual(visibleWidth(partialFlag), 2);
-		assert.strictEqual(visibleWidth(listLine), 10);
-	});
+			assert.strictEqual(visibleWidth(partialFlag), 2);
+			assert.strictEqual(visibleWidth(listLine), 10);
+		},
+	);
 
 	it("wraps intermediate partial-flag list line before overflow", () => {
 		const wrapped = wrapTextWithAnsi("      - 🇨", 9);
@@ -25,7 +31,8 @@ describe("regional indicator width regression", () => {
 			assert.strictEqual(
 				visibleWidth(regionalIndicator),
 				2,
-				`Expected ${regionalIndicator} (U+${cp.toString(16).toUpperCase()}) to be width 2`,
+				`Expected ${regionalIndicator} ` +
+					`(U+${cp.toString(16).toUpperCase()}) to be width 2`,
 			);
 		}
 	});
@@ -33,14 +40,22 @@ describe("regional indicator width regression", () => {
 	it("keeps full flag pairs at width 2", () => {
 		const samples = ["🇯🇵", "🇺🇸", "🇬🇧", "🇨🇳", "🇩🇪", "🇫🇷"];
 		for (const flag of samples) {
-			assert.strictEqual(visibleWidth(flag), 2, `Expected ${flag} to be width 2`);
+			assert.strictEqual(
+				visibleWidth(flag),
+				2,
+				`Expected ${flag} to be width 2`,
+			);
 		}
 	});
 
 	it("keeps common streaming emoji intermediates at stable width", () => {
 		const samples = ["👍", "👍🏻", "✅", "⚡", "⚡️", "👨", "👨‍💻", "🏳️‍🌈"];
 		for (const sample of samples) {
-			assert.strictEqual(visibleWidth(sample), 2, `Expected ${sample} to be width 2`);
+			assert.strictEqual(
+				visibleWidth(sample),
+				2,
+				`Expected ${sample} to be width 2`,
+			);
 		}
 	});
 });

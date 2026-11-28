@@ -1,13 +1,21 @@
+// NATIVE PLATFORM -------------------------------------------------------------
+
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire, Module } from "node:module";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { getNativeClipboard, getNativePlatformHelper } from "../src/native-platform.ts";
+import {
+	getNativeClipboard,
+	getNativePlatformHelper,
+} from "../src/native-platform.ts";
 
 test("Linux ARM64 prebuild supports 64 KB system pages", () => {
 	const binary = readFileSync(
-		new URL("../native/linux/prebuilds/linux-arm64/linux-platform-x11.node", import.meta.url),
+		new URL(
+			"../native/linux/prebuilds/linux-arm64/linux-platform-x11.node",
+			import.meta.url,
+		),
 	);
 	assert.equal(binary.subarray(0, 4).toString(), "\x7fELF");
 	const offset = Number(binary.readBigUInt64LE(32));

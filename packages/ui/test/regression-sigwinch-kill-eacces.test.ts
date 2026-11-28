@@ -1,3 +1,5 @@
+// REGRESSION SIGWINCH ---------------------------------------------------------
+
 import assert from "node:assert";
 import { after, describe, it } from "node:test";
 import { refreshTerminalDimensions } from "../src/terminal.ts";
@@ -36,7 +38,11 @@ describe("refreshTerminalDimensions", () => {
 
 		refreshTerminalDimensions();
 
-		assert.strictEqual(killCalled, false, "kill should not be called on win32");
+		assert.strictEqual(
+			killCalled,
+			false,
+			"kill should not be called on win32",
+		);
 	});
 
 	it("preserves other error codes", () => {

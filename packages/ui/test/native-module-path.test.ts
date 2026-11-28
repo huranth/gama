@@ -1,3 +1,5 @@
+// NATIVE MODULE ---------------------------------------------------------------
+
 import assert from "node:assert";
 import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
@@ -9,7 +11,12 @@ describe("getNativeModuleCandidates", () => {
 		"resolves native helpers from the installed TUI package " +
 			"when the module is bundled elsewhere",
 		() => {
-			const packageRoot = resolve("virtual", "node_modules", "@huranth", "gama-tui");
+			const packageRoot = resolve(
+				"virtual",
+				"node_modules",
+				"@huranth",
+				"gama-tui",
+			);
 			const bundledModule = resolve(
 				"virtual",
 				"gama-coding-agent",
@@ -36,33 +43,45 @@ describe("getNativeModuleCandidates", () => {
 			});
 
 			assert.equal(candidates[0], join(packageRoot, nativePath));
-			assert.ok(candidates.includes(join(dirname(bundledModule), "..", nativePath)));
+			assert.ok(
+				candidates.includes(join(dirname(bundledModule), "..", nativePath)),
+			);
 		},
 	);
 
-	it("keeps standalone binary fallbacks when the TUI package is unavailable", () => {
-		const bundledModule = resolve("virtual", "gama", "bundle", "chunks", "chunk.js");
-		const execPath = resolve("virtual", "gama", "gama.exe");
-		const nativePath = join(
-			"native",
-			"darwin",
-			"prebuilds",
-			"darwin-arm64",
-			"darwin-platform.node",
-		);
+	it(
+		"keeps standalone binary fallbacks " +
+			"when the TUI package is unavailable",
+		() => {
+			const bundledModule = resolve(
+				"virtual",
+				"gama",
+				"bundle",
+				"chunks",
+				"chunk.js",
+			);
+			const execPath = resolve("virtual", "gama", "gama.exe");
+			const nativePath = join(
+				"native",
+				"darwin",
+				"prebuilds",
+				"darwin-arm64",
+				"darwin-platform.node",
+			);
 
-		const candidates = getNativeModuleCandidates(nativePath, {
-			moduleUrl: pathToFileURL(bundledModule).href,
-			execPath,
-			resolvePackage: () => {
-				throw new Error("not installed");
-			},
-		});
+			const candidates = getNativeModuleCandidates(nativePath, {
+				moduleUrl: pathToFileURL(bundledModule).href,
+				execPath,
+				resolvePackage: () => {
+					throw new Error("not installed");
+				},
+			});
 
-		assert.deepEqual(candidates, [
-			join(dirname(bundledModule), "..", nativePath),
-			join(dirname(bundledModule), nativePath),
-			join(dirname(execPath), nativePath),
-		]);
-	});
+			assert.deepEqual(candidates, [
+				join(dirname(bundledModule), "..", nativePath),
+				join(dirname(bundledModule), nativePath),
+				join(dirname(execPath), nativePath),
+			]);
+		},
+	);
 });

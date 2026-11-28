@@ -1,8 +1,12 @@
+// OVERLAY OPTIONS -------------------------------------------------------------
+
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { MainScreen } from "../src/main-screen.ts";
 import type { Component, TUI } from "../src/screen.ts";
-import { VirtualTerminal } from "./virtual-terminal.ts";
+import { renderAndFlush, VirtualTerminal } from "./virtual-terminal.ts";
+
+// static overlay
 
 class StaticOverlay implements Component {
 	private lines: string[];
@@ -21,6 +25,8 @@ class StaticOverlay implements Component {
 	invalidate(): void {}
 }
 
+// tracking terminal
+
 class CursorTrackingTerminal extends VirtualTerminal {
 	cursorVisible = true;
 
@@ -35,6 +41,8 @@ class CursorTrackingTerminal extends VirtualTerminal {
 	}
 }
 
+// empty content
+
 class EmptyContent implements Component {
 	render(): string[] {
 		return [];
@@ -42,11 +50,7 @@ class EmptyContent implements Component {
 	invalidate(): void {}
 }
 
-async function renderAndFlush(tui: TUI, terminal: VirtualTerminal): Promise<void> {
-	tui.requestRender(true);
-	await new Promise<void>((resolve) => process.nextTick(resolve));
-	await terminal.waitForRender();
-}
+// and flush
 
 describe("TUI overlay options", () => {
 	describe("width overflow protection", () => {
@@ -61,33 +65,51 @@ describe("TUI overlay options", () => {
 			await renderAndFlush(tui, terminal);
 
 			const viewport = terminal.getViewport();
-			const widest = Math.max(...viewport.map((line) => (line?.match(/X/g) ?? []).length));
-			assert.strictEqual(widest, 20, "Overlay line should be clipped to its declared width");
-			tui.stop();
-		});
-
-		it("handle overlay with complex ANSI sequences without crashing", async () => {
-			const terminal = new VirtualTerminal(80, 24);
-			const tui: TUI = new MainScreen(terminal);
-			const complexLine =
-				"\x1b[48;2;40;50;40m \x1b[38;2;128;128;128mSome styled content\x1b[39m\x1b[49m" +
-				"\x1b]8;;http://example.com\x07link\x1b]8;;\x07" +
-				" more content ".repeat(10);
-			const overlay = new StaticOverlay([complexLine, complexLine, complexLine]);
-
-			tui.addChild(new EmptyContent());
-			tui.showOverlay(overlay, { width: 60 });
-			tui.start();
-			await renderAndFlush(tui, terminal);
-
-			const viewport = terminal.getViewport();
-			assert.strictEqual(viewport.length, 24, "Every terminal row should still render");
-			assert.ok(
-				viewport.some((line) => line?.includes("Some styled content")),
-				"Styled overlay text should survive composition",
+			const widest = Math.max(
+				...viewport.map((line) => (line?.match(/X/g) ?? []).length),
+			);
+			assert.strictEqual(
+				widest,
+				20,
+				"Overlay line should be clipped to its declared width",
 			);
 			tui.stop();
 		});
+
+		it(
+			"handle overlay with complex " + "ANSI sequences without crashing",
+			async () => {
+				const terminal = new VirtualTerminal(80, 24);
+				const tui: TUI = new MainScreen(terminal);
+				const complexLine =
+					"\x1b[48;2;40;50;40m \x1b[38;2;128;128;128mSome styled " +
+					"content\x1b[39m\x1b[49m" +
+					"\x1b]8;;http://example.com\x07link\x1b]8;;\x07" +
+					" more content ".repeat(10);
+				const overlay = new StaticOverlay([
+					complexLine,
+					complexLine,
+					complexLine,
+				]);
+
+				tui.addChild(new EmptyContent());
+				tui.showOverlay(overlay, { width: 60 });
+				tui.start();
+				await renderAndFlush(tui, terminal);
+
+				const viewport = terminal.getViewport();
+				assert.strictEqual(
+					viewport.length,
+					24,
+					"Every terminal row should still render",
+				);
+				assert.ok(
+					viewport.some((line) => line?.includes("Some styled content")),
+					"Styled overlay text should survive composition",
+				);
+				tui.stop();
+			},
+		);
 
 		it("handle overlay composited on styled base content", async () => {
 			const terminal = new VirtualTerminal(80, 24);
@@ -130,10 +152,14 @@ describe("TUI overlay options", () => {
 			const wideChars = [...wideRow].filter((char) =>
 				/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(char),
 			).length;
-			assert.ok(wideChars > 0, "Wide characters should render in the overlay");
+			assert.ok(
+				wideChars > 0,
+				"Wide characters should render in the overlay",
+			);
 			assert.ok(
 				wideChars <= 7,
-				`Expected at most 7 double-width chars in 15 cells, got ${wideChars}`,
+				`Expected at most 7 double-width chars in 15 cells, got ` +
+					`${wideChars}`,
 			);
 			tui.stop();
 		});
@@ -150,7 +176,11 @@ describe("TUI overlay options", () => {
 
 			const viewport = terminal.getViewport();
 			const row = viewport.find((line) => line?.includes("X")) ?? "";
-			assert.strictEqual(row.indexOf("X"), 60, "Overlay should start at the requested column");
+			assert.strictEqual(
+				row.indexOf("X"),
+				60,
+				"Overlay should start at the requested column",
+			);
 			assert.strictEqual(
 				(row.match(/X/g) ?? []).length,
 				20,
@@ -207,19 +237,22 @@ describe("TUI overlay options", () => {
 			tui.stop();
 		});
 
-		it("respect minWidth when widthPercent results in smaller width", async () => {
-			const terminal = new VirtualTerminal(100, 24);
-			const tui: TUI = new MainScreen(terminal);
-			const overlay = new StaticOverlay(["test"]);
+		it(
+			"respect minWidth when widthPercent " + "results in smaller width",
+			async () => {
+				const terminal = new VirtualTerminal(100, 24);
+				const tui: TUI = new MainScreen(terminal);
+				const overlay = new StaticOverlay(["test"]);
 
-			tui.addChild(new EmptyContent());
-			tui.showOverlay(overlay, { width: "10%", minWidth: 30 });
-			tui.start();
-			await renderAndFlush(tui, terminal);
+				tui.addChild(new EmptyContent());
+				tui.showOverlay(overlay, { width: "10%", minWidth: 30 });
+				tui.start();
+				await renderAndFlush(tui, terminal);
 
-			assert.strictEqual(overlay.requestedWidth, 30);
-			tui.stop();
-		});
+				assert.strictEqual(overlay.requestedWidth, 30);
+				tui.stop();
+			},
+		);
 	});
 
 	describe("anchor positioning", () => {
@@ -281,7 +314,10 @@ describe("TUI overlay options", () => {
 				`Expected CENTERED on first row, got: ${firstRow}`,
 			);
 			const colIndex = firstRow?.indexOf("CENTERED") ?? -1;
-			assert.ok(colIndex >= 30 && colIndex <= 40, `Expected centered, got col ${colIndex}`);
+			assert.ok(
+				colIndex >= 30 && colIndex <= 40,
+				`Expected centered, got col ${colIndex}`,
+			);
 			tui.stop();
 		});
 	});
@@ -363,7 +399,12 @@ describe("TUI overlay options", () => {
 			const overlay = new StaticOverlay(["OFFSET"]);
 
 			tui.addChild(new EmptyContent());
-			tui.showOverlay(overlay, { anchor: "top-left", width: 10, offsetX: 10, offsetY: 5 });
+			tui.showOverlay(overlay, {
+				anchor: "top-left",
+				width: 10,
+				offsetX: 10,
+				offsetY: 5,
+			});
 			tui.start();
 			await renderAndFlush(tui, terminal);
 
@@ -397,7 +438,10 @@ describe("TUI overlay options", () => {
 					break;
 				}
 			}
-			assert.ok(foundRow >= 10 && foundRow <= 13, `Expected centered row, got ${foundRow}`);
+			assert.ok(
+				foundRow >= 10 && foundRow <= 13,
+				`Expected centered row, got ${foundRow}`,
+			);
 			tui.stop();
 		});
 
@@ -412,7 +456,10 @@ describe("TUI overlay options", () => {
 			await renderAndFlush(tui, terminal);
 
 			const viewport = terminal.getViewport();
-			assert.ok(viewport[0]?.includes("TOP"), `Expected TOP on row 0, got: ${viewport[0]}`);
+			assert.ok(
+				viewport[0]?.includes("TOP"),
+				`Expected TOP on row 0, got: ${viewport[0]}`,
+			);
 			tui.stop();
 		});
 
@@ -439,7 +486,13 @@ describe("TUI overlay options", () => {
 		it("truncate overlay to maxHeight", async () => {
 			const terminal = new VirtualTerminal(80, 24);
 			const tui: TUI = new MainScreen(terminal);
-			const overlay = new StaticOverlay(["Line 1", "Line 2", "Line 3", "Line 4", "Line 5"]);
+			const overlay = new StaticOverlay([
+				"Line 1",
+				"Line 2",
+				"Line 3",
+				"Line 4",
+				"Line 5",
+			]);
 
 			tui.addChild(new EmptyContent());
 			tui.showOverlay(overlay, { maxHeight: 3 });
@@ -493,7 +546,12 @@ describe("TUI overlay options", () => {
 			const overlay = new StaticOverlay(["ABSOLUTE"]);
 
 			tui.addChild(new EmptyContent());
-			tui.showOverlay(overlay, { anchor: "bottom-right", row: 3, col: 5, width: 10 });
+			tui.showOverlay(overlay, {
+				anchor: "bottom-right",
+				row: 3,
+				col: 5,
+				width: 10,
+			});
 			tui.start();
 			await renderAndFlush(tui, terminal);
 
@@ -532,32 +590,35 @@ describe("TUI overlay options", () => {
 			tui.stop();
 		});
 
-		it("handle overlays at different positions without interference", async () => {
-			const terminal = new VirtualTerminal(80, 24);
-			const tui: TUI = new MainScreen(terminal);
+		it(
+			"handle overlays at different " + "positions without interference",
+			async () => {
+				const terminal = new VirtualTerminal(80, 24);
+				const tui: TUI = new MainScreen(terminal);
 
-			tui.addChild(new EmptyContent());
+				tui.addChild(new EmptyContent());
 
-			const overlay1 = new StaticOverlay(["TOP-LEFT"]);
-			tui.showOverlay(overlay1, { anchor: "top-left", width: 15 });
+				const overlay1 = new StaticOverlay(["TOP-LEFT"]);
+				tui.showOverlay(overlay1, { anchor: "top-left", width: 15 });
 
-			const overlay2 = new StaticOverlay(["BTM-RIGHT"]);
-			tui.showOverlay(overlay2, { anchor: "bottom-right", width: 15 });
+				const overlay2 = new StaticOverlay(["BTM-RIGHT"]);
+				tui.showOverlay(overlay2, { anchor: "bottom-right", width: 15 });
 
-			tui.start();
-			await renderAndFlush(tui, terminal);
+				tui.start();
+				await renderAndFlush(tui, terminal);
 
-			const viewport = terminal.getViewport();
-			assert.ok(
-				viewport[0]?.includes("TOP-LEFT"),
-				`Expected TOP-LEFT on row 0, got: ${viewport[0]}`,
-			);
-			assert.ok(
-				viewport[23]?.includes("BTM-RIGHT"),
-				`Expected BTM-RIGHT on row 23, got: ${viewport[23]}`,
-			);
-			tui.stop();
-		});
+				const viewport = terminal.getViewport();
+				assert.ok(
+					viewport[0]?.includes("TOP-LEFT"),
+					`Expected TOP-LEFT on row 0, got: ${viewport[0]}`,
+				);
+				assert.ok(
+					viewport[23]?.includes("BTM-RIGHT"),
+					`Expected BTM-RIGHT on row 23, got: ${viewport[23]}`,
+				);
+				tui.stop();
+			},
+		);
 
 		it("properly hide overlays in stack order", async () => {
 			const terminal = new VirtualTerminal(80, 24);
@@ -575,13 +636,19 @@ describe("TUI overlay options", () => {
 			await renderAndFlush(tui, terminal);
 
 			let viewport = terminal.getViewport();
-			assert.ok(viewport[0]?.includes("SECOND"), "SECOND should be visible initially");
+			assert.ok(
+				viewport[0]?.includes("SECOND"),
+				"SECOND should be visible initially",
+			);
 
 			tui.hideOverlay();
 			await renderAndFlush(tui, terminal);
 
 			viewport = terminal.getViewport();
-			assert.ok(viewport[0]?.includes("FIRST"), "FIRST should be visible after hiding SECOND");
+			assert.ok(
+				viewport[0]?.includes("FIRST"),
+				"FIRST should be visible after hiding SECOND",
+			);
 
 			tui.stop();
 		});
@@ -592,7 +659,9 @@ describe("TUI overlay options", () => {
 			const terminal = new CursorTrackingTerminal(80, 24);
 			const tui: TUI = new MainScreen(terminal);
 			tui.start();
-			tui.showOverlay(new StaticOverlay(["OVERLAY"]), { nonCapturing: true });
+			tui.showOverlay(new StaticOverlay(["OVERLAY"]), {
+				nonCapturing: true,
+			});
 
 			tui.stop();
 			tui.hideOverlay();
@@ -604,7 +673,9 @@ describe("TUI overlay options", () => {
 			const terminal = new CursorTrackingTerminal(80, 24);
 			const tui: TUI = new MainScreen(terminal);
 			tui.start();
-			const handle = tui.showOverlay(new StaticOverlay(["OVERLAY"]), { nonCapturing: true });
+			const handle = tui.showOverlay(new StaticOverlay(["OVERLAY"]), {
+				nonCapturing: true,
+			});
 
 			tui.stop();
 			handle.hide();

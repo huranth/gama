@@ -1,8 +1,12 @@
+// MAIN SCREEN -----------------------------------------------------------------
+
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { MainScreen } from "../src/main-screen.ts";
 import type { Component, TUI } from "../src/screen.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
+
+// static text
 
 class StaticText implements Component {
 	private readonly lines: string[];
@@ -17,6 +21,8 @@ class StaticText implements Component {
 
 	invalidate(): void {}
 }
+
+// recording terminal
 
 class RecordingTerminal extends VirtualTerminal {
 	readonly writes: string[] = [];
@@ -36,6 +42,8 @@ class RecordingTerminal extends VirtualTerminal {
 	}
 }
 
+// start tui
+
 function startTui(): { terminal: RecordingTerminal; tui: TUI } {
 	const terminal = new RecordingTerminal(40, 10);
 	const tui: TUI = new MainScreen(terminal);
@@ -44,6 +52,8 @@ function startTui(): { terminal: RecordingTerminal; tui: TUI } {
 	tui.renderNow();
 	return { terminal, tui };
 }
+
+// next tick
 
 function nextTick(): Promise<void> {
 	return new Promise<void>((resolve) => process.nextTick(resolve));
@@ -139,11 +149,14 @@ describe("MainScreen stop", () => {
 		tui.stop();
 		const writes = terminal.writes.length;
 
-		assert.deepStrictEqual(await tui.queryTerminalColors({ timeoutMs: 1000 }), {
-			foreground: undefined,
-			background: undefined,
-			palette: undefined,
-		});
+		assert.deepStrictEqual(
+			await tui.queryTerminalColors({ timeoutMs: 1000 }),
+			{
+				foreground: undefined,
+				background: undefined,
+				palette: undefined,
+			},
+		);
 		assert.strictEqual(terminal.writes.length, writes);
 	});
 });

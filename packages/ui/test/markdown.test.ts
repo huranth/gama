@@ -1,15 +1,25 @@
+// MARKDOWN --------------------------------------------------------------------
+
 import assert from "node:assert";
 import { afterEach, describe, it } from "node:test";
 import type { Terminal as XtermTerminalType } from "@xterm/headless";
 import { Chalk } from "chalk";
 import { MainScreen } from "../src/main-screen.ts";
 import type { Component, TUI } from "../src/screen.ts";
-import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
+import {
+	resetCapabilitiesCache,
+	setCapabilities,
+} from "../src/terminal-image.ts";
 import { Markdown, type MarkdownTheme } from "../src/view/markdown.ts";
+import { stripAnsi } from "./ansi.ts";
 import { defaultMarkdownTheme } from "./test-themes.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const chalk = new Chalk({ level: 3 });
+
+// get cell
 
 function getCell(terminal: VirtualTerminal, row: number, col: number) {
 	const xterm = (terminal as unknown as { xterm: XtermTerminalType }).xterm;
@@ -21,20 +31,23 @@ function getCell(terminal: VirtualTerminal, row: number, col: number) {
 	return cell;
 }
 
-function stripAnsi(line: string): string {
-	return line.replace(/\x1b\[[0-9;]*m/g, "");
-}
-
 describe("Markdown component", () => {
 	describe("Transforms", () => {
 		it("caches transformed Markdown by source and available width", () => {
 			const calls: Array<{ source: string; availableWidth: number }> = [];
-			const markdown = new Markdown("source", 2, 0, defaultMarkdownTheme, undefined, {
-				transform: (source, availableWidth) => {
-					calls.push({ source, availableWidth });
-					return `${source} ${availableWidth}`;
+			const markdown = new Markdown(
+				"source",
+				2,
+				0,
+				defaultMarkdownTheme,
+				undefined,
+				{
+					transform: (source, availableWidth) => {
+						calls.push({ source, availableWidth });
+						return `${source} ${availableWidth}`;
+					},
 				},
-			});
+			);
 
 			assert.deepStrictEqual(
 				markdown.render(80).map((line) => stripAnsi(line).trim()),
@@ -55,11 +68,17 @@ describe("Markdown component", () => {
 				markdown.render(60).map((line) => stripAnsi(line).trim()),
 				["updated 56"],
 			);
-			assert.deepStrictEqual(calls.at(-1), { source: "updated", availableWidth: 56 });
+			assert.deepStrictEqual(calls.at(-1), {
+				source: "updated",
+				availableWidth: 56,
+			});
 
 			markdown.invalidate();
 			markdown.render(60);
-			assert.deepStrictEqual(calls.at(-1), { source: "updated", availableWidth: 56 });
+			assert.deepStrictEqual(calls.at(-1), {
+				source: "updated",
+				availableWidth: 56,
+			});
 			assert.strictEqual(calls.length, 4);
 		});
 	});
@@ -80,11 +99,15 @@ describe("Markdown component", () => {
 
 			assert.ok(lines.length > 0);
 
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""));
+			const plainLines = lines.map((line) => stripAnsi(line));
 
 			assert.ok(plainLines.some((line) => line.includes("• Item 1")));
-			assert.ok(plainLines.some((line) => line.includes("    • Nested 1.1")));
-			assert.ok(plainLines.some((line) => line.includes("    • Nested 1.2")));
+			assert.ok(
+				plainLines.some((line) => line.includes("    • Nested 1.1")),
+			);
+			assert.ok(
+				plainLines.some((line) => line.includes("    • Nested 1.2")),
+			);
 			assert.ok(plainLines.some((line) => line.includes("• Item 2")));
 		});
 
@@ -100,12 +123,16 @@ describe("Markdown component", () => {
 			);
 
 			const lines = markdown.render(80);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""));
+			const plainLines = lines.map((line) => stripAnsi(line));
 
 			assert.ok(plainLines.some((line) => line.includes("• Level 1")));
 			assert.ok(plainLines.some((line) => line.includes("    • Level 2")));
-			assert.ok(plainLines.some((line) => line.includes("        • Level 3")));
-			assert.ok(plainLines.some((line) => line.includes("            • Level 4")));
+			assert.ok(
+				plainLines.some((line) => line.includes("        • Level 3")),
+			);
+			assert.ok(
+				plainLines.some((line) => line.includes("            • Level 4")),
+			);
 		});
 
 		it("render ordered nested list", () => {
@@ -120,25 +147,37 @@ describe("Markdown component", () => {
 			);
 
 			const lines = markdown.render(80);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""));
+			const plainLines = lines.map((line) => stripAnsi(line));
 
 			assert.ok(plainLines.some((line) => line.includes("1. First")));
-			assert.ok(plainLines.some((line) => line.includes("    1. Nested first")));
-			assert.ok(plainLines.some((line) => line.includes("    2. Nested second")));
+			assert.ok(
+				plainLines.some((line) => line.includes("    1. Nested first")),
+			);
+			assert.ok(
+				plainLines.some((line) => line.includes("    2. Nested second")),
+			);
 			assert.ok(plainLines.some((line) => line.includes("2. Second")));
 		});
 
 		it("normalize ordered list markers by default", () => {
-			const markdown = new Markdown("1. alpha\n1. beta\n1. gamma", 0, 0, defaultMarkdownTheme);
+			const markdown = new Markdown(
+				"1. alpha\n1. beta\n1. gamma",
+				0,
+				0,
+				defaultMarkdownTheme,
+			);
 
-			const lines = markdown.render(80).map((line) => stripAnsi(line).trimEnd());
+			const lines = markdown
+				.render(80)
+				.map((line) => stripAnsi(line).trimEnd());
 
 			assert.deepStrictEqual(lines, ["1. alpha", "2. beta", "3. gamma"]);
 		});
 
 		it("preserve source list markers when configured", () => {
 			const markdown = new Markdown(
-				"  4. forth\n  3. third\n\n10) ten\n7) seven\n\n+ plus\n* star\n- minus\n+",
+				"  4. forth\n  3. third\n\n10) ten\n7) seven\n\n+ plus\n* star\n- " +
+					"minus\n+",
 				0,
 				0,
 				defaultMarkdownTheme,
@@ -148,7 +187,9 @@ describe("Markdown component", () => {
 				},
 			);
 
-			const lines = markdown.render(80).map((line) => stripAnsi(line).trimEnd());
+			const lines = markdown
+				.render(80)
+				.map((line) => stripAnsi(line).trimEnd());
 
 			assert.deepStrictEqual(lines, [
 				"4. forth",
@@ -177,11 +218,15 @@ describe("Markdown component", () => {
 			);
 
 			const lines = markdown.render(80);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""));
+			const plainLines = lines.map((line) => stripAnsi(line));
 
 			assert.ok(plainLines.some((line) => line.includes("1. Ordered item")));
-			assert.ok(plainLines.some((line) => line.includes("    • Unordered nested")));
-			assert.ok(plainLines.some((line) => line.includes("2. Second ordered")));
+			assert.ok(
+				plainLines.some((line) => line.includes("    • Unordered nested")),
+			);
+			assert.ok(
+				plainLines.some((line) => line.includes("2. Second ordered")),
+			);
 		});
 
 		it("render blank lines between loose list items", () => {
@@ -200,7 +245,9 @@ describe("Markdown component", () => {
 				defaultMarkdownTheme,
 			);
 
-			const lines = markdown.render(80).map((line) => stripAnsi(line).trimEnd());
+			const lines = markdown
+				.render(80)
+				.map((line) => stripAnsi(line).trimEnd());
 
 			assert.deepStrictEqual(lines, [
 				"1. Lorem ipsum dolor sit amet.",
@@ -216,56 +263,69 @@ describe("Markdown component", () => {
 		});
 
 		it("render task list markers", () => {
-			const markdown = new Markdown("- [ ] beep\n- [x] boop", 0, 0, defaultMarkdownTheme);
-
-			const lines = markdown.render(80).map((line) => stripAnsi(line).trimEnd());
-
-			assert.deepStrictEqual(lines, ["• [ ] beep", "• [x] boop"]);
-		});
-
-		it("maintain numbering when code blocks are not indented (LLM output)", () => {
 			const markdown = new Markdown(
-				`1. First item
-
-\`\`\`typescript
-// Code block
-\`\`\`
-
-2. Second item
-
-\`\`\`typescript					// Second block
-\`\`\`
-
-3. Third item`,
+				"- [ ] beep\n- [x] boop",
 				0,
 				0,
 				defaultMarkdownTheme,
 			);
 
-			const lines = markdown.render(80);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trim());
+			const lines = markdown
+				.render(80)
+				.map((line) => stripAnsi(line).trimEnd());
 
-			const numberedLines = plainLines.filter((line) => /^\d+\./.test(line));
-
-			assert.strictEqual(
-				numberedLines.length,
-				3,
-				`Expected 3 numbered items, got: ${numberedLines.join(", ")}`,
-			);
-
-			assert.ok(
-				numberedLines[0].startsWith("1."),
-				`First item should be "1.", got: ${numberedLines[0]}`,
-			);
-			assert.ok(
-				numberedLines[1].startsWith("2."),
-				`Second item should be "2.", got: ${numberedLines[1]}`,
-			);
-			assert.ok(
-				numberedLines[2].startsWith("3."),
-				`Third item should be "3.", got: ${numberedLines[2]}`,
-			);
+			assert.deepStrictEqual(lines, ["• [ ] beep", "• [x] boop"]);
 		});
+
+		it(
+			"maintain numbering when code blocks " +
+				"are not indented (LLM output)",
+			() => {
+				const markdown = new Markdown(
+					`1. First item
+
+\`\`\`typescript
+const first = 1;
+\`\`\`
+
+2. Second item
+
+\`\`\`typescript					const second = 2;
+\`\`\`
+
+3. Third item`,
+					0,
+					0,
+					defaultMarkdownTheme,
+				);
+
+				const lines = markdown.render(80);
+				const plainLines = lines.map((line) => stripAnsi(line).trim());
+
+				const numberedLines = plainLines.filter((line) =>
+					/^\d+\./.test(line),
+				);
+
+				assert.strictEqual(
+					numberedLines.length,
+					3,
+					`Expected 3 numbered items, got: ${numberedLines.join(", ")}`,
+				);
+
+				assert.ok(
+					numberedLines[0].startsWith("1."),
+					`First item should be "1.", got: ${numberedLines[0]}`,
+				);
+				assert.ok(
+					numberedLines[1].startsWith("2."),
+					`Second item should be "2.", got: ${numberedLines[1]}`,
+				);
+				assert.ok(
+					numberedLines[2].startsWith("3."),
+					`Third item should be "3.", got: ${numberedLines[2]}`,
+				);
+			},
+		);
 
 		it("indent wrapped unordered list lines", () => {
 			const markdown = new Markdown(
@@ -275,9 +335,14 @@ describe("Markdown component", () => {
 				defaultMarkdownTheme,
 			);
 
-			const lines = markdown.render(20).map((line) => stripAnsi(line).trimEnd());
+			const lines = markdown
+				.render(20)
+				.map((line) => stripAnsi(line).trimEnd());
 
-			assert.deepStrictEqual(lines, ["• alpha beta gamma", "  delta epsilon"]);
+			assert.deepStrictEqual(lines, [
+				"• alpha beta gamma",
+				"  delta epsilon",
+			]);
 		});
 
 		it("indent wrapped ordered list lines", () => {
@@ -288,9 +353,14 @@ describe("Markdown component", () => {
 				defaultMarkdownTheme,
 			);
 
-			const lines = markdown.render(20).map((line) => stripAnsi(line).trimEnd());
+			const lines = markdown
+				.render(20)
+				.map((line) => stripAnsi(line).trimEnd());
 
-			assert.deepStrictEqual(lines, ["1. alpha beta gamma", "   delta epsilon"]);
+			assert.deepStrictEqual(lines, [
+				"1. alpha beta gamma",
+				"   delta epsilon",
+			]);
 		});
 
 		it("indent wrapped ordered list lines with multi-digit markers", () => {
@@ -301,9 +371,14 @@ describe("Markdown component", () => {
 				defaultMarkdownTheme,
 			);
 
-			const lines = markdown.render(21).map((line) => stripAnsi(line).trimEnd());
+			const lines = markdown
+				.render(21)
+				.map((line) => stripAnsi(line).trimEnd());
 
-			assert.deepStrictEqual(lines, ["10. alpha beta gamma", "    delta epsilon"]);
+			assert.deepStrictEqual(lines, [
+				"10. alpha beta gamma",
+				"    delta epsilon",
+			]);
 		});
 
 		it("indent wrapped nested list lines", () => {
@@ -314,7 +389,9 @@ describe("Markdown component", () => {
 				defaultMarkdownTheme,
 			);
 
-			const lines = markdown.render(24).map((line) => stripAnsi(line).trimEnd());
+			const lines = markdown
+				.render(24)
+				.map((line) => stripAnsi(line).trimEnd());
 
 			assert.deepStrictEqual(lines, [
 				"• parent",
@@ -331,7 +408,9 @@ describe("Markdown component", () => {
 				defaultMarkdownTheme,
 			);
 
-			const lines = markdown.render(24).map((line) => stripAnsi(line).trimEnd());
+			const lines = markdown
+				.render(24)
+				.map((line) => stripAnsi(line).trimEnd());
 
 			assert.deepStrictEqual(lines, [
 				"1. parent",
@@ -348,9 +427,14 @@ describe("Markdown component", () => {
 				defaultMarkdownTheme,
 			);
 
-			const lines = markdown.render(24).map((line) => stripAnsi(line).trimEnd());
+			const lines = markdown
+				.render(24)
+				.map((line) => stripAnsi(line).trimEnd());
 
-			assert.deepStrictEqual(lines, ["• │ alpha beta gamma", "  │ delta epsilon zeta"]);
+			assert.deepStrictEqual(lines, [
+				"• │ alpha beta gamma",
+				"  │ delta epsilon zeta",
+			]);
 		});
 
 		it("render and wrap code blocks inside list items", () => {
@@ -361,9 +445,14 @@ describe("Markdown component", () => {
 				defaultMarkdownTheme,
 			);
 
-			const lines = markdown.render(24).map((line) => stripAnsi(line).trimEnd());
+			const lines = markdown
+				.render(24)
+				.map((line) => stripAnsi(line).trimEnd());
 
-			assert.deepStrictEqual(lines, ["•   alpha beta gamma", "  delta epsilon zeta"]);
+			assert.deepStrictEqual(lines, [
+				"•   alpha beta gamma",
+				"  delta epsilon zeta",
+			]);
 		});
 	});
 
@@ -380,7 +469,7 @@ describe("Markdown component", () => {
 			);
 
 			const lines = markdown.render(80);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""));
+			const plainLines = lines.map((line) => stripAnsi(line));
 
 			assert.ok(plainLines.some((line) => line.includes("Name")));
 			assert.ok(plainLines.some((line) => line.includes("Age")));
@@ -402,10 +491,14 @@ describe("Markdown component", () => {
 			);
 
 			const lines = markdown.render(80);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""));
+			const plainLines = lines.map((line) => stripAnsi(line));
 			const dividerLines = plainLines.filter((line) => line.includes("┼"));
 
-			assert.strictEqual(dividerLines.length, 2, "Expected header + row divider");
+			assert.strictEqual(
+				dividerLines.length,
+				2,
+				"Expected header + row divider",
+			);
 		});
 
 		it("keep column width at least the longest word", () => {
@@ -421,7 +514,7 @@ describe("Markdown component", () => {
 			);
 
 			const lines = markdown.render(32);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""));
+			const plainLines = lines.map((line) => stripAnsi(line));
 			const dataLine = plainLines.find((line) => line.includes(longestWord));
 			assert.ok(dataLine, "Expected data row containing longest word");
 
@@ -432,7 +525,8 @@ describe("Markdown component", () => {
 
 			assert.ok(
 				firstColumnWidth >= longestWord.length,
-				`Expected first column width >= ${longestWord.length}, got ${firstColumnWidth}`,
+				`Expected first column width >= ${longestWord.length}, got ` +
+					`${firstColumnWidth}`,
 			);
 		});
 
@@ -448,7 +542,7 @@ describe("Markdown component", () => {
 			);
 
 			const lines = markdown.render(80);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""));
+			const plainLines = lines.map((line) => stripAnsi(line));
 
 			assert.ok(plainLines.some((line) => line.includes("Left")));
 			assert.ok(plainLines.some((line) => line.includes("Center")));
@@ -471,9 +565,15 @@ describe("Markdown component", () => {
 
 			assert.ok(lines.length > 0);
 
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""));
-			assert.ok(plainLines.some((line) => line.includes("Very long column header")));
-			assert.ok(plainLines.some((line) => line.includes("This is a much longer cell content")));
+			const plainLines = lines.map((line) => stripAnsi(line));
+			assert.ok(
+				plainLines.some((line) => line.includes("Very long column header")),
+			);
+			assert.ok(
+				plainLines.some((line) =>
+					line.includes("This is a much longer cell content"),
+				),
+			);
 		});
 
 		it("wrap table cells when table exceeds available width", () => {
@@ -488,7 +588,7 @@ describe("Markdown component", () => {
 			);
 
 			const lines = markdown.render(50);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
+			const plainLines = lines.map((line) => stripAnsi(line).trimEnd());
 
 			for (const line of plainLines) {
 				assert.ok(
@@ -499,75 +599,123 @@ describe("Markdown component", () => {
 
 			const allText = plainLines.join(" ");
 			assert.ok(allText.includes("Command"), "Should contain 'Command'");
-			assert.ok(allText.includes("Description"), "Should contain 'Description'");
-			assert.ok(allText.includes("npm install"), "Should contain 'npm install'");
+			assert.ok(
+				allText.includes("Description"),
+				"Should contain 'Description'",
+			);
+			assert.ok(
+				allText.includes("npm install"),
+				"Should contain 'npm install'",
+			);
 			assert.ok(allText.includes("Install"), "Should contain 'Install'");
 		});
 
-		it("not leak wrapped link styles into table borders or plain cells", async () => {
-			const source = `| Link | Plain |
+		it(
+			"not leak wrapped link styles into " + "table borders or plain cells",
+			async () => {
+				const source = `| Link | Plain |
 | --- | --- |
 | [**one two three four five six**](https://example.com) | normal text |`;
 
-			try {
-				for (const hyperlinks of [true, false]) {
-					setCapabilities({ images: null, trueColor: false, hyperlinks });
-					const terminal = new VirtualTerminal(24, 16);
-					const tui: TUI = new MainScreen(terminal);
-					tui.addChild(new Markdown(source, 0, 0, defaultMarkdownTheme));
-					tui.start();
-
-					try {
-						await terminal.waitForRender();
-						const viewport = terminal.getViewport();
-						const row = viewport.findIndex(
-							(line) => line.includes("one") && line.includes("norm"),
+				try {
+					for (const hyperlinks of [true, false]) {
+						setCapabilities({
+							images: null,
+							trueColor: false,
+							hyperlinks,
+						});
+						const terminal = new VirtualTerminal(24, 16);
+						const tui: TUI = new MainScreen(terminal);
+						tui.addChild(
+							new Markdown(source, 0, 0, defaultMarkdownTheme),
 						);
-						assert.notStrictEqual(
-							row,
-							-1,
-							`Missing wrapped table row: ${JSON.stringify(viewport)}`,
-						);
-						const line = viewport[row];
-						const linkCol = line.indexOf("one");
-						const separatorCol = line.indexOf("│", linkCol);
-						const plainCol = line.indexOf("norm");
-						assert.ok(linkCol >= 0 && separatorCol > linkCol && plainCol > separatorCol);
-						assert.strictEqual(getCell(terminal, row, linkCol).isFgDefault(), false);
-						assert.strictEqual(getCell(terminal, row, separatorCol).isFgDefault(), true);
-						assert.strictEqual(getCell(terminal, row, plainCol).isFgDefault(), true);
-						assert.notStrictEqual(getCell(terminal, row, linkCol).isBold(), 0);
-						assert.strictEqual(getCell(terminal, row, separatorCol).isBold(), 0);
-						assert.strictEqual(getCell(terminal, row, plainCol).isBold(), 0);
+						tui.start();
 
-						if (!hyperlinks) {
-							const urlRow = viewport.findIndex((viewportLine) =>
-								viewportLine.includes("https"),
+						try {
+							await terminal.waitForRender();
+							const viewport = terminal.getViewport();
+							const row = viewport.findIndex(
+								(line) => line.includes("one") && line.includes("norm"),
 							);
 							assert.notStrictEqual(
-								urlRow,
+								row,
 								-1,
-								`Missing fallback URL row: ${JSON.stringify(viewport)}`,
+								`Missing wrapped table row: ${JSON.stringify(viewport)}`,
 							);
-							const urlLine = viewport[urlRow];
-							const urlCol = urlLine.indexOf("https");
-							const urlSeparatorCol = urlLine.indexOf("│", urlCol);
-							const urlBorderCol = urlLine.lastIndexOf("│");
+							const line = viewport[row];
+							const linkCol = line.indexOf("one");
+							const separatorCol = line.indexOf("│", linkCol);
+							const plainCol = line.indexOf("norm");
 							assert.ok(
-								urlCol >= 0 && urlSeparatorCol > urlCol && urlBorderCol > urlSeparatorCol,
+								linkCol >= 0 &&
+									separatorCol > linkCol &&
+									plainCol > separatorCol,
 							);
-							assert.notStrictEqual(getCell(terminal, urlRow, urlCol).isDim(), 0);
-							assert.strictEqual(getCell(terminal, urlRow, urlSeparatorCol).isDim(), 0);
-							assert.strictEqual(getCell(terminal, urlRow, urlBorderCol).isDim(), 0);
+							assert.strictEqual(
+								getCell(terminal, row, linkCol).isFgDefault(),
+								false,
+							);
+							assert.strictEqual(
+								getCell(terminal, row, separatorCol).isFgDefault(),
+								true,
+							);
+							assert.strictEqual(
+								getCell(terminal, row, plainCol).isFgDefault(),
+								true,
+							);
+							assert.notStrictEqual(
+								getCell(terminal, row, linkCol).isBold(),
+								0,
+							);
+							assert.strictEqual(
+								getCell(terminal, row, separatorCol).isBold(),
+								0,
+							);
+							assert.strictEqual(
+								getCell(terminal, row, plainCol).isBold(),
+								0,
+							);
+
+							if (!hyperlinks) {
+								const urlRow = viewport.findIndex((viewportLine) =>
+									viewportLine.includes("https"),
+								);
+								assert.notStrictEqual(
+									urlRow,
+									-1,
+									`Missing fallback URL row: ${JSON.stringify(viewport)}`,
+								);
+								const urlLine = viewport[urlRow];
+								const urlCol = urlLine.indexOf("https");
+								const urlSeparatorCol = urlLine.indexOf("│", urlCol);
+								const urlBorderCol = urlLine.lastIndexOf("│");
+								assert.ok(
+									urlCol >= 0 &&
+										urlSeparatorCol > urlCol &&
+										urlBorderCol > urlSeparatorCol,
+								);
+								assert.notStrictEqual(
+									getCell(terminal, urlRow, urlCol).isDim(),
+									0,
+								);
+								assert.strictEqual(
+									getCell(terminal, urlRow, urlSeparatorCol).isDim(),
+									0,
+								);
+								assert.strictEqual(
+									getCell(terminal, urlRow, urlBorderCol).isDim(),
+									0,
+								);
+							}
+						} finally {
+							tui.stop();
 						}
-					} finally {
-						tui.stop();
 					}
+				} finally {
+					resetCapabilitiesCache();
 				}
-			} finally {
-				resetCapabilitiesCache();
-			}
-		});
+			},
+		);
 
 		it("restore the enclosing style after a wrapped table link", async () => {
 			const quoteColor = 0x123456;
@@ -595,19 +743,35 @@ describe("Markdown component", () => {
 				assert.notStrictEqual(
 					row,
 					-1,
-					`Missing wrapped blockquote table row: ${JSON.stringify(viewport)}`,
+					`Missing wrapped blockquote table row: ` +
+						`${JSON.stringify(viewport)}`,
 				);
 				const line = viewport[row];
 				const linkCol = line.indexOf("one");
 				const separatorCol = line.indexOf("│", linkCol);
 				const plainCol = line.indexOf("normal");
-				assert.ok(linkCol >= 0 && separatorCol > linkCol && plainCol > separatorCol);
+				assert.ok(
+					linkCol >= 0 &&
+						separatorCol > linkCol &&
+						plainCol > separatorCol,
+				);
 
-				assert.notStrictEqual(getCell(terminal, row, linkCol).getFgColor(), quoteColor);
-				assert.strictEqual(getCell(terminal, row, separatorCol).getFgColor(), quoteColor);
-				assert.strictEqual(getCell(terminal, row, plainCol).getFgColor(), quoteColor);
+				assert.notStrictEqual(
+					getCell(terminal, row, linkCol).getFgColor(),
+					quoteColor,
+				);
+				assert.strictEqual(
+					getCell(terminal, row, separatorCol).getFgColor(),
+					quoteColor,
+				);
+				assert.strictEqual(
+					getCell(terminal, row, plainCol).getFgColor(),
+					quoteColor,
+				);
 
-				const finalRow = viewport.findIndex((line) => line.includes("five six"));
+				const finalRow = viewport.findIndex((line) =>
+					line.includes("five six"),
+				);
 				assert.notStrictEqual(
 					finalRow,
 					-1,
@@ -647,82 +811,126 @@ describe("Markdown component", () => {
 			);
 
 			const lines = markdown.render(25);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
+			const plainLines = lines.map((line) => stripAnsi(line).trimEnd());
 
-			const dataRows = plainLines.filter((line) => line.startsWith("│") && !line.includes("─"));
-			assert.ok(dataRows.length > 2, `Expected wrapped rows, got ${dataRows.length} rows`);
+			const dataRows = plainLines.filter(
+				(line) => line.startsWith("│") && !line.includes("─"),
+			);
+			assert.ok(
+				dataRows.length > 2,
+				`Expected wrapped rows, got ${dataRows.length} rows`,
+			);
 
 			const allText = plainLines.join(" ");
-			assert.ok(allText.includes("very long"), "Should preserve 'very long'");
-			assert.ok(allText.includes("cell content"), "Should preserve 'cell content'");
-			assert.ok(allText.includes("should wrap"), "Should preserve 'should wrap'");
+			assert.ok(
+				allText.includes("very long"),
+				"Should preserve 'very long'",
+			);
+			assert.ok(
+				allText.includes("cell content"),
+				"Should preserve 'cell content'",
+			);
+			assert.ok(
+				allText.includes("should wrap"),
+				"Should preserve 'should wrap'",
+			);
 		});
 
-		it("wrap long unbroken tokens inside table cells (not only at line start)", () => {
-			setCapabilities({ images: null, trueColor: false, hyperlinks: false });
-			const url = "https://example.com/this/is/a/very/long/url/that/should/wrap";
-			const markdown = new Markdown(
-				`| Value |
+		it(
+			"wrap long unbroken tokens inside table cells (not only at line " +
+				"start)",
+			() => {
+				setCapabilities({
+					images: null,
+					trueColor: false,
+					hyperlinks: false,
+				});
+				const url =
+					"https://example.com/this/is/a/very/long/url/that/should/wrap";
+				const markdown = new Markdown(
+					`| Value |
 | --- |
 | prefix ${url} |`,
-				0,
-				0,
-				defaultMarkdownTheme,
-			);
-
-			const width = 30;
-			const lines = markdown.render(width);
-			resetCapabilitiesCache();
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
-
-			for (const line of plainLines) {
-				assert.ok(
-					line.length <= width,
-					`Line exceeds width ${width}: "${line}" (length: ${line.length})`,
+					0,
+					0,
+					defaultMarkdownTheme,
 				);
-			}
 
-			const tableLines = plainLines.filter((line) => line.startsWith("│"));
-			assert.ok(tableLines.length > 0, "Expected table rows to render");
-			for (const line of tableLines) {
-				const borderCount = line.split("│").length - 1;
-				assert.strictEqual(borderCount, 2, `Expected 2 borders, got ${borderCount}: "${line}"`);
-			}
+				const width = 30;
+				const lines = markdown.render(width);
+				resetCapabilitiesCache();
+				const plainLines = lines.map((line) => stripAnsi(line).trimEnd());
 
-			const extracted = plainLines.join("").replace(/[│├┤─\s]/g, "");
-			assert.ok(extracted.includes("prefix"), "Should preserve 'prefix'");
-			assert.ok(extracted.includes(url), "Should preserve URL");
-		});
+				for (const line of plainLines) {
+					assert.ok(
+						line.length <= width,
+						`Line exceeds width ${width}: "${line}" (length: ` +
+							`${line.length})`,
+					);
+				}
 
-		it("wrap styled inline code inside table cells without breaking borders", () => {
-			const markdown = new Markdown(
-				`| Code |
+				const tableLines = plainLines.filter((line) =>
+					line.startsWith("│"),
+				);
+				assert.ok(tableLines.length > 0, "Expected table rows to render");
+				for (const line of tableLines) {
+					const borderCount = line.split("│").length - 1;
+					assert.strictEqual(
+						borderCount,
+						2,
+						`Expected 2 borders, got ${borderCount}: "${line}"`,
+					);
+				}
+
+				const extracted = plainLines.join("").replace(/[│├┤─\s]/g, "");
+				assert.ok(extracted.includes("prefix"), "Should preserve 'prefix'");
+				assert.ok(extracted.includes(url), "Should preserve URL");
+			},
+		);
+
+		it(
+			"wrap styled inline code inside " +
+				"table cells without breaking borders",
+			() => {
+				const markdown = new Markdown(
+					`| Code |
 | --- |
 | \`averyveryveryverylongidentifier\` |`,
-				0,
-				0,
-				defaultMarkdownTheme,
-			);
-
-			const width = 20;
-			const lines = markdown.render(width);
-			const joinedOutput = lines.join("\n");
-			assert.ok(joinedOutput.includes("\x1b[33m"), "Inline code should be styled (yellow)");
-
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
-			for (const line of plainLines) {
-				assert.ok(
-					line.length <= width,
-					`Line exceeds width ${width}: "${line}" (length: ${line.length})`,
+					0,
+					0,
+					defaultMarkdownTheme,
 				);
-			}
 
-			const tableLines = plainLines.filter((line) => line.startsWith("│"));
-			for (const line of tableLines) {
-				const borderCount = line.split("│").length - 1;
-				assert.strictEqual(borderCount, 2, `Expected 2 borders, got ${borderCount}: "${line}"`);
-			}
-		});
+				const width = 20;
+				const lines = markdown.render(width);
+				const joinedOutput = lines.join("\n");
+				assert.ok(
+					joinedOutput.includes("\x1b[33m"),
+					"Inline code should be styled (yellow)",
+				);
+
+				const plainLines = lines.map((line) => stripAnsi(line).trimEnd());
+				for (const line of plainLines) {
+					assert.ok(
+						line.length <= width,
+						`Line exceeds width ${width}: "${line}" (length: ` +
+							`${line.length})`,
+					);
+				}
+
+				const tableLines = plainLines.filter((line) =>
+					line.startsWith("│"),
+				);
+				for (const line of tableLines) {
+					const borderCount = line.split("│").length - 1;
+					assert.strictEqual(
+						borderCount,
+						2,
+						`Expected 2 borders, got ${borderCount}: "${line}"`,
+					);
+				}
+			},
+		);
 
 		it("handle extremely narrow width gracefully", () => {
 			const markdown = new Markdown(
@@ -735,7 +943,7 @@ describe("Markdown component", () => {
 			);
 
 			const lines = markdown.render(15);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
+			const plainLines = lines.map((line) => stripAnsi(line).trimEnd());
 
 			assert.ok(lines.length > 0, "Should produce output");
 
@@ -758,16 +966,22 @@ describe("Markdown component", () => {
 			);
 
 			const lines = markdown.render(80);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
+			const plainLines = lines.map((line) => stripAnsi(line).trimEnd());
 
-			const headerLine = plainLines.find((line) => line.includes("A") && line.includes("B"));
+			const headerLine = plainLines.find(
+				(line) => line.includes("A") && line.includes("B"),
+			);
 			assert.ok(headerLine, "Should have header row");
 			assert.ok(headerLine?.includes("│"), "Header should have borders");
 
-			const separatorLine = plainLines.find((line) => line.includes("├") && line.includes("┼"));
+			const separatorLine = plainLines.find(
+				(line) => line.includes("├") && line.includes("┼"),
+			);
 			assert.ok(separatorLine, "Should have separator row");
 
-			const dataLine = plainLines.find((line) => line.includes("1") && line.includes("2"));
+			const dataLine = plainLines.find(
+				(line) => line.includes("1") && line.includes("2"),
+			);
 			assert.ok(dataLine, "Should have data row");
 		});
 
@@ -782,7 +996,7 @@ describe("Markdown component", () => {
 			);
 
 			const lines = markdown.render(40);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
+			const plainLines = lines.map((line) => stripAnsi(line).trimEnd());
 
 			for (const line of plainLines) {
 				assert.ok(
@@ -792,28 +1006,36 @@ describe("Markdown component", () => {
 			}
 
 			const tableRow = plainLines.find((line) => line.includes("│"));
-			assert.ok(tableRow?.startsWith("  "), "Table should have left padding");
+			assert.ok(
+				tableRow?.startsWith("  "),
+				"Table should have left padding",
+			);
 		});
 
-		it("not add a trailing blank line when table is the last rendered block", () => {
-			const markdown = new Markdown(
-				`| Name |
+		it(
+			"not add a trailing blank line when " +
+				"table is the last rendered block",
+			() => {
+				const markdown = new Markdown(
+					`| Name |
 | --- |
 | Alice |`,
-				0,
-				0,
-				defaultMarkdownTheme,
-			);
+					0,
+					0,
+					defaultMarkdownTheme,
+				);
 
-			const lines = markdown.render(80);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
+				const lines = markdown.render(80);
+				const plainLines = lines.map((line) => stripAnsi(line).trimEnd());
 
-			assert.notStrictEqual(
-				plainLines.at(-1),
-				"",
-				`Expected table to end without a blank line: ${JSON.stringify(plainLines)}`,
-			);
-		});
+				assert.notStrictEqual(
+					plainLines.at(-1),
+					"",
+					`Expected table to end without a blank line: ` +
+						`${JSON.stringify(plainLines)}`,
+				);
+			},
+		);
 	});
 
 	describe("Combined features", () => {
@@ -834,11 +1056,13 @@ describe("Markdown component", () => {
 			);
 
 			const lines = markdown.render(80);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""));
+			const plainLines = lines.map((line) => stripAnsi(line));
 
 			assert.ok(plainLines.some((line) => line.includes("Test Document")));
 			assert.ok(plainLines.some((line) => line.includes("• Item 1")));
-			assert.ok(plainLines.some((line) => line.includes("    • Nested item")));
+			assert.ok(
+				plainLines.some((line) => line.includes("    • Nested item")),
+			);
 			assert.ok(plainLines.some((line) => line.includes("Col1")));
 			assert.ok(plainLines.some((line) => line.includes("│")));
 		});
@@ -854,27 +1078,43 @@ describe("Markdown component", () => {
 				defaultMarkdownTheme,
 			);
 
-			const lines = markdown.render(80).map((line) => stripAnsi(line).trimEnd());
+			const lines = markdown
+				.render(80)
+				.map((line) => stripAnsi(line).trimEnd());
 
-			assert.deepStrictEqual(lines, ["A map ℂ³ → ℂ³, xy, x-y, -x, 1/2, →, and s → ∞."]);
+			assert.deepStrictEqual(lines, [
+				"A map ℂ³ → ℂ³, xy, x-y, -x, 1/2, →, and s → ∞.",
+			]);
 		});
 
-		it("renders display dollar delimiters without Markdown escape corruption", () => {
-			const markdown = new Markdown(
-				String.raw`Before
+		it(
+			"renders display dollar delimiters without Markdown escape " +
+				"corruption",
+			() => {
+				const markdown = new Markdown(
+					String.raw`Before
 
 $$\{3x+2y,\; x \in \{0, \pm 1\}\}$$
 
 after`,
-				0,
-				0,
-				defaultMarkdownTheme,
-			);
+					0,
+					0,
+					defaultMarkdownTheme,
+				);
 
-			const lines = markdown.render(80).map((line) => stripAnsi(line).trimEnd());
+				const lines = markdown
+					.render(80)
+					.map((line) => stripAnsi(line).trimEnd());
 
-			assert.deepStrictEqual(lines, ["Before", "", "{3x+2y, x ∈ {0, ± 1}}", "", "after"]);
-		});
+				assert.deepStrictEqual(lines, [
+					"Before",
+					"",
+					"{3x+2y, x ∈ {0, ± 1}}",
+					"",
+					"after",
+				]);
+			},
+		);
 
 		it("renders display bracket delimiters", () => {
 			const markdown = new Markdown(
@@ -890,7 +1130,9 @@ after`,
 				defaultMarkdownTheme,
 			);
 
-			const lines = markdown.render(80).map((line) => stripAnsi(line).trimEnd());
+			const lines = markdown
+				.render(80)
+				.map((line) => stripAnsi(line).trimEnd());
 
 			assert.deepStrictEqual(lines, [
 				"Before",
@@ -919,7 +1161,9 @@ A=
 				defaultMarkdownTheme,
 			);
 
-			const lines = markdown.render(80).map((line) => stripAnsi(line).trimEnd());
+			const lines = markdown
+				.render(80)
+				.map((line) => stripAnsi(line).trimEnd());
 
 			assert.deepStrictEqual(lines, [
 				"Consider the matrix",
@@ -939,7 +1183,9 @@ A=
 				defaultMarkdownTheme,
 			);
 
-			const lines = markdown.render(80).map((line) => stripAnsi(line).trimEnd());
+			const lines = markdown
+				.render(80)
+				.map((line) => stripAnsi(line).trimEnd());
 
 			assert.deepStrictEqual(lines, [
 				"     (sin x)/x-1",
@@ -960,29 +1206,45 @@ A=
 				defaultMarkdownTheme,
 			);
 
-			const lines = markdown.render(80).map((line) => stripAnsi(line).trimEnd());
+			const lines = markdown
+				.render(80)
+				.map((line) => stripAnsi(line).trimEnd());
 			const output = lines.join("\n");
 
 			assert.ok(output.includes("• Formula: F₁ = u²"));
 			assert.ok(output.includes("│ ℂ³"));
 		});
 
-		it("does not treat currency, shell variables, or code spans as math", () => {
-			const source = "Costs $5 and $10 or $8k–$12k; use `$x$`, $HOME, and $" + "{PATH}.";
-			const markdown = new Markdown(source, 0, 0, defaultMarkdownTheme);
+		it(
+			"does not treat currency, shell " + "variables, or code spans as math",
+			() => {
+				const source =
+					"Costs $5 and $10 or $8k–$12k; use `$x$`, $HOME, and $" +
+					"{PATH}.";
+				const markdown = new Markdown(source, 0, 0, defaultMarkdownTheme);
 
-			const lines = markdown.render(80).map((line) => stripAnsi(line).trimEnd());
+				const lines = markdown
+					.render(80)
+					.map((line) => stripAnsi(line).trimEnd());
 
-			assert.deepStrictEqual(lines, [
-				"Costs $5 and $10 or $8k–$12k; use $x$, $HOME, and $" + "{PATH}.",
-			]);
+				assert.deepStrictEqual(lines, [
+					"Costs $5 and $10 or $8k–$12k; use $x$, $HOME, and $" +
+						"{PATH}.",
+				]);
 
-			const shellVariables = "Paths: $HOME/$USER and $XDG_CONFIG_HOME/$APP_CONFIG";
-			const shellLines = new Markdown(shellVariables, 0, 0, defaultMarkdownTheme)
-				.render(80)
-				.map((line) => stripAnsi(line).trimEnd());
-			assert.deepStrictEqual(shellLines, [shellVariables]);
-		});
+				const shellVariables =
+					"Paths: $HOME/$USER and $XDG_CONFIG_HOME/$APP_CONFIG";
+				const shellLines = new Markdown(
+					shellVariables,
+					0,
+					0,
+					defaultMarkdownTheme,
+				)
+					.render(80)
+					.map((line) => stripAnsi(line).trimEnd());
+				assert.deepStrictEqual(shellLines, [shellVariables]);
+			},
+		);
 
 		it("preserves unsupported and incomplete LaTeX exactly", () => {
 			const cases = [
@@ -992,13 +1254,20 @@ A=
 
 			for (const source of cases) {
 				const markdown = new Markdown(source, 0, 0, defaultMarkdownTheme);
-				const lines = markdown.render(80).map((line) => stripAnsi(line).trimEnd());
+				const lines = markdown
+					.render(80)
+					.map((line) => stripAnsi(line).trimEnd());
 				assert.deepStrictEqual(lines, [source]);
 			}
 		});
 
 		it("preserves incomplete backslash delimiters while streaming", () => {
-			const inline = new Markdown(String.raw`Map \(\mathbb{C}^3`, 0, 0, defaultMarkdownTheme);
+			const inline = new Markdown(
+				String.raw`Map \(\mathbb{C}^3`,
+				0,
+				0,
+				defaultMarkdownTheme,
+			);
 			assert.deepStrictEqual(
 				inline.render(80).map((line) => stripAnsi(line).trimEnd()),
 				[String.raw`Map \(\mathbb{C}^3`],
@@ -1011,19 +1280,28 @@ A=
 			);
 		});
 
-		it("does not render LaTeX inside escaped delimiters or code fences", () => {
-			const source = [
-				String.raw`Escaped \$x-y\$.`,
-				"",
-				"```text",
-				String.raw`$\mathbb{C}^3$`,
-				"```",
-			].join("\n");
-			const markdown = new Markdown(source, 0, 0, defaultMarkdownTheme);
-			const lines = markdown.render(80).map((line) => stripAnsi(line).trimEnd());
+		it(
+			"does not render LaTeX inside " + "escaped delimiters or code fences",
+			() => {
+				const source = [
+					String.raw`Escaped \$x-y\$.`,
+					"",
+					"```text",
+					String.raw`$\mathbb{C}^3$`,
+					"```",
+				].join("\n");
+				const markdown = new Markdown(source, 0, 0, defaultMarkdownTheme);
+				const lines = markdown
+					.render(80)
+					.map((line) => stripAnsi(line).trimEnd());
 
-			assert.deepStrictEqual(lines, ["Escaped $x-y$.", "", "  $\\mathbb{C}^3$"]);
-		});
+				assert.deepStrictEqual(lines, [
+					"Escaped $x-y$.",
+					"",
+					"  $\\mathbb{C}^3$",
+				]);
+			},
+		);
 
 		it("allows LaTeX rendering to be disabled", () => {
 			const markdown = new Markdown(
@@ -1057,37 +1335,62 @@ Inline \(A_{sf}\)`,
 			);
 		});
 
-		it("switches from raw to rendered math when a streamed delimiter closes", () => {
-			const markdown = new Markdown(String.raw`Map $\mathbb{C}^3`, 0, 0, defaultMarkdownTheme);
-			assert.deepStrictEqual(
-				markdown.render(80).map((line) => stripAnsi(line).trimEnd()),
-				[String.raw`Map $\mathbb{C}^3`],
-			);
+		it(
+			"switches from raw to rendered math " +
+				"when a streamed delimiter closes",
+			() => {
+				const markdown = new Markdown(
+					String.raw`Map $\mathbb{C}^3`,
+					0,
+					0,
+					defaultMarkdownTheme,
+				);
+				assert.deepStrictEqual(
+					markdown.render(80).map((line) => stripAnsi(line).trimEnd()),
+					[String.raw`Map $\mathbb{C}^3`],
+				);
 
-			markdown.setText(String.raw`Map $\mathbb{C}^3$`);
+				markdown.setText(String.raw`Map $\mathbb{C}^3$`);
 
-			assert.deepStrictEqual(
-				markdown.render(80).map((line) => stripAnsi(line).trimEnd()),
-				["Map ℂ³"],
-			);
-		});
+				assert.deepStrictEqual(
+					markdown.render(80).map((line) => stripAnsi(line).trimEnd()),
+					["Map ℂ³"],
+				);
+			},
+		);
 	});
 
 	describe("Backslash escapes", () => {
 		it("normalize escaped punctuation by default", () => {
-			const markdown = new Markdown(String.raw`"\"`, 0, 0, defaultMarkdownTheme);
+			const markdown = new Markdown(
+				String.raw`"\"`,
+				0,
+				0,
+				defaultMarkdownTheme,
+			);
 
-			const lines = markdown.render(80).map((line) => stripAnsi(line).trimEnd());
+			const lines = markdown
+				.render(80)
+				.map((line) => stripAnsi(line).trimEnd());
 
 			assert.deepStrictEqual(lines, [`""`]);
 		});
 
 		it("preserve source backslash escapes when configured", () => {
-			const markdown = new Markdown(String.raw`"\"`, 0, 0, defaultMarkdownTheme, undefined, {
-				preserveBackslashEscapes: true,
-			});
+			const markdown = new Markdown(
+				String.raw`"\"`,
+				0,
+				0,
+				defaultMarkdownTheme,
+				undefined,
+				{
+					preserveBackslashEscapes: true,
+				},
+			);
 
-			const lines = markdown.render(80).map((line) => stripAnsi(line).trimEnd());
+			const lines = markdown
+				.render(80)
+				.map((line) => stripAnsi(line).trimEnd());
 
 			assert.deepStrictEqual(lines, [String.raw`"\"`]);
 		});
@@ -1111,7 +1414,10 @@ Inline \(A_{sf}\)`,
 
 			assert.ok(joinedOutput.includes("inline code"));
 
-			assert.ok(joinedOutput.includes("\x1b[90m"), "Should have gray color code");
+			assert.ok(
+				joinedOutput.includes("\x1b[90m"),
+				"Should have gray color code",
+			);
 			assert.ok(joinedOutput.includes("\x1b[3m"), "Should have italic code");
 
 			const hasCodeColor = joinedOutput.includes("\x1b[33m");
@@ -1135,90 +1441,101 @@ Inline \(A_{sf}\)`,
 
 			assert.ok(joinedOutput.includes("bold text"));
 
-			assert.ok(joinedOutput.includes("\x1b[90m"), "Should have gray color code");
+			assert.ok(
+				joinedOutput.includes("\x1b[90m"),
+				"Should have gray color code",
+			);
 			assert.ok(joinedOutput.includes("\x1b[3m"), "Should have italic code");
 
 			assert.ok(joinedOutput.includes("\x1b[1m"), "Should have bold code");
 		});
 
-		it("not leak styles into following lines when rendered in TUI", async () => {
-			class MarkdownWithInput implements Component {
-				public markdownLineCount = 0;
-				private readonly markdown: Markdown;
+		it(
+			"not leak styles into following " + "lines when rendered in TUI",
+			async () => {
+				class MarkdownWithInput implements Component {
+					public markdownLineCount = 0;
+					private readonly markdown: Markdown;
 
-				constructor(markdown: Markdown) {
-					this.markdown = markdown;
+					constructor(markdown: Markdown) {
+						this.markdown = markdown;
+					}
+
+					render(width: number): string[] {
+						const lines = this.markdown.render(width);
+						this.markdownLineCount = lines.length;
+						return [...lines, "INPUT"];
+					}
+
+					invalidate(): void {
+						this.markdown.invalidate();
+					}
 				}
 
-				render(width: number): string[] {
-					const lines = this.markdown.render(width);
-					this.markdownLineCount = lines.length;
-					return [...lines, "INPUT"];
-				}
+				const markdown = new Markdown(
+					"This is thinking with `inline code`",
+					1,
+					0,
+					defaultMarkdownTheme,
+					{
+						color: (text) => chalk.gray(text),
+						italic: true,
+					},
+				);
 
-				invalidate(): void {
-					this.markdown.invalidate();
-				}
-			}
+				const terminal = new VirtualTerminal(80, 6);
+				const tui: TUI = new MainScreen(terminal);
+				const component = new MarkdownWithInput(markdown);
+				tui.addChild(component);
+				tui.start();
+				await terminal.waitForRender();
 
-			const markdown = new Markdown(
-				"This is thinking with `inline code`",
-				1,
-				0,
-				defaultMarkdownTheme,
-				{
-					color: (text) => chalk.gray(text),
-					italic: true,
-				},
-			);
-
-			const terminal = new VirtualTerminal(80, 6);
-			const tui: TUI = new MainScreen(terminal);
-			const component = new MarkdownWithInput(markdown);
-			tui.addChild(component);
-			tui.start();
-			await terminal.waitForRender();
-
-			assert.ok(component.markdownLineCount > 0);
-			const inputRow = component.markdownLineCount;
-			assert.strictEqual(getCell(terminal, inputRow, 0).isItalic(), 0);
-			tui.stop();
-		});
+				assert.ok(component.markdownLineCount > 0);
+				const inputRow = component.markdownLineCount;
+				assert.strictEqual(getCell(terminal, inputRow, 0).isItalic(), 0);
+				tui.stop();
+			},
+		);
 	});
 
 	describe("Spacing after code blocks", () => {
-		it("save only one blank line between code block and following paragraph", () => {
-			const markdown = new Markdown(
-				`hello world
+		it(
+			"save only one blank line between " +
+				"code block and following paragraph",
+			() => {
+				const markdown = new Markdown(
+					`hello world
 
 \`\`\`js
 const hello = "world";
 \`\`\`
 
 again, hello world`,
-				0,
-				0,
-				defaultMarkdownTheme,
-			);
+					0,
+					0,
+					defaultMarkdownTheme,
+				);
 
-			const lines = markdown.render(80);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
+				const lines = markdown.render(80);
+				const plainLines = lines.map((line) => stripAnsi(line).trimEnd());
 
-			const codeLineIndex = plainLines.findIndex((line) =>
-				line.includes('const hello = "world";'),
-			);
-			assert.ok(codeLineIndex !== -1, "Should have code content");
+				const codeLineIndex = plainLines.findIndex((line) =>
+					line.includes('const hello = "world";'),
+				);
+				assert.ok(codeLineIndex !== -1, "Should have code content");
 
-			const afterCode = plainLines.slice(codeLineIndex + 1);
-			const emptyLineCount = afterCode.findIndex((line) => line !== "");
+				const afterCode = plainLines.slice(codeLineIndex + 1);
+				const emptyLineCount = afterCode.findIndex((line) => line !== "");
 
-			assert.strictEqual(
-				emptyLineCount,
-				1,
-				`Expected 1 empty line after code block, but found ${emptyLineCount}. ` +
-					`Lines after code: ${JSON.stringify(afterCode.slice(0, 5))}`,
-			);
-		});
+				assert.strictEqual(
+					emptyLineCount,
+					1,
+					`Expected 1 empty line after code block, but found ` +
+						`${emptyLineCount}. ` +
+						`Lines after code: ${JSON.stringify(afterCode.slice(0, 5))}`,
+				);
+			},
+		);
 
 		it("normalize paragraph and code block spacing to one blank line", () => {
 			const cases = [
@@ -1235,12 +1552,18 @@ code block
 
 more text`,
 			];
-			const expectedLines = ["hello this is text", "", "  code block", "", "more text"];
+			const expectedLines = [
+				"hello this is text",
+				"",
+				"  code block",
+				"",
+				"more text",
+			];
 
 			for (const text of cases) {
 				const markdown = new Markdown(text, 0, 0, defaultMarkdownTheme);
 				const lines = markdown.render(80);
-				const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
+				const plainLines = lines.map((line) => stripAnsi(line).trimEnd());
 
 				assert.deepStrictEqual(
 					plainLines,
@@ -1250,193 +1573,264 @@ more text`,
 			}
 		});
 
-		it("not add a trailing blank line when code block is the last rendered block", () => {
-			const cases = [
-				"```js\nconst hello = 'world';\n```",
-				"hello world\n\n```js\nconst hello = 'world';\n```",
-			];
+		it(
+			"not add a trailing blank line when code block is the last rendered " +
+				"block",
+			() => {
+				const cases = [
+					"```js\nconst hello = 'world';\n```",
+					"hello world\n\n```js\nconst hello = 'world';\n```",
+				];
 
-			for (const text of cases) {
-				const markdown = new Markdown(text, 0, 0, defaultMarkdownTheme);
-				const lines = markdown.render(80);
-				const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
+				for (const text of cases) {
+					const markdown = new Markdown(text, 0, 0, defaultMarkdownTheme);
+					const lines = markdown.render(80);
+					const plainLines = lines.map((line) =>
+						stripAnsi(line).trimEnd(),
+					);
 
-				assert.notStrictEqual(
-					plainLines.at(-1),
-					"",
-					`Expected code block to end without a blank line: ${JSON.stringify(plainLines)}`,
-				);
-			}
-		});
+					assert.notStrictEqual(
+						plainLines.at(-1),
+						"",
+						`Expected code block to end without a blank line: ` +
+							`${JSON.stringify(plainLines)}`,
+					);
+				}
+			},
+		);
 	});
 
 	describe("Spacing after dividers", () => {
-		it("save only one blank line between divider and following paragraph", () => {
-			const markdown = new Markdown(
-				`hello world
+		it(
+			"save only one blank line between " +
+				"divider and following paragraph",
+			() => {
+				const markdown = new Markdown(
+					`hello world
 
 ---
 
 again, hello world`,
-				0,
-				0,
-				defaultMarkdownTheme,
-			);
+					0,
+					0,
+					defaultMarkdownTheme,
+				);
 
-			const lines = markdown.render(80);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
+				const lines = markdown.render(80);
+				const plainLines = lines.map((line) => stripAnsi(line).trimEnd());
 
-			const dividerIndex = plainLines.findIndex((line) => line.includes("─"));
-			assert.ok(dividerIndex !== -1, "Should have divider");
+				const dividerIndex = plainLines.findIndex((line) =>
+					line.includes("─"),
+				);
+				assert.ok(dividerIndex !== -1, "Should have divider");
 
-			const afterDivider = plainLines.slice(dividerIndex + 1);
-			const emptyLineCount = afterDivider.findIndex((line) => line !== "");
+				const afterDivider = plainLines.slice(dividerIndex + 1);
+				const emptyLineCount = afterDivider.findIndex(
+					(line) => line !== "",
+				);
 
-			assert.strictEqual(
-				emptyLineCount,
-				1,
-				`Expected 1 empty line after divider, but found ${emptyLineCount}. ` +
-					`Lines after divider: ${JSON.stringify(afterDivider.slice(0, 5))}`,
-			);
-		});
+				assert.strictEqual(
+					emptyLineCount,
+					1,
+					`Expected 1 empty line after divider, but found ` +
+						`${emptyLineCount}. ` +
+						`Lines after divider: ` +
+						`${JSON.stringify(afterDivider.slice(0, 5))}`,
+				);
+			},
+		);
 
-		it("not add a trailing blank line when divider is the last rendered block", () => {
-			const markdown = new Markdown("---", 0, 0, defaultMarkdownTheme);
-			const lines = markdown.render(80);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
+		it(
+			"not add a trailing blank line when divider is the last rendered " +
+				"block",
+			() => {
+				const markdown = new Markdown("---", 0, 0, defaultMarkdownTheme);
+				const lines = markdown.render(80);
+				const plainLines = lines.map((line) => stripAnsi(line).trimEnd());
 
-			assert.notStrictEqual(
-				plainLines.at(-1),
-				"",
-				`Expected divider to end without a blank line: ${JSON.stringify(plainLines)}`,
-			);
-		});
+				assert.notStrictEqual(
+					plainLines.at(-1),
+					"",
+					`Expected divider to end without a blank line: ` +
+						`${JSON.stringify(plainLines)}`,
+				);
+			},
+		);
 	});
 
 	describe("Spacing after headings", () => {
-		it("save only one blank line between heading and following paragraph", () => {
-			const markdown = new Markdown(
-				`# Hello
+		it(
+			"save only one blank line between " +
+				"heading and following paragraph",
+			() => {
+				const markdown = new Markdown(
+					`# Hello
 
 This is a paragraph`,
-				0,
-				0,
-				defaultMarkdownTheme,
-			);
+					0,
+					0,
+					defaultMarkdownTheme,
+				);
 
-			const lines = markdown.render(80);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
+				const lines = markdown.render(80);
+				const plainLines = lines.map((line) => stripAnsi(line).trimEnd());
 
-			const headingIndex = plainLines.findIndex((line) => line.includes("Hello"));
-			assert.ok(headingIndex !== -1, "Should have heading");
+				const headingIndex = plainLines.findIndex((line) =>
+					line.includes("Hello"),
+				);
+				assert.ok(headingIndex !== -1, "Should have heading");
 
-			const afterHeading = plainLines.slice(headingIndex + 1);
-			const emptyLineCount = afterHeading.findIndex((line) => line !== "");
+				const afterHeading = plainLines.slice(headingIndex + 1);
+				const emptyLineCount = afterHeading.findIndex(
+					(line) => line !== "",
+				);
 
-			assert.strictEqual(
-				emptyLineCount,
-				1,
-				`Expected 1 empty line after heading, but found ${emptyLineCount}. ` +
-					`Lines after heading: ${JSON.stringify(afterHeading.slice(0, 5))}`,
-			);
-		});
+				assert.strictEqual(
+					emptyLineCount,
+					1,
+					`Expected 1 empty line after heading, but found ` +
+						`${emptyLineCount}. ` +
+						`Lines after heading: ` +
+						`${JSON.stringify(afterHeading.slice(0, 5))}`,
+				);
+			},
+		);
 
-		it("not add a trailing blank line when heading is the last rendered block", () => {
-			const markdown = new Markdown("# Hello", 0, 0, defaultMarkdownTheme);
-			const lines = markdown.render(80);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
+		it(
+			"not add a trailing blank line when heading is the last rendered " +
+				"block",
+			() => {
+				const markdown = new Markdown(
+					"# Hello",
+					0,
+					0,
+					defaultMarkdownTheme,
+				);
+				const lines = markdown.render(80);
+				const plainLines = lines.map((line) => stripAnsi(line).trimEnd());
 
-			assert.notStrictEqual(
-				plainLines.at(-1),
-				"",
-				`Expected heading to end without a blank line: ${JSON.stringify(plainLines)}`,
-			);
-		});
+				assert.notStrictEqual(
+					plainLines.at(-1),
+					"",
+					`Expected heading to end without a blank line: ` +
+						`${JSON.stringify(plainLines)}`,
+				);
+			},
+		);
 	});
 
 	describe("Spacing after blockquotes", () => {
-		it("save only one blank line between blockquote and following paragraph", () => {
-			const markdown = new Markdown(
-				`hello world
+		it(
+			"save only one blank line between " +
+				"blockquote and following paragraph",
+			() => {
+				const markdown = new Markdown(
+					`hello world
 
 > This is a quote
 
 again, hello world`,
-				0,
-				0,
-				defaultMarkdownTheme,
-			);
+					0,
+					0,
+					defaultMarkdownTheme,
+				);
 
-			const lines = markdown.render(80);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
+				const lines = markdown.render(80);
+				const plainLines = lines.map((line) => stripAnsi(line).trimEnd());
 
-			const quoteIndex = plainLines.findIndex((line) => line.includes("This is a quote"));
-			assert.ok(quoteIndex !== -1, "Should have blockquote");
+				const quoteIndex = plainLines.findIndex((line) =>
+					line.includes("This is a quote"),
+				);
+				assert.ok(quoteIndex !== -1, "Should have blockquote");
 
-			const afterQuote = plainLines.slice(quoteIndex + 1);
-			const emptyLineCount = afterQuote.findIndex((line) => line !== "");
+				const afterQuote = plainLines.slice(quoteIndex + 1);
+				const emptyLineCount = afterQuote.findIndex((line) => line !== "");
 
-			assert.strictEqual(
-				emptyLineCount,
-				1,
-				`Expected 1 empty line after blockquote, but found ${emptyLineCount}. ` +
-					`Lines after quote: ${JSON.stringify(afterQuote.slice(0, 5))}`,
-			);
-		});
+				assert.strictEqual(
+					emptyLineCount,
+					1,
+					`Expected 1 empty line after blockquote, but found ` +
+						`${emptyLineCount}. ` +
+						`Lines after quote: ${JSON.stringify(afterQuote.slice(0, 5))}`,
+				);
+			},
+		);
 
-		it("not add a trailing blank line when blockquote is the last rendered block", () => {
-			const markdown = new Markdown("> This is a quote", 0, 0, defaultMarkdownTheme);
-			const lines = markdown.render(80);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
+		it(
+			"not add a trailing blank line when blockquote is the last rendered " +
+				"block",
+			() => {
+				const markdown = new Markdown(
+					"> This is a quote",
+					0,
+					0,
+					defaultMarkdownTheme,
+				);
+				const lines = markdown.render(80);
+				const plainLines = lines.map((line) => stripAnsi(line).trimEnd());
 
-			assert.notStrictEqual(
-				plainLines.at(-1),
-				"",
-				`Expected blockquote to end without a blank line: ${JSON.stringify(plainLines)}`,
-			);
-		});
+				assert.notStrictEqual(
+					plainLines.at(-1),
+					"",
+					`Expected blockquote to end without a blank line: ` +
+						`${JSON.stringify(plainLines)}`,
+				);
+			},
+		);
 	});
 
 	describe("Blockquotes with multiline content", () => {
-		it("apply consistent styling to all lines in lazy continuation blockquote", () => {
-			const markdown = new Markdown(
-				`>Foo
+		it(
+			"apply consistent styling to all lines in lazy continuation " +
+				"blockquote",
+			() => {
+				const markdown = new Markdown(
+					`>Foo
 bar`,
-				0,
-				0,
-				defaultMarkdownTheme,
-				{
-					color: (text) => chalk.magenta(text),
-				},
-			);
+					0,
+					0,
+					defaultMarkdownTheme,
+					{
+						color: (text) => chalk.magenta(text),
+					},
+				);
 
-			const lines = markdown.render(80);
+				const lines = markdown.render(80);
 
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""));
-			const quotedLines = plainLines.filter((line) => line.startsWith("│ "));
-			assert.strictEqual(
-				quotedLines.length,
-				2,
-				`Expected 2 quoted lines, got: ${JSON.stringify(plainLines)}`,
-			);
+				const plainLines = lines.map((line) => stripAnsi(line));
+				const quotedLines = plainLines.filter((line) =>
+					line.startsWith("│ "),
+				);
+				assert.strictEqual(
+					quotedLines.length,
+					2,
+					`Expected 2 quoted lines, got: ${JSON.stringify(plainLines)}`,
+				);
 
-			const fooLine = lines.find((line) => line.includes("Foo"));
-			const barLine = lines.find((line) => line.includes("bar"));
-			assert.ok(fooLine, "Should have Foo line");
-			assert.ok(barLine, "Should have bar line");
+				const fooLine = lines.find((line) => line.includes("Foo"));
+				const barLine = lines.find((line) => line.includes("bar"));
+				assert.ok(fooLine, "Should have Foo line");
+				assert.ok(barLine, "Should have bar line");
 
-			assert.ok(fooLine?.includes("\x1b[3m"), `Foo line should have italic: ${fooLine}`);
-			assert.ok(barLine?.includes("\x1b[3m"), `bar line should have italic: ${barLine}`);
+				assert.ok(
+					fooLine?.includes("\x1b[3m"),
+					`Foo line should have italic: ${fooLine}`,
+				);
+				assert.ok(
+					barLine?.includes("\x1b[3m"),
+					`bar line should have italic: ${barLine}`,
+				);
 
-			assert.ok(
-				!fooLine?.includes("\x1b[35m"),
-				`Foo line should NOT have magenta color: ${fooLine}`,
-			);
-			assert.ok(
-				!barLine?.includes("\x1b[35m"),
-				`bar line should NOT have magenta color: ${barLine}`,
-			);
-		});
+				assert.ok(
+					!fooLine?.includes("\x1b[35m"),
+					`Foo line should NOT have magenta color: ${fooLine}`,
+				);
+				assert.ok(
+					!barLine?.includes("\x1b[35m"),
+					`bar line should NOT have magenta color: ${barLine}`,
+				);
+			},
+		);
 
 		it("apply consistent styling to explicit multiline blockquote", () => {
 			const markdown = new Markdown(
@@ -1452,7 +1846,7 @@ bar`,
 
 			const lines = markdown.render(80);
 
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""));
+			const plainLines = lines.map((line) => stripAnsi(line));
 			const quotedLines = plainLines.filter((line) => line.startsWith("│ "));
 			assert.strictEqual(
 				quotedLines.length,
@@ -1462,8 +1856,14 @@ bar`,
 
 			const fooLine = lines.find((line) => line.includes("Foo"));
 			const barLine = lines.find((line) => line.includes("bar"));
-			assert.ok(fooLine?.includes("\x1b[3m"), `Foo line should have italic: ${fooLine}`);
-			assert.ok(barLine?.includes("\x1b[3m"), `bar line should have italic: ${barLine}`);
+			assert.ok(
+				fooLine?.includes("\x1b[3m"),
+				`Foo line should have italic: ${fooLine}`,
+			);
+			assert.ok(
+				barLine?.includes("\x1b[3m"),
+				`bar line should have italic: ${barLine}`,
+			);
 
 			assert.ok(
 				!fooLine?.includes("\x1b[36m"),
@@ -1485,7 +1885,7 @@ bar`,
 			);
 
 			const lines = markdown.render(80);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""));
+			const plainLines = lines.map((line) => stripAnsi(line));
 			const quotedLines = plainLines.filter((line) => line.startsWith("│ "));
 
 			assert.ok(
@@ -1498,30 +1898,52 @@ bar`,
 			);
 		});
 
-		it("wrap long blockquote lines and add border to each wrapped line", () => {
-			const longText =
-				"This is a very long blockquote line that should wrap to multiple lines when rendered";
-			const markdown = new Markdown(`> ${longText}`, 0, 0, defaultMarkdownTheme);
+		it(
+			"wrap long blockquote lines and " + "add border to each wrapped line",
+			() => {
+				const longText =
+					"This is a very long blockquote line that should wrap to multiple " +
+					"lines when rendered";
+				const markdown = new Markdown(
+					`> ${longText}`,
+					0,
+					0,
+					defaultMarkdownTheme,
+				);
 
-			const lines = markdown.render(30);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
+				const lines = markdown.render(30);
+				const plainLines = lines.map((line) => stripAnsi(line).trimEnd());
 
-			const contentLines = plainLines.filter((line) => line.length > 0);
+				const contentLines = plainLines.filter((line) => line.length > 0);
 
-			assert.ok(
-				contentLines.length > 1,
-				`Expected multiple wrapped lines, got: ${JSON.stringify(contentLines)}`,
-			);
+				assert.ok(
+					contentLines.length > 1,
+					`Expected multiple wrapped lines, got: ` +
+						`${JSON.stringify(contentLines)}`,
+				);
 
-			for (const line of contentLines) {
-				assert.ok(line.startsWith("│ "), `Wrapped line should have quote border: "${line}"`);
-			}
+				for (const line of contentLines) {
+					assert.ok(
+						line.startsWith("│ "),
+						`Wrapped line should have quote border: "${line}"`,
+					);
+				}
 
-			const allText = contentLines.join(" ");
-			assert.ok(allText.includes("very long"), "Should preserve 'very long'");
-			assert.ok(allText.includes("blockquote"), "Should preserve 'blockquote'");
-			assert.ok(allText.includes("multiple"), "Should preserve 'multiple'");
-		});
+				const allText = contentLines.join(" ");
+				assert.ok(
+					allText.includes("very long"),
+					"Should preserve 'very long'",
+				);
+				assert.ok(
+					allText.includes("blockquote"),
+					"Should preserve 'blockquote'",
+				);
+				assert.ok(
+					allText.includes("multiple"),
+					"Should preserve 'multiple'",
+				);
+			},
+		);
 
 		it("properly indent wrapped blockquote lines with styling", () => {
 			const markdown = new Markdown(
@@ -1536,12 +1958,15 @@ bar`,
 			);
 
 			const lines = markdown.render(25);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
+			const plainLines = lines.map((line) => stripAnsi(line).trimEnd());
 
 			const contentLines = plainLines.filter((line) => line.length > 0);
 
 			for (const line of contentLines) {
-				assert.ok(line.startsWith("│ "), `Line should have quote border: "${line}"`);
+				assert.ok(
+					line.startsWith("│ "),
+					`Line should have quote border: "${line}"`,
+				);
 			}
 
 			const allOutput = lines.join("\n");
@@ -1553,35 +1978,51 @@ bar`,
 			);
 		});
 
-		it("render inline formatting inside blockquotes and reapply quote styling after", () => {
-			const markdown = new Markdown(
-				"> Quote with **bold** and `code`",
-				0,
-				0,
-				defaultMarkdownTheme,
-			);
+		it(
+			"render inline formatting inside blockquotes and reapply quote " +
+				"styling after",
+			() => {
+				const markdown = new Markdown(
+					"> Quote with **bold** and `code`",
+					0,
+					0,
+					defaultMarkdownTheme,
+				);
 
-			const lines = markdown.render(80);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""));
+				const lines = markdown.render(80);
+				const plainLines = lines.map((line) => stripAnsi(line));
 
-			assert.ok(
-				plainLines.some((line) => line.startsWith("│ ")),
-				"Should have quote border",
-			);
+				assert.ok(
+					plainLines.some((line) => line.startsWith("│ ")),
+					"Should have quote border",
+				);
 
-			const allPlain = plainLines.join(" ");
-			assert.ok(allPlain.includes("Quote with"), "Should preserve 'Quote with'");
-			assert.ok(allPlain.includes("bold"), "Should preserve 'bold'");
-			assert.ok(allPlain.includes("code"), "Should preserve 'code'");
+				const allPlain = plainLines.join(" ");
+				assert.ok(
+					allPlain.includes("Quote with"),
+					"Should preserve 'Quote with'",
+				);
+				assert.ok(allPlain.includes("bold"), "Should preserve 'bold'");
+				assert.ok(allPlain.includes("code"), "Should preserve 'code'");
 
-			const allOutput = lines.join("\n");
+				const allOutput = lines.join("\n");
 
-			assert.ok(allOutput.includes("\x1b[1m"), "Should have bold styling");
+				assert.ok(
+					allOutput.includes("\x1b[1m"),
+					"Should have bold styling",
+				);
 
-			assert.ok(allOutput.includes("\x1b[33m"), "Should have code styling (yellow)");
+				assert.ok(
+					allOutput.includes("\x1b[33m"),
+					"Should have code styling (yellow)",
+				);
 
-			assert.ok(allOutput.includes("\x1b[3m"), "Should have italic from quote styling");
-		});
+				assert.ok(
+					allOutput.includes("\x1b[3m"),
+					"Should have italic from quote styling",
+				);
+			},
+		);
 	});
 
 	describe("Heading with inline code", () => {
@@ -1596,7 +2037,10 @@ bar`,
 			const lines = markdown.render(80);
 			const joinedOutput = lines.join("\n");
 
-			assert.ok(joinedOutput.includes("\x1b[33m"), "Should have yellow for inline code");
+			assert.ok(
+				joinedOutput.includes("\x1b[33m"),
+				"Should have yellow for inline code",
+			);
 
 			const afterCodeIndex = joinedOutput.indexOf("should not be optional");
 			assert.ok(afterCodeIndex > 0, "Should contain text after inline code");
@@ -1616,7 +2060,12 @@ bar`,
 		});
 
 		it("preserve heading styling after inline code for h1", () => {
-			const markdown = new Markdown("# Title with `code` inside", 0, 0, defaultMarkdownTheme);
+			const markdown = new Markdown(
+				"# Title with `code` inside",
+				0,
+				0,
+				defaultMarkdownTheme,
+			);
 
 			const lines = markdown.render(80);
 			const joinedOutput = lines.join("\n");
@@ -1642,34 +2091,38 @@ bar`,
 			);
 		});
 
-		it("not leak h1 underline into padding when inline code is the last token", async () => {
-			const markdown = new Markdown(
-				"# Important distinction from `open()`",
-				0,
-				0,
-				defaultMarkdownTheme,
-			);
-			const terminal = new VirtualTerminal(80, 4);
-			const tui: TUI = new MainScreen(terminal);
-			tui.addChild(markdown);
-			tui.start();
-			await terminal.waitForRender();
-
-			const renderedLine = markdown.render(80)[0];
-			assert.ok(renderedLine, "Should render heading line");
-			const contentWidth = renderedLine.replace(/\x1b\[[0-9;]*m/g, "").trimEnd().length;
-			assert.ok(contentWidth > 0, "Should have visible heading content");
-
-			for (let col = contentWidth; col < 80; col++) {
-				assert.strictEqual(
-					getCell(terminal, 0, col).isUnderline(),
+		it(
+			"not leak h1 underline into padding when inline code is the last " +
+				"token",
+			async () => {
+				const markdown = new Markdown(
+					"# Important distinction from `open()`",
 					0,
-					`Expected no underline in padding at col ${col}`,
+					0,
+					defaultMarkdownTheme,
 				);
-			}
+				const terminal = new VirtualTerminal(80, 4);
+				const tui: TUI = new MainScreen(terminal);
+				tui.addChild(markdown);
+				tui.start();
+				await terminal.waitForRender();
 
-			tui.stop();
-		});
+				const renderedLine = markdown.render(80)[0];
+				assert.ok(renderedLine, "Should render heading line");
+				const contentWidth = stripAnsi(renderedLine).trimEnd().length;
+				assert.ok(contentWidth > 0, "Should have visible heading content");
+
+				for (let col = contentWidth; col < 80; col++) {
+					assert.strictEqual(
+						getCell(terminal, 0, col).isUnderline(),
+						0,
+						`Expected no underline in padding at col ${col}`,
+					);
+				}
+
+				tui.stop();
+			},
+		);
 
 		it("preserve heading styling after bold text", () => {
 			const markdown = new Markdown(
@@ -1702,14 +2155,25 @@ bar`,
 
 	describe("Strikethrough syntax", () => {
 		it("render ~~text~~ as strikethrough", () => {
-			const markdown = new Markdown("Use ~~strikethrough~~ here", 0, 0, defaultMarkdownTheme);
+			const markdown = new Markdown(
+				"Use ~~strikethrough~~ here",
+				0,
+				0,
+				defaultMarkdownTheme,
+			);
 
 			const lines = markdown.render(80);
 			const joinedOutput = lines.join("\n");
-			const joinedPlain = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, "")).join(" ");
+			const joinedPlain = lines.map((line) => stripAnsi(line)).join(" ");
 
-			assert.ok(joinedOutput.includes("\x1b[9m"), "Should apply strikethrough styling");
-			assert.ok(joinedPlain.includes("strikethrough"), "Should include struck text content");
+			assert.ok(
+				joinedOutput.includes("\x1b[9m"),
+				"Should apply strikethrough styling",
+			);
+			assert.ok(
+				joinedPlain.includes("strikethrough"),
+				"Should include struck text content",
+			);
 			assert.ok(
 				!joinedPlain.includes("~~strikethrough~~"),
 				"Should not render delimiters as text",
@@ -1717,11 +2181,16 @@ bar`,
 		});
 
 		it("keep ~text~ as plain text", () => {
-			const markdown = new Markdown("Use ~strikethrough~ literally", 0, 0, defaultMarkdownTheme);
+			const markdown = new Markdown(
+				"Use ~strikethrough~ literally",
+				0,
+				0,
+				defaultMarkdownTheme,
+			);
 
 			const lines = markdown.render(80);
 			const joinedOutput = lines.join("\n");
-			const joinedPlain = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, "")).join(" ");
+			const joinedPlain = lines.map((line) => stripAnsi(line)).join(" ");
 
 			assert.ok(
 				joinedPlain.includes("~strikethrough~"),
@@ -1749,10 +2218,13 @@ bar`,
 			);
 
 			const lines = markdown.render(80);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""));
+			const plainLines = lines.map((line) => stripAnsi(line));
 			const joinedPlain = plainLines.join(" ");
 
-			assert.ok(joinedPlain.includes("user@example.com"), "Should contain email");
+			assert.ok(
+				joinedPlain.includes("user@example.com"),
+				"Should contain email",
+			);
 			assert.ok(
 				!joinedPlain.includes("mailto:"),
 				"Should not show mailto: prefix for autolinked emails",
@@ -1769,10 +2241,11 @@ bar`,
 			);
 
 			const lines = markdown.render(80);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""));
+			const plainLines = lines.map((line) => stripAnsi(line));
 			const joinedPlain = plainLines.join(" ");
 
-			const urlCount = (joinedPlain.match(/https:\/\/example\.com/g) || []).length;
+			const urlCount = (joinedPlain.match(/https:\/\/example\.com/g) || [])
+				.length;
 			assert.strictEqual(urlCount, 1, "URL should appear exactly once");
 		});
 
@@ -1781,17 +2254,22 @@ bar`,
 			for (const hyperlinks of [true, false]) {
 				setCapabilities({ images: null, trueColor: false, hyperlinks });
 				const markdown = new Markdown(
-					`before ${osc52} after [x](<http://a${osc52}>) \`code${osc52}\`\n\n` +
+					`before ${osc52} after [x](<http://a${osc52}>) ` +
+						`\`code${osc52}\`\n\n` +
 						`\`\`\`\nblock${osc52}\n\`\`\``,
 					0,
 					0,
 					defaultMarkdownTheme,
 				);
 				const output = markdown.render(80).join("\n");
-				const leftover = output
-					.replace(/\x1b\[[0-9;]*m/g, "")
-					.replace(/\x1b\]8;;[^\x07\x1b]*\x1b\\/g, "");
-				assert.ok(!/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(leftover), `hyperlinks=${hyperlinks}`);
+				const leftover = stripAnsi(output).replace(
+					/\x1b\]8;;[^\x07\x1b]*\x1b\\/g,
+					"",
+				);
+				assert.ok(
+					!/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(leftover),
+					`hyperlinks=${hyperlinks}`,
+				);
 				assert.ok(!output.includes("\x07"), `hyperlinks=${hyperlinks}`);
 			}
 		});
@@ -1806,62 +2284,92 @@ bar`,
 			);
 
 			const lines = markdown.render(80);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""));
+			const plainLines = lines.map((line) => stripAnsi(line));
 			const joinedPlain = plainLines.join(" ");
 
-			assert.ok(joinedPlain.includes("click here"), "Should contain link text");
-			assert.ok(joinedPlain.includes("(https://example.com)"), "Should show URL in parentheses");
-		});
-
-		it("show mailto URL in parentheses when hyperlinks are not supported", () => {
-			setCapabilities({ images: null, trueColor: false, hyperlinks: false });
-			const markdown = new Markdown(
-				"[Email me](mailto:test@example.com)",
-				0,
-				0,
-				defaultMarkdownTheme,
-			);
-
-			const lines = markdown.render(80);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""));
-			const joinedPlain = plainLines.join(" ");
-
-			assert.ok(joinedPlain.includes("Email me"), "Should contain link text");
 			assert.ok(
-				joinedPlain.includes("(mailto:test@example.com)"),
-				"Should show mailto URL in parentheses",
+				joinedPlain.includes("click here"),
+				"Should contain link text",
+			);
+			assert.ok(
+				joinedPlain.includes("(https://example.com)"),
+				"Should show URL in parentheses",
 			);
 		});
 
-		it("emit OSC 8 hyperlink sequence when terminal supports hyperlinks", () => {
-			setCapabilities({ images: null, trueColor: false, hyperlinks: true });
-			const markdown = new Markdown(
-				"[click here](https://example.com)",
-				0,
-				0,
-				defaultMarkdownTheme,
-			);
+		it(
+			"show mailto URL in parentheses " +
+				"when hyperlinks are not supported",
+			() => {
+				setCapabilities({
+					images: null,
+					trueColor: false,
+					hyperlinks: false,
+				});
+				const markdown = new Markdown(
+					"[Email me](mailto:test@example.com)",
+					0,
+					0,
+					defaultMarkdownTheme,
+				);
 
-			const lines = markdown.render(80);
-			const joined = lines.join("");
+				const lines = markdown.render(80);
+				const plainLines = lines.map((line) => stripAnsi(line));
+				const joinedPlain = plainLines.join(" ");
 
-			assert.ok(
-				joined.includes("\x1b]8;;https://example.com\x1b\\"),
-				"Should contain OSC 8 open sequence",
-			);
-			assert.ok(joined.includes("\x1b]8;;\x1b\\"), "Should contain OSC 8 close sequence");
-			const plainLines = lines.map((line) =>
-				line.replace(/\x1b[^a-zA-Z]*[a-zA-Z]|\x1b\].*?\x1b\\/g, ""),
-			);
-			assert.ok(plainLines.join("").includes("click here"), "Should contain link text");
-			const rawPlain = lines.map((line) =>
-				line.replace(/\x1b\]8;;[^\x1b]*\x1b\\/g, "").replace(/\x1b\[[0-9;]*m/g, ""),
-			);
-			assert.ok(
-				!rawPlain.join("").includes("(https://example.com)"),
-				"URL should not appear inline in parentheses",
-			);
-		});
+				assert.ok(
+					joinedPlain.includes("Email me"),
+					"Should contain link text",
+				);
+				assert.ok(
+					joinedPlain.includes("(mailto:test@example.com)"),
+					"Should show mailto URL in parentheses",
+				);
+			},
+		);
+
+		it(
+			"emit OSC 8 hyperlink sequence " + "when terminal supports hyperlinks",
+			() => {
+				setCapabilities({
+					images: null,
+					trueColor: false,
+					hyperlinks: true,
+				});
+				const markdown = new Markdown(
+					"[click here](https://example.com)",
+					0,
+					0,
+					defaultMarkdownTheme,
+				);
+
+				const lines = markdown.render(80);
+				const joined = lines.join("");
+
+				assert.ok(
+					joined.includes("\x1b]8;;https://example.com\x1b\\"),
+					"Should contain OSC 8 open sequence",
+				);
+				assert.ok(
+					joined.includes("\x1b]8;;\x1b\\"),
+					"Should contain OSC 8 close sequence",
+				);
+				const plainLines = lines.map((line) =>
+					line.replace(/\x1b[^a-zA-Z]*[a-zA-Z]|\x1b\].*?\x1b\\/g, ""),
+				);
+				assert.ok(
+					plainLines.join("").includes("click here"),
+					"Should contain link text",
+				);
+				const rawPlain = lines.map((line) =>
+					stripAnsi(line.replace(/\x1b\]8;;[^\x1b]*\x1b\\/g, "")),
+				);
+				assert.ok(
+					!rawPlain.join("").includes("(https://example.com)"),
+					"URL should not appear inline in parentheses",
+				);
+			},
+		);
 
 		it("use OSC 8 for mailto links when terminal supports hyperlinks", () => {
 			setCapabilities({ images: null, trueColor: false, hyperlinks: true });
@@ -1879,7 +2387,34 @@ bar`,
 				joined.includes("\x1b]8;;mailto:test@example.com\x1b\\"),
 				"Should contain OSC 8 open with mailto URL",
 			);
-			assert.ok(joined.includes("\x1b]8;;\x1b\\"), "Should contain OSC 8 close sequence");
+			assert.ok(
+				joined.includes("\x1b]8;;\x1b\\"),
+				"Should contain OSC 8 close sequence",
+			);
+		});
+
+		it("does not emit OSC 8 for unsafe link schemes", () => {
+			setCapabilities({ images: null, trueColor: false, hyperlinks: true });
+			for (const target of [
+				"file:///C:/Windows/System32/calc.exe",
+				"javascript:alert(1)",
+				"data:text/html,<script>alert(1)</script>",
+			]) {
+				const markdown = new Markdown(
+					`[click here](${target})`,
+					0,
+					0,
+					defaultMarkdownTheme,
+				);
+
+				const joined = markdown.render(120).join("");
+
+				assert.ok(
+					!joined.includes("\x1b]8;;"),
+					`Should not link ${target}`,
+				);
+				assert.ok(joined.includes(target), `Should show ${target} as text`);
+			}
 		});
 
 		it("use OSC 8 for bare URLs when terminal supports hyperlinks", () => {
@@ -1899,7 +2434,7 @@ bar`,
 				"Should contain OSC 8 hyperlink",
 			);
 			const rawPlain = lines.map((line) =>
-				line.replace(/\x1b\]8;;[^\x1b]*\x1b\\/g, "").replace(/\x1b\[[0-9;]*m/g, ""),
+				stripAnsi(line.replace(/\x1b\]8;;[^\x1b]*\x1b\\/g, "")),
 			);
 			assert.ok(
 				!rawPlain.join("").includes("(https://example.com)"),
@@ -1911,19 +2446,22 @@ bar`,
 	describe("HTML-like tags in text", () => {
 		it("render content with HTML-like tags as text", () => {
 			const markdown = new Markdown(
-				"This is text with <thinking>hidden content</thinking> that should be visible",
+				"This is text with <thinking>hidden content</thinking> that " +
+					"should be visible",
 				0,
 				0,
 				defaultMarkdownTheme,
 			);
 
 			const lines = markdown.render(80);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""));
+			const plainLines = lines.map((line) => stripAnsi(line));
 			const joinedPlain = plainLines.join(" ");
 
 			assert.ok(
-				joinedPlain.includes("hidden content") || joinedPlain.includes("<thinking>"),
-				"Should render HTML-like tags or their content as text, not hide them",
+				joinedPlain.includes("hidden content") ||
+					joinedPlain.includes("<thinking>"),
+				"Should render HTML-like tags or their content as text, not hide " +
+					"them",
 			);
 		});
 
@@ -1936,7 +2474,7 @@ bar`,
 			);
 
 			const lines = markdown.render(80);
-			const plainLines = lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""));
+			const plainLines = lines.map((line) => stripAnsi(line));
 			const joinedPlain = plainLines.join("\n");
 
 			assert.ok(
@@ -1977,15 +2515,30 @@ bar`,
 
 			for (const { input, expected } of cases) {
 				const markdown = new Markdown(input, 0, 0, defaultMarkdownTheme);
-				const lines = markdown.render(80).map((line) => stripAnsi(line).trimEnd());
+				const lines = markdown
+					.render(80)
+					.map((line) => stripAnsi(line).trimEnd());
 
 				assert.deepStrictEqual(lines, expected);
 			}
 
-			const partial = new Markdown("```ts\nconst x = 1;\n``", 0, 0, defaultMarkdownTheme);
-			const complete = new Markdown("```ts\nconst x = 1;\n```", 0, 0, defaultMarkdownTheme);
+			const partial = new Markdown(
+				"```ts\nconst x = 1;\n``",
+				0,
+				0,
+				defaultMarkdownTheme,
+			);
+			const complete = new Markdown(
+				"```ts\nconst x = 1;\n```",
+				0,
+				0,
+				defaultMarkdownTheme,
+			);
 
-			assert.strictEqual(partial.render(80).length, complete.render(80).length);
+			assert.strictEqual(
+				partial.render(80).length,
+				complete.render(80).length,
+			);
 		});
 	});
 });
