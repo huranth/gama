@@ -1,4 +1,11 @@
-import type { MarkdownTransformContext, MarkdownTransformer } from "../../core/ext/types.ts";
+// MARKDOWN TRANSFORM ----------------------------------------------------------
+
+import type {
+	MarkdownTransformContext,
+	MarkdownTransformer,
+} from "../../core/ext/types.ts";
+
+// markdown transformers
 
 function applyMarkdownTransformers(
 	markdown: string,
@@ -12,10 +19,14 @@ function applyMarkdownTransformers(
 			if (typeof transformed === "string") {
 				transformedMarkdown = transformed;
 			}
-		} catch {}
+		} catch {
+			// best effort
+		}
 	}
 	return transformedMarkdown;
 }
+
+// markdown transform
 
 export function createMarkdownTransform(
 	messageType: MarkdownTransformContext["messageType"],

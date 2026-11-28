@@ -1,3 +1,5 @@
+// HAND FILL -------------------------------------------------------------------
+
 import {
 	backgroundAnsi,
 	type Color,
@@ -5,17 +7,30 @@ import {
 	sliceByColumn,
 	visibleWidth,
 } from "@huranth/gama-tui";
-import { ANSI_NO_BACKGROUND, ANSI_RESET, type ThemeBg, theme } from "../theme/theme.ts";
+import {
+	ANSI_NO_BACKGROUND,
+	ANSI_RESET,
+	type ThemeBg,
+	theme,
+} from "../theme/theme.ts";
+
+// fill bg
 
 export type HandFillBg = ThemeBg | Color;
 
+// bg at
+
 export type HandBgAt = (column: number) => HandFillBg;
+
+// background ansi
 
 export function handBackgroundAnsi(background: HandFillBg): string {
 	return typeof background === "string"
 		? theme.getBgAnsi(background)
 		: backgroundAnsi(background, theme.getColorMode());
 }
+
+// hand line
 
 export function fillHandLine(
 	content: string,

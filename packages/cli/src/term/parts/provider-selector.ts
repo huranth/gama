@@ -1,14 +1,22 @@
+// PROVIDER SELECTOR -----------------------------------------------------------
+
 import { Container, getKeybindings, Spacer, Text } from "@huranth/gama-tui";
 import { theme } from "../theme/theme.ts";
 import { DynamicBorder } from "./dynamic-border.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const MAX_VISIBLE = 12;
+
+// SELECTOR --------------------------------------------------------------------
 
 export interface ProviderChoice {
 	id: string;
 	baseUrl?: string;
 	authLabel?: string;
 }
+
+// selector options
 
 export interface ProviderSelectorOptions {
 	providers: readonly ProviderChoice[];
@@ -17,15 +25,21 @@ export interface ProviderSelectorOptions {
 	onCancel: () => void;
 }
 
+// delete prompt
+
 function deletePrompt(providerId: string): string {
 	return `Delete provider "${providerId}"?`;
 }
+
+// selector component
 
 export class ProviderSelectorComponent extends Container {
 	private readonly listContainer: Container;
 	private readonly providers: readonly ProviderChoice[];
 	private readonly onSelectCallback: (providerId: string) => void;
-	private readonly onDeleteCallback: ((providerId: string) => void) | undefined;
+	private readonly onDeleteCallback:
+		| ((providerId: string) => void)
+		| undefined;
 	private readonly onCancelCallback: () => void;
 	private selectedIndex = 0;
 	private confirmingDeleteId: string | null = null;
@@ -39,7 +53,9 @@ export class ProviderSelectorComponent extends Container {
 
 		this.addChild(new DynamicBorder());
 		this.addChild(new Spacer(1));
-		this.addChild(new Text(theme.fg("accent", theme.bold("Providers")), 1, 0));
+		this.addChild(
+			new Text(theme.fg("accent", theme.bold("Providers")), 1, 0),
+		);
 		this.addChild(new Spacer(1));
 		this.listContainer = new Container();
 		this.addChild(this.listContainer);
@@ -47,6 +63,8 @@ export class ProviderSelectorComponent extends Container {
 
 		this.updateList();
 	}
+
+	// helpers --------------------------------------------------------------------
 
 	private visibleRange(): { start: number; end: number } {
 		const half = Math.floor(MAX_VISIBLE / 2);
@@ -58,9 +76,12 @@ export class ProviderSelectorComponent extends Container {
 	}
 
 	private providerRow(provider: ProviderChoice, selected: boolean): string {
-		const detail = [provider.baseUrl, provider.authLabel].filter(Boolean).join("  ");
+		const detail = [provider.baseUrl, provider.authLabel]
+			.filter(Boolean)
+			.join("  ");
 		let line = `${provider.id}${detail ? theme.fg("muted", `  ${detail}`) : ""}`;
-		if (selected) line = theme.bg("selectedBg", theme.bold(theme.fg("accent", line)));
+		if (selected)
+			line = theme.bg("selectedBg", theme.bold(theme.fg("accent", line)));
 		return line;
 	}
 
@@ -72,11 +93,16 @@ export class ProviderSelectorComponent extends Container {
 			const provider = this.providers[i];
 			if (!provider) continue;
 			const selected = i === this.selectedIndex;
-			this.listContainer.addChild(new Text(this.providerRow(provider, selected), 1, 0));
+			this.listContainer.addChild(
+				new Text(this.providerRow(provider, selected), 1, 0),
+			);
 		}
 
 		if (this.confirmingDeleteId !== null) {
-			const prompt = theme.fg("error", deletePrompt(this.confirmingDeleteId));
+			const prompt = theme.fg(
+				"error",
+				deletePrompt(this.confirmingDeleteId),
+			);
 
 			this.listContainer.addChild(new Spacer(1));
 			this.listContainer.addChild(new Text(prompt, 1, 0));
@@ -92,7 +118,11 @@ export class ProviderSelectorComponent extends Container {
 		}
 
 		const selectedProvider = this.providers[this.selectedIndex];
-		if ((keyData === "d" || keyData === "D") && this.onDeleteCallback && selectedProvider) {
+		if (
+			(keyData === "d" || keyData === "D") &&
+			this.onDeleteCallback &&
+			selectedProvider
+		) {
 			this.confirmingDeleteId = selectedProvider.id;
 			this.updateList();
 			return;

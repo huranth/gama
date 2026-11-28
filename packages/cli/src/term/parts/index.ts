@@ -1,7 +1,11 @@
+// TERM PARTS ------------------------------------------------------------------
+
+export { ActionsBlockComponent } from "./actions.ts";
+
 export {
 	type ActivityKind,
+	ActivityLineComponent,
 	type ActivityRecord,
-	ActivityTickerComponent,
 	activityKind,
 } from "./activity.ts";
 
@@ -28,6 +32,8 @@ export { CustomMessageComponent } from "./custom-message.ts";
 
 export { type RenderDiffOptions, renderDiff } from "./diff.ts";
 
+// API -------------------------------------------------------------------------
+
 export { DynamicBorder } from "./dynamic-border.ts";
 
 export { ExtensionEditorComponent } from "./extension-editor.ts";
@@ -38,13 +44,20 @@ export { ExtensionSelectorComponent } from "./extension-selector.ts";
 
 export { FooterComponent } from "./footer.ts";
 
-export { GAMA_ASCII_ROWS, GAMA_ASCII_WIDTH, GamaAsciiLogo } from "./gama-ascii-logo.ts";
+export {
+	GAMA_ASCII_ROWS,
+	GAMA_ASCII_WIDTH,
+	GamaAsciiLogo,
+} from "./gama-ascii-logo.ts";
 
 export { keyHint, keyText, rawKeyHint } from "./keybinding-hints.ts";
 
 export { ModelSelectorComponent } from "./model-selector.ts";
 
-export { type ProviderChoice, ProviderSelectorComponent } from "./provider-selector.ts";
+export {
+	type ProviderChoice,
+	ProviderSelectorComponent,
+} from "./provider-selector.ts";
 
 export {
 	type ModelsCallbacks,
@@ -72,4 +85,7 @@ export { UserMessageComponent } from "./user-message.ts";
 
 export { UserMessageSelectorComponent } from "./user-message-selector.ts";
 
-export { truncateToVisualLines, type VisualTruncateResult } from "./visual-truncate.ts";
+export {
+	truncateToVisualLines,
+	type VisualTruncateResult,
+} from "./visual-truncate.ts";

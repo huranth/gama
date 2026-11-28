@@ -1,32 +1,26 @@
+// QUEUED MESSAGES -------------------------------------------------------------
+
 import {
-	type Color,
 	Container,
-	padLine,
-	parseColor,
 	type TuiMouseEvent,
-	truncateToWidth,
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "@huranth/gama-tui";
-import { ANSI_RESET, theme } from "../theme/theme.ts";
+import { theme } from "../theme/theme.ts";
+import {
+	CARD_PAD_X,
+	cardMetrics,
+	cardRow,
+	HEADING_ROWS,
+	messageCardPalette,
+	placeCardLine,
+} from "./card.ts";
 
-const CARD_MAX_WIDTH = 96;
-
-const CARD_PAD_X = 1;
-
-const HEADING_ROWS = 3;
+// CONSTANTS -------------------------------------------------------------------
 
 const BULLET = "• ";
 
-const CARD_BG = parseColor("#80a9d0");
-
-const CARD_HEADING_BG = parseColor("#6e99c4");
-
-const CARD_INK = parseColor("#101b26");
-
-function stripTrailingSpaces(line: string): string {
-	return line.replace(/ +((?:\x1b\[[0-9;]*m)*)$/, "$1");
-}
+// QUEUE -----------------------------------------------------------------------
 
 export class QueuedMessagesComponent extends Container {
 	private messages: string[] = [];
@@ -39,6 +33,8 @@ export class QueuedMessagesComponent extends Container {
 		this.requestRender = requestRender;
 	}
 
+	// writer ---------------------------------------------------------------------
+
 	setMessages(messages: string[]): void {
 		const next = [...messages];
 		if (next.join("\u0000") === this.messages.join("\u0000")) return;
@@ -46,6 +42,8 @@ export class QueuedMessagesComponent extends Container {
 		this.messages = next;
 		this.bodyCache = undefined;
 	}
+
+	// helpers --------------------------------------------------------------------
 
 	override invalidate(): void {
 		this.bodyCache = undefined;
@@ -56,24 +54,17 @@ export class QueuedMessagesComponent extends Container {
 		return this.expanded ? "Hide" : "Show";
 	}
 
-	private paint(line: string, bg: Color): string {
-		return line
-			.split(ANSI_RESET)
-			.map((segment) => theme.style(segment, { bg }))
-			.join("");
-	}
-
 	private metrics(width: number): {
 		margin: number;
 		headingWidth: number;
 		buttonWidth: number;
 		messageWidth: number;
 	} {
-		const safeWidth = Math.max(1, width);
-		const margin = Math.min(1, Math.max(0, safeWidth - 4));
-		const available = Math.max(1, safeWidth - margin * 2);
-		const buttonWidth = Math.min(available, visibleWidth(this.buttonLabel()) + CARD_PAD_X * 2);
-		const messageWidth = Math.min(available, CARD_MAX_WIDTH);
+		const { margin, available, cardWidth: messageWidth } = cardMetrics(width);
+		const buttonWidth = Math.min(
+			available,
+			visibleWidth(this.buttonLabel()) + CARD_PAD_X * 2,
+		);
 
 		return {
 			margin,
@@ -83,37 +74,19 @@ export class QueuedMessagesComponent extends Container {
 		};
 	}
 
-	private place(
-		line: string,
-		width: number,
-		cardWidth: number,
-		margin: number,
-		bg: Color,
-	): string {
-		const clipped = truncateToWidth(stripTrailingSpaces(line), cardWidth, "");
-		const padded = padLine(clipped, cardWidth);
-		const right = " ".repeat(Math.max(0, width - margin - cardWidth));
-
-		return " ".repeat(margin) + this.paint(padded, bg) + right;
-	}
-
-	private row(content: string, cardWidth: number): string {
-		const innerWidth = Math.max(0, cardWidth - CARD_PAD_X * 2);
-		const clipped = truncateToWidth(stripTrailingSpaces(content), innerWidth, "");
-
-		return `${" ".repeat(CARD_PAD_X)}${padLine(clipped, innerWidth)}${" ".repeat(CARD_PAD_X)}`;
-	}
-
 	private messageLines(width: number): string[] {
 		const cached = this.bodyCache;
 		const key = this.messages.join("\u0000");
 
-		if (cached?.width === width && cached.messages === key) return cached.lines;
+		if (cached?.width === width && cached.messages === key)
+			return cached.lines;
 
+		const ink = messageCardPalette().ink;
 		const lines = this.messages.flatMap((message) =>
-			wrapTextWithAnsi(`${BULLET}${message.replace(/\s+/g, " ").trim()}`, width).map((line) =>
-				theme.style(line, { fg: CARD_INK }),
-			),
+			wrapTextWithAnsi(
+				`${BULLET}${message.replace(/\s+/g, " ").trim()}`,
+				width,
+			).map((line) => theme.style(line, { fg: ink })),
 		);
 
 		this.bodyCache = { width, messages: key, lines };
@@ -121,7 +94,9 @@ export class QueuedMessagesComponent extends Container {
 		return lines;
 	}
 
-	override handleMouse(event: TuiMouseEvent): ReturnType<Container["handleMouse"]> {
+	override handleMouse(
+		event: TuiMouseEvent,
+	): ReturnType<Container["handleMouse"]> {
 		if (event.type === "click" && event.button === "left") {
 			const { margin, headingWidth } = this.metrics(event.width);
 
@@ -153,33 +128,42 @@ export class QueuedMessagesComponent extends Container {
 
 	override render(width: number): string[] {
 		const { margin, headingWidth, messageWidth } = this.metrics(width);
+		const palette = messageCardPalette();
+		const headingBg = palette.heading;
 		const lines: string[] = [];
-		const place = (line: string, cardWidth: number, bg: Color) => {
-			lines.push(this.place(line, width, cardWidth, margin, bg));
+		const place = (
+			line: string,
+			cardWidth: number,
+			bg: typeof palette.body,
+		) => {
+			placeCardLine(lines, line, width, cardWidth, margin, bg);
 		};
 
-		place(this.row("", headingWidth), headingWidth, CARD_HEADING_BG);
+		place(cardRow("", headingWidth), headingWidth, headingBg);
 		place(
-			this.row(theme.style(this.buttonLabel(), { fg: CARD_INK, bold: true }), headingWidth),
+			cardRow(
+				theme.style(this.buttonLabel(), { fg: palette.ink, bold: true }),
+				headingWidth,
+			),
 			headingWidth,
-			CARD_HEADING_BG,
+			headingBg,
 		);
-		place(this.row("", headingWidth), headingWidth, CARD_HEADING_BG);
+		place(cardRow("", headingWidth), headingWidth, headingBg);
 
 		if (this.expanded) {
 			const innerWidth = Math.max(1, messageWidth - CARD_PAD_X * 2);
 			const messages = this.messageLines(innerWidth);
 
-			place(this.row("", messageWidth), messageWidth, CARD_BG);
+			place("", messageWidth, palette.body);
 
 			messages.forEach((line, index) => {
-				place(this.row(line, messageWidth), messageWidth, CARD_BG);
+				place(cardRow(line, messageWidth), messageWidth, palette.body);
 				if (index < messages.length - 1) {
-					place(this.row("", messageWidth), messageWidth, CARD_BG);
+					place("", messageWidth, palette.body);
 				}
 			});
 
-			place(this.row("", messageWidth), messageWidth, CARD_BG);
+			place("", messageWidth, palette.body);
 		}
 
 		return lines;

@@ -1,10 +1,11 @@
+// MODEL SELECTOR --------------------------------------------------------------
+
 import { type Model, modelsAreEqual } from "@huranth/gama-ai";
 import {
 	Container,
-	type Focusable,
 	fuzzyFilter,
 	getKeybindings,
-	Input,
+	type Input,
 	MouseRegion,
 	Spacer,
 	Text,
@@ -13,10 +14,14 @@ import {
 	type TuiMouseEventResult,
 } from "@huranth/gama-tui";
 import type { ModelHub } from "../../core/model-run.ts";
-import { refreshModelCatalogs } from "../catalog.ts";
+import { errorMessage } from "../../utils/errors.ts";
+import { CATALOG_TIMEOUT_MS, refreshModelCatalogs } from "../catalog.ts";
 import { getModelSearchText } from "../model-search.ts";
 import { theme } from "../theme/theme.ts";
 import { DynamicBorder } from "./dynamic-border.ts";
+import { SearchSelector } from "./search-selector.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 interface ModelItem {
 	provider: string;
@@ -24,33 +29,31 @@ interface ModelItem {
 	model: Model<any>;
 }
 
+// model item
+
 interface ScopedModelItem {
 	model: Model<any>;
 	thinkingLevel?: string;
 }
+
+// model reference
 
 interface DefaultModelReference {
 	provider: string;
 	id: string;
 }
 
+// model scope
+
 type ModelScope = "all" | "scoped";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const MAX_VISIBLE = 10;
 
-export class ModelSelectorComponent extends Container implements Focusable {
-	private searchInput: Input;
+// SELECTOR --------------------------------------------------------------------
 
-	private _focused = false;
-	get focused(): boolean {
-		return this._focused;
-	}
-
-	set focused(value: boolean) {
-		this._focused = value;
-		this.searchInput.focused = value;
-	}
-
+export class ModelSelectorComponent extends SearchSelector {
 	private listContainer: Container;
 	private allModels: ModelItem[] = [];
 	private scopedModelItems: ModelItem[] = [];
@@ -104,7 +107,6 @@ export class ModelSelectorComponent extends Container implements Focusable {
 
 		this.addChild(new DynamicBorder());
 
-		this.searchInput = new Input();
 		if (initialSearchInput) {
 			this.searchInput.setValue(initialSearchInput);
 		}
@@ -125,13 +127,17 @@ export class ModelSelectorComponent extends Container implements Focusable {
 		if (initialSearchInput) this.filterModels(initialSearchInput);
 		else this.updateList();
 		this.tui.requestRender();
-		if (!this.providerFilter && !skipInitialRefresh) void this.refreshModels();
+		if (!this.providerFilter && !skipInitialRefresh)
+			void this.refreshModels();
 	}
 
 	private loadModelsFromSnapshot(): void {
 		const models = this.modelRuntime
 			.getAvailableSnapshot()
-			.filter((model) => !this.providerFilter || model.provider === this.providerFilter)
+			.filter(
+				(model) =>
+					!this.providerFilter || model.provider === this.providerFilter,
+			)
 			.map((model: Model<any>) => ({
 				provider: model.provider,
 				id: model.id,
@@ -139,7 +145,10 @@ export class ModelSelectorComponent extends Container implements Focusable {
 			}));
 		this.allModels = this.sortModels(models);
 		this.scopedModels = this.scopedModels.map((scoped) => {
-			const refreshed = this.modelRuntime.getModel(scoped.model.provider, scoped.model.id);
+			const refreshed = this.modelRuntime.getModel(
+				scoped.model.provider,
+				scoped.model.id,
+			);
 			return refreshed ? { ...scoped, model: refreshed } : scoped;
 		});
 		this.scopedModelItems = this.scopedModels.map((scoped) => ({
@@ -147,7 +156,8 @@ export class ModelSelectorComponent extends Container implements Focusable {
 			id: scoped.model.id,
 			model: scoped.model,
 		}));
-		this.activeModels = this.scope === "scoped" ? this.scopedModelItems : this.allModels;
+		this.activeModels =
+			this.scope === "scoped" ? this.scopedModelItems : this.allModels;
 		this.filteredModels = this.activeModels;
 		const currentIndex = this.filteredModels.findIndex((item) =>
 			modelsAreEqual(this.currentModel, item.model),
@@ -155,27 +165,34 @@ export class ModelSelectorComponent extends Container implements Focusable {
 		this.selectedIndex =
 			currentIndex >= 0
 				? currentIndex
-				: Math.min(this.selectedIndex, Math.max(0, this.filteredModels.length - 1));
+				: Math.min(
+						this.selectedIndex,
+						Math.max(0, this.filteredModels.length - 1),
+					);
 		this.revealSelection();
 	}
 
 	private async refreshModels(): Promise<void> {
-		const timeoutMs = 15_000;
 		let timedOut = false;
 		this.refreshTimeout = setTimeout(() => {
 			timedOut = true;
 			this.refreshAbortController.abort();
-		}, timeoutMs);
+		}, CATALOG_TIMEOUT_MS);
 		try {
 			const selected = this.filteredModels[this.selectedIndex];
-			await refreshModelCatalogs(this.modelRuntime, this.refreshAbortController.signal);
+			await refreshModelCatalogs(
+				this.modelRuntime,
+				this.refreshAbortController.signal,
+			);
 			if (this.closed) return;
 			this.errorMessage = this.modelRuntime.getError();
 			this.loadModelsFromSnapshot();
 			this.filterModels(this.searchInput.getValue());
 			const restoredIndex = selected
 				? this.filteredModels.findIndex(
-						(item) => item.provider === selected.provider && item.id === selected.id,
+						(item) =>
+							item.provider === selected.provider &&
+							item.id === selected.id,
 					)
 				: -1;
 			if (restoredIndex >= 0) {
@@ -184,9 +201,11 @@ export class ModelSelectorComponent extends Container implements Focusable {
 				this.updateList();
 			}
 			this.tui.requestRender();
-		} catch (_error) {
+		} catch (error) {
 			if (this.closed) return;
-			this.errorMessage = timedOut ? "Refresh timed out" : "Refresh failed";
+			this.errorMessage = timedOut
+				? "Refresh timed out"
+				: `Refresh failed: ${errorMessage(error)}`;
 			this.updateList();
 			this.tui.requestRender();
 		} finally {
@@ -205,8 +224,10 @@ export class ModelSelectorComponent extends Container implements Focusable {
 		const currentProvider = this.currentModel?.provider;
 		const defaultProvider = this.defaultModel?.provider;
 		const providerRank = (provider: string): number => {
-			if (currentProvider !== undefined && provider === currentProvider) return 0;
-			if (defaultProvider !== undefined && provider === defaultProvider) return 1;
+			if (currentProvider !== undefined && provider === currentProvider)
+				return 0;
+			if (defaultProvider !== undefined && provider === defaultProvider)
+				return 1;
 			return 2;
 		};
 
@@ -231,8 +252,13 @@ export class ModelSelectorComponent extends Container implements Focusable {
 		return sorted;
 	}
 
+	// guards ---------------------------------------------------------------------
+
 	private isDefaultModel(model: Model<any>): boolean {
-		return this.defaultModel?.provider === model.provider && this.defaultModel.id === model.id;
+		return (
+			this.defaultModel?.provider === model.provider &&
+			this.defaultModel.id === model.id
+		);
 	}
 
 	private isDefaultSearch(query: string): boolean {
@@ -240,10 +266,15 @@ export class ModelSelectorComponent extends Container implements Focusable {
 		return normalized.length > 0 && "default".startsWith(normalized);
 	}
 
+	// ----------------------------------------------------------------------------
+	// WRITERS
+	// ----------------------------------------------------------------------------
+
 	private setScope(scope: ModelScope): void {
 		if (this.scope === scope) return;
 		this.scope = scope;
-		this.activeModels = this.scope === "scoped" ? this.scopedModelItems : this.allModels;
+		this.activeModels =
+			this.scope === "scoped" ? this.scopedModelItems : this.allModels;
 		const currentIndex = this.activeModels.findIndex((item) =>
 			modelsAreEqual(this.currentModel, item.model),
 		);
@@ -255,18 +286,28 @@ export class ModelSelectorComponent extends Container implements Focusable {
 	private filterModels(query: string): void {
 		if (query) {
 			const filtered = fuzzyFilter(this.activeModels, query, (item) => {
-				const defaultText = this.isDefaultModel(item.model) ? " default" : "";
-				const target = { id: item.id, provider: item.provider, name: item.model.name };
+				const defaultText = this.isDefaultModel(item.model)
+					? " default"
+					: "";
+				const target = {
+					id: item.id,
+					provider: item.provider,
+					name: item.model.name,
+				};
 				return `${getModelSearchText(target)}${defaultText}`;
 			});
 			if (this.isDefaultSearch(query)) {
 				const defaultItems = this.activeModels.filter((item) =>
 					this.isDefaultModel(item.model),
 				);
-				const defaultKeys = new Set(defaultItems.map((item) => `${item.provider}\0${item.id}`));
+				const defaultKeys = new Set(
+					defaultItems.map((item) => `${item.provider}\0${item.id}`),
+				);
 				this.filteredModels = [
 					...defaultItems,
-					...filtered.filter((item) => !defaultKeys.has(`${item.provider}\0${item.id}`)),
+					...filtered.filter(
+						(item) => !defaultKeys.has(`${item.provider}\0${item.id}`),
+					),
 				];
 			} else {
 				this.filteredModels = filtered;
@@ -276,7 +317,10 @@ export class ModelSelectorComponent extends Container implements Focusable {
 		}
 		this.selectedIndex = query
 			? 0
-			: Math.min(this.selectedIndex, Math.max(0, this.filteredModels.length - 1));
+			: Math.min(
+					this.selectedIndex,
+					Math.max(0, this.filteredModels.length - 1),
+				);
 		if (query) this.topIndex = 0;
 		else this.revealSelection();
 		this.updateList();
@@ -284,8 +328,10 @@ export class ModelSelectorComponent extends Container implements Focusable {
 
 	private rowLine(item: ModelItem, selected: boolean): string {
 		const label = `${item.provider}/${item.id}`;
-		if (selected) return theme.bg("selectedBg", theme.bold(theme.fg("accent", label)));
-		if (modelsAreEqual(this.currentModel, item.model)) return theme.fg("selectionText", label);
+		if (selected)
+			return theme.bg("selectedBg", theme.bold(theme.fg("accent", label)));
+		if (modelsAreEqual(this.currentModel, item.model))
+			return theme.fg("selectionText", label);
 		return theme.fg("text", label);
 	}
 
@@ -295,7 +341,8 @@ export class ModelSelectorComponent extends Container implements Focusable {
 
 	private revealSelection(): void {
 		const visible = Math.min(MAX_VISIBLE, this.filteredModels.length);
-		if (this.selectedIndex < this.topIndex) this.topIndex = this.selectedIndex;
+		if (this.selectedIndex < this.topIndex)
+			this.topIndex = this.selectedIndex;
 		else if (this.selectedIndex >= this.topIndex + visible) {
 			this.topIndex = this.selectedIndex - visible + 1;
 		}
@@ -306,23 +353,32 @@ export class ModelSelectorComponent extends Container implements Focusable {
 		this.listContainer.clear();
 		this.topIndex = Math.max(0, Math.min(this.topIndex, this.maxTopIndex));
 		const startIndex = this.topIndex;
-		const endIndex = Math.min(startIndex + MAX_VISIBLE, this.filteredModels.length);
+		const endIndex = Math.min(
+			startIndex + MAX_VISIBLE,
+			this.filteredModels.length,
+		);
 
 		for (let i = startIndex; i < endIndex; i++) {
 			const item = this.filteredModels[i];
 			if (!item) continue;
 			const line = this.rowLine(item, i === this.selectedIndex);
 			this.listContainer.addChild(
-				new MouseRegion(new Text(line, 1, 0), (event) => this.handleRowMouse(event, i)),
+				new MouseRegion(new Text(line, 1, 0), (event) =>
+					this.handleRowMouse(event, i),
+				),
 			);
 		}
 
 		if (this.errorMessage) {
 			for (const line of this.errorMessage.split("\n")) {
-				this.listContainer.addChild(new Text(theme.fg("error", line), 1, 0));
+				this.listContainer.addChild(
+					new Text(theme.fg("error", line), 1, 0),
+				);
 			}
 		} else if (this.filteredModels.length === 0) {
-			this.listContainer.addChild(new Text(theme.fg("muted", "No models match"), 1, 0));
+			this.listContainer.addChild(
+				new Text(theme.fg("muted", "No models match"), 1, 0),
+			);
 		}
 
 		if (
@@ -332,27 +388,36 @@ export class ModelSelectorComponent extends Container implements Focusable {
 		) {
 			this.listContainer.addChild(new Spacer(1));
 			this.listContainer.addChild(
-				new MouseRegion(new Text(theme.fg("muted", "Connect"), 1, 0), (event) =>
-					this.handleConnectRowMouse(event),
+				new MouseRegion(
+					new Text(theme.fg("muted", "Connect"), 1, 0),
+					(event) => this.handleConnectRowMouse(event),
 				),
 			);
 		}
 	}
 
-	private handleConnectRowMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-		if (event.type === "press" && event.button === "left") return { handled: true, focus: true };
+	private handleConnectRowMouse(
+		event: TuiMouseEvent,
+	): TuiMouseEventResult | undefined {
+		if (event.type === "press" && event.button === "left")
+			return { handled: true, focus: true };
 		if (event.button !== "left" || event.type !== "click") return undefined;
 		this.dispose();
 		this.onConnectProvider?.();
 		return { handled: true };
 	}
 
-	private handleRowMouse(event: TuiMouseEvent, index: number): TuiMouseEventResult | undefined {
-		// Hover ignored
+	private handleRowMouse(
+		event: TuiMouseEvent,
+		index: number,
+	): TuiMouseEventResult | undefined {
 		if (event.type === "move") return { handled: true };
 		if (event.type === "wheel" && event.wheelDelta) {
 			if (this.filteredModels.length === 0) return undefined;
-			return { handled: true, render: this.scrollViewport(event.wheelDelta < 0 ? -1 : 1) };
+			return {
+				handled: true,
+				render: this.scrollViewport(event.wheelDelta < 0 ? -1 : 1),
+			};
 		}
 		if (event.type === "leave") return { handled: true };
 		if (event.button !== "left") return undefined;
@@ -396,7 +461,10 @@ export class ModelSelectorComponent extends Container implements Focusable {
 		} else if (kb.matches(keyData, "tui.select.cancel")) {
 			this.dispose();
 			this.onCancelCallback();
-		} else if (kb.matches(keyData, "app.models.save") && this.onSelectAsDefaultCallback) {
+		} else if (
+			kb.matches(keyData, "app.models.save") &&
+			this.onSelectAsDefaultCallback
+		) {
 			const selectedModel = this.filteredModels[this.selectedIndex];
 			if (selectedModel) {
 				this.dispose();
@@ -409,10 +477,17 @@ export class ModelSelectorComponent extends Container implements Focusable {
 	}
 
 	private scrollViewport(delta: number): boolean {
-		const nextTop = Math.max(0, Math.min(this.maxTopIndex, this.topIndex + delta));
+		const nextTop = Math.max(
+			0,
+			Math.min(this.maxTopIndex, this.topIndex + delta),
+		);
 		const visible = Math.min(MAX_VISIBLE, this.filteredModels.length);
-		const nextIndex = Math.max(nextTop, Math.min(this.selectedIndex, nextTop + visible - 1));
-		const scrolled = nextTop !== this.topIndex || nextIndex !== this.selectedIndex;
+		const nextIndex = Math.max(
+			nextTop,
+			Math.min(this.selectedIndex, nextTop + visible - 1),
+		);
+		const scrolled =
+			nextTop !== this.topIndex || nextIndex !== this.selectedIndex;
 		this.topIndex = nextTop;
 		this.selectedIndex = nextIndex;
 		this.updateList();

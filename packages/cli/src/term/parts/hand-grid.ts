@@ -1,13 +1,17 @@
+// HAND GRID -------------------------------------------------------------------
+
 import { Container, padLine, type TuiMouseEvent } from "@huranth/gama-tui";
-import type { HandCardComponent } from "./hand-card.ts";
+import { HAND_CARD_HEIGHT, type HandCardComponent } from "./hand-card.ts";
 
 const SLOT_WIDTH = 30;
 
-const CARD_HEIGHT = 5;
-
 const ROW_GAP = 1;
 
+// mouse result
+
 type HandMouseResult = NonNullable<ReturnType<Container["handleMouse"]>>;
+
+// GRID ------------------------------------------------------------------------
 
 export class HandGridComponent extends Container {
 	private readonly cards: HandCardComponent[] = [];
@@ -30,7 +34,9 @@ export class HandGridComponent extends Container {
 				.map((card) => card.render(slotWidth));
 			const height = Math.max(...cells.map((cell) => cell.length));
 			for (let line = 0; line < height; line++) {
-				const text = cells.map((cell) => cell[line] ?? " ".repeat(slotWidth)).join("");
+				const text = cells
+					.map((cell) => cell[line] ?? " ".repeat(slotWidth))
+					.join("");
 				lines.push(padLine(text, width));
 			}
 		}
@@ -38,7 +44,9 @@ export class HandGridComponent extends Container {
 		return lines;
 	}
 
-	override handleMouse(event: TuiMouseEvent): ReturnType<Container["handleMouse"]> {
+	override handleMouse(
+		event: TuiMouseEvent,
+	): ReturnType<Container["handleMouse"]> {
 		if (event.type === "leave") {
 			return this.clearHover() ? this.hoverResult(event) : undefined;
 		}
@@ -46,11 +54,13 @@ export class HandGridComponent extends Container {
 
 		const slotWidth = this.slotWidth(event.width);
 		const columns = this.columns(event.width, slotWidth);
-		const row = Math.floor(event.y / (CARD_HEIGHT + ROW_GAP));
-		const y = event.y - row * (CARD_HEIGHT + ROW_GAP);
+		const row = Math.floor(event.y / (HAND_CARD_HEIGHT + ROW_GAP));
+		const y = event.y - row * (HAND_CARD_HEIGHT + ROW_GAP);
 		const column = Math.floor(event.x / slotWidth);
 		const card =
-			y < CARD_HEIGHT && column < columns ? this.cards[row * columns + column] : undefined;
+			y < HAND_CARD_HEIGHT && column < columns
+				? this.cards[row * columns + column]
+				: undefined;
 
 		if (!card) {
 			if (event.type !== "move") return undefined;
@@ -62,7 +72,7 @@ export class HandGridComponent extends Container {
 			x: event.x - column * slotWidth,
 			y,
 			width: slotWidth,
-			height: CARD_HEIGHT,
+			height: HAND_CARD_HEIGHT,
 		};
 
 		if (event.type === "move") {
