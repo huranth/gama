@@ -1,3 +1,5 @@
+// VIEW ------------------------------------------------------------------------
+
 import {
 	type AttachedReplicatedState,
 	type Context,
@@ -5,8 +7,17 @@ import {
 	replicatedState,
 } from "@huranth/gama-bus";
 import { withoutAbortSignal } from "@huranth/gama-bus/context";
-import { applyImmutable, type NonEmptyPath, type Op, type Path } from "@huranth/gama-bus/delta";
-import { CommittedStateSource, CommittedWatch } from "../records/observation.ts";
+import {
+	applyImmutable,
+	type NonEmptyPath,
+	type Op,
+	type Path,
+} from "@huranth/gama-bus/delta";
+import { unknownConversation } from "../errors.ts";
+import {
+	CommittedStateSource,
+	CommittedWatch,
+} from "../records/observation.ts";
 import type { SessionImpl } from "../records/session.ts";
 import type {
 	CommitPublication,
@@ -26,14 +37,22 @@ import { LiveDoc } from "./live.ts";
 import { UsageDoc } from "./usage.ts";
 import { closedError } from "./util.ts";
 
+// conversation view
+
 export type ConversationView = {
 	readonly conversation: ConversationRecord;
 	readonly entries: readonly EntryRecord[];
 	readonly docs: Readonly<Record<string, JsonObject>>;
 };
 
+// view observer
+
 export type ViewObserver = {
-	advance?(value: ConversationView, ops: readonly Op[], context: Context): void;
+	advance?(
+		value: ConversationView,
+		ops: readonly Op[],
+		context: Context,
+	): void;
 	publication?(
 		before: ConversationView,
 		after: ConversationView,
@@ -44,11 +63,15 @@ export type ViewObserver = {
 	closeSession(): void;
 };
 
+// TYPES -----------------------------------------------------------------------
+
 type Mount = {
 	value: ConversationView;
 	readonly docs: Map<string, { id: DocumentId; version: number }>;
 	readonly observers: Set<ViewObserver>;
 };
+
+// CONSTANTS -------------------------------------------------------------------
 
 const MOUNTED = [
 	AgentDoc,
@@ -57,12 +80,19 @@ const MOUNTED = [
 	UsageDoc,
 ] as unknown as readonly ConversationDocToken<JsonObject>[];
 
-const MOUNTED_KINDS: ReadonlySet<string> = new Set(MOUNTED.map((token) => token.definition.kind));
+const MOUNTED_KINDS: ReadonlySet<string> = new Set(
+	MOUNTED.map((token) => token.definition.kind),
+);
+
+// IMPLEMENTATION --------------------------------------------------------------
 
 const VIEWS = new WeakMap<object, ConversationViews>();
 
+// HELPERS ---------------------------------------------------------------------
+
 function prefixed(op: Op, prefix: NonEmptyPath): Op {
-	const at = (path: Path): NonEmptyPath => [...prefix, ...path] as unknown as NonEmptyPath;
+	const at = (path: Path): NonEmptyPath =>
+		[...prefix, ...path] as unknown as NonEmptyPath;
 	switch (op[0]) {
 		case "r":
 			return ["s", prefix, op[1]];
@@ -80,6 +110,8 @@ function prefixed(op: Op, prefix: NonEmptyPath): Op {
 			return ["t", at(op[1]), op[2]];
 	}
 }
+
+// advance
 
 function advance(
 	id: ConversationId,
@@ -101,7 +133,8 @@ function advance(
 			}
 			const target = entry.head;
 			let kept = entries.findIndex(
-				(candidate) => candidate.head === undefined && candidate.id >= target,
+				(candidate) =>
+					candidate.head === undefined && candidate.id >= target,
 			);
 			if (kept < 0) kept = entries.length;
 			entryOps.push(["p", ["entries"], 0, kept, [value]]);
@@ -117,12 +150,18 @@ function advance(
 			if (mounted?.id !== change.record.id) continue;
 			mount.docs.delete(kind);
 			docOps.push(["d", path]);
-		} else if (mounted?.id === change.record.id && mounted.version === change.version) {
+		} else if (
+			mounted?.id === change.record.id &&
+			mounted.version === change.version
+		) {
 			for (const op of change.ops) {
 				docOps.push(prefixed(op, path));
 			}
 		} else {
-			mount.docs.set(kind, { id: change.record.id, version: change.version! });
+			mount.docs.set(kind, {
+				id: change.record.id,
+				version: change.version!,
+			});
 			docOps.push(["s", path, change.value]);
 		}
 	}
@@ -131,7 +170,10 @@ function advance(
 	const frameContext = withoutAbortSignal(context);
 
 	if (ops.length > 0) {
-		const value = docOps.length === 0 ? mount.value : applyImmutable(mount.value, docOps);
+		const value =
+			docOps.length === 0
+				? mount.value
+				: applyImmutable(mount.value, docOps);
 		mount.value = entries === value.entries ? value : { ...value, entries };
 
 		for (const observer of [...mount.observers]) {
@@ -139,9 +181,17 @@ function advance(
 		}
 	}
 	for (const observer of [...mount.observers]) {
-		observer.publication?.(before, mount.value, ops, publication, frameContext);
+		observer.publication?.(
+			before,
+			mount.value,
+			ops,
+			publication,
+			frameContext,
+		);
 	}
 }
+
+// API -------------------------------------------------------------------------
 
 export function conversationViews(harness: object): ConversationViews {
 	const views = VIEWS.get(harness);
@@ -151,6 +201,8 @@ export function conversationViews(harness: object): ConversationViews {
 
 	return views;
 }
+
+// conversation views
 
 export class ConversationViews {
 	readonly #session: SessionImpl;
@@ -184,7 +236,8 @@ export class ConversationViews {
 	): Promise<AttachedReplicatedState<ConversationView>> {
 		const { observer, detach } = await this.attach(
 			id,
-			(value, release) => new CommittedStateSource<ConversationView>(value, release),
+			(value, release) =>
+				new CommittedStateSource<ConversationView>(value, release),
 			context,
 		);
 		try {
@@ -195,10 +248,14 @@ export class ConversationViews {
 		}
 	}
 
-	async watch(id: ConversationId, context: Context): Promise<WatchHandle<ConversationView>> {
+	async watch(
+		id: ConversationId,
+		context: Context,
+	): Promise<WatchHandle<ConversationView>> {
 		const { observer } = await this.attach(
 			id,
-			(value, release) => new CommittedWatch<ConversationView>(value, release),
+			(value, release) =>
+				new CommittedWatch<ConversationView>(value, release),
 			context,
 		);
 		const signal = context.abortSignal;
@@ -212,7 +269,11 @@ export class ConversationViews {
 
 	attach<O extends ViewObserver>(
 		id: ConversationId,
-		create: (value: ConversationView, release: () => void, storage: Storage) => O | Promise<O>,
+		create: (
+			value: ConversationView,
+			release: () => void,
+			storage: Storage,
+		) => O | Promise<O>,
 		context: Context,
 	): Promise<{ observer: O; detach: () => void }> {
 		return this.#session.readOnLine(async () => {
@@ -236,17 +297,31 @@ export class ConversationViews {
 	async #build(id: ConversationId, context: Context): Promise<Mount> {
 		if (this.#closed) throw closedError();
 		const conversation = await this.#storage.conversation(id, context);
-		if (conversation === undefined) throw new Error(`Unknown conversation: ${id}`);
+		if (conversation === undefined) throw unknownConversation(id);
 		const bounds = await captureContextBounds(this.#storage, id, context);
 		const entries = await activeEntries(this.#storage, id, bounds, context);
 		const docs: Record<string, JsonObject> = {};
-		const incarnations = new Map<string, { id: DocumentId; version: number }>();
+		const incarnations = new Map<
+			string,
+			{ id: DocumentId; version: number }
+		>();
 		for (const token of MOUNTED) {
-			const loaded = await this.#session.conversationDocumentOnLine(token, id, context);
+			const loaded = await this.#session.conversationDocumentOnLine(
+				token,
+				id,
+				context,
+			);
 			if (loaded === undefined) continue;
 			docs[token.definition.kind] = loaded.value;
-			incarnations.set(token.definition.kind, { id: loaded.record.id, version: loaded.version });
+			incarnations.set(token.definition.kind, {
+				id: loaded.record.id,
+				version: loaded.version,
+			});
 		}
-		return { value: { conversation, entries, docs }, docs: incarnations, observers: new Set() };
+		return {
+			value: { conversation, entries, docs },
+			docs: incarnations,
+			observers: new Set(),
+		};
 	}
 }

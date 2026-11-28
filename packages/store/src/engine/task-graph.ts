@@ -1,3 +1,5 @@
+// TASK GRAPH ------------------------------------------------------------------
+
 import {
 	type AttachedReplicatedState,
 	type Context,
@@ -6,7 +8,10 @@ import {
 } from "@huranth/gama-bus";
 import { withoutAbortSignal } from "@huranth/gama-bus/context";
 import { applyImmutable, type Op } from "@huranth/gama-bus/delta";
-import { CommittedStateSource, CommittedWatch } from "../records/observation.ts";
+import {
+	CommittedStateSource,
+	CommittedWatch,
+} from "../records/observation.ts";
 import type { SessionImpl } from "../records/session.ts";
 import type {
 	CommitPublication,
@@ -18,7 +23,9 @@ import type {
 	TaskRecord,
 	WatchHandle,
 } from "../types.ts";
-import { closedError, SCAN_PAGE_SIZE, scanAll } from "./util.ts";
+import { closedError, LIVE_STATUSES, SCAN_PAGE_SIZE, scanAll } from "./util.ts";
+
+// GRAPH -----------------------------------------------------------------------
 
 export type TaskGraphState =
 	| { readonly status: "pending" | "running"; readonly phase: string }
@@ -28,7 +35,12 @@ export type TaskGraphState =
 			readonly on: readonly TaskId[];
 			readonly policy: JoinPolicy;
 	  }
-	| { readonly status: "completing"; readonly outcome: TaskOutcome<JsonValue>["status"] };
+	| {
+			readonly status: "completing";
+			readonly outcome: TaskOutcome<JsonValue>["status"];
+	  };
+
+// graph node
 
 export type TaskGraphNode = {
 	readonly id: TaskId;
@@ -41,21 +53,36 @@ export type TaskGraphNode = {
 	readonly conversations: readonly ConversationId[];
 };
 
+// task graph
+
 export type TaskGraph = {
 	readonly tasks: Readonly<Record<string, TaskGraphNode>>;
 };
 
+// graph watch
+
 export type TaskGraphWatch = WatchHandle<TaskGraph>;
+
+// task record
 
 type AnyTaskRecord = TaskRecord<JsonValue, JsonValue, JsonValue>;
 
+// TYPES -----------------------------------------------------------------------
+
 type Observer = CommittedStateSource<TaskGraph> | CommittedWatch<TaskGraph>;
+
+// mount
 
 type Mount = { value: TaskGraph; readonly observers: Set<Observer> };
 
-const LIVE_STATUSES = ["pending", "running", "waiting", "completing"] as const;
+// CONSTANTS -------------------------------------------------------------------
 
-function nodeOf(record: AnyTaskRecord, conversations: readonly ConversationId[]): TaskGraphNode {
+// IMPLEMENTATION --------------------------------------------------------------
+
+function nodeOf(
+	record: AnyTaskRecord,
+	conversations: readonly ConversationId[],
+): TaskGraphNode {
 	return {
 		id: record.id,
 		kind: record.kind,
@@ -68,9 +95,13 @@ function nodeOf(record: AnyTaskRecord, conversations: readonly ConversationId[])
 	};
 }
 
+// phase of
+
 function phaseOf(checkpoint: JsonValue): string {
 	return (checkpoint as { readonly phase: string }).phase;
 }
+
+// state of
 
 function stateOf(record: AnyTaskRecord): TaskGraphState {
 	const state = record.state;
@@ -91,7 +122,13 @@ function stateOf(record: AnyTaskRecord): TaskGraphState {
 	}
 }
 
-function advance(mount: Mount, publication: CommitPublication, context: Context): void {
+// HELPERS ---------------------------------------------------------------------
+
+function advance(
+	mount: Mount,
+	publication: CommitPublication,
+	context: Context,
+): void {
 	const ops: Op[] = [];
 	const changed = new Map<string, TaskGraphNode | undefined>();
 	const node = (key: string): TaskGraphNode | undefined =>
@@ -112,7 +149,9 @@ function advance(mount: Mount, publication: CommitPublication, context: Context)
 		}
 
 		const next = nodeOf(record, previous?.conversations ?? []);
-		const unchanged = previous !== undefined && JSON.stringify(next) === JSON.stringify(previous);
+		const unchanged =
+			previous !== undefined &&
+			JSON.stringify(next) === JSON.stringify(previous);
 		if (unchanged) continue;
 
 		ops.push(["s", ["tasks", key], next as unknown as JsonValue]);
@@ -121,7 +160,8 @@ function advance(mount: Mount, publication: CommitPublication, context: Context)
 	const created = new Map<string, ConversationId[]>();
 
 	for (const change of publication.changes) {
-		if (change.type !== "conversation" || change.value.owner === undefined) continue;
+		if (change.type !== "conversation" || change.value.owner === undefined)
+			continue;
 
 		const key = String(change.value.owner.taskId);
 		if (node(key) !== undefined) {
@@ -131,7 +171,9 @@ function advance(mount: Mount, publication: CommitPublication, context: Context)
 	}
 
 	for (const [key, ids] of created) {
-		const conversations = [...node(key)!.conversations, ...ids].sort((a, b) => a - b);
+		const conversations = [...node(key)!.conversations, ...ids].sort(
+			(a, b) => a - b,
+		);
 		ops.push(["s", ["tasks", key, "conversations"], conversations]);
 	}
 	if (ops.length === 0) return;
@@ -144,6 +186,8 @@ function advance(mount: Mount, publication: CommitPublication, context: Context)
 	}
 }
 
+// VIEW ------------------------------------------------------------------------
+
 export class TaskGraphView {
 	readonly #session: SessionImpl;
 	readonly #storage: Storage;
@@ -154,7 +198,8 @@ export class TaskGraphView {
 		this.#session = session;
 		this.#storage = storage;
 		session.subscribeCommits((publication, context) => {
-			if (this.#mount !== undefined) advance(this.#mount, publication, context);
+			if (this.#mount !== undefined)
+				advance(this.#mount, publication, context);
 		});
 		session.subscribeClose(() => {
 			this.#closed = true;
@@ -167,7 +212,8 @@ export class TaskGraphView {
 
 	async state(context: Context): Promise<AttachedReplicatedState<TaskGraph>> {
 		const { observer, detach } = await this.#attach(
-			(value, release) => new CommittedStateSource<TaskGraph>(value, release),
+			(value, release) =>
+				new CommittedStateSource<TaskGraph>(value, release),
 			context,
 		);
 		try {
@@ -203,7 +249,8 @@ export class TaskGraphView {
 			};
 			const detach = (): void => {
 				mount.observers.delete(observer);
-				if (mount.observers.size === 0 && this.#mount === mount) this.#mount = undefined;
+				if (mount.observers.size === 0 && this.#mount === mount)
+					this.#mount = undefined;
 			};
 			const observer = create(mount.value, detach);
 			if (this.#closed) throw closedError();
@@ -220,7 +267,12 @@ export class TaskGraphView {
 		for (const status of LIVE_STATUSES) {
 			records.push(
 				...(await scanAll((cursor) =>
-					this.#storage.scanTasks({ status }, SCAN_PAGE_SIZE, cursor, context),
+					this.#storage.scanTasks(
+						{ status },
+						SCAN_PAGE_SIZE,
+						cursor,
+						context,
+					),
 				)),
 			);
 		}

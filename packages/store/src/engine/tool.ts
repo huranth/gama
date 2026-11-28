@@ -1,11 +1,23 @@
-import type { ImageContent, TextContent, ToolCall, ToolResultMessage } from "@huranth/gama-ai";
+// TOOL ------------------------------------------------------------------------
+
+import type {
+	ImageContent,
+	TextContent,
+	ToolCall,
+	ToolResultMessage,
+} from "@huranth/gama-ai";
 import { validateToolArguments } from "@huranth/gama-ai/utils/validation";
 import { type Context, copyJson, type JsonValue } from "@huranth/gama-bus";
 import { awaitWithContext } from "@huranth/gama-bus/context";
 import { overlap } from "@huranth/gama-bus/delta";
+import { errorMessage } from "../errors.ts";
 import { AssistantEntry, ToolResultEntry } from "../messages.ts";
 import { defineTask } from "../tasks.ts";
-import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, utf8ByteLength } from "../truncate.ts";
+import {
+	DEFAULT_MAX_BYTES,
+	DEFAULT_MAX_LINES,
+	utf8ByteLength,
+} from "../truncate.ts";
 import type {
 	ConversationId,
 	EntryId,
@@ -18,8 +30,19 @@ import type {
 	TypedEntry,
 } from "../types.ts";
 import { assignJson } from "./json.ts";
-import { clearProgress, finishSlot, LiveDoc, type ToolSlot, toolSlot } from "./live.ts";
-import { boundOutput, OutputBuffer, type OutputLimits, Progress } from "./output.ts";
+import {
+	clearProgress,
+	finishSlot,
+	LiveDoc,
+	type ToolSlot,
+	toolSlot,
+} from "./live.ts";
+import {
+	boundOutput,
+	OutputBuffer,
+	type OutputLimits,
+	Progress,
+} from "./output.ts";
 import type {
 	ToolControl,
 	ToolDiagnostic,
@@ -30,19 +53,38 @@ import type {
 } from "./types.ts";
 import { recordUsage } from "./usage.ts";
 
+// task input
+
 export type ToolTaskInput = { assistant: EntryId; callId: string };
+
+// task checkpoint
 
 export type ToolTaskCheckpoint =
 	| { phase: "call" }
 	| { phase: "execute"; arguments: JsonObject; replay: "safe" | "unsafe" };
 
+// task result
+
 export type ToolTaskResult = { entryId: EntryId; control?: ToolControl };
 
-type Runtime = TaskRuntime<ToolTaskInput, ToolTaskCheckpoint, ToolTaskResult, ToolHooks>;
+// TYPES -----------------------------------------------------------------------
+
+type Runtime = TaskRuntime<
+	ToolTaskInput,
+	ToolTaskCheckpoint,
+	ToolTaskResult,
+	ToolHooks
+>;
+
+// content
 
 type Content = (TextContent | ImageContent)[];
 
+// checked
+
 type Checked = { readonly args: JsonObject } | { readonly error: string };
+
+// reported
 
 type Reported = {
 	readonly output: OutputBuffer;
@@ -51,29 +93,51 @@ type Reported = {
 	details: JsonValue | undefined;
 };
 
+// ending
+
 type Ending =
 	| { readonly status: "completed" | "aborted" }
 	| { readonly status: "failed"; readonly message: string };
 
+// CONSTANTS -------------------------------------------------------------------
+
 const COMPLETED: Ending = { status: "completed" };
+
+// invalid
 
 function invalid(message: string): ToolExecutionResult {
 	return harnessError("invalid_arguments", message);
 }
 
-export function harnessError(code: string, message: string): ToolExecutionResult {
-	return { content: [], isError: true, diagnostics: [toolDiagnostic(code, message)] };
+// HELPERS ---------------------------------------------------------------------
+
+export function harnessError(
+	code: string,
+	message: string,
+): ToolExecutionResult {
+	return {
+		content: [],
+		isError: true,
+		diagnostics: [toolDiagnostic(code, message)],
+	};
 }
+
+// tool diagnostic
 
 function toolDiagnostic(code: string, message: string): ToolDiagnostic {
 	return { severity: "error", code, message };
 }
 
+// truncated
+
 function truncated(
 	dropped: { readonly droppedLines: number; readonly droppedBytes: number },
 	retain?: "head" | "tail",
 ): ToolDiagnostic {
-	const kept = retain === undefined ? "" : ` to its ${retain === "head" ? "beginning" : "end"}`;
+	const kept =
+		retain === undefined
+			? ""
+			: ` to its ${retain === "head" ? "beginning" : "end"}`;
 	return {
 		severity: "warn",
 		code: "truncated",
@@ -83,6 +147,8 @@ function truncated(
 	};
 }
 
+// diagnostics
+
 function renderDiagnostics(diagnostics: readonly ToolDiagnostic[]): string {
 	const lines = diagnostics.map((diagnostic) => {
 		return `[${diagnostic.severity}] ${diagnostic.message}`;
@@ -90,17 +156,26 @@ function renderDiagnostics(diagnostics: readonly ToolDiagnostic[]): string {
 	return `<harness>\n${lines.join("\n")}\n</harness>`;
 }
 
-function errorText(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
+// validate
 
-function validate(tool: ToolRegistration, call: ToolCall, args: JsonObject): Checked {
+function validate(
+	tool: ToolRegistration,
+	call: ToolCall,
+	args: JsonObject,
+): Checked {
 	try {
-		return { args: validateToolArguments(tool, { ...call, arguments: args }) as JsonObject };
+		return {
+			args: validateToolArguments(tool, {
+				...call,
+				arguments: args,
+			}) as JsonObject,
+		};
 	} catch (error) {
-		return { error: errorText(error) };
+		return { error: errorMessage(error) };
 	}
 }
+
+// INTERNALS -------------------------------------------------------------------
 
 async function readCall(
 	runtime: Runtime,
@@ -120,14 +195,18 @@ async function readCall(
 	return call;
 }
 
+// prepare
+
 function prepare(tool: ToolRegistration, args: JsonObject): Checked {
 	if (tool.prepareArguments === undefined) return { args };
 	try {
 		return { args: tool.prepareArguments(args) as JsonObject };
 	} catch (error) {
-		return { error: errorText(error) };
+		return { error: errorMessage(error) };
 	}
 }
+
+// settle
 
 async function settle(
 	runtime: Runtime,
@@ -137,16 +216,31 @@ async function settle(
 	context: Context,
 ): Promise<void> {
 	await runtime.commit(async (tx) => {
-		const slot = toolSlot(await tx.doc(LiveDoc, runtime.conversationId), runtime.taskId);
+		const slot = toolSlot(
+			await tx.doc(LiveDoc, runtime.conversationId),
+			runtime.taskId,
+		);
 		const result = build(slot);
-		const entry = await appendToolResult(tx, runtime.conversationId, call, result, runtime.now());
+		const entry = await appendToolResult(
+			tx,
+			runtime.conversationId,
+			call,
+			result,
+			runtime.now(),
+		);
 		if (slot !== undefined) finishSlot(slot, entry.id);
 		const entryId = entry.id;
 		if (ending.status === "aborted")
-			return { status: "terminal", outcome: { status: "aborted", result: { entryId } } };
+			return {
+				status: "terminal",
+				outcome: { status: "aborted", result: { entryId } },
+			};
 		if (ending.status === "failed") {
 			const error = { message: ending.message };
-			return { status: "terminal", outcome: { status: "failed", error, result: { entryId } } };
+			return {
+				status: "terminal",
+				outcome: { status: "failed", error, result: { entryId } },
+			};
 		}
 		const control =
 			result.control === undefined
@@ -163,6 +257,8 @@ async function settle(
 	}, context);
 }
 
+// from slot
+
 function fromSlot(
 	slot: Readonly<ToolSlot> | undefined,
 	code: string,
@@ -171,7 +267,9 @@ function fromSlot(
 	const diagnostics = [...(slot?.diagnostics ?? [])];
 	const droppedBytes = slot?.droppedBytes ?? 0;
 	if (droppedBytes > 0)
-		diagnostics.push(truncated({ droppedBytes, droppedLines: slot?.droppedLines ?? 0 }));
+		diagnostics.push(
+			truncated({ droppedBytes, droppedLines: slot?.droppedLines ?? 0 }),
+		);
 	diagnostics.push(toolDiagnostic(code, message));
 	return {
 		content:
@@ -184,6 +282,8 @@ function fromSlot(
 	};
 }
 
+// API -------------------------------------------------------------------------
+
 export async function appendToolResult(
 	tx: Tx,
 	conversationId: ConversationId,
@@ -193,7 +293,8 @@ export async function appendToolResult(
 ): Promise<TypedEntry<{ diagnostics: ToolDiagnostic[] }>> {
 	const diagnostics = [...(result.diagnostics ?? [])];
 	const content: Content = [...(result.content ?? [])];
-	if (diagnostics.length > 0) content.push({ type: "text", text: renderDiagnostics(diagnostics) });
+	if (diagnostics.length > 0)
+		content.push({ type: "text", text: renderDiagnostics(diagnostics) });
 	const message = {
 		role: "toolResult",
 		toolCallId: call.id,
@@ -212,13 +313,18 @@ export async function appendToolResult(
 	});
 }
 
+// bound content
+
 function boundContent(
 	content: Content,
 	limits: OutputLimits,
 ): { content: Content; droppedBytes: number; droppedLines: number } {
-	const texts = content.filter((item): item is TextContent => item.type === "text");
+	const texts = content.filter(
+		(item): item is TextContent => item.type === "text",
+	);
 	const bounded = boundOutput(texts.map((item) => item.text).join(""), limits);
-	if (bounded.droppedBytes === 0) return { content, droppedBytes: 0, droppedLines: 0 };
+	if (bounded.droppedBytes === 0)
+		return { content, droppedBytes: 0, droppedLines: 0 };
 	const keep = limits.retain === "head" ? texts[0] : texts.at(-1);
 	const result: Content = [];
 	for (const item of content) {
@@ -232,6 +338,8 @@ function boundContent(
 	};
 }
 
+// final result
+
 async function finalResult(
 	runtime: Runtime,
 	call: ToolCall,
@@ -240,7 +348,8 @@ async function finalResult(
 	context: Context,
 ): Promise<ToolExecutionResult> {
 	const harness: ToolDiagnostic[] = [];
-	const retained = result.content === undefined ? reported.output.snapshot() : undefined;
+	const retained =
+		result.content === undefined ? reported.output.snapshot() : undefined;
 	const content: Content =
 		retained === undefined
 			? result.content!
@@ -256,17 +365,24 @@ async function finalResult(
 	await runtime.hooks.each("afterTool", async (hook) => {
 		final = (await hook(call, final, runtime, context)) ?? final;
 	});
-	if (retained !== undefined && retained.droppedBytes > 0 && final.content === content) {
+	if (
+		retained !== undefined &&
+		retained.droppedBytes > 0 &&
+		final.content === content
+	) {
 		harness.push(truncated(retained, reported.limits.retain));
 	}
 	const bounded = boundContent(final.content ?? [], reported.limits);
-	if (bounded.droppedBytes > 0) harness.push(truncated(bounded, reported.limits.retain));
+	if (bounded.droppedBytes > 0)
+		harness.push(truncated(bounded, reported.limits.retain));
 	return {
 		...final,
 		content: bounded.content,
 		diagnostics: [...(final.diagnostics ?? []), ...harness],
 	};
 }
+
+// run
 
 async function run(
 	runtime: Runtime,
@@ -304,7 +420,9 @@ async function run(
 		diagnostic: (diagnostic) => {
 			assertLive();
 			reported.diagnostics.push(
-				copyJson(diagnostic, { omitUndefinedProperties: true }) as ToolDiagnostic,
+				copyJson(diagnostic, {
+					omitUndefinedProperties: true,
+				}) as ToolDiagnostic,
 			);
 			progress.mark();
 		},
@@ -313,7 +431,8 @@ async function run(
 			detailsContext.abortSignal?.throwIfAborted();
 			reported.details = copyJson(value, { omitUndefinedProperties: true });
 			const committed = progress.markAndWait();
-			committed.catch(() => {});
+			// awaited below
+			committed.catch(() => undefined);
 			return awaitWithContext(committed, detailsContext);
 		},
 		commit: async (change, commitContext) => {
@@ -359,14 +478,23 @@ async function run(
 			}
 			throw error;
 		}
-		result = { isError: true, diagnostics: [toolDiagnostic("tool_error", errorText(error))] };
+		result = {
+			isError: true,
+			diagnostics: [toolDiagnostic("tool_error", errorMessage(error))],
+		};
 		ending = { status: "failed", message: `Tool ${call.name} threw` };
 	}
 	ended = true;
 	reported.output.end();
 	const pending = await progress.stop();
 	try {
-		const settled = await finalResult(runtime, call, result, reported, context);
+		const settled = await finalResult(
+			runtime,
+			call,
+			result,
+			reported,
+			context,
+		);
 		await settle(runtime, call, ending, () => settled, context);
 	} catch (error) {
 		for (const waiter of pending) {
@@ -379,8 +507,18 @@ async function run(
 	}
 }
 
-function publishProgress(runtime: Runtime, reported: Reported, context: Context): Progress {
-	let written = { text: "", details: undefined as JsonValue | undefined, diagnostics: 0 };
+// publish progress
+
+function publishProgress(
+	runtime: Runtime,
+	reported: Reported,
+	context: Context,
+): Progress {
+	let written = {
+		text: "",
+		details: undefined as JsonValue | undefined,
+		diagnostics: 0,
+	};
 	return new Progress(
 		async () => {
 			const snapshot = reported.output.snapshot();
@@ -389,7 +527,10 @@ function publishProgress(runtime: Runtime, reported: Reported, context: Context)
 				details: reported.details,
 				diagnostics: reported.diagnostics.length,
 			};
-			const added = reported.diagnostics.slice(written.diagnostics, current.diagnostics);
+			const added = reported.diagnostics.slice(
+				written.diagnostics,
+				current.diagnostics,
+			);
 			const detailsChanged = current.details !== written.details;
 			let bytes = 0;
 			if (snapshot.text !== written.text) {
@@ -398,16 +539,27 @@ function publishProgress(runtime: Runtime, reported: Reported, context: Context)
 					: overlap(written.text, snapshot.text, 65_536);
 				bytes += utf8ByteLength(snapshot.text.slice(shared));
 			}
-			if (detailsChanged) bytes += utf8ByteLength(JSON.stringify(current.details ?? null));
+			if (detailsChanged)
+				bytes += utf8ByteLength(JSON.stringify(current.details ?? null));
 			if (added.length > 0) bytes += utf8ByteLength(JSON.stringify(added));
 			await runtime.commit(async (tx) => {
-				const slot = toolSlot(await tx.doc(LiveDoc, runtime.conversationId), runtime.taskId);
+				const slot = toolSlot(
+					await tx.doc(LiveDoc, runtime.conversationId),
+					runtime.taskId,
+				);
 				if (slot === undefined) return undefined;
-				if ((slot.output ?? "") !== snapshot.text) slot.output = snapshot.text;
-				if (snapshot.droppedBytes > 0) slot.droppedBytes = snapshot.droppedBytes;
-				if (snapshot.droppedLines > 0) slot.droppedLines = snapshot.droppedLines;
+				if ((slot.output ?? "") !== snapshot.text)
+					slot.output = snapshot.text;
+				if (snapshot.droppedBytes > 0)
+					slot.droppedBytes = snapshot.droppedBytes;
+				if (snapshot.droppedLines > 0)
+					slot.droppedLines = snapshot.droppedLines;
 				if (detailsChanged && current.details !== undefined) {
-					assignJson(slot as unknown as Record<string, JsonValue>, "details", current.details);
+					assignJson(
+						slot as unknown as Record<string, JsonValue>,
+						"details",
+						current.details,
+					);
 				}
 				if (added.length > 0) {
 					if (slot.diagnostics === undefined) slot.diagnostics = [];
@@ -426,45 +578,83 @@ function publishProgress(runtime: Runtime, reported: Reported, context: Context)
 	);
 }
 
-export const ToolTask = defineTask<ToolTaskInput, ToolTaskCheckpoint, ToolTaskResult, ToolHooks>({
+// TASK ------------------------------------------------------------------------
+
+export const ToolTask = defineTask<
+	ToolTaskInput,
+	ToolTaskCheckpoint,
+	ToolTaskResult,
+	ToolHooks
+>({
 	name: "gama.tool",
 	version: 1,
 	initial: () => ({ phase: "call" }),
 	phases: {
 		call: async (task, runtime, context) => {
 			const call = await readCall(runtime, task.input, context);
-			const tool = (await runtime.agent(context)).tools.find((each) => each.name === call.name);
+			const tool = (await runtime.agent(context)).tools.find(
+				(each) => each.name === call.name,
+			);
 			if (tool === undefined) {
-				const error = harnessError("tool_unavailable", `Tool ${call.name} is not available`);
+				const error = harnessError(
+					"tool_unavailable",
+					`Tool ${call.name} is not available`,
+				);
 				return settle(runtime, call, COMPLETED, () => error, context);
 			}
 			const prepared = prepare(tool, call.arguments as JsonObject);
-			const checked = "error" in prepared ? prepared : validate(tool, call, prepared.args);
+			const checked =
+				"error" in prepared
+					? prepared
+					: validate(tool, call, prepared.args);
 			if ("error" in checked)
-				return settle(runtime, call, COMPLETED, () => invalid(checked.error), context);
+				return settle(
+					runtime,
+					call,
+					COMPLETED,
+					() => invalid(checked.error),
+					context,
+				);
 			let args = checked.args;
 			let block: string | undefined;
 			await runtime.hooks.each("beforeTool", async (hook) => {
 				if (block !== undefined) return;
 				try {
-					const decision = await hook({ ...call, arguments: args }, runtime, context);
+					const decision = await hook(
+						{ ...call, arguments: args },
+						runtime,
+						context,
+					);
 					if (decision?.block !== undefined) block = decision.block;
-					else if (decision?.arguments !== undefined) args = decision.arguments;
+					else if (decision?.arguments !== undefined)
+						args = decision.arguments;
 				} catch (error) {
 					if (runtime.signal.aborted) throw error;
-					block = errorText(error);
+					block = errorMessage(error);
 				}
 			});
 			if (block !== undefined) {
-				const blocked = harnessError("blocked", `Tool call blocked: ${block}`);
+				const blocked = harnessError(
+					"blocked",
+					`Tool call blocked: ${block}`,
+				);
 				return settle(runtime, call, COMPLETED, () => blocked, context);
 			}
 			const validated = validate(tool, call, args);
 			if ("error" in validated)
-				return settle(runtime, call, COMPLETED, () => invalid(validated.error), context);
+				return settle(
+					runtime,
+					call,
+					COMPLETED,
+					() => invalid(validated.error),
+					context,
+				);
 			const final = validated.args;
 			await runtime.commit(async (tx) => {
-				const slot = toolSlot(await tx.doc(LiveDoc, runtime.conversationId), runtime.taskId);
+				const slot = toolSlot(
+					await tx.doc(LiveDoc, runtime.conversationId),
+					runtime.taskId,
+				);
 				if (slot !== undefined) slot.status = "running";
 				const intent = {
 					phase: "execute",
@@ -478,10 +668,15 @@ export const ToolTask = defineTask<ToolTaskInput, ToolTaskCheckpoint, ToolTaskRe
 		execute: async (task, runtime, context) => {
 			const { arguments: args, replay } = task.state.checkpoint;
 			const call = await readCall(runtime, task.input, context);
-			const tool = (await runtime.agent(context)).tools.find((each) => each.name === call.name);
+			const tool = (await runtime.agent(context)).tools.find(
+				(each) => each.name === call.name,
+			);
 			if (replay === "safe" && tool?.replay === "safe") {
 				await runtime.commit(async (tx) => {
-					const slot = toolSlot(await tx.doc(LiveDoc, runtime.conversationId), runtime.taskId);
+					const slot = toolSlot(
+						await tx.doc(LiveDoc, runtime.conversationId),
+						runtime.taskId,
+					);
 					if (slot !== undefined) clearProgress(slot);
 					return undefined;
 				}, context);

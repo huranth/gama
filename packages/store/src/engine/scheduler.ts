@@ -1,6 +1,9 @@
+// SCHEDULER -------------------------------------------------------------------
+
 import type { Models } from "@huranth/gama-ai";
 import { type Context, copyJson, type JsonValue } from "@huranth/gama-bus";
 import { awaitWithContext, withAbortSignal } from "@huranth/gama-bus/context";
+import { unknownTask } from "../errors.ts";
 import type { SessionImpl } from "../records/session.ts";
 import type { Transaction } from "../records/transaction.ts";
 import type { ExecutionEnv } from "../system/index.ts";
@@ -35,32 +38,67 @@ import type {
 	SettledTask,
 	TaskInspection,
 } from "./types.ts";
-import { closedError, SCAN_PAGE_SIZE, scanAll, Waiters } from "./util.ts";
+import {
+	closedError,
+	LIVE_STATUSES,
+	SCAN_PAGE_SIZE,
+	scanAll,
+	Waiters,
+} from "./util.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 type AnyTaskRecord = TaskRecord<JsonValue, JsonValue, JsonValue>;
+
+// task record
 
 type RunnableTaskRecord = Extract<
 	AnyTaskRecord,
 	{ readonly state: { readonly status: "pending" | "running" | "waiting" } }
 >;
 
+// checkpoint
+
 type Checkpoint = { readonly phase: string };
 
-type ErasedDefinition = TaskDefinition<JsonValue, Checkpoint, JsonValue, object>;
+// erased definition
+
+type ErasedDefinition = TaskDefinition<
+	JsonValue,
+	Checkpoint,
+	JsonValue,
+	object
+>;
+
+// erased runtime
 
 type ErasedRuntime = TaskRuntime<JsonValue, Checkpoint, JsonValue, object>;
 
+// running task
+
 type ErasedRunningTask = RunningTask<JsonValue, Checkpoint, JsonValue>;
+
+// blocked reason
 
 type BlockedReason = "missing_task" | "task_too_old" | "migration_failed";
 
+// resolution
+
 type Resolution =
-	| { readonly kind: "ready"; readonly task: AnyTask; readonly record: RunnableTaskRecord }
+	| {
+			readonly kind: "ready";
+			readonly task: AnyTask;
+			readonly record: RunnableTaskRecord;
+	  }
 	| { readonly kind: "blocked"; readonly reason: BlockedReason };
+
+// fit
 
 type Fit =
 	| { readonly task: AnyTask; readonly migrates: boolean }
 	| { readonly reason: BlockedReason; readonly error?: unknown };
+
+// invocation
 
 type Invocation = {
 	readonly taskId: TaskId;
@@ -74,11 +112,15 @@ type Invocation = {
 	readonly finish: () => void;
 };
 
+// phase
+
 type Phase = {
 	readonly snapshot: () => RegistrySnapshot;
 	readonly task: () => AnyTask;
 	agent: Promise<Agent> | undefined;
 };
+
+// reservation
 
 type Reservation = {
 	readonly invocation: Invocation;
@@ -86,37 +128,61 @@ type Reservation = {
 	readonly snapshot: RegistrySnapshot;
 };
 
+// reported task
+
 type ReportedTask = { readonly task: AnyTask | undefined } | undefined;
+
+// phase result
 
 type PhaseResult = {
 	readonly checkpoint: Checkpoint;
 	readonly failure?: { readonly error: unknown };
 };
 
+// decision
+
 type Decision = boolean | { readonly fault: unknown };
+
+// SCHEDULING ------------------------------------------------------------------
 
 export type SchedulerOutcome = Extract<
 	TaskOutcome<JsonValue>,
 	{ readonly status: "faulted" | "orphaned" }
 >;
 
+// invocation binding
+
 export type InvocationBinding = { readonly signal: AbortSignal; check(): void };
+
+// task node
 
 type TaskNode = Pick<AnyTaskRecord, "conversationId" | "owner" | "background">;
 
+// up
+
 type Up = { readonly task: TaskId } | { readonly conversation: ConversationId };
+
+// step
 
 type Step =
 	| { readonly task: TaskId; readonly node: TaskNode }
 	| { readonly conversation: ConversationId }
 	| { readonly unknown: true };
 
+// overlay
+
 type Overlay = {
 	readonly tasks: ReadonlyMap<TaskId, AnyTaskRecord>;
 	readonly edges: ReadonlyMap<ConversationId, TaskId | null>;
 };
 
-type Scope = { readonly conversation: ConversationId } | { readonly roots: true };
+// scope
+
+type Scope =
+	| { readonly conversation: ConversationId }
+	| { readonly roots: true };
+
+// scheduler options
 
 export type TaskSchedulerOptions = {
 	readonly session: SessionImpl;
@@ -140,7 +206,10 @@ export type TaskSchedulerOptions = {
 		record: AnyTaskRecord,
 		outcome: SchedulerOutcome,
 	) => Promise<void>;
-	readonly withdrawInputs: (tx: Transaction, conversationId: ConversationId) => Promise<void>;
+	readonly withdrawInputs: (
+		tx: Transaction,
+		conversationId: ConversationId,
+	) => Promise<void>;
 	readonly conversation: (
 		id: ConversationId,
 		binding: InvocationBinding,
@@ -149,13 +218,22 @@ export type TaskSchedulerOptions = {
 	readonly context: Context;
 };
 
+// CONSTANTS -------------------------------------------------------------------
+
 const MAX_TIMER_DELAY = 2_147_483_647;
 
-const LIVE_STATUSES = ["pending", "running", "waiting", "completing"] as const;
+// INTERNALS -------------------------------------------------------------------
+
+// cancellation intent
 
 function cancellationIntent(record: AnyTaskRecord): boolean {
-	return record.state.status !== "terminal" && (record.abortRequested || failedOutcome(record));
+	return (
+		record.state.status !== "terminal" &&
+		(record.abortRequested || failedOutcome(record))
+	);
 }
+
+// failed outcome
 
 function failedOutcome(record: AnyTaskRecord): boolean {
 	const state = record.state;
@@ -165,9 +243,15 @@ function failedOutcome(record: AnyTaskRecord): boolean {
 	);
 }
 
+// parent of
+
 function parentOf(node: TaskNode): Up {
-	return node.owner !== undefined ? { task: node.owner } : { conversation: node.conversationId };
+	return node.owner !== undefined
+		? { task: node.owner }
+		: { conversation: node.conversationId };
 }
+
+// node of
 
 function nodeOf(record: AnyTaskRecord): TaskNode {
 	return {
@@ -177,44 +261,72 @@ function nodeOf(record: AnyTaskRecord): TaskNode {
 	};
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function overlayOf(tx: Transaction): Overlay {
 	const tasks = new Map(tx.stagedTasks().map((record) => [record.id, record]));
 	const edges = new Map(
-		tx.stagedConversations().map((record) => [record.id, record.owner?.taskId ?? null]),
+		tx
+			.stagedConversations()
+			.map((record) => [record.id, record.owner?.taskId ?? null]),
 	);
 	return { tasks, edges };
 }
 
-function memoOf(record: AnyTaskRecord | undefined, name: string): JsonValue | undefined {
+// memo of
+
+function memoOf(
+	record: AnyTaskRecord | undefined,
+	name: string,
+): JsonValue | undefined {
 	const memos = record?.memos;
-	return memos !== undefined && Object.hasOwn(memos, name) ? memos[name] : undefined;
+	return memos !== undefined && Object.hasOwn(memos, name)
+		? memos[name]
+		: undefined;
 }
+
+// session method
 
 function sessionMethod(
 	session: SessionImpl,
 	name: "snapshot" | "snapshotAsOf" | "watchDoc",
 ): (...args: readonly unknown[]) => Promise<unknown> {
-	return (session[name] as (...args: readonly unknown[]) => Promise<unknown>).bind(session);
+	return (
+		session[name] as (...args: readonly unknown[]) => Promise<unknown>
+	).bind(session);
 }
+
+// missing migration
 
 function missingMigration(record: AnyTaskRecord): Error {
 	return new Error(`Missing migration: ${record.kind}`);
 }
 
+// erased
+
 function erased(task: AnyTask): ErasedDefinition {
 	return task.definition as unknown as ErasedDefinition;
 }
+
+// ended error
 
 function endedError(invocation: Invocation): Error {
 	return new Error(`Task ended: ${invocation.taskId}`);
 }
 
-function withState(record: AnyTaskRecord, state: TaskState<JsonValue, JsonValue>): AnyTaskRecord {
+// with state
+
+function withState(
+	record: AnyTaskRecord,
+	state: TaskState<JsonValue, JsonValue>,
+): AnyTaskRecord {
 	if (state.status !== "terminal" && state.status !== "completing")
 		return { ...record, state } as AnyTaskRecord;
 	const { memos: _memos, ...rest } = record;
 	return { ...rest, state };
 }
+
+// can reserve
 
 function canReserve(task: AnyTask, record: AnyTaskRecord): boolean {
 	const definition = task.definition;
@@ -223,6 +335,8 @@ function canReserve(task: AnyTask, record: AnyTaskRecord): boolean {
 		(definition.version > record.version && definition.migrate !== undefined)
 	);
 }
+
+// delay
 
 function delay(ms: number, signal: AbortSignal): Promise<void> {
 	return new Promise((resolve, reject) => {
@@ -239,19 +353,37 @@ function delay(ms: number, signal: AbortSignal): Promise<void> {
 	});
 }
 
-function jsonEqual(left: JsonValue | undefined, right: JsonValue | undefined): boolean {
+// json equal
+
+function jsonEqual(
+	left: JsonValue | undefined,
+	right: JsonValue | undefined,
+): boolean {
 	if (left === right) return true;
-	if (typeof left !== "object" || typeof right !== "object" || left === null || right === null)
+	if (
+		typeof left !== "object" ||
+		typeof right !== "object" ||
+		left === null ||
+		right === null
+	)
 		return false;
 	if (Array.isArray(left) || Array.isArray(right)) {
-		if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length)
+		if (
+			!Array.isArray(left) ||
+			!Array.isArray(right) ||
+			left.length !== right.length
+		)
 			return false;
 		return left.every((value, index) => jsonEqual(value, right[index]));
 	}
 	const keys = Object.keys(left);
 	if (keys.length !== Object.keys(right).length) return false;
-	return keys.every((key) => Object.hasOwn(right, key) && jsonEqual(left[key], right[key]));
+	return keys.every(
+		(key) => Object.hasOwn(right, key) && jsonEqual(left[key], right[key]),
+	);
 }
+
+// task scheduler
 
 export class TaskScheduler {
 	readonly #session: SessionImpl;
@@ -320,7 +452,9 @@ export class TaskScheduler {
 				const scans = [];
 				for (const status of LIVE_STATUSES) {
 					scans.push(
-						await scanAll((cursor) => tx.scanTasks({ status }, SCAN_PAGE_SIZE, cursor)),
+						await scanAll((cursor) =>
+							tx.scanTasks({ status }, SCAN_PAGE_SIZE, cursor),
+						),
 					);
 				}
 				for (const records of scans) {
@@ -334,7 +468,10 @@ export class TaskScheduler {
 								}),
 							);
 						}
-						if (record.state.status === "waiting" && record.state.policy === "failFast") {
+						if (
+							record.state.status === "waiting" &&
+							record.state.policy === "failFast"
+						) {
 							this.#failFastChecks.add(record.id);
 						}
 					}
@@ -362,10 +499,14 @@ export class TaskScheduler {
 	async abort(id: TaskId, context: Context): Promise<"marked" | "terminal"> {
 		const marked = await this.#session.commitWith(async (tx) => {
 			const current = await tx.task(id);
-			if (current === undefined) throw new Error(`Unknown task: ${id}`);
-			if (current.state.status === "terminal") return { result: "terminal" as const };
+			if (current === undefined) throw unknownTask(id);
+			if (current.state.status === "terminal")
+				return { result: "terminal" as const };
 			const invocation = this.#invocations.get(id);
-			if (invocation === undefined && current.state.status !== "completing") {
+			if (
+				invocation === undefined &&
+				current.state.status !== "completing"
+			) {
 				await this.#loadScopes(false);
 				if (!this.#ownedLive().has(id)) {
 					const resolution = this.#resolve(
@@ -381,28 +522,37 @@ export class TaskScheduler {
 					}
 				}
 			}
-			if (!current.abortRequested) tx.setTask({ ...current, abortRequested: true });
+			if (!current.abortRequested)
+				tx.setTask({ ...current, abortRequested: true });
 			return {
 				result: "marked" as const,
 				run: invocation?.mode === "run" ? invocation : undefined,
 			};
 		}, context);
-		if (marked.run !== undefined) await awaitWithContext(marked.run.done, context);
+		if (marked.run !== undefined)
+			await awaitWithContext(marked.run.done, context);
 		return marked.result;
 	}
 
-	async waitForTask(id: TaskId, context: Context): Promise<SettledTask<JsonValue>> {
+	async waitForTask(
+		id: TaskId,
+		context: Context,
+	): Promise<SettledTask<JsonValue>> {
 		const found = await this.#session.readOnLine(async () => {
 			if (this.#closing) throw closedError();
-			if (this.#live.has(id)) return { promise: this.#taskWaiters.add(id, context) };
+			if (this.#live.has(id))
+				return { promise: this.#taskWaiters.add(id, context) };
 			const record = await this.#storage.task(id, context);
-			if (record === undefined) throw new Error(`Unknown task: ${id}`);
+			if (record === undefined) throw unknownTask(id);
 			return { promise: Promise.resolve(record as SettledTask<JsonValue>) };
 		});
 		return found.promise;
 	}
 
-	waitForIdle(conversationId: ConversationId | undefined, context: Context): Promise<void> {
+	waitForIdle(
+		conversationId: ConversationId | undefined,
+		context: Context,
+	): Promise<void> {
 		if (this.#closing) return Promise.reject(closedError());
 		if (this.#idle(conversationId)) return Promise.resolve();
 		this.#scheduleReconcile();
@@ -420,9 +570,11 @@ export class TaskScheduler {
 			const reached: TaskId[] = [];
 			for (const record of this.#live.values()) {
 				if (record.background && !background) continue;
-				if (this.#inScope(parentOf(record), scope, background) !== true) continue;
+				if (this.#inScope(parentOf(record), scope, background) !== true)
+					continue;
 				reached.push(record.id);
-				if (!record.abortRequested) tx.setTask({ ...record, abortRequested: true });
+				if (!record.abortRequested)
+					tx.setTask({ ...record, abortRequested: true });
 			}
 			for (const id of queued) {
 				if (this.#inScope({ conversation: id }, scope, background) === true)
@@ -430,7 +582,8 @@ export class TaskScheduler {
 			}
 			return reached;
 		}, context);
-		if (background) for (const id of reached) await this.waitForTask(id, context);
+		if (background)
+			for (const id of reached) await this.waitForTask(id, context);
 		await this.waitForIdle(conversationId, context);
 	}
 
@@ -443,7 +596,10 @@ export class TaskScheduler {
 			changed = true;
 			const record = change.value;
 			const previous = this.#live.get(record.id);
-			if (failedOutcome(record) && (previous === undefined || !failedOutcome(previous)))
+			if (
+				failedOutcome(record) &&
+				(previous === undefined || !failedOutcome(previous))
+			)
 				failed.push(record.id);
 			if (record.state.status === "terminal") {
 				this.#live.delete(record.id);
@@ -451,7 +607,10 @@ export class TaskScheduler {
 				this.#failFastChecks.delete(record.id);
 				if (this.#conversationOwners.has(record.id))
 					this.#settled.set(record.id, nodeOf(record));
-				this.#taskWaiters.resolve(record.id, record as SettledTask<JsonValue>);
+				this.#taskWaiters.resolve(
+					record.id,
+					record as SettledTask<JsonValue>,
+				);
 				this.#scheduleReconcile();
 				continue;
 			}
@@ -461,7 +620,10 @@ export class TaskScheduler {
 				if (invocation?.mode === "run") invocation.controller.abort();
 			}
 			const status = record.state.status;
-			if (status === "completing" && previous?.state.status !== "completing") {
+			if (
+				status === "completing" &&
+				previous?.state.status !== "completing"
+			) {
 				if (cancellationIntent(record)) this.#cascadePending = true;
 				this.#scheduleReconcile();
 			}
@@ -490,7 +652,10 @@ export class TaskScheduler {
 			}
 		}
 		for (const change of publication.changes) {
-			if (change.type === "conversation" && !this.#edges.has(change.value.id)) {
+			if (
+				change.type === "conversation" &&
+				!this.#edges.has(change.value.id)
+			) {
 				this.#setEdge(change.value.id, change.value.owner?.taskId ?? null);
 			}
 		}
@@ -502,7 +667,8 @@ export class TaskScheduler {
 			)
 				continue;
 			const up = { conversation: change.value.conversationId };
-			if (!this.#chainKnown(up) || this.#belowCancelled(up)) this.#cascadePending = true;
+			if (!this.#chainKnown(up) || this.#belowCancelled(up))
+				this.#cascadePending = true;
 		}
 		for (const record of updated) {
 			if (!this.#chainKnown(parentOf(record))) this.#scheduleReconcile();
@@ -522,7 +688,8 @@ export class TaskScheduler {
 
 	#resolveIdleWaiters(): void {
 		for (const conversationId of this.#idleWaiters.keys()) {
-			if (this.#idle(conversationId)) this.#idleWaiters.resolve(conversationId);
+			if (this.#idle(conversationId))
+				this.#idleWaiters.resolve(conversationId);
 		}
 	}
 
@@ -549,19 +716,25 @@ export class TaskScheduler {
 					tx.setTask({ ...record, abortRequested: true });
 				};
 				for (const record of this.#live.values()) {
-					if (!record.background && this.#belowCancelled(parentOf(record))) mark(record);
+					if (!record.background && this.#belowCancelled(parentOf(record)))
+						mark(record);
 				}
 				for (const id of checks) {
 					const waiter = this.#live.get(id);
-					if (waiter?.state.status !== "waiting" || !(await this.#anyFailed(waiter.state.on)))
+					if (
+						waiter?.state.status !== "waiting" ||
+						!(await this.#anyFailed(waiter.state.on))
+					)
 						continue;
 					for (const member of waiter.state.on) {
 						const record = this.#live.get(member);
-						if (record !== undefined && !failedOutcome(record)) mark(record);
+						if (record !== undefined && !failedOutcome(record))
+							mark(record);
 					}
 				}
 				for (const id of queued)
-					if (this.#belowCancelled({ conversation: id })) await this.#withdrawInputs(tx, id);
+					if (this.#belowCancelled({ conversation: id }))
+						await this.#withdrawInputs(tx, id);
 				await this.#finalize(tx);
 			}, this.#context);
 		} catch (error) {
@@ -576,7 +749,8 @@ export class TaskScheduler {
 
 	async #anyFailed(ids: readonly TaskId[]): Promise<boolean> {
 		for (const id of ids) {
-			const record = this.#live.get(id) ?? (await this.#storage.task(id, this.#context));
+			const record =
+				this.#live.get(id) ?? (await this.#storage.task(id, this.#context));
 			if (record !== undefined && failedOutcome(record)) return true;
 		}
 		return false;
@@ -587,11 +761,14 @@ export class TaskScheduler {
 			const overlay = overlayOf(tx);
 			const owned = this.#ownedLive(overlay);
 			const done = [...this.#liveRecords(overlay)].filter(
-				(record) => record.state.status === "completing" && !owned.has(record.id),
+				(record) =>
+					record.state.status === "completing" && !owned.has(record.id),
 			);
 			if (done.length === 0) return;
 			for (const record of done) {
-				const outcome = (record.state as { readonly outcome: TaskOutcome<JsonValue> }).outcome;
+				const outcome = (
+					record.state as { readonly outcome: TaskOutcome<JsonValue> }
+				).outcome;
 				tx.setTask(withState(record, { status: "terminal", outcome }));
 				if (outcome.status === "faulted" || outcome.status === "orphaned") {
 					await this.#settleOutcome(tx, record, outcome);
@@ -602,11 +779,17 @@ export class TaskScheduler {
 
 	async #loadScopes(queued: boolean): Promise<ConversationId[]> {
 		for (const record of [...this.#live.values()]) {
-			if (!this.#chainKnown(parentOf(record))) await this.#loadChain(parentOf(record));
+			if (!this.#chainKnown(parentOf(record)))
+				await this.#loadChain(parentOf(record));
 		}
 		if (!queued) return [];
 		const submissions = await scanAll((cursor) =>
-			this.#storage.scanSubmissions({ status: "queued" }, SCAN_PAGE_SIZE, cursor, this.#context),
+			this.#storage.scanSubmissions(
+				{ status: "queued" },
+				SCAN_PAGE_SIZE,
+				cursor,
+				this.#context,
+			),
 		);
 		const conversations = [
 			...new Set(submissions.map((submission) => submission.conversationId)),
@@ -626,13 +809,17 @@ export class TaskScheduler {
 					const record = await this.#storage.task(at.task, this.#context);
 					if (record === undefined) return;
 					node = nodeOf(record);
-					if (record.state.status === "terminal") this.#settled.set(record.id, node);
+					if (record.state.status === "terminal")
+						this.#settled.set(record.id, node);
 				}
 				at = parentOf(node);
 			} else {
 				let edge = this.#edge(at.conversation, overlay);
 				if (edge === undefined) {
-					const record = await this.#storage.conversation(at.conversation, this.#context);
+					const record = await this.#storage.conversation(
+						at.conversation,
+						this.#context,
+					);
 					edge = record?.owner?.taskId ?? null;
 					this.#setEdge(at.conversation, edge);
 				}
@@ -647,11 +834,15 @@ export class TaskScheduler {
 	}
 
 	#edge(id: ConversationId, overlay?: Overlay): TaskId | null | undefined {
-		return overlay?.edges.has(id) === true ? overlay.edges.get(id) : this.#edges.get(id);
+		return overlay?.edges.has(id) === true
+			? overlay.edges.get(id)
+			: this.#edges.get(id);
 	}
 
 	#node(id: TaskId, overlay?: Overlay): TaskNode | undefined {
-		return overlay?.tasks.get(id) ?? this.#live.get(id) ?? this.#settled.get(id);
+		return (
+			overlay?.tasks.get(id) ?? this.#live.get(id) ?? this.#settled.get(id)
+		);
 	}
 
 	*#above(start: Up, overlay?: Overlay): Generator<Step> {
@@ -691,7 +882,8 @@ export class TaskScheduler {
 		}
 		if (overlay === undefined) return;
 		for (const record of overlay.tasks.values()) {
-			if (!this.#live.has(record.id) && record.state.status !== "terminal") yield record;
+			if (!this.#live.has(record.id) && record.state.status !== "terminal")
+				yield record;
 		}
 	}
 
@@ -711,11 +903,19 @@ export class TaskScheduler {
 		return owned;
 	}
 
-	#inScope(start: Up, scope: Scope, crossBackground = false): boolean | undefined {
+	#inScope(
+		start: Up,
+		scope: Scope,
+		crossBackground = false,
+	): boolean | undefined {
 		for (const step of this.#above(start)) {
 			if ("unknown" in step) return undefined;
 			if ("conversation" in step) {
-				if ("conversation" in scope && step.conversation === scope.conversation) return true;
+				if (
+					"conversation" in scope &&
+					step.conversation === scope.conversation
+				)
+					return true;
 			} else if (step.node.background && !crossBackground) {
 				return false;
 			}
@@ -789,7 +989,10 @@ export class TaskScheduler {
 				const owned = this.#ownedLive();
 				let snapshot: RegistrySnapshot | undefined;
 				for (const record of [...this.#live.values()]) {
-					if (this.#invocations.has(record.id) || this.#waitingOn(record, owned).length > 0)
+					if (
+						this.#invocations.has(record.id) ||
+						this.#waitingOn(record, owned).length > 0
+					)
 						continue;
 					if (record.state.status === "completing") continue;
 					const runnable = record as RunnableTaskRecord;
@@ -805,7 +1008,10 @@ export class TaskScheduler {
 						}
 						continue;
 					}
-					if (resolution.record !== runnable || record.state.status !== "running") {
+					if (
+						resolution.record !== runnable ||
+						record.state.status !== "running"
+					) {
 						tx.setTask(
 							withState(resolution.record, {
 								status: "running",
@@ -814,7 +1020,11 @@ export class TaskScheduler {
 						);
 					}
 					const invocation = this.#createInvocation(record, mode);
-					reservations.push({ invocation, task: resolution.task, snapshot });
+					reservations.push({
+						invocation,
+						task: resolution.task,
+						snapshot,
+					});
 				}
 			}, this.#context);
 		} catch (error) {
@@ -836,22 +1046,36 @@ export class TaskScheduler {
 		return record.state.on.filter((id) => this.#live.has(id));
 	}
 
-	#resolve(record: RunnableTaskRecord, snapshot: RegistrySnapshot): Resolution {
+	#resolve(
+		record: RunnableTaskRecord,
+		snapshot: RegistrySnapshot,
+	): Resolution {
 		const fit = this.#fit(record, snapshot.task(record.kind));
 		if ("reason" in fit) return { kind: "blocked", reason: fit.reason };
 		if (!fit.migrates) return { kind: "ready", task: fit.task, record };
 		const definition = erased(fit.task);
 		try {
 			if (definition.migrate === undefined) throw missingMigration(record);
-			const migrated = definition.migrate(record.input, record.state.checkpoint, record.version);
-			const state = { ...record.state, checkpoint: copyJson(migrated.checkpoint) };
+			const migrated = definition.migrate(
+				record.input,
+				record.state.checkpoint,
+				record.version,
+			);
+			const state = {
+				...record.state,
+				checkpoint: copyJson(migrated.checkpoint),
+			};
 			const migratedRecord = {
 				...record,
 				version: definition.version,
 				input: copyJson(migrated.input),
 				state,
 			};
-			return { kind: "ready", task: fit.task, record: migratedRecord as RunnableTaskRecord };
+			return {
+				kind: "ready",
+				task: fit.task,
+				record: migratedRecord as RunnableTaskRecord,
+			};
 		} catch (error) {
 			this.#failedMigrations.set(record.id, { task: fit.task, error });
 			this.#report(error);
@@ -865,20 +1089,29 @@ export class TaskScheduler {
 		if (version === record.version) return { task, migrates: false };
 		if (version < record.version) return { reason: "task_too_old" };
 		const failed = this.#failedMigrations.get(record.id);
-		if (failed?.task === task) return { reason: "migration_failed", error: failed.error };
+		if (failed?.task === task)
+			return { reason: "migration_failed", error: failed.error };
 		return { task, migrates: true };
 	}
 
-	async inspect(
-		snapshot: RegistrySnapshot,
-	): Promise<{ scheduling: HarnessInspection["scheduling"]; tasks: TaskInspection[] }> {
+	async inspect(snapshot: RegistrySnapshot): Promise<{
+		scheduling: HarnessInspection["scheduling"];
+		tasks: TaskInspection[];
+	}> {
 		await this.#loadScopes(false);
 		const owned = this.#ownedLive();
 		const tasks: TaskInspection[] = [];
 		for (const record of this.#live.values()) {
-			tasks.push({ record, state: this.#inspectTask(record, snapshot, owned) });
+			tasks.push({
+				record,
+				state: this.#inspectTask(record, snapshot, owned),
+			});
 		}
-		const scheduling = this.#closing ? "closing" : this.#enabled ? "running" : "paused";
+		const scheduling = this.#closing
+			? "closing"
+			: this.#enabled
+				? "running"
+				: "paused";
 		return { scheduling, tasks };
 	}
 
@@ -975,14 +1208,21 @@ export class TaskScheduler {
 		tx: Transaction,
 		current: ErasedRunningTask,
 		previous: PhaseResult | undefined,
-		state: { task: AnyTask; snapshot: RegistrySnapshot; reported: ReportedTask },
+		state: {
+			task: AnyTask;
+			snapshot: RegistrySnapshot;
+			reported: ReportedTask;
+		},
 	): Decision {
 		if (current.abortRequested) return false;
 		if (previous === undefined) return true;
-		if (previous.failure !== undefined) return { fault: previous.failure.error };
+		if (previous.failure !== undefined)
+			return { fault: previous.failure.error };
 		if (jsonEqual(current.state.checkpoint, previous.checkpoint)) {
 			const phase = previous.checkpoint.phase;
-			const message = `Task ${current.kind} phase ${phase} returned without durable progress`;
+			const message =
+				`Task ${current.kind} phase ${phase} returned ` +
+				`without durable progress`;
 			return { fault: new Error(message) };
 		}
 		state.snapshot = this.#registry.snapshot();
@@ -990,13 +1230,17 @@ export class TaskScheduler {
 		if (next !== state.task) {
 			if (next !== undefined && canReserve(next, current)) {
 				tx.setTask(
-					withState(current, { status: "pending", checkpoint: current.state.checkpoint }),
+					withState(current, {
+						status: "pending",
+						checkpoint: current.state.checkpoint,
+					}),
 				);
 				return false;
 			}
 			if (state.reported === undefined || state.reported.task !== next) {
 				state.reported = { task: next };
-				const cause = next === undefined ? "missing_task" : "incompatible_task";
+				const cause =
+					next === undefined ? "missing_task" : "incompatible_task";
 				this.#report(new Error(`Outdated task: ${current.id}`, { cause }));
 			}
 		}
@@ -1005,7 +1249,9 @@ export class TaskScheduler {
 
 	async #runAbort(reservation: Reservation): Promise<void> {
 		const invocation = reservation.invocation;
-		const current = this.#live.get(invocation.taskId) as ErasedRunningTask | undefined;
+		const current = this.#live.get(invocation.taskId) as
+			| ErasedRunningTask
+			| undefined;
 		if (current === undefined || this.#closing) return;
 		let failure: { readonly error: unknown } | undefined;
 		try {
@@ -1015,12 +1261,20 @@ export class TaskScheduler {
 				agent: undefined,
 			};
 			const runtime = this.#runtime(invocation, phase);
-			await erased(reservation.task).abort(current, runtime, invocation.context);
+			await erased(reservation.task).abort(
+				current,
+				runtime,
+				invocation.context,
+			);
 		} catch (error) {
 			failure = { error };
 		}
-		const message = `Abort handler of task ${invocation.taskId} returned without a terminal outcome`;
-		await this.#step(invocation, () => ({ fault: failure?.error ?? new Error(message) }));
+		const message =
+			`Abort handler of task ${invocation.taskId} returned ` +
+			`without a terminal outcome`;
+		await this.#step(invocation, () => ({
+			fault: failure?.error ?? new Error(message),
+		}));
 	}
 
 	async #step(
@@ -1031,14 +1285,24 @@ export class TaskScheduler {
 			return await this.#session.commitWith(async (tx) => {
 				const found = this.#live.get(invocation.taskId);
 				const current =
-					found?.state.status === "running" ? (found as ErasedRunningTask) : undefined;
-				const decision = current !== undefined && !this.#closing ? decide(tx, current) : false;
+					found?.state.status === "running"
+						? (found as ErasedRunningTask)
+						: undefined;
+				const decision =
+					current !== undefined && !this.#closing
+						? decide(tx, current)
+						: false;
 				if (decision === true) return current;
 				this.#end(invocation);
 				if (decision !== false) {
 					const message =
-						decision.fault instanceof Error ? decision.fault.message : String(decision.fault);
-					await this.#terminate(tx, current!, { status: "faulted", error: { message } });
+						decision.fault instanceof Error
+							? decision.fault.message
+							: String(decision.fault);
+					await this.#terminate(tx, current!, {
+						status: "faulted",
+						error: { message },
+					});
 				}
 				return undefined;
 			}, this.#context);
@@ -1070,7 +1334,13 @@ export class TaskScheduler {
 		next: NextTaskState<Checkpoint, JsonValue>,
 	): Promise<void> {
 		if (next.status === "waiting")
-			await this.#validateWait(tx, invocation, current, next.on, next.policy);
+			await this.#validateWait(
+				tx,
+				invocation,
+				current,
+				next.on,
+				next.policy,
+			);
 		if (next.status === "terminal") {
 			const overlay = overlayOf(tx);
 			await this.#loadScopes(false);
@@ -1078,7 +1348,12 @@ export class TaskScheduler {
 				await this.#loadChain(parentOf(record), overlay);
 			}
 			if (this.#ownedLive(overlay).has(current.id)) {
-				tx.setTask(withState(current, { status: "completing", outcome: next.outcome }));
+				tx.setTask(
+					withState(current, {
+						status: "completing",
+						outcome: next.outcome,
+					}),
+				);
 				return;
 			}
 		}
@@ -1092,7 +1367,8 @@ export class TaskScheduler {
 		on: readonly TaskId[],
 		policy: string,
 	): Promise<void> {
-		if (invocation.mode === "abort") throw new Error(`Abort blocked: ${current.id}`);
+		if (invocation.mode === "abort")
+			throw new Error(`Abort blocked: ${current.id}`);
 		const overlay = overlayOf(tx);
 		await this.#loadChain(parentOf(current));
 		const owners = new Set<TaskId>();
@@ -1107,7 +1383,7 @@ export class TaskScheduler {
 				overlay.tasks.get(id) ??
 				this.#live.get(id) ??
 				(await this.#storage.task(id, this.#context));
-			if (member === undefined) throw new Error(`Unknown task: ${id}`);
+			if (member === undefined) throw unknownTask(id);
 			if (policy === "failFast" && member.owner !== current.id) {
 				throw new Error(`Invalid failFast: ${id}`);
 			}
@@ -1127,9 +1403,15 @@ export class TaskScheduler {
 
 	#idle(conversationId: ConversationId | undefined): boolean {
 		const scope: Scope =
-			conversationId === undefined ? { roots: true } : { conversation: conversationId };
+			conversationId === undefined
+				? { roots: true }
+				: { conversation: conversationId };
 		for (const record of this.#live.values()) {
-			if (!record.background && this.#inScope(parentOf(record), scope) !== false) return false;
+			if (
+				!record.background &&
+				this.#inScope(parentOf(record), scope) !== false
+			)
+				return false;
 		}
 		return true;
 	}
@@ -1143,13 +1425,17 @@ export class TaskScheduler {
 					phase.snapshot(),
 					invocation.context,
 				);
-				phase.agent.catch(() => {});
+				// handled later
+				phase.agent.catch(() => undefined);
 			}
 			return phase.agent;
 		};
 		const hooks: HookRunner<Record<string, unknown>> = {
 			each: async (name, invoke) => {
-				for (const handlers of agentHooks(await agent(), phase.task().definition.name)) {
+				for (const handlers of agentHooks(
+					await agent(),
+					phase.task().definition.name,
+				)) {
 					const handler = (handlers as Record<string, unknown>)[name];
 					if (typeof handler !== "function") continue;
 					try {
@@ -1175,7 +1461,9 @@ export class TaskScheduler {
 				return settings();
 			},
 			env: (context) =>
-				this.#read(invocation, () => this.#env(invocation.conversationId, context)),
+				this.#read(invocation, () =>
+					this.#env(invocation.conversationId, context),
+				),
 			hooks: hooks as ErasedRuntime["hooks"],
 			get registry() {
 				return phase.snapshot();
@@ -1185,7 +1473,8 @@ export class TaskScheduler {
 					invocation,
 					async (tx, current) => {
 						const next = await change(tx, current);
-						if (next !== undefined) await this.#commitState(tx, invocation, current, next);
+						if (next !== undefined)
+							await this.#commitState(tx, invocation, current, next);
 					},
 					context,
 				),
@@ -1227,15 +1516,20 @@ export class TaskScheduler {
 				)) as ErasedRuntime["getTask"],
 			waitForTask: ((id: TaskId, context: Context) =>
 				this.#read(invocation, () =>
-					this.waitForTask(id, withAbortSignal(invocation.controller.signal, context)),
+					this.waitForTask(
+						id,
+						withAbortSignal(invocation.controller.signal, context),
+					),
 				)) as ErasedRuntime["waitForTask"],
 			outcomes: ((ids: readonly TaskId[], context: Context) =>
 				this.#read(invocation, () =>
 					this.#session.readOnLine(async () => {
 						const outcomes: TaskOutcome<JsonValue>[] = [];
 						for (const id of ids) {
-							const state = (await this.#storage.task(id, context))?.state;
-							if (state?.status !== "terminal") throw new Error(`Task running: ${id}`);
+							const state = (await this.#storage.task(id, context))
+								?.state;
+							if (state?.status !== "terminal")
+								throw new Error(`Task running: ${id}`);
 							outcomes.push(state.outcome);
 						}
 						return outcomes;
@@ -1258,18 +1552,30 @@ export class TaskScheduler {
 				const [token, id, context] =
 					args.length === 2
 						? [undefined, args[0] as EntryId, args[1] as Context]
-						: [args[0] as { readonly kind: string }, args[1] as EntryId, args[2] as Context];
+						: [
+								args[0] as { readonly kind: string },
+								args[1] as EntryId,
+								args[2] as Context,
+							];
 				return this.#read(invocation, async () => {
 					const found = await this.#session.readOnLine(() =>
 						this.#storage.entry(invocation.conversationId, id, context),
 					);
 					const entry: EntryRecord | undefined = found?.entry;
-					return token === undefined || entry?.kind === token.kind ? entry : undefined;
+					return token === undefined || entry?.kind === token.kind
+						? entry
+						: undefined;
 				});
 			}) as ErasedRuntime["entry"],
 			context: (conversationId, context, at) =>
 				this.#read(invocation, () =>
-					readContext(this.#session, this.#storage, conversationId, context, at),
+					readContext(
+						this.#session,
+						this.#storage,
+						conversationId,
+						context,
+						at,
+					),
 				),
 			now: () => {
 				if (invocation.ended) throw endedError(invocation);
@@ -1298,7 +1604,8 @@ export class TaskScheduler {
 				if (invocation.ended) throw endedError(invocation);
 				if (this.#closing) throw closedError();
 				const found = this.#live.get(invocation.taskId);
-				if (found === undefined) throw new Error(`Task closed: ${invocation.taskId}`);
+				if (found === undefined)
+					throw new Error(`Task closed: ${invocation.taskId}`);
 				if (found.state.status !== "running")
 					throw new Error(`Task status: ${found.state.status}`);
 				const current = found as ErasedRunningTask;
@@ -1308,11 +1615,18 @@ export class TaskScheduler {
 				return change(tx, current);
 			},
 			context,
-			{ conversationId: invocation.conversationId, taskId: invocation.taskId },
+			{
+				conversationId: invocation.conversationId,
+				taskId: invocation.taskId,
+			},
 		);
 	}
 
-	async #sleep(invocation: Invocation, until: number, context: Context): Promise<void> {
+	async #sleep(
+		invocation: Invocation,
+		until: number,
+		context: Context,
+	): Promise<void> {
 		if (invocation.ended) throw endedError(invocation);
 		const signals = [invocation.controller.signal];
 		if (context.abortSignal !== undefined) signals.push(context.abortSignal);

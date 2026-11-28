@@ -1,7 +1,15 @@
+// USAGE -----------------------------------------------------------------------
+
 import type { Usage } from "@huranth/gama-ai";
-import { copyJson, type Draft, type JsonRepresentation } from "@huranth/gama-bus";
+import {
+	copyJson,
+	type Draft,
+	type JsonRepresentation,
+} from "@huranth/gama-bus";
 import { defineDoc } from "../docs.ts";
 import type { ConversationId, Tx } from "../types.ts";
+
+// usage state
 
 export type UsageState = {
 	models: Record<string, JsonRepresentation<Usage>>;
@@ -18,9 +26,23 @@ export const UsageDoc = defineDoc<UsageState>({
 	checkpointWhen: () => true,
 });
 
-const COUNTER_KEYS = ["input", "output", "cacheRead", "cacheWrite", "totalTokens"] as const;
+const COUNTER_KEYS = [
+	"input",
+	"output",
+	"cacheRead",
+	"cacheWrite",
+	"totalTokens",
+] as const;
 
-const COST_KEYS = ["input", "output", "cacheRead", "cacheWrite", "total"] as const;
+const COST_KEYS = [
+	"input",
+	"output",
+	"cacheRead",
+	"cacheWrite",
+	"total",
+] as const;
+
+// API -------------------------------------------------------------------------
 
 export async function recordUsage(
 	tx: Tx,
@@ -38,6 +60,8 @@ export async function recordUsage(
 		addUsage(total, usage);
 	}
 }
+
+// add usage
 
 export function addUsage(total: Draft<Usage> | Usage, usage: Usage): void {
 	for (const key of COUNTER_KEYS) {
@@ -57,10 +81,17 @@ export function addUsage(total: Draft<Usage> | Usage, usage: Usage): void {
 	}
 }
 
-export function addUsageState(sum: UsageState, state: Readonly<UsageState>): void {
+// add state
+
+export function addUsageState(
+	sum: UsageState,
+	state: Readonly<UsageState>,
+): void {
 	for (const bucket of ["models", "tools"] as const) {
 		for (const [key, usage] of Object.entries(state[bucket])) {
-			const existing = Object.hasOwn(sum[bucket], key) ? sum[bucket][key] : undefined;
+			const existing = Object.hasOwn(sum[bucket], key)
+				? sum[bucket][key]
+				: undefined;
 
 			if (existing !== undefined) {
 				addUsage(existing, usage);

@@ -1,7 +1,23 @@
+// UTIL ------------------------------------------------------------------------
+
 import type { Context } from "@huranth/gama-bus";
 import type { Cursor, Page } from "../types.ts";
+import type { ModelRef } from "./types.ts";
+
+// PAGING ----------------------------------------------------------------------
 
 export const SCAN_PAGE_SIZE = 256;
+
+// live statuses
+
+export const LIVE_STATUSES = [
+	"pending",
+	"running",
+	"waiting",
+	"completing",
+] as const;
+
+// scan all
 
 export async function scanAll<T>(
 	scan: (cursor: Cursor | undefined) => Promise<Page<T, Cursor>>,
@@ -16,9 +32,21 @@ export async function scanAll<T>(
 	return items;
 }
 
+// model message
+
+export function modelMessage(ref: ModelRef | undefined): string {
+	return ref === undefined
+		? "No model is configured"
+		: `Model ${ref.provider}/${ref.modelId} is not available`;
+}
+
+// closed error
+
 export function closedError(): Error {
 	return new Error("Harness is closed");
 }
+
+// waiters
 
 export class Waiters<K, T> {
 	readonly #sets = new Map<K, Set<PromiseWithResolvers<T>>>();
@@ -34,12 +62,14 @@ export class Waiters<K, T> {
 		if (signal !== undefined) {
 			const onAbort = (): void => {
 				set.delete(waiter);
-				if (set.size === 0 && this.#sets.get(key) === set) this.#sets.delete(key);
+				if (set.size === 0 && this.#sets.get(key) === set)
+					this.#sets.delete(key);
 				waiter.reject(signal.reason);
 			};
 			signal.addEventListener("abort", onAbort, { once: true });
 			if (signal.aborted) onAbort();
-			const detach = (): void => signal.removeEventListener("abort", onAbort);
+			const detach = (): void =>
+				signal.removeEventListener("abort", onAbort);
 			waiter.promise.then(detach, detach);
 		}
 

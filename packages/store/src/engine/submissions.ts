@@ -1,5 +1,11 @@
-import { type Context, copyJson, type JsonRepresentation } from "@huranth/gama-bus";
-import { ConversationBusy } from "../errors.ts";
+// SUBMISSIONS -----------------------------------------------------------------
+
+import {
+	type Context,
+	copyJson,
+	type JsonRepresentation,
+} from "@huranth/gama-bus";
+import { ConversationBusy, unknownSubmission } from "../errors.ts";
 import { UserEntry } from "../messages.ts";
 import type { SessionImpl } from "../records/session.ts";
 import type {
@@ -21,14 +27,29 @@ import {
 	removeInboxItem,
 } from "./inbox.ts";
 import { LiveDoc } from "./live.ts";
-import type { SettledSubmissionRecord, Submission, SubmissionDraft, UserInput } from "./types.ts";
+import type {
+	SettledSubmissionRecord,
+	Submission,
+	SubmissionDraft,
+	UserInput,
+} from "./types.ts";
 import { closedError, Waiters } from "./util.ts";
 
-function isSettled(record: SubmissionRecord): record is SettledSubmissionRecord {
+// HELPERS ---------------------------------------------------------------------
+
+function isSettled(
+	record: SubmissionRecord,
+): record is SettledSubmissionRecord {
 	return record.status === "done" || record.status === "unanswered";
 }
 
+// TYPES -----------------------------------------------------------------------
+
+// abort result
+
 type AbortResult = "aborted" | "already_placed" | "settled";
+
+// admit submission
 
 export async function admitSubmission(
 	tx: Tx,
@@ -38,7 +59,10 @@ export async function admitSubmission(
 	queueModes: QueueModes,
 ): Promise<SubmissionId> {
 	if (draft.requestId !== undefined) {
-		const existing = await tx.submissionByRequest(conversationId, draft.requestId);
+		const existing = await tx.submissionByRequest(
+			conversationId,
+			draft.requestId,
+		);
 		if (existing !== undefined) {
 			if (existing.type !== draft.type) {
 				throw new Error(`Duplicate request: ${draft.requestId}`);
@@ -53,8 +77,11 @@ export async function admitSubmission(
 		throw new ConversationBusy(conversationId);
 	}
 
-	const requestId = draft.requestId === undefined ? {} : { requestId: draft.requestId };
-	const boundary = busy ? undefined : await prepareBoundary(tx, conversationId, queueModes);
+	const requestId =
+		draft.requestId === undefined ? {} : { requestId: draft.requestId };
+	const boundary = busy
+		? undefined
+		: await prepareBoundary(tx, conversationId, queueModes);
 
 	if (boundary === undefined || boundary.inbox.items.length > 0) {
 		const { id } = await tx.createSubmission({
@@ -63,19 +90,30 @@ export async function admitSubmission(
 			type: draft.type,
 			status: "queued",
 		});
-		const value = copyJson(draft.type === "write" ? draft.entry : draft.content, {
-			omitUndefinedProperties: true,
-		});
-		const items = (boundary?.inbox ?? (await tx.doc(InboxDoc, conversationId))).items;
+		const value = copyJson(
+			draft.type === "write" ? draft.entry : draft.content,
+			{
+				omitUndefinedProperties: true,
+			},
+		);
+		const items = (
+			boundary?.inbox ?? (await tx.doc(InboxDoc, conversationId))
+		).items;
 
 		if (draft.type === "write") {
 			items.push({ id, mode: "write", entry: value as JsonObject });
 		} else {
 			const mode = draft.whenBusy === "steer" ? "steer" : "followUp";
-			items.push({ id, mode, content: value as JsonRepresentation<UserInput> });
+			items.push({
+				id,
+				mode,
+				content: value as JsonRepresentation<UserInput>,
+			});
 		}
 
 		if (boundary === undefined) return id;
+
+		// boundary
 
 		const { users } = await applyBoundary(tx, boundary, "final", now);
 		if (users.length > 0) await startRun(tx, conversationId, live, users);
@@ -86,7 +124,12 @@ export async function admitSubmission(
 		if (isStale(boundary, draft.entry)) {
 			const stale = { status: "unanswered", reason: "stale" } as const;
 			return (
-				await tx.createSubmission({ conversationId, ...requestId, type: "write", ...stale })
+				await tx.createSubmission({
+					conversationId,
+					...requestId,
+					type: "write",
+					...stale,
+				})
 			).id;
 		}
 
@@ -101,8 +144,14 @@ export async function admitSubmission(
 		return (await tx.createSubmission(write)).id;
 	}
 
-	const message = { role: "user", content: draft.content, timestamp: now } as const;
-	const entry = await tx.appendEntry(UserEntry, conversationId, { model: [message] });
+	const message = {
+		role: "user",
+		content: draft.content,
+		timestamp: now,
+	} as const;
+	const entry = await tx.appendEntry(UserEntry, conversationId, {
+		model: [message],
+	});
 	const input = {
 		conversationId,
 		...requestId,
@@ -114,6 +163,8 @@ export async function admitSubmission(
 	await startRun(tx, conversationId, live, [id]);
 	return id;
 }
+
+// CLASSES ---------------------------------------------------------------------
 
 class SubmissionHandle implements Submission {
 	readonly id: SubmissionId;
@@ -134,10 +185,12 @@ class SubmissionHandle implements Submission {
 
 	async abort(context: Context): Promise<AbortResult> {
 		const result = await this.#submissions.abort(this.id, context);
-		if (result === "not_found") throw new Error(`Unknown submission: ${this.id}`);
+		if (result === "not_found") throw unknownSubmission(this.id);
 		return result;
 	}
 }
+
+// submissions
 
 export class Submissions {
 	readonly #session: SessionImpl;
@@ -174,29 +227,48 @@ export class Submissions {
 	): Promise<Submission> {
 		this.#resume();
 		const id = await this.#session.commitWith(
-			(tx) => admitSubmission(tx, conversationId, draft, this.#now(), this.#queueModes()),
+			(tx) =>
+				admitSubmission(
+					tx,
+					conversationId,
+					draft,
+					this.#now(),
+					this.#queueModes(),
+				),
 			context,
 		);
 		return new SubmissionHandle(id, this);
 	}
 
-	async get(id: SubmissionId, context: Context): Promise<Submission | undefined> {
-		const record = await this.#session.readOnLine(() => this.#storage.submission(id, context));
-		return record === undefined ? undefined : new SubmissionHandle(record.id, this);
+	async get(
+		id: SubmissionId,
+		context: Context,
+	): Promise<Submission | undefined> {
+		const record = await this.#session.readOnLine(() =>
+			this.#storage.submission(id, context),
+		);
+		return record === undefined
+			? undefined
+			: new SubmissionHandle(record.id, this);
 	}
 
 	async status(id: SubmissionId, context: Context): Promise<SubmissionRecord> {
-		const record = await this.#session.readOnLine(() => this.#storage.submission(id, context));
-		if (record === undefined) throw new Error(`Unknown submission: ${id}`);
+		const record = await this.#session.readOnLine(() =>
+			this.#storage.submission(id, context),
+		);
+		if (record === undefined) throw unknownSubmission(id);
 		return record;
 	}
 
-	async wait(id: SubmissionId, context: Context): Promise<SettledSubmissionRecord> {
+	async wait(
+		id: SubmissionId,
+		context: Context,
+	): Promise<SettledSubmissionRecord> {
 		this.#resume();
 
 		const found = await this.#session.readOnLine(async () => {
 			const record = await this.#storage.submission(id, context);
-			if (record === undefined) throw new Error(`Unknown submission: ${id}`);
+			if (record === undefined) throw unknownSubmission(id);
 			if (isSettled(record)) return { promise: Promise.resolve(record) };
 			if (this.#closed) throw closedError();
 			return { promise: this.#waiters.add(id, context) };
@@ -214,12 +286,16 @@ export class Submissions {
 			const record = await tx.submission(id);
 			if (
 				record === undefined ||
-				(conversationId !== undefined && record.conversationId !== conversationId)
+				(conversationId !== undefined &&
+					record.conversationId !== conversationId)
 			) {
 				return "not_found";
 			}
 			if (record.status === "queued") {
-				tx.settleSubmission(id, { status: "unanswered", reason: "aborted" });
+				tx.settleSubmission(id, {
+					status: "unanswered",
+					reason: "aborted",
+				});
 				await removeInboxItem(tx, record.conversationId, id);
 				return "aborted";
 			}

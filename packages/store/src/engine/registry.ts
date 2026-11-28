@@ -1,3 +1,5 @@
+// REGISTRY --------------------------------------------------------------------
+
 import { INSTRUCTIONS_KEY } from "./agent.ts";
 import { CompactionTask } from "./compaction.ts";
 import { GenerationTask } from "./generation.ts";
@@ -11,13 +13,25 @@ import type {
 	ToolRegistration,
 } from "./types.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const SECTION_KEY = /^[a-z][a-z0-9_-]*$/;
 
-export const BUILTIN_TASKS: readonly AnyTask[] = [GenerationTask, ToolTask, CompactionTask];
+export const BUILTIN_TASKS: readonly AnyTask[] = [
+	GenerationTask,
+	ToolTask,
+	CompactionTask,
+];
 
-export function createRegistry<Tool extends ToolRegistration = ToolRegistration>(): Registry<Tool> {
+// create registry
+
+export function createRegistry<
+	Tool extends ToolRegistration = ToolRegistration,
+>(): Registry<Tool> {
 	return new RegistryImpl<Tool>();
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 function validateExtension(extension: Extension): void {
 	const tools = new Set<string>();
@@ -29,10 +43,14 @@ function validateExtension(extension: Extension): void {
 		tools.add(tool.name);
 	}
 
+	// sections
+
 	const sections = new Set<string>();
 	for (const { key } of extension.sections ?? []) {
 		if (!SECTION_KEY.test(key)) {
-			throw new TypeError(`Section key ${JSON.stringify(key)} must match ${SECTION_KEY}`);
+			throw new TypeError(
+				`Section key ${JSON.stringify(key)} must match ${SECTION_KEY}`,
+			);
 		}
 
 		if (key === INSTRUCTIONS_KEY) {
@@ -47,14 +65,20 @@ function validateExtension(extension: Extension): void {
 	}
 }
 
-class RegistryState<Tool extends ToolRegistration> implements RegistrySnapshot<Tool> {
+// CLASSES ---------------------------------------------------------------------
+
+class RegistryState<Tool extends ToolRegistration>
+	implements RegistrySnapshot<Tool>
+{
 	readonly #extensions: readonly Extension<Tool>[];
 	readonly #byName: ReadonlyMap<string, Extension<Tool>>;
 	readonly #tasks: ReadonlyMap<string, AnyTask>;
 
 	constructor(extensions: readonly Extension<Tool>[]) {
 		this.#extensions = extensions;
-		this.#byName = new Map(extensions.map((extension) => [extension.name, extension]));
+		this.#byName = new Map(
+			extensions.map((extension) => [extension.name, extension]),
+		);
 
 		const tasks = new Map<string, AnyTask>();
 		for (const task of BUILTIN_TASKS) {
@@ -83,9 +107,22 @@ class RegistryState<Tool extends ToolRegistration> implements RegistrySnapshot<T
 		return this.#byName.get(name);
 	}
 
-	tools(): readonly { readonly extension: Extension<Tool>; readonly tool: Tool }[] {
+	private collect<T, TResult>(
+		select: (extension: Extension<Tool>) => readonly T[] | undefined,
+		wrap: (extension: Extension<Tool>, item: T) => TResult,
+	): TResult[] {
 		return this.#extensions.flatMap((extension) =>
-			(extension.tools ?? []).map((tool) => ({ extension, tool })),
+			(select(extension) ?? []).map((item) => wrap(extension, item)),
+		);
+	}
+
+	tools(): readonly {
+		readonly extension: Extension<Tool>;
+		readonly tool: Tool;
+	}[] {
+		return this.collect(
+			(extension) => extension.tools,
+			(extension, tool) => ({ extension, tool }),
 		);
 	}
 
@@ -93,8 +130,9 @@ class RegistryState<Tool extends ToolRegistration> implements RegistrySnapshot<T
 		readonly extension: Extension<Tool>;
 		readonly section: PromptSection<Tool>;
 	}[] {
-		return this.#extensions.flatMap((extension) =>
-			(extension.sections ?? []).map((section) => ({ extension, section })),
+		return this.collect(
+			(extension) => extension.sections,
+			(extension, section) => ({ extension, section }),
 		);
 	}
 
@@ -106,6 +144,8 @@ class RegistryState<Tool extends ToolRegistration> implements RegistrySnapshot<T
 		return this.#tasks.get(name);
 	}
 }
+
+// registry impl
 
 class RegistryImpl<Tool extends ToolRegistration> implements Registry<Tool> {
 	#current = new RegistryState<Tool>([]);
@@ -125,11 +165,15 @@ class RegistryImpl<Tool extends ToolRegistration> implements Registry<Tool> {
 		validateExtension(extension);
 
 		const current = this.#current.installed();
-		const index = current.findIndex((installed) => installed.name === extension.name);
+		const index = current.findIndex(
+			(installed) => installed.name === extension.name,
+		);
 		const next =
 			index < 0
 				? [...current, extension]
-				: current.map((installed, at) => (at === index ? extension : installed));
+				: current.map((installed, at) =>
+						at === index ? extension : installed,
+					);
 
 		this.#publish(next);
 	}
