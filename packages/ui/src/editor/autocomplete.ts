@@ -1,3 +1,5 @@
+// AUTOCOMPLETE ----------------------------------------------------------------
+
 import type { AutocompleteItem } from "../autocomplete.ts";
 import {
 	autocompleteBoundaryRegex,
@@ -5,6 +7,8 @@ import {
 	isWhitespaceChar,
 } from "../utils.ts";
 import type { SelectListLayoutOptions } from "../view/select-list.ts";
+
+// CONFIGURATION ---------------------------------------------------------------
 
 export const SLASH_COMMAND_SELECT_LIST_LAYOUT: SelectListLayoutOptions = {
 	minPrimaryColumnWidth: 12,
@@ -22,6 +26,8 @@ const unquotedAutocompleteSuffixRegex = new RegExp(
 
 const autocompleteTokenStartSource = `${autocompleteBoundaryRegex.source}[([{<\`]*`;
 
+// trigger characters
+
 export function buildTriggerCharacters(triggerCharacters: string[]): string[] {
 	const next = [...DEFAULT_AUTOCOMPLETE_TRIGGER_CHARACTERS];
 	for (const character of triggerCharacters) {
@@ -38,6 +44,8 @@ export function buildTriggerCharacters(triggerCharacters: string[]): string[] {
 	return next;
 }
 
+// trigger pattern
+
 export function buildTriggerPattern(triggerCharacters: string[]): RegExp {
 	return new RegExp(
 		`${autocompleteTokenStartSource}(?:@"[^"]*|[` +
@@ -46,6 +54,8 @@ export function buildTriggerPattern(triggerCharacters: string[]): RegExp {
 		"u",
 	);
 }
+
+// debounce pattern
 
 export function buildDebouncePattern(triggerCharacters: string[]): RegExp {
 	const escapedWithoutAt = triggerCharacters
@@ -59,7 +69,12 @@ export function buildDebouncePattern(triggerCharacters: string[]): RegExp {
 	);
 }
 
-export function findBestMatchIndex(items: AutocompleteItem[], prefix: string): number {
+// match index
+
+export function findBestMatchIndex(
+	items: AutocompleteItem[],
+	prefix: string,
+): number {
 	if (!prefix) return -1;
 
 	let firstPrefixIndex = -1;
@@ -77,6 +92,8 @@ export function findBestMatchIndex(items: AutocompleteItem[], prefix: string): n
 	return firstPrefixIndex;
 }
 
+// debounce ms
+
 export function resolveDebounceMs(
 	pattern: RegExp,
 	options: { force: boolean; explicitTab: boolean },
@@ -86,8 +103,12 @@ export function resolveDebounceMs(
 		return 0;
 	}
 
-	return pattern.test(textBeforeCursor) ? ATTACHMENT_AUTOCOMPLETE_DEBOUNCE_MS : 0;
+	return pattern.test(textBeforeCursor)
+		? ATTACHMENT_AUTOCOMPLETE_DEBOUNCE_MS
+		: 0;
 }
+
+// character class
 
 function escapeCharacterClass(value: string): string {
 	return value.replace(/[\\^$.*+?()[\]{}|-]/g, "\\$&");

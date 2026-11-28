@@ -1,3 +1,5 @@
+// SCROLLBAR -------------------------------------------------------------------
+
 import {
 	getScrollbarGeometry,
 	getScrollViewBox,
@@ -7,15 +9,21 @@ import {
 } from "../layout.ts";
 import type { ScrollView } from "../view/scroll-view.ts";
 
+// GEOMETRY --------------------------------------------------------------------
+
 export interface ScrollbarDrag {
 	scrollView: ScrollView;
 	grabOffset: number;
 }
 
+// scrollbar target
+
 export interface ScrollbarTarget {
 	scrollView: ScrollView;
 	geometry: ScrollbarGeometry;
 }
+
+// target at
 
 export function getScrollbarTargetAt(
 	frame: LayoutFrame,
@@ -25,22 +33,32 @@ export function getScrollbarTargetAt(
 ): ScrollbarTarget | undefined {
 	for (const scrollView of getScrollViewsAt(frame, x, y)) {
 		const box = getScrollViewBox(frame, scrollView);
-		const geometry = box ? getScrollbarGeometry(box, includeHiddenAuto) : undefined;
+		const geometry = box
+			? getScrollbarGeometry(box, includeHiddenAuto)
+			: undefined;
 		if (!geometry) continue;
-		const insideTrack = y >= geometry.trackTop && y < geometry.trackTop + geometry.trackHeight;
+		const insideTrack =
+			y >= geometry.trackTop && y < geometry.trackTop + geometry.trackHeight;
 		if (x === geometry.column && insideTrack) return { scrollView, geometry };
 	}
 	return undefined;
 }
 
+// thumb grab
+
 export function getThumbGrab(
 	geometry: ScrollbarGeometry,
 	y: number,
 ): { onThumb: boolean; grabOffset: number } {
-	const onThumb = y >= geometry.thumbTop && y < geometry.thumbTop + geometry.thumbHeight;
-	const grabOffset = onThumb ? y - geometry.thumbTop : Math.floor(geometry.thumbHeight / 2);
+	const onThumb =
+		y >= geometry.thumbTop && y < geometry.thumbTop + geometry.thumbHeight;
+	const grabOffset = onThumb
+		? y - geometry.thumbTop
+		: Math.floor(geometry.thumbHeight / 2);
 	return { onThumb, grabOffset };
 }
+
+// scroll top
 
 export function getScrollbarScrollTop(
 	geometry: ScrollbarGeometry,
@@ -53,6 +71,8 @@ export function getScrollbarScrollTop(
 	const thumbOffset = Math.max(0, Math.min(maxThumbOffset, rawOffset));
 	return Math.round((thumbOffset / maxThumbOffset) * geometry.maxScrollTop);
 }
+
+// scrollbar controller
 
 export class ScrollbarController {
 	private hover: ScrollView | undefined;
@@ -77,7 +97,10 @@ export class ScrollbarController {
 				getScrollbarScrollTop(target.geometry, pointerY, grab.grabOffset),
 			);
 		}
-		this.drag = { scrollView: target.scrollView, grabOffset: grab.grabOffset };
+		this.drag = {
+			scrollView: target.scrollView,
+			grabOffset: grab.grabOffset,
+		};
 	}
 
 	dragTo(frame: LayoutFrame | undefined, pointerY: number): void {
@@ -86,7 +109,9 @@ export class ScrollbarController {
 		const box = getScrollViewBox(frame, drag.scrollView);
 		const geometry = box ? getScrollbarGeometry(box) : undefined;
 		if (!geometry) return;
-		drag.scrollView.scrollTo(getScrollbarScrollTop(geometry, pointerY, drag.grabOffset));
+		drag.scrollView.scrollTo(
+			getScrollbarScrollTop(geometry, pointerY, drag.grabOffset),
+		);
 	}
 
 	stopDrag(): void {

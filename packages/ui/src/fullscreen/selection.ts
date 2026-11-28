@@ -1,3 +1,5 @@
+// SELECTION -------------------------------------------------------------------
+
 import { getKeybindings } from "../keybindings.ts";
 import { matchesKey } from "../keys.ts";
 import {
@@ -21,6 +23,8 @@ import {
 import type { ScrollView } from "../view/scroll-view.ts";
 import type { SgrMouseEvent } from "./mouse.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 export interface SelectionPoint {
 	row: number;
 	col: number;
@@ -28,12 +32,28 @@ export interface SelectionPoint {
 	boundary?: boolean;
 }
 
+// selection range
+
 export interface SelectionRange {
 	start: SelectionPoint;
 	end: SelectionPoint;
 }
 
+// selection granularity
+
 export type SelectionGranularity = "character" | "word" | "line";
+
+// timing options
+
+export interface SelectionTimingOptions {
+	doubleClickIntervalMs?: number;
+	autoScrollIntervalMs?: number;
+	autoScrollStartLines?: number;
+	autoScrollRampMs?: number;
+	autoScrollMaxLines?: number;
+}
+
+// click target
 
 export interface ClickTarget {
 	timestamp: number;
@@ -44,6 +64,8 @@ export interface ClickTarget {
 	wordEnd: number;
 }
 
+// selection host
+
 export interface SelectionHost {
 	getLayout(): LayoutFrame | undefined;
 	getScreenLines(): readonly string[];
@@ -52,29 +74,63 @@ export interface SelectionHost {
 	hasOverlay(): boolean;
 	isOverlayRow(row: number): boolean;
 	requestRender(): void;
-	dispatchClick(button: number, x: number, y: number, clickCount: number): void;
+	dispatchClick(
+		button: number,
+		x: number,
+		y: number,
+		clickCount: number,
+	): void;
 	copySelection(): void;
 	openUrl?(url: string): void;
 }
+
+// selection host
 
 interface TextSelectionHost {
 	getTextSelectionLeft?(): number;
 	getTextSelectionEnd?(row: number): number | undefined;
 }
 
-const doubleClickIntervalMs = 500;
+// timing option
 
-const autoScrollIntervalMs = 24;
+function timingOption(value: number | undefined, fallback: number): number {
+	if (value === undefined || !Number.isFinite(value)) return fallback;
+	return Math.max(0, value);
+}
 
-const autoScrollStartLines = 2;
-
-const autoScrollRampMs = 120;
-
-const autoScrollMaxLines = 16;
+// STATE -----------------------------------------------------------------------
 
 const wordSelectionJoiners = new Set(["/", "-"]);
 
 const wordSegmenter = getWordSegmenter();
+
+const DEFAULT_DOUBLE_CLICK_INTERVAL_MS = 500;
+
+const DEFAULT_AUTO_SCROLL_INTERVAL_MS = 24;
+
+const DEFAULT_AUTO_SCROLL_START_LINES = 2;
+
+const DEFAULT_AUTO_SCROLL_RAMP_MS = 120;
+
+const DEFAULT_AUTO_SCROLL_MAX_LINES = 16;
+
+const BOX_DRAWING_REGEX = /[\u2500-\u257F]/;
+
+const BLANK_OR_BOX_LINE_REGEX = /^[\s\u2500-\u257F]*$/;
+
+const LEADING_BLANK_OR_BOX_REGEX = /^[\s\u2500-\u257F]+/;
+
+const TRAILING_BLANK_OR_BOX_REGEX = /[\s\u2500-\u257F]+$/;
+
+const LEADING_INDENT_REGEX = /^[ \t]+/;
+
+const LEADING_BOX_REGEX = /^\s*[\u2500-\u257F]+\s*/;
+
+const TRAILING_BOX_REGEX = /\s*[\u2500-\u257F]+\s*$/;
+
+// TEXT SELECTION --------------------------------------------------------------
+
+// text selection
 
 export class TextSelection {
 	anchor: SelectionPoint | undefined;
@@ -93,9 +149,36 @@ export class TextSelection {
 	autoScrollStartedAt: number | undefined;
 	autoScrollTimer: NodeJS.Timeout | undefined;
 	private readonly host: SelectionHost;
+	private readonly doubleClickIntervalMs: number;
+	private readonly autoScrollIntervalMs: number;
+	private readonly autoScrollStartLines: number;
+	private readonly autoScrollRampMs: number;
+	private readonly autoScrollMaxLines: number;
 
-	constructor(host: SelectionHost) {
+	// lifecycle ------------------------------------------------------------------
+
+	constructor(host: SelectionHost, options: SelectionTimingOptions = {}) {
 		this.host = host;
+		this.doubleClickIntervalMs = timingOption(
+			options.doubleClickIntervalMs,
+			DEFAULT_DOUBLE_CLICK_INTERVAL_MS,
+		);
+		this.autoScrollIntervalMs = timingOption(
+			options.autoScrollIntervalMs,
+			DEFAULT_AUTO_SCROLL_INTERVAL_MS,
+		);
+		this.autoScrollStartLines = timingOption(
+			options.autoScrollStartLines,
+			DEFAULT_AUTO_SCROLL_START_LINES,
+		);
+		this.autoScrollRampMs = timingOption(
+			options.autoScrollRampMs,
+			DEFAULT_AUTO_SCROLL_RAMP_MS,
+		);
+		this.autoScrollMaxLines = timingOption(
+			options.autoScrollMaxLines,
+			DEFAULT_AUTO_SCROLL_MAX_LINES,
+		);
 	}
 
 	hasSelection(): boolean {
@@ -123,42 +206,61 @@ export class TextSelection {
 	getBounds(): SelectionRange | undefined {
 		if (!this.anchor || !this.focus) return undefined;
 		if (this.anchor.scrollView !== this.focus.scrollView) return undefined;
-		if (this.anchor.row === this.focus.row && this.anchor.col === this.focus.col) {
+		if (
+			this.anchor.row === this.focus.row &&
+			this.anchor.col === this.focus.col
+		) {
 			return undefined;
 		}
 		const anchorBeforeFocus =
 			this.anchor.row < this.focus.row ||
-			(this.anchor.row === this.focus.row && this.anchor.col < this.focus.col);
+			(this.anchor.row === this.focus.row &&
+				this.anchor.col < this.focus.col);
 		return anchorBeforeFocus
 			? { start: this.anchor, end: this.focus }
 			: { start: this.focus, end: this.anchor };
 	}
 
+	// helpers --------------------------------------------------------------------
+
 	isBorderOrBlankLine(line: string): boolean {
-		return /^[\s\u2500-\u257F]*$/.test(line);
+		return BLANK_OR_BOX_LINE_REGEX.test(line);
 	}
 
-	getLineContentBounds(line: string): { start: number; end: number } | undefined {
+	isBoxDrawingLine(line: string): boolean {
+		return BOX_DRAWING_REGEX.test(line) && this.isBorderOrBlankLine(line);
+	}
+
+	getLineContentBounds(
+		line: string,
+	): { start: number; end: number } | undefined {
 		const plain = stripTerminalSequences(line);
 		if (this.isBorderOrBlankLine(plain)) return undefined;
-		const leading = plain.match(/^[\s\u2500-\u257F]+/)?.[0].length ?? 0;
-		const content = plain.slice(leading).replace(/[\s\u2500-\u257F]+$/, "");
+		const leading = plain.match(LEADING_BLANK_OR_BOX_REGEX)?.[0].length ?? 0;
+		const content = plain
+			.slice(leading)
+			.replace(TRAILING_BLANK_OR_BOX_REGEX, "");
 		if (content === "") return undefined;
 		return { start: leading, end: leading + visibleWidth(content) };
 	}
 
-	getLineBorderlessBounds(line: string): { start: number; end: number } | undefined {
+	getLineBorderlessBounds(
+		line: string,
+	): { start: number; end: number } | undefined {
 		const plain = stripTerminalSequences(line);
-		if (/^[\s\u2500-\u257F]*$/.test(plain)) return undefined;
-		const leading = plain.match(/^\s*[\u2500-\u257F]+\s*/)?.[0].length ?? 0;
-		const trailing = plain.match(/\s*[\u2500-\u257F]+\s*$/)?.[0].length ?? 0;
+		if (BLANK_OR_BOX_LINE_REGEX.test(plain)) return undefined;
+		const leading = plain.match(LEADING_BOX_REGEX)?.[0].length ?? 0;
+		const trailing = plain.match(TRAILING_BOX_REGEX)?.[0].length ?? 0;
 		const start = leading;
 		const end = visibleWidth(plain) - trailing;
 		return end > start ? { start, end } : undefined;
 	}
 
 	getLineSelectionStart(line: string): number {
-		return stripTerminalSequences(line).match(/^[ \t]+/)?.[0].length ?? 0;
+		return (
+			stripTerminalSequences(line).match(LEADING_INDENT_REGEX)?.[0]
+				?.length ?? 0
+		);
 	}
 
 	getLineVisibleEnd(line: string): number {
@@ -186,11 +288,16 @@ export class TextSelection {
 				: (getGraphemeCellRange(line, selection.end.col)?.end ??
 					Math.min(selection.end.col + 1, lineWidth));
 		}
-		return { start: Math.max(minColumn, start), end: Math.min(maxColumn, end) };
+		return {
+			start: Math.max(minColumn, start),
+			end: Math.min(maxColumn, end),
+		};
 	}
 
 	hasTextSelectionOffset(): boolean {
-		const textHost = this.target?.component as (Component & TextSelectionHost) | undefined;
+		const textHost = this.target?.component as
+			| (Component & TextSelectionHost)
+			| undefined;
 		return typeof textHost?.getTextSelectionLeft === "function";
 	}
 
@@ -209,6 +316,8 @@ export class TextSelection {
 		const end = textHost.getTextSelectionEnd(hit.row);
 		return end === undefined ? undefined : this.left + end;
 	}
+
+	// selection ------------------------------------------------------------------
 
 	getSourceLine(point: SelectionPoint): string {
 		if (point.scrollView) {
@@ -233,7 +342,12 @@ export class TextSelection {
 		for (const segment of wordSegmenter.segment(line)) {
 			const end = start + visibleWidth(segment.segment);
 			const joiner = wordSelectionJoiners.has(segment.segment);
-			segments.push({ start, end, selectable: segment.isWordLike === true || joiner, joiner });
+			segments.push({
+				start,
+				end,
+				selectable: segment.isWordLike === true || joiner,
+				joiner,
+			});
 			start = end;
 		}
 		const clickedSegmentIndex = segments.findIndex(
@@ -244,7 +358,8 @@ export class TextSelection {
 		const canJoin = (
 			left: { selectable: boolean; joiner: boolean },
 			right: { selectable: boolean; joiner: boolean },
-		): boolean => left.selectable && right.selectable && (left.joiner || right.joiner);
+		): boolean =>
+			left.selectable && right.selectable && (left.joiner || right.joiner);
 		let selectionStart = segments[clickedSegmentIndex].start;
 		let selectionEnd = segments[clickedSegmentIndex].end;
 		for (
@@ -256,7 +371,8 @@ export class TextSelection {
 		}
 		for (
 			let index = clickedSegmentIndex;
-			index < segments.length - 1 && canJoin(segments[index], segments[index + 1]);
+			index < segments.length - 1 &&
+			canJoin(segments[index], segments[index + 1]);
 			index++
 		) {
 			selectionEnd = segments[index + 1].end;
@@ -270,7 +386,11 @@ export class TextSelection {
 	getLineSelection(point: SelectionPoint): SelectionRange {
 		return {
 			start: { ...point, col: 0 },
-			end: { ...point, col: visibleWidth(this.getSourceLine(point)), boundary: true },
+			end: {
+				...point,
+				col: visibleWidth(this.getSourceLine(point)),
+				boundary: true,
+			},
 		};
 	}
 
@@ -280,12 +400,15 @@ export class TextSelection {
 			return;
 		}
 		const range =
-			this.granularity === "word" ? this.getWordSelection(point) : this.getLineSelection(point);
+			this.granularity === "word"
+				? this.getWordSelection(point)
+				: this.getLineSelection(point);
 		if (!range) return;
 		const initial = this.initialRange;
 		const targetBeforeInitial =
 			range.start.row < initial.start.row ||
-			(range.start.row === initial.start.row && range.start.col < initial.start.col);
+			(range.start.row === initial.start.row &&
+				range.start.col < initial.start.col);
 		if (targetBeforeInitial) {
 			this.anchor = initial.end;
 			this.focus = range.start;
@@ -295,13 +418,16 @@ export class TextSelection {
 		}
 	}
 
-	getClickCount(point: SelectionPoint, word: SelectionRange | undefined): number {
+	getClickCount(
+		point: SelectionPoint,
+		word: SelectionRange | undefined,
+	): number {
 		const now = Date.now();
 		const previous = this.lastClick;
 		const count =
 			word &&
 			previous &&
-			now - previous.timestamp <= doubleClickIntervalMs &&
+			now - previous.timestamp <= this.doubleClickIntervalMs &&
 			previous.row === point.row &&
 			previous.scrollView === point.scrollView &&
 			previous.wordStart === word.start.col &&
@@ -321,22 +447,53 @@ export class TextSelection {
 		return count;
 	}
 
-	getScrollPoint(scrollView: ScrollView, x: number, y: number): SelectionPoint | undefined {
+	// scroll ---------------------------------------------------------------------
+
+	private getVisibleScrollBounds(scrollView: ScrollView):
+		| {
+				box: NonNullable<ReturnType<typeof getScrollViewBox>>;
+				top: number;
+				bottom: number;
+		  }
+		| undefined {
 		const layout = this.host.getLayout();
 		if (!layout) return undefined;
 		const box = getScrollViewBox(layout, scrollView);
-		if (!box || box.rect.height <= 0 || box.clip.height <= 0) return undefined;
-		const visibleTop = Math.max(0, box.rect.y, box.clip.y);
-		const visibleBottom = Math.min(
-			this.host.getRows() - 1,
-			box.rect.y + box.rect.height - 1,
-			box.clip.y + box.clip.height - 1,
-		);
+		if (!box || box.rect.height <= 0 || box.clip.height <= 0)
+			return undefined;
+		return {
+			box,
+			top: Math.max(0, box.rect.y, box.clip.y),
+			bottom: Math.min(
+				this.host.getRows() - 1,
+				box.rect.y + box.rect.height - 1,
+				box.clip.y + box.clip.height - 1,
+			),
+		};
+	}
+
+	getScrollPoint(
+		scrollView: ScrollView,
+		x: number,
+		y: number,
+	): SelectionPoint | undefined {
+		const bounds = this.getVisibleScrollBounds(scrollView);
+		if (!bounds) return undefined;
+		const { box, top: visibleTop, bottom: visibleBottom } = bounds;
 		if (visibleBottom < visibleTop) return undefined;
 		const pointerRow = Math.max(visibleTop, Math.min(visibleBottom, y));
-		const maxContentRow = Math.max(0, (box.scrollContentLines?.length ?? 1) - 1);
+		const maxContentRow = Math.max(
+			0,
+			(box.scrollContentLines?.length ?? 1) - 1,
+		);
 		return {
-			row: Math.max(0, Math.min(maxContentRow, scrollView.scrollTop + pointerRow - box.rect.y)),
+			row: Math.max(
+				0,
+				Math.min(
+					maxContentRow,
+					scrollView.scrollTop + pointerRow - box.rect.y,
+				),
+			),
 			col: Math.max(0, Math.min(box.rect.width - 1, x - box.rect.x)),
 			scrollView,
 		};
@@ -351,9 +508,13 @@ export class TextSelection {
 		const rows = this.host.getRows();
 		const columns = this.host.getColumns();
 		const minRow = clip ? Math.max(0, clip.y) : 0;
-		const maxRow = clip ? Math.min(rows - 1, clip.y + clip.height - 1) : rows - 1;
+		const maxRow = clip
+			? Math.min(rows - 1, clip.y + clip.height - 1)
+			: rows - 1;
 		const minColumn = clip ? Math.max(0, clip.x) : 0;
-		const maxColumn = clip ? Math.min(columns - 1, clip.x + clip.width - 1) : columns - 1;
+		const maxColumn = clip
+			? Math.min(columns - 1, clip.x + clip.width - 1)
+			: columns - 1;
 		return {
 			row: Math.max(minRow, Math.min(maxRow, event.y)),
 			col: Math.max(minColumn, Math.min(maxColumn, event.x)),
@@ -362,24 +523,19 @@ export class TextSelection {
 
 	updateAutoScroll(event: SgrMouseEvent): void {
 		const scrollView = this.anchor?.scrollView;
-		const layout = this.host.getLayout();
-		if (!scrollView || !layout) {
+		if (!scrollView) {
 			this.stopAutoScroll();
 			return;
 		}
-		const box = getScrollViewBox(layout, scrollView);
-		if (!box || box.rect.height <= 0 || box.clip.height <= 0) {
+		const bounds = this.getVisibleScrollBounds(scrollView);
+		if (!bounds) {
 			this.stopAutoScroll();
 			return;
 		}
-		const visibleTop = Math.max(0, box.rect.y, box.clip.y);
-		const visibleBottom = Math.min(
-			this.host.getRows() - 1,
-			box.rect.y + box.rect.height - 1,
-			box.clip.y + box.clip.height - 1,
-		);
+		const { top: visibleTop, bottom: visibleBottom } = bounds;
 		this.dragPointer = { x: event.x, y: event.y };
-		const direction = event.y <= visibleTop ? -1 : event.y >= visibleBottom ? 1 : 0;
+		const direction =
+			event.y <= visibleTop ? -1 : event.y >= visibleBottom ? 1 : 0;
 		if (direction === 0) {
 			this.stopAutoScroll();
 			return;
@@ -390,7 +546,10 @@ export class TextSelection {
 		}
 		if (this.autoScrollTimer) return;
 		this.autoScrollStartedAt = performance.now();
-		this.autoScrollTimer = setInterval(() => this.autoScroll(), autoScrollIntervalMs);
+		this.autoScrollTimer = setInterval(
+			() => this.autoScroll(),
+			this.autoScrollIntervalMs,
+		);
 		this.autoScrollTimer.unref();
 	}
 
@@ -403,10 +562,12 @@ export class TextSelection {
 			return;
 		}
 		const heldMs =
-			this.autoScrollStartedAt === undefined ? 0 : performance.now() - this.autoScrollStartedAt;
+			this.autoScrollStartedAt === undefined
+				? 0
+				: performance.now() - this.autoScrollStartedAt;
 		const lines = Math.min(
-			autoScrollMaxLines,
-			autoScrollStartLines + Math.floor(heldMs / autoScrollRampMs),
+			this.autoScrollMaxLines,
+			this.autoScrollStartLines + Math.floor(heldMs / this.autoScrollRampMs),
 		);
 		const requested = direction * lines;
 		const remaining = scrollView.scrollBy(requested);
@@ -429,6 +590,8 @@ export class TextSelection {
 		this.dragPointer = undefined;
 	}
 
+	// clipboard ------------------------------------------------------------------
+
 	getActiveText(): string | undefined {
 		const selection = this.getBounds();
 		if (!selection) return undefined;
@@ -446,7 +609,7 @@ export class TextSelection {
 			const line = sourceLines[row] ?? "";
 			if (isImageLine(line)) continue;
 			const plainLine = stripTerminalSequences(line);
-			if (this.isBorderOrBlankLine(plainLine) && /[\u2500-\u257F]/.test(plainLine)) {
+			if (this.isBoxDrawingLine(plainLine)) {
 				continue;
 			}
 			let minColumn = 0;
@@ -466,22 +629,37 @@ export class TextSelection {
 					maxColumn = Math.min(maxColumn, borderless.end);
 				}
 			}
-			const hostEnd = usesScreenCoordinates ? this.getTextSelectionHostEnd(row) : undefined;
+			const hostEnd = usesScreenCoordinates
+				? this.getTextSelectionHostEnd(row)
+				: undefined;
 			if (hostEnd !== undefined) {
 				maxColumn = Math.min(maxColumn, hostEnd);
 			} else if (row !== selection.end.row || selection.end.boundary) {
 				maxColumn = Math.min(maxColumn, this.getLineVisibleEnd(line));
 			}
-			const columns = this.getColumns(line, row, selection, minColumn, maxColumn);
+			const columns = this.getColumns(
+				line,
+				row,
+				selection,
+				minColumn,
+				maxColumn,
+			);
 			lines.push(
 				stripTerminalSequences(
-					sliceByColumn(line, columns.start, Math.max(0, columns.end - columns.start), true),
+					sliceByColumn(
+						line,
+						columns.start,
+						Math.max(0, columns.end - columns.start),
+						true,
+					),
 				),
 			);
 		}
 		const text = lines.join("\n");
 		return text.length === 0 ? undefined : text;
 	}
+
+	// input ----------------------------------------------------------------------
 
 	handleDeleteKey(data: string): boolean {
 		const keybindings = getKeybindings();
@@ -523,8 +701,16 @@ export class TextSelection {
 			this.clearAndRender();
 			return true;
 		}
-		const startColumns = this.getColumns(startLine, localSelection.start.row, localSelection);
-		const endColumns = this.getColumns(endLine, localSelection.end.row, localSelection);
+		const startColumns = this.getColumns(
+			startLine,
+			localSelection.start.row,
+			localSelection,
+		);
+		const endColumns = this.getColumns(
+			endLine,
+			localSelection.end.row,
+			localSelection,
+		);
 		const deleted = startHit.target.deleteScreenSelection(
 			{ row: localSelection.start.row, col: startColumns.start },
 			{ row: localSelection.end.row, col: endColumns.end },
@@ -533,6 +719,10 @@ export class TextSelection {
 		this.clearAndRender();
 		return true;
 	}
+
+	// ----------------------------------------------------------------------------
+	// RENDERING
+	// ----------------------------------------------------------------------------
 
 	applyHighlight(text: string): string {
 		let result = "\x1b[7m";
@@ -585,12 +775,18 @@ export class TextSelection {
 			screenSelection = {
 				start: {
 					...selection.start,
-					row: box.rect.y + selection.start.row - selection.start.scrollView.scrollTop,
+					row:
+						box.rect.y +
+						selection.start.row -
+						selection.start.scrollView.scrollTop,
 					col: box.rect.x + selection.start.col,
 				},
 				end: {
 					...selection.end,
-					row: box.rect.y + selection.end.row - selection.start.scrollView.scrollTop,
+					row:
+						box.rect.y +
+						selection.end.row -
+						selection.start.scrollView.scrollTop,
 					col: box.rect.x + selection.end.col,
 				},
 			};
@@ -602,30 +798,47 @@ export class TextSelection {
 				row < screenSelection.start.row ||
 				row > screenSelection.end.row ||
 				isImageLine(line) ||
-				(selection.start.scrollView !== undefined && this.host.isOverlayRow(row))
+				(selection.start.scrollView !== undefined &&
+					this.host.isOverlayRow(row))
 			) {
 				return line;
 			}
 			const lineWidth = visibleWidth(line);
 			const plainLine = stripTerminalSequences(line);
-			if (this.isBorderOrBlankLine(plainLine) && /[\u2500-\u257F]/.test(plainLine)) {
+			if (this.isBoxDrawingLine(plainLine)) {
 				return line;
 			}
-			const columns = this.getColumns(line, row, screenSelection, minColumn, maxColumn);
+			const columns = this.getColumns(
+				line,
+				row,
+				screenSelection,
+				minColumn,
+				maxColumn,
+			);
 			if (selection.start.scrollView) {
 				if (this.isBorderOrBlankLine(plainLine)) return line;
-				// Skip decorations
-				columns.start = Math.max(columns.start, this.getLineSelectionStart(line));
+				columns.start = Math.max(
+					columns.start,
+					this.getLineSelectionStart(line),
+				);
 				const borderless = this.getLineBorderlessBounds(line);
-				if (borderless) columns.start = Math.max(columns.start, borderless.start);
-				if (row !== screenSelection.end.row || screenSelection.end.boundary) {
-					columns.end = Math.min(columns.end, this.getLineVisibleEnd(line));
+				if (borderless)
+					columns.start = Math.max(columns.start, borderless.start);
+				if (
+					row !== screenSelection.end.row ||
+					screenSelection.end.boundary
+				) {
+					columns.end = Math.min(
+						columns.end,
+						this.getLineVisibleEnd(line),
+					);
 				}
 				if (borderless) columns.end = Math.min(columns.end, borderless.end);
 			} else if (this.hasTextSelectionOffset()) {
 				columns.start = Math.max(columns.start, this.left);
 				const hostEnd = this.getTextSelectionHostEnd(row);
-				if (hostEnd !== undefined) columns.end = Math.min(columns.end, hostEnd);
+				if (hostEnd !== undefined)
+					columns.end = Math.min(columns.end, hostEnd);
 			} else {
 				const content = this.getLineContentBounds(line);
 				if (!content) return line;
@@ -634,11 +847,23 @@ export class TextSelection {
 			}
 			if (columns.end <= columns.start) return line;
 			const before = sliceByColumn(line, 0, columns.start, true);
-			const selected = sliceByColumn(line, columns.start, columns.end - columns.start, true);
-			const after = sliceByColumn(line, columns.end, Math.max(0, lineWidth - columns.end), true);
+			const selected = sliceByColumn(
+				line,
+				columns.start,
+				columns.end - columns.start,
+				true,
+			);
+			const after = sliceByColumn(
+				line,
+				columns.end,
+				Math.max(0, lineWidth - columns.end),
+				true,
+			);
 			return `${before}${this.applyHighlight(selected)}${after}`;
 		});
 	}
+
+	// mouse ----------------------------------------------------------------------
 
 	handleMouseEvent(event: SgrMouseEvent): void {
 		const button = event.button & 3;
@@ -673,7 +898,12 @@ export class TextSelection {
 			return;
 		}
 		if (isClick) {
-			this.host.dispatchClick(event.button, event.x, event.y, this.lastClick?.count ?? 1);
+			this.host.dispatchClick(
+				event.button,
+				event.x,
+				event.y,
+				this.lastClick?.count ?? 1,
+			);
 			this.clear();
 			this.host.requestRender();
 			return;
@@ -694,7 +924,10 @@ export class TextSelection {
 		if (!bounds || bounds.start.row !== bounds.end.row) return false;
 		if (bounds.end.col - bounds.start.col > 1) return false;
 		const line = this.getSourceLine(bounds.start);
-		return this.isSimpleCell(line, bounds.start.col) && this.isSimpleCell(line, bounds.end.col);
+		return (
+			this.isSimpleCell(line, bounds.start.col) &&
+			this.isSimpleCell(line, bounds.end.col)
+		);
 	}
 
 	private isSimpleCell(line: string, col: number): boolean {
@@ -752,7 +985,8 @@ export class TextSelection {
 		const anchor = this.getPoint(event, scrollView);
 		const word = this.getWordSelection(anchor);
 		const clickCount = this.getClickCount(anchor, word);
-		const lineRange = clickCount === 3 ? this.getLineSelection(anchor) : undefined;
+		const lineRange =
+			clickCount === 3 ? this.getLineSelection(anchor) : undefined;
 		const range = clickCount === 2 ? word : lineRange;
 		let granularity: SelectionGranularity = "character";
 		if (clickCount === 2) granularity = "word";

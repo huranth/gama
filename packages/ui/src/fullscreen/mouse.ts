@@ -1,4 +1,12 @@
-import type { TuiMouseButton, TuiMouseEvent, TuiMouseEventType } from "../screen.ts";
+// MOUSE -----------------------------------------------------------------------
+
+import type {
+	TuiMouseButton,
+	TuiMouseEvent,
+	TuiMouseEventType,
+} from "../screen.ts";
+
+// EVENTS ----------------------------------------------------------------------
 
 export interface SgrMouseEvent {
 	button: number;
@@ -7,6 +15,8 @@ export interface SgrMouseEvent {
 	release: boolean;
 }
 
+// wheel event
+
 export interface WheelEvent {
 	direction: -1 | 1;
 	x: number;
@@ -14,13 +24,21 @@ export interface WheelEvent {
 	button: number;
 }
 
-type MouseEventExtra = Partial<Pick<TuiMouseEvent, "wheelDelta" | "clickCount">>;
+// event extra
+
+type MouseEventExtra = Partial<
+	Pick<TuiMouseEvent, "wheelDelta" | "clickCount">
+>;
+
+// CONSTANTS -------------------------------------------------------------------
 
 const altWheelScrollMultiplier = 5;
 
 const sgrMousePattern = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])$/;
 
 const sgrWheelPattern = /^\x1b\[<(\d+);(\d+);(\d+)[Mm]$/;
+
+// PARSING ---------------------------------------------------------------------
 
 export function decodeMouseButton(button: number): TuiMouseButton {
 	switch (button & 3) {
@@ -35,9 +53,16 @@ export function decodeMouseButton(button: number): TuiMouseButton {
 	}
 }
 
+// mouse sequence
+
 export function isMouseSequence(data: string): boolean {
-	return /^\x1b\[<\d+;\d+;\d+[Mm]$/.test(data) || (data.length === 6 && data.startsWith("\x1b[M"));
+	return (
+		/^\x1b\[<\d+;\d+;\d+[Mm]$/.test(data) ||
+		(data.length === 6 && data.startsWith("\x1b[M"))
+	);
 }
+
+// mouse event
 
 export function parseSgrMouseEvent(data: string): SgrMouseEvent | undefined {
 	const match = sgrMousePattern.exec(data);
@@ -49,6 +74,8 @@ export function parseSgrMouseEvent(data: string): SgrMouseEvent | undefined {
 		release: match[4] === "m",
 	};
 }
+
+// wheel event
 
 export function parseWheelEvent(data: string): WheelEvent | undefined {
 	const sgr = sgrWheelPattern.exec(data);
@@ -77,10 +104,15 @@ export function parseWheelEvent(data: string): WheelEvent | undefined {
 	};
 }
 
+// wheel delta
+
 export function resolveWheelDelta(event: WheelEvent, lines: number): number {
-	const accelerated = (event.button & 8) !== 0 ? lines * altWheelScrollMultiplier : lines;
+	const accelerated =
+		(event.button & 8) !== 0 ? lines * altWheelScrollMultiplier : lines;
 	return event.direction * accelerated;
 }
+
+// mouse event
 
 export function createMouseEvent(
 	type: TuiMouseEventType,
@@ -103,7 +135,11 @@ export function createMouseEvent(
 		shift: (button & 4) !== 0,
 		alt: (button & 8) !== 0,
 		ctrl: (button & 16) !== 0,
-		...(extra.wheelDelta === undefined ? {} : { wheelDelta: extra.wheelDelta }),
-		...(extra.clickCount === undefined ? {} : { clickCount: extra.clickCount }),
+		...(extra.wheelDelta === undefined
+			? {}
+			: { wheelDelta: extra.wheelDelta }),
+		...(extra.clickCount === undefined
+			? {}
+			: { clickCount: extra.clickCount }),
 	};
 }

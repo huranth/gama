@@ -1,3 +1,5 @@
+// WRAP ------------------------------------------------------------------------
+
 import {
 	cjkBreakRegex,
 	getGraphemeSegmenter,
@@ -6,13 +8,21 @@ import {
 	visibleWidth,
 } from "../utils.ts";
 
+// STATE -----------------------------------------------------------------------
+
 const graphemeSegmenter = getGraphemeSegmenter();
 
 const wordSegmenter = getWordSegmenter();
 
-export const PASTE_MARKER_REGEX = /\[paste #(\d+)( (\+\d+ lines|\d+ chars))?\]/g;
+// MARKERS ---------------------------------------------------------------------
 
-export const PASTE_MARKER_SINGLE = /^\[paste #(\d+)( (\+\d+ lines|\d+ chars))?\]$/;
+export const PASTE_MARKER_REGEX =
+	/\[paste #(\d+)( (\+\d+ lines|\d+ chars))?\]/g;
+
+export const PASTE_MARKER_SINGLE =
+	/^\[paste #(\d+)( (\+\d+ lines|\d+ chars))?\]$/;
+
+// WRAPPING --------------------------------------------------------------------
 
 export interface TextChunk {
 	text: string;
@@ -20,9 +30,13 @@ export interface TextChunk {
 	endIndex: number;
 }
 
+// API -------------------------------------------------------------------------
+
 export function isPasteMarker(segment: string): boolean {
 	return segment.length >= 10 && PASTE_MARKER_SINGLE.test(segment);
 }
+
+// segment text
 
 export function segmentText(
 	text: string,
@@ -32,6 +46,8 @@ export function segmentText(
 	const baseSegmenter = mode === "word" ? wordSegmenter : graphemeSegmenter;
 	return segmentWithMarkers(text, baseSegmenter, validIds);
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 function segmentWithMarkers(
 	text: string,
@@ -57,7 +73,10 @@ function segmentWithMarkers(
 	let markerIdx = 0;
 
 	for (const seg of baseSegments) {
-		while (markerIdx < markers.length && markers[markerIdx]!.end <= seg.index) {
+		while (
+			markerIdx < markers.length &&
+			markers[markerIdx]!.end <= seg.index
+		) {
 			markerIdx++;
 		}
 
@@ -79,6 +98,8 @@ function segmentWithMarkers(
 
 	return result;
 }
+
+// wrap line
 
 export function wordWrapLine(
 	line: string,
@@ -111,7 +132,10 @@ export function wordWrapLine(
 		const isWs = !isPasteMarker(grapheme) && isWhitespaceChar(grapheme);
 
 		if (currentWidth + gWidth > maxWidth) {
-			if (wrapOppIndex >= 0 && currentWidth - wrapOppWidth + gWidth <= maxWidth) {
+			if (
+				wrapOppIndex >= 0 &&
+				currentWidth - wrapOppWidth + gWidth <= maxWidth
+			) {
 				chunks.push({
 					text: line.slice(chunkStart, wrapOppIndex),
 					startIndex: chunkStart,
@@ -161,12 +185,17 @@ export function wordWrapLine(
 		currentWidth += gWidth;
 
 		const next = segments[i + 1];
-		if (isWs && next && (isPasteMarker(next.segment) || !isWhitespaceChar(next.segment))) {
+		if (
+			isWs &&
+			next &&
+			(isPasteMarker(next.segment) || !isWhitespaceChar(next.segment))
+		) {
 			wrapOppIndex = next.index;
 			wrapOppWidth = currentWidth;
 		} else if (!isWs && next && !isWhitespaceChar(next.segment)) {
 			const isCjk = !isPasteMarker(grapheme) && cjkBreakRegex.test(grapheme);
-			const nextIsCjk = !isPasteMarker(next.segment) && cjkBreakRegex.test(next.segment);
+			const nextIsCjk =
+				!isPasteMarker(next.segment) && cjkBreakRegex.test(next.segment);
 			if (isCjk || nextIsCjk) {
 				wrapOppIndex = next.index;
 				wrapOppWidth = currentWidth;
@@ -175,8 +204,14 @@ export function wordWrapLine(
 	}
 
 	if (chunkStart < line.length) {
-		chunks.push({ text: line.slice(chunkStart), startIndex: chunkStart, endIndex: line.length });
+		chunks.push({
+			text: line.slice(chunkStart),
+			startIndex: chunkStart,
+			endIndex: line.length,
+		});
 	}
 
-	return chunks.length > 0 ? chunks : [{ text: "", startIndex: 0, endIndex: 0 }];
+	return chunks.length > 0
+		? chunks
+		: [{ text: "", startIndex: 0, endIndex: 0 }];
 }

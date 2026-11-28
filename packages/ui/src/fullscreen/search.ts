@@ -1,3 +1,5 @@
+// SEARCH ----------------------------------------------------------------------
+
 import {
 	type AltScreenSearchComponent,
 	type AltScreenSearchIndex,
@@ -9,7 +11,11 @@ import type { OverlayHandle } from "../screen.ts";
 import { extractAnsiCode } from "../utils.ts";
 import type { ScrollView } from "../view/scroll-view.ts";
 
+// STATE -----------------------------------------------------------------------
+
 export type SearchSelectionMode = "query" | "retain" | "next" | "previous";
+
+// active search
 
 export interface ActiveSearch {
 	component: AltScreenSearchComponent;
@@ -23,13 +29,20 @@ export interface ActiveSearch {
 	selectionMode: SearchSelectionMode;
 }
 
+// highlight range
+
 export interface SearchHighlightRange {
 	startCol: number;
 	endCol: number;
 	current: boolean;
 }
 
-export function applySearchTextHighlight(text: string, style: (text: string) => string): string {
+// HELPERS ---------------------------------------------------------------------
+
+export function applySearchTextHighlight(
+	text: string,
+	style: (text: string) => string,
+): string {
 	let result = "";
 	let plainStart = 0;
 	let index = 0;
@@ -48,6 +61,8 @@ export function applySearchTextHighlight(text: string, style: (text: string) => 
 	return result;
 }
 
+// SELECTION -------------------------------------------------------------------
+
 export function pickSearchSelection(
 	matches: AltScreenSearchMatch[],
 	mode: SearchSelectionMode,
@@ -59,7 +74,9 @@ export function pickSearchSelection(
 	if (matches.length === 0) return -1;
 	const exactIndex = changed
 		? previousKey
-			? matches.findIndex((match) => getAltScreenSearchMatchKey(match) === previousKey)
+			? matches.findIndex(
+					(match) => getAltScreenSearchMatchKey(match) === previousKey,
+				)
 			: -1
 		: previousIndex;
 	if (mode === "query") {
@@ -67,23 +84,32 @@ export function pickSearchSelection(
 		let high = matches.length;
 		while (low < high) {
 			const middle = low + Math.floor((high - low) / 2);
-			if ((matches[middle]!.segments[0]?.row ?? 0) < anchorRow) low = middle + 1;
+			if ((matches[middle]!.segments[0]?.row ?? 0) < anchorRow)
+				low = middle + 1;
 			else high = middle;
 		}
 		return low < matches.length ? low : 0;
 	}
 	if (mode === "next") {
-		const baseIndex = exactIndex >= 0 ? exactIndex : Math.min(previousIndex, matches.length - 1);
+		const baseIndex =
+			exactIndex >= 0
+				? exactIndex
+				: Math.min(previousIndex, matches.length - 1);
 		return baseIndex < 0 ? 0 : (baseIndex + 1) % matches.length;
 	}
 	if (mode === "previous") {
-		const baseIndex = exactIndex >= 0 ? exactIndex : Math.min(previousIndex, matches.length - 1);
+		const baseIndex =
+			exactIndex >= 0
+				? exactIndex
+				: Math.min(previousIndex, matches.length - 1);
 		if (baseIndex < 0) return matches.length - 1;
 		return (baseIndex - 1 + matches.length) % matches.length;
 	}
 	if (exactIndex >= 0) return exactIndex;
 	return Math.min(Math.max(0, previousIndex), matches.length - 1);
 }
+
+// RANGES ----------------------------------------------------------------------
 
 export function getSearchHighlightRanges(
 	screenLength: number,
@@ -129,7 +155,11 @@ export function getSearchHighlightRanges(
 			const endCol = Math.min(maxColumn, box.rect.x + segment.endCol);
 			if (endCol <= startCol) continue;
 			const ranges = rangesByRow.get(row) ?? [];
-			ranges.push({ startCol, endCol, current: matchIndex === selectedIndex });
+			ranges.push({
+				startCol,
+				endCol,
+				current: matchIndex === selectedIndex,
+			});
 			rangesByRow.set(row, ranges);
 		}
 	}
