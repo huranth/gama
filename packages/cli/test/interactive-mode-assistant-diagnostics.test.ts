@@ -1,3 +1,5 @@
+// INTERACTIVE MODE ------------------------------------------------------------
+
 import type { AssistantMessage } from "@huranth/gama-ai";
 import { Container } from "@huranth/gama-tui";
 import { describe, expect, test } from "vitest";
@@ -48,9 +50,13 @@ const message: AssistantMessage = {
 	],
 };
 
+// notice context
+
 type NoticeContext = {
 	chatContainer: Container;
-	sessionManager: { getBranch(): Array<{ type: "message"; message: AssistantMessage }> };
+	sessionManager: {
+		getBranch(): Array<{ type: "message"; message: AssistantMessage }>;
+	};
 };
 
 const maybeShowThinkingDropNotice = Reflect.get(
@@ -74,7 +80,9 @@ describe("TermApp assistant diagnostics", () => {
 		initTheme("dark");
 		const context = {
 			chatContainer: new Container(),
-			sessionManager: { getBranch: () => [{ type: "message" as const, message }] },
+			sessionManager: {
+				getBranch: () => [{ type: "message" as const, message }],
+			},
 		};
 
 		maybeShowThinkingDropNotice.call(context, { ...message, timestamp: 2 });

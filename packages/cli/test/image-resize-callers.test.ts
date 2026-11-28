@@ -1,3 +1,5 @@
+// IMAGE RESIZE ----------------------------------------------------------------
+
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +12,10 @@ vi.mock("../src/utils/image-resize.js", () => ({
 }));
 
 import type { ExtensionToolContext } from "../src/core/ext/types.ts";
-import { createReadTool, createReadToolDefinition } from "../src/core/tools/read.ts";
+import {
+	createReadTool,
+	createReadToolDefinition,
+} from "../src/core/tools/read.ts";
 import { processFileArguments } from "../src/start/files.ts";
 import { resizeImage } from "../src/utils/image-resize.ts";
 
@@ -31,32 +36,49 @@ describe("image resize callers", () => {
 		rmSync(testDir, { recursive: true, force: true });
 	});
 
-	it("read tool returns text-only output when auto-resize cannot produce a safe image", async () => {
-		const imagePath = join(testDir, "test.png");
-		writeFileSync(imagePath, Buffer.from(TINY_PNG_BASE64, "base64"));
+	it(
+		"read tool returns text-only output when auto-resize cannot produce a " +
+			"safe image",
+		async () => {
+			const imagePath = join(testDir, "test.png");
+			writeFileSync(imagePath, Buffer.from(TINY_PNG_BASE64, "base64"));
 
-		const tool = createReadTool(testDir);
-		const result = await tool.execute("test-read-image", { path: imagePath });
+			const tool = createReadTool(testDir);
+			const result = await tool.execute("test-read-image", {
+				path: imagePath,
+			});
 
-		expect(result.content).toHaveLength(1);
-		expect(result.content[0].type).toBe("text");
-		expect((result.content[0] as { type: "text"; text: string }).text).toContain("Image omitted");
-	});
+			expect(result.content).toHaveLength(1);
+			expect(result.content[0].type).toBe("text");
+			expect(
+				(result.content[0] as { type: "text"; text: string }).text,
+			).toContain("Image omitted");
+		},
+	);
 
-	it("file processor omits image attachments when auto-resize cannot produce a safe image", async () => {
-		const imagePath = join(testDir, "test.png");
-		writeFileSync(imagePath, Buffer.from(TINY_PNG_BASE64, "base64"));
+	it(
+		"file processor omits image attachments when auto-resize cannot produce " +
+			"a safe image",
+		async () => {
+			const imagePath = join(testDir, "test.png");
+			writeFileSync(imagePath, Buffer.from(TINY_PNG_BASE64, "base64"));
 
-		const result = await processFileArguments([imagePath]);
+			const result = await processFileArguments([imagePath]);
 
-		expect(result.images).toHaveLength(0);
-		expect(result.text).toContain("Image omitted");
-	});
+			expect(result.images).toHaveLength(0);
+			expect(result.text).toContain("Image omitted");
+		},
+	);
 
 	it("passes the current model resize profile to the read tool", async () => {
 		const imagePath = join(testDir, "test.png");
 		writeFileSync(imagePath, Buffer.from(TINY_PNG_BASE64, "base64"));
-		const resize = { maxWidth: 1234, maxHeight: 1000, maxBytes: 500000, jpegQuality: 70 };
+		const resize = {
+			maxWidth: 1234,
+			maxHeight: 1000,
+			maxBytes: 500000,
+			jpegQuality: 70,
+		};
 		const model: Model<Api> = {
 			id: "vision-model",
 			name: "Vision model",
@@ -80,14 +102,20 @@ describe("image resize callers", () => {
 			ctx,
 		);
 
-		expect(resizeImage).toHaveBeenCalledWith(expect.any(Uint8Array), "image/png", resize);
+		expect(resizeImage).toHaveBeenCalledWith(
+			expect.any(Uint8Array),
+			"image/png",
+			resize,
+		);
 	});
 
 	it("can defer resizing file attachments until prompt dispatch", async () => {
 		const imagePath = join(testDir, "test.png");
 		writeFileSync(imagePath, Buffer.from(TINY_PNG_BASE64, "base64"));
 
-		const result = await processFileArguments([imagePath], { autoResizeImages: false });
+		const result = await processFileArguments([imagePath], {
+			autoResizeImages: false,
+		});
 
 		expect(result.images).toHaveLength(1);
 		expect(resizeImage).not.toHaveBeenCalled();

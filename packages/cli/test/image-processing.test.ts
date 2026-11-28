@@ -1,6 +1,10 @@
+// IMAGE PROCESSING ------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import { convertToPng, loadPngTranscoder } from "../src/utils/image-convert.ts";
 import { formatDimensionNote, resizeImage } from "../src/utils/image-resize.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const TINY_PNG =
 	"iVBORw0KGgoAAAANSUhEUgAAAAIAAAACAQMAAABIeJ9nAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAA" +
@@ -56,9 +60,13 @@ const LARGE_PNG_200x200 =
 	"6NTE6NTcrMDA6MDDpysx4AAAAJXRFWHRkYXRlOm1vZGlmeQAyMDI2LTAxLTE0VDAwOjUxOjU3KzAwOjAwmJd0xAAAACh0R" +
 	"Vh0ZGF0ZTp0aW1lc3RhbXAAMjAyNi0wMS0xNFQwMDo1MTo1NyswMDowMM+CVRsAAAAASUVORK5CYII=";
 
+// image bytes
+
 function imageBytes(base64Data: string): Uint8Array {
 	return Buffer.from(base64Data, "base64");
 }
+
+// app1 segment
 
 function app1Segment(payload: Uint8Array): Buffer {
 	const segment = Buffer.alloc(payload.length + 4);
@@ -69,20 +77,30 @@ function app1Segment(payload: Uint8Array): Buffer {
 	return segment;
 }
 
+// before orientation
+
 function jpegWithXmpBeforeOrientation(): string {
 	const jpeg = Buffer.from(TINY_JPEG_2X1, "base64");
 	const xmp = app1Segment(
-		Buffer.from('http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x="adobe:ns:meta/"/>'),
+		Buffer.from(
+			'http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x="adobe:ns:meta/"/>',
+		),
 	);
 	const orientation6 = app1Segment(
 		Buffer.concat([
 			Buffer.from("Exif\0\0"),
-			Buffer.from("49492a0008000000010012010300010000000600000000000000", "hex"),
+			Buffer.from(
+				"49492a0008000000010012010300010000000600000000000000",
+				"hex",
+			),
 		]),
 	);
-	return Buffer.concat([jpeg.subarray(0, 2), xmp, orientation6, jpeg.subarray(2)]).toString(
-		"base64",
-	);
+	return Buffer.concat([
+		jpeg.subarray(0, 2),
+		xmp,
+		orientation6,
+		jpeg.subarray(2),
+	]).toString("base64");
 }
 
 describe("convertToPng", () => {
@@ -106,7 +124,10 @@ describe("convertToPng", () => {
 	});
 
 	it("apply EXIF orientation after an XMP APP1 segment", async () => {
-		const result = await convertToPng(jpegWithXmpBeforeOrientation(), "image/jpeg");
+		const result = await convertToPng(
+			jpegWithXmpBeforeOrientation(),
+			"image/jpeg",
+		);
 
 		expect(result).not.toBeNull();
 		const png = Buffer.from(result!.data, "base64");
@@ -115,12 +136,23 @@ describe("convertToPng", () => {
 	});
 });
 
-it("loadPngTranscoder converts synchronously to oriented PNG data", async () => {
-	const transcoder = (await loadPngTranscoder())!;
-	const png = Buffer.from(transcoder(jpegWithXmpBeforeOrientation(), "image/jpeg")!, "base64");
-	expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1, 2]);
-	expect(transcoder(Buffer.from("not an image").toString("base64"), "image/jpeg")).toBeNull();
-});
+it(
+	"loadPngTranscoder converts " + "synchronously to oriented PNG data",
+	async () => {
+		const transcoder = (await loadPngTranscoder())!;
+		const png = Buffer.from(
+			transcoder(jpegWithXmpBeforeOrientation(), "image/jpeg")!,
+			"base64",
+		);
+		expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1, 2]);
+		expect(
+			transcoder(
+				Buffer.from("not an image").toString("base64"),
+				"image/jpeg",
+			),
+		).toBeNull();
+	},
+);
 
 describe("resizeImage", () => {
 	it("keep caller input bytes intact", async () => {
@@ -156,11 +188,15 @@ describe("resizeImage", () => {
 	});
 
 	it("resize image exceeding dimension limits", async () => {
-		const result = await resizeImage(imageBytes(MEDIUM_PNG_100x100), "image/png", {
-			maxWidth: 50,
-			maxHeight: 50,
-			maxBytes: 1024 * 1024,
-		});
+		const result = await resizeImage(
+			imageBytes(MEDIUM_PNG_100x100),
+			"image/png",
+			{
+				maxWidth: 50,
+				maxHeight: 50,
+				maxBytes: 1024 * 1024,
+			},
+		);
 
 		expect(result).not.toBeNull();
 		expect(result!.wasResized).toBe(true);
@@ -174,11 +210,15 @@ describe("resizeImage", () => {
 		const originalBuffer = Buffer.from(LARGE_PNG_200x200, "base64");
 		const originalSize = originalBuffer.length;
 
-		const result = await resizeImage(imageBytes(LARGE_PNG_200x200), "image/png", {
-			maxWidth: 2000,
-			maxHeight: 2000,
-			maxBytes: Math.floor(LARGE_PNG_200x200.length * 0.9),
-		});
+		const result = await resizeImage(
+			imageBytes(LARGE_PNG_200x200),
+			"image/png",
+			{
+				maxWidth: 2000,
+				maxHeight: 2000,
+				maxBytes: Math.floor(LARGE_PNG_200x200.length * 0.9),
+			},
+		);
 
 		expect(result).not.toBeNull();
 		const resultBuffer = Buffer.from(result!.data, "base64");
@@ -187,11 +227,15 @@ describe("resizeImage", () => {
 	});
 
 	it("return null when image cannot be resized below maxBytes", async () => {
-		const result = await resizeImage(imageBytes(LARGE_PNG_200x200), "image/png", {
-			maxWidth: 2000,
-			maxHeight: 2000,
-			maxBytes: 1,
-		});
+		const result = await resizeImage(
+			imageBytes(LARGE_PNG_200x200),
+			"image/png",
+			{
+				maxWidth: 2000,
+				maxHeight: 2000,
+				maxBytes: 1,
+			},
+		);
 
 		expect(result).toBeNull();
 	});

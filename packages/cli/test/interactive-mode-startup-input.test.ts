@@ -1,5 +1,9 @@
+// INTERACTIVE MODE ------------------------------------------------------------
+
 import { describe, expect, it, vi } from "vitest";
 import { TermApp } from "../src/term/app.ts";
+
+// submit context
 
 type SubmitContext = {
 	defaultEditor: { onSubmit?: (text: string) => void };
@@ -21,15 +25,21 @@ type SubmitContext = {
 	pendingUserInputs: string[];
 };
 
+// input context
+
 type InputContext = {
 	onInputCallback?: (text: string) => void;
 	pendingUserInputs: string[];
 };
 
+// submit context
+
 type StartupSubmitContext = {
 	editor: { setText: (text: string) => void };
 	showStatus: (message: string) => void;
 };
+
+// mode private
 
 type InteractiveModePrivate = {
 	handleStartupSubmit(this: StartupSubmitContext, text: string): void;
@@ -37,7 +47,10 @@ type InteractiveModePrivate = {
 	getUserInput(this: InputContext): Promise<string>;
 };
 
-const interactiveModePrototype = TermApp.prototype as unknown as InteractiveModePrivate;
+const interactiveModePrototype =
+	TermApp.prototype as unknown as InteractiveModePrivate;
+
+// submit context
 
 function createSubmitContext(): SubmitContext {
 	return {
@@ -67,32 +80,45 @@ describe("TermApp startup input", () => {
 			showStatus: vi.fn(),
 		};
 
-		interactiveModePrototype.handleStartupSubmit.call(context, "early prompt");
+		interactiveModePrototype.handleStartupSubmit.call(
+			context,
+			"early prompt",
+		);
 
 		expect(context.editor.setText).toHaveBeenCalledWith("early prompt");
 		expect(context.showStatus).toHaveBeenCalledWith("Startup in progress");
 	});
 
-	it("queues a normal prompt submitted before the input callback is installed", async () => {
-		const context = createSubmitContext();
-		interactiveModePrototype.setupEditorSubmitHandler.call(context);
+	it(
+		"queues a normal prompt submitted before the input callback is " +
+			"installed",
+		async () => {
+			const context = createSubmitContext();
+			interactiveModePrototype.setupEditorSubmitHandler.call(context);
 
-		await context.defaultEditor.onSubmit?.(" early prompt ");
+			await context.defaultEditor.onSubmit?.(" early prompt ");
 
-		expect(context.pendingUserInputs).toEqual(["early prompt"]);
-		expect(context.flushPendingBashComponents).toHaveBeenCalledTimes(1);
-		expect(context.editor.addToHistory).toHaveBeenCalledWith("early prompt");
-	});
+			expect(context.pendingUserInputs).toEqual(["early prompt"]);
+			expect(context.flushPendingBashComponents).toHaveBeenCalledTimes(1);
+			expect(context.editor.addToHistory).toHaveBeenCalledWith(
+				"early prompt",
+			);
+		},
+	);
 
-	it("returns queued startup input before installing a new input callback", async () => {
-		const context: InputContext = {
-			pendingUserInputs: ["queued prompt"],
-		};
+	it(
+		"returns queued startup input before " +
+			"installing a new input callback",
+		async () => {
+			const context: InputContext = {
+				pendingUserInputs: ["queued prompt"],
+			};
 
-		await expect(interactiveModePrototype.getUserInput.call(context)).resolves.toBe(
-			"queued prompt",
-		);
-		expect(context.onInputCallback).toBeUndefined();
-		expect(context.pendingUserInputs).toEqual([]);
-	});
+			await expect(
+				interactiveModePrototype.getUserInput.call(context),
+			).resolves.toBe("queued prompt");
+			expect(context.onInputCallback).toBeUndefined();
+			expect(context.pendingUserInputs).toEqual([]);
+		},
+	);
 });

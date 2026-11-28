@@ -1,3 +1,5 @@
+// INPUT TRANSFORM -------------------------------------------------------------
+
 import { describe, expect, it, vi } from "vitest";
 import inputTransformStreaming from "../examples/extensions/input-transform-streaming.ts";
 import type {
@@ -8,10 +10,14 @@ import type {
 	InputEventResult,
 } from "../src/core/ext/index.ts";
 
+// input handler
+
 type InputHandler = (
 	event: InputEvent,
 	ctx: ExtensionContext,
 ) => Promise<InputEventResult | undefined>;
+
+// setup
 
 function setup(execResult: ExecResult) {
 	let handler: InputHandler | undefined;
@@ -30,17 +36,37 @@ function setup(execResult: ExecResult) {
 	const ctx = {} as ExtensionContext;
 
 	function emit(text: string, streamingBehavior?: "steer" | "followUp") {
-		return handler!({ type: "input", text, source: "interactive", streamingBehavior }, ctx);
+		return handler!(
+			{ type: "input", text, source: "interactive", streamingBehavior },
+			ctx,
+		);
 	}
 
 	return { emit, exec };
 }
 
 describe("input-transform-streaming example", () => {
-	const diffOutput = " src/index.ts | 5 ++---\n 1 file changed, 2 insertions(+), 3 deletions(-)";
-	const gitSuccess: ExecResult = { stdout: diffOutput, stderr: "", code: 0, killed: false };
-	const gitEmpty: ExecResult = { stdout: "", stderr: "", code: 0, killed: false };
-	const gitFail: ExecResult = { stdout: "", stderr: "not a git repo", code: 128, killed: false };
+	const diffOutput =
+		" src/index.ts | 5 ++---\n 1 file changed, 2 insertions(+), 3 " +
+		"deletions(-)";
+	const gitSuccess: ExecResult = {
+		stdout: diffOutput,
+		stderr: "",
+		code: 0,
+		killed: false,
+	};
+	const gitEmpty: ExecResult = {
+		stdout: "",
+		stderr: "",
+		code: 0,
+		killed: false,
+	};
+	const gitFail: ExecResult = {
+		stdout: "",
+		stderr: "not a git repo",
+		code: 128,
+		killed: false,
+	};
 
 	it("skips exec during steering", async () => {
 		const { emit, exec } = setup(gitSuccess);

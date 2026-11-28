@@ -1,3 +1,5 @@
+// IMAGE RESIZE ----------------------------------------------------------------
+
 import { describe, expect, it, vi } from "vitest";
 
 const fake = vi.hoisted(() => ({ terminate: vi.fn() }));
@@ -15,14 +17,21 @@ vi.mock("node:worker_threads", () => ({
 	},
 }));
 
-import { IMAGE_RESIZE_WORKER_TIMEOUT_MS, resizeImageInWorker } from "../src/utils/image-resize.ts";
+import {
+	IMAGE_RESIZE_WORKER_TIMEOUT_MS,
+	resizeImageInWorker,
+} from "../src/utils/image-resize.ts";
 
 describe("image resize worker", () => {
 	it("terminates a hung worker after the deadline", async () => {
 		vi.useFakeTimers();
 
 		try {
-			const pending = resizeImageInWorker("worker", new Uint8Array([1]), "image/png");
+			const pending = resizeImageInWorker(
+				"worker",
+				new Uint8Array([1]),
+				"image/png",
+			);
 			const rejected = expect(pending).rejects.toThrow("timed out");
 
 			await vi.advanceTimersByTimeAsync(IMAGE_RESIZE_WORKER_TIMEOUT_MS);

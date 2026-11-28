@@ -1,5 +1,9 @@
+// INTERACTIVE MODE ------------------------------------------------------------
+
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { TermApp } from "../src/term/app.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const proto = TermApp.prototype as unknown as {
 	routeBuiltinInput(this: unknown, text: string): Promise<boolean>;
@@ -11,6 +15,8 @@ const proto = TermApp.prototype as unknown as {
 afterEach(() => {
 	vi.restoreAllMocks();
 });
+
+// compact context
 
 function compactContext(session: {
 	isStreaming: boolean;
@@ -28,8 +34,17 @@ function compactContext(session: {
 describe("/compact", () => {
 	test("runs session.compact with the instructions", async () => {
 		const compact = vi.fn().mockResolvedValue({});
-		const context = compactContext({ isStreaming: false, isCompacting: false, compact });
-		expect(await proto.routeBuiltinInput.call(context, "/compact keep the schema")).toBe(true);
+		const context = compactContext({
+			isStreaming: false,
+			isCompacting: false,
+			compact,
+		});
+		expect(
+			await proto.routeBuiltinInput.call(
+				context,
+				"/compact keep the schema",
+			),
+		).toBe(true);
 		expect(compact).toHaveBeenCalledWith("keep the schema");
 		await proto.routeBuiltinInput.call(context, "/compact");
 		expect(compact).toHaveBeenLastCalledWith(undefined);
@@ -37,8 +52,14 @@ describe("/compact", () => {
 
 	test("is rejected while a response is streaming", async () => {
 		const compact = vi.fn();
-		const context = compactContext({ isStreaming: true, isCompacting: false, compact });
-		expect(await proto.routeBuiltinInput.call(context, "/compact")).toBe(true);
+		const context = compactContext({
+			isStreaming: true,
+			isCompacting: false,
+			compact,
+		});
+		expect(await proto.routeBuiltinInput.call(context, "/compact")).toBe(
+			true,
+		);
 		expect(compact).not.toHaveBeenCalled();
 		expect(context.showWarning).toHaveBeenCalledWith("Response in progress");
 	});
@@ -53,7 +74,9 @@ describe("/compact while preparing", () => {
 			isCompacting: false,
 			compact,
 		});
-		expect(await proto.routeBuiltinInput.call(context, "/compact")).toBe(true);
+		expect(await proto.routeBuiltinInput.call(context, "/compact")).toBe(
+			true,
+		);
 		expect(compact).not.toHaveBeenCalled();
 		expect(context.showWarning).toHaveBeenCalledWith("Response in progress");
 	});
@@ -65,15 +88,24 @@ describe("/bell", () => {
 			getNotifyOnTurnEnd: vi.fn(() => initial),
 			setNotifyOnTurnEnd: vi.fn(),
 		};
-		return { settingsManager, editor: { setText: vi.fn() }, showStatus: vi.fn() };
+		return {
+			settingsManager,
+			editor: { setText: vi.fn() },
+			showStatus: vi.fn(),
+			showWarning: vi.fn(),
+		};
 	}
 
 	test("toggles without an argument and honours on/off", async () => {
 		const context = bellCommandContext(true);
 		expect(await proto.routeBuiltinInput.call(context, "/bell")).toBe(true);
-		expect(context.settingsManager.setNotifyOnTurnEnd).toHaveBeenLastCalledWith(false);
+		expect(
+			context.settingsManager.setNotifyOnTurnEnd,
+		).toHaveBeenLastCalledWith(false);
 		await proto.routeBuiltinInput.call(context, "/bell on");
-		expect(context.settingsManager.setNotifyOnTurnEnd).toHaveBeenLastCalledWith(true);
+		expect(
+			context.settingsManager.setNotifyOnTurnEnd,
+		).toHaveBeenLastCalledWith(true);
 		expect(context.showStatus).toHaveBeenLastCalledWith("Turn bell on");
 	});
 
@@ -81,7 +113,7 @@ describe("/bell", () => {
 		const context = bellCommandContext(true);
 		await proto.routeBuiltinInput.call(context, "/bell maybe");
 		expect(context.settingsManager.setNotifyOnTurnEnd).not.toHaveBeenCalled();
-		expect(context.showStatus).toHaveBeenCalledWith("Usage: /bell [on|off]");
+		expect(context.showWarning).toHaveBeenCalledWith("Usage: /bell [on|off]");
 	});
 });
 
@@ -98,6 +130,7 @@ describe("turn-finished bell", () => {
 			clearStatusIndicator: vi.fn(),
 			settleRunningActivities: vi.fn(),
 			settleCurrentActivity: vi.fn(),
+			showError: vi.fn(),
 			checkShutdownRequested: vi.fn().mockResolvedValue(undefined),
 		};
 	}
@@ -105,7 +138,7 @@ describe("turn-finished bell", () => {
 	const endEvent = (stopReason: string) => ({
 		type: "agent_end",
 		willRetry: false,
-		messages: [{ role: "assistant", stopReason }],
+		messages: [{ role: "assistant", stopReason, content: [] }],
 	});
 
 	async function runTurn(durationMs: number, notifyOnTurnEnd = true) {
@@ -129,18 +162,21 @@ describe("turn-finished bell", () => {
 		expect(await runTurn(60_000, false)).not.toHaveBeenCalled();
 	});
 
-	test("times a run split by agent.continue() from its first agent_start", async () => {
-		const context = bellContext();
-		const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
-		proto.handleAgentStart.call(context);
-		now.mockReturnValue(1_000_000 + 55_000);
-		proto.handleAgentEnd.call(context, endEvent("error"));
-		proto.handleAgentStart.call(context);
-		now.mockReturnValue(1_000_000 + 65_000);
-		proto.handleAgentEnd.call(context, endEvent("stop"));
-		await proto.handleAgentSettled.call(context);
-		expect(context.ui.terminal.write).toHaveBeenCalledWith("\x07");
-	});
+	test(
+		"times a run split by agent.continue() " + "from its first agent_start",
+		async () => {
+			const context = bellContext();
+			const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+			proto.handleAgentStart.call(context);
+			now.mockReturnValue(1_000_000 + 55_000);
+			proto.handleAgentEnd.call(context, endEvent("error"));
+			proto.handleAgentStart.call(context);
+			now.mockReturnValue(1_000_000 + 65_000);
+			proto.handleAgentEnd.call(context, endEvent("stop"));
+			await proto.handleAgentSettled.call(context);
+			expect(context.ui.terminal.write).toHaveBeenCalledWith("\x07");
+		},
+	);
 
 	test("stays silent when the user aborted the run", async () => {
 		const context = bellContext();

@@ -1,16 +1,29 @@
+// INTERACTIVE MODE ------------------------------------------------------------
+
 import { describe, expect, test, vi } from "vitest";
 import { TermApp } from "../src/term/app.ts";
 
-function createSettingsManager(warnings: { anthropicExtraUsage?: boolean } = {}) {
+// settings manager
+
+function createSettingsManager(
+	warnings: { anthropicExtraUsage?: boolean } = {},
+) {
 	return {
 		getWarnings: vi.fn().mockReturnValue(warnings),
 	};
 }
 
-function createModelRuntime(credential: { type: "oauth" } | undefined, apiKey?: string) {
+// model runtime
+
+function createModelRuntime(
+	credential: { type: "oauth" } | undefined,
+	apiKey?: string,
+) {
 	return {
 		checkAuth: vi.fn().mockResolvedValue(credential),
-		getAuth: vi.fn().mockResolvedValue(apiKey ? { auth: { apiKey } } : undefined),
+		getAuth: vi
+			.fn()
+			.mockResolvedValue(apiKey ? { auth: { apiKey } } : undefined),
 	};
 }
 
@@ -24,10 +37,14 @@ describe("TermApp.maybeWarnAboutAnthropicSubscriptionAuth", () => {
 			showWarning: vi.fn(),
 		};
 
-		await (TermApp as any).prototype.maybeWarnAboutAnthropicSubscriptionAuth.call(fakeThis, {
+		await (
+			TermApp as any
+		).prototype.maybeWarnAboutAnthropicSubscriptionAuth.call(fakeThis, {
 			provider: "anthropic",
 		});
-		await (TermApp as any).prototype.maybeWarnAboutAnthropicSubscriptionAuth.call(fakeThis, {
+		await (
+			TermApp as any
+		).prototype.maybeWarnAboutAnthropicSubscriptionAuth.call(fakeThis, {
 			provider: "anthropic",
 		});
 
@@ -44,7 +61,9 @@ describe("TermApp.maybeWarnAboutAnthropicSubscriptionAuth", () => {
 			showWarning: vi.fn(),
 		};
 
-		await (TermApp as any).prototype.maybeWarnAboutAnthropicSubscriptionAuth.call(fakeThis, {
+		await (
+			TermApp as any
+		).prototype.maybeWarnAboutAnthropicSubscriptionAuth.call(fakeThis, {
 			provider: "openai",
 		});
 
@@ -52,21 +71,28 @@ describe("TermApp.maybeWarnAboutAnthropicSubscriptionAuth", () => {
 		expect(modelRuntime.getAuth).not.toHaveBeenCalled();
 	});
 
-	test("does not warn when Anthropic extra usage warning is disabled", async () => {
-		const modelRuntime = createModelRuntime(undefined);
-		const fakeThis: any = {
-			anthropicSubscriptionWarningShown: false,
-			settingsManager: createSettingsManager({ anthropicExtraUsage: false }),
-			session: { modelRuntime },
-			showWarning: vi.fn(),
-		};
+	test(
+		"does not warn when Anthropic " + "extra usage warning is disabled",
+		async () => {
+			const modelRuntime = createModelRuntime(undefined);
+			const fakeThis: any = {
+				anthropicSubscriptionWarningShown: false,
+				settingsManager: createSettingsManager({
+					anthropicExtraUsage: false,
+				}),
+				session: { modelRuntime },
+				showWarning: vi.fn(),
+			};
 
-		await (TermApp as any).prototype.maybeWarnAboutAnthropicSubscriptionAuth.call(fakeThis, {
-			provider: "anthropic",
-		});
+			await (
+				TermApp as any
+			).prototype.maybeWarnAboutAnthropicSubscriptionAuth.call(fakeThis, {
+				provider: "anthropic",
+			});
 
-		expect(fakeThis.showWarning).not.toHaveBeenCalled();
-		expect(modelRuntime.checkAuth).not.toHaveBeenCalled();
-		expect(modelRuntime.getAuth).not.toHaveBeenCalled();
-	});
+			expect(fakeThis.showWarning).not.toHaveBeenCalled();
+			expect(modelRuntime.checkAuth).not.toHaveBeenCalled();
+			expect(modelRuntime.getAuth).not.toHaveBeenCalled();
+		},
+	);
 });
