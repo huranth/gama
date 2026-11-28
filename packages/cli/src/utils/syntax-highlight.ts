@@ -1,3 +1,5 @@
+// SYNTAX HIGHLIGHT ------------------------------------------------------------
+
 import hljs from "highlight.js/lib/core.js";
 import bash from "highlight.js/lib/languages/bash.js";
 import c from "highlight.js/lib/languages/c.js";
@@ -22,9 +24,15 @@ import swift from "highlight.js/lib/languages/swift.js";
 import typescript from "highlight.js/lib/languages/typescript.js";
 import { decodeHtmlEntityAt } from "./html.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 export type HighlightFormatter = (text: string) => string;
 
+// highlight theme
+
 export type HighlightTheme = Partial<Record<string, HighlightFormatter>>;
+
+// highlight options
 
 export interface HighlightOptions {
 	language?: string;
@@ -32,6 +40,8 @@ export interface HighlightOptions {
 	languageSubset?: string[];
 	theme?: HighlightTheme;
 }
+
+// INTERNALS -------------------------------------------------------------------
 
 const eagerLanguages = {
 	python,
@@ -71,13 +81,18 @@ for (const [name, language] of Object.entries(eagerLanguages)) {
 	hljs.registerLanguage(name, language);
 }
 
+// STATE -----------------------------------------------------------------------
+
 let allLanguagesPromise: Promise<void> | undefined;
+
+// API -------------------------------------------------------------------------
 
 export function loadAllHighlightLanguages(): Promise<void> {
 	if (!allLanguagesPromise) {
 		allLanguagesPromise = new Promise((resolve) => {
 			setImmediate(() => {
 				const done = (): void => resolve();
+				// optional
 				void import("highlight.js/lib/index.js").then(done, done);
 			});
 		});
@@ -86,11 +101,18 @@ export function loadAllHighlightLanguages(): Promise<void> {
 	return allLanguagesPromise;
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 export function supportsLanguage(name: string): boolean {
 	return hljs.getLanguage(name) !== undefined;
 }
 
-export function highlight(code: string, options: HighlightOptions = {}): string {
+// highlight
+
+export function highlight(
+	code: string,
+	options: HighlightOptions = {},
+): string {
 	const html = options.language
 		? hljs.highlight(code, {
 				language: options.language,
@@ -100,6 +122,8 @@ export function highlight(code: string, options: HighlightOptions = {}): string 
 
 	return renderHighlightedHtml(html, options.theme);
 }
+
+// READER ----------------------------------------------------------------------
 
 function getScopeFromSpanTag(tag: string): string | undefined {
 	const match = /\sclass\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(tag);
@@ -117,7 +141,12 @@ function getScopeFromSpanTag(tag: string): string | undefined {
 	return undefined;
 }
 
-function getScopeFormatter(scope: string, theme: HighlightTheme): HighlightFormatter | undefined {
+// scope formatter
+
+function getScopeFormatter(
+	scope: string,
+	theme: HighlightTheme,
+): HighlightFormatter | undefined {
 	const exact = theme[scope];
 	if (exact) {
 		return exact;
@@ -135,6 +164,8 @@ function getScopeFormatter(scope: string, theme: HighlightTheme): HighlightForma
 
 	return undefined;
 }
+
+// active formatter
 
 function getActiveFormatter(
 	scopes: Array<string | undefined>,
@@ -155,6 +186,8 @@ function getActiveFormatter(
 	return theme.default;
 }
 
+// GUARDS ----------------------------------------------------------------------
+
 function isSpanOpenTagStart(html: string, index: number): boolean {
 	if (!html.startsWith("<span", index)) {
 		return false;
@@ -164,7 +197,12 @@ function isSpanOpenTagStart(html: string, index: number): boolean {
 	return nextChar !== undefined && spanNameEndChars.has(nextChar);
 }
 
-export function renderHighlightedHtml(html: string, theme: HighlightTheme = {}): string {
+// RENDER ----------------------------------------------------------------------
+
+export function renderHighlightedHtml(
+	html: string,
+	theme: HighlightTheme = {},
+): string {
 	let output = "";
 	let textBuffer = "";
 	const scopes: Array<string | undefined> = [];

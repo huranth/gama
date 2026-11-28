@@ -1,10 +1,17 @@
+// ZIP -------------------------------------------------------------------------
+
 import { writeFile } from "node:fs/promises";
 import { crc32, deflateRawSync } from "node:zlib";
+import { PRIVATE_FILE_MODE } from "./mode.ts";
+
+// TYPES AND CONSTANTS ---------------------------------------------------------
 
 interface ZipEntry {
 	name: string;
 	data: string | Uint8Array;
 }
+
+// header fields
 
 interface ZipHeaderFields {
 	checksum: number;
@@ -14,6 +21,8 @@ interface ZipHeaderFields {
 	time: number;
 	day: number;
 }
+
+// CONSTANTS -------------------------------------------------------------------
 
 const localFileSignature = 0x04034b50;
 
@@ -35,31 +44,54 @@ const endRecordLength = 22;
 
 const dosEpochYear = 1980;
 
-export function writeZipArchive(filePath: string, entries: readonly ZipEntry[]): Promise<void> {
-	return writeFile(filePath, createZipArchive(entries), { mode: 0o600 });
+// API -------------------------------------------------------------------------
+
+export function writeZipArchive(
+	filePath: string,
+	entries: readonly ZipEntry[],
+): Promise<void> {
+	return writeFile(filePath, createZipArchive(entries), {
+		mode: PRIVATE_FILE_MODE,
+	});
 }
+
+// HEADERS ---------------------------------------------------------------------
+
+// buffer writer
+
+function createBufferWriter(buffer: Buffer) {
+	let offset = 0;
+
+	return {
+		uint16(value: number): void {
+			buffer.writeUInt16LE(value, offset);
+			offset += 2;
+		},
+		uint32(value: number): void {
+			buffer.writeUInt32LE(value, offset);
+			offset += 4;
+		},
+	};
+}
+
+// dos date
 
 function dosDateTime(date: Date): { time: number; day: number } {
 	const year = Math.max(dosEpochYear, date.getFullYear()) - dosEpochYear;
-	const time = (date.getHours() << 11) | (date.getMinutes() << 5) | (date.getSeconds() >> 1);
+	const time =
+		(date.getHours() << 11) |
+		(date.getMinutes() << 5) |
+		(date.getSeconds() >> 1);
 	const day = (year << 9) | ((date.getMonth() + 1) << 5) | date.getDate();
 
 	return { time, day };
 }
 
+// WRITER ----------------------------------------------------------------------
+
 function writeLocalHeader(fields: ZipHeaderFields): Buffer {
 	const header = Buffer.alloc(localHeaderLength);
-	let offset = 0;
-
-	const uint16 = (value: number) => {
-		header.writeUInt16LE(value, offset);
-		offset += 2;
-	};
-
-	const uint32 = (value: number) => {
-		header.writeUInt32LE(value, offset);
-		offset += 4;
-	};
+	const { uint16, uint32 } = createBufferWriter(header);
 
 	uint32(localFileSignature);
 	uint16(zipVersion);
@@ -75,19 +107,14 @@ function writeLocalHeader(fields: ZipHeaderFields): Buffer {
 	return header;
 }
 
-function writeCentralHeader(fields: ZipHeaderFields, fileOffset: number): Buffer {
+// central header
+
+function writeCentralHeader(
+	fields: ZipHeaderFields,
+	fileOffset: number,
+): Buffer {
 	const header = Buffer.alloc(centralHeaderLength);
-	let offset = 0;
-
-	const uint16 = (value: number) => {
-		header.writeUInt16LE(value, offset);
-		offset += 2;
-	};
-
-	const uint32 = (value: number) => {
-		header.writeUInt32LE(value, offset);
-		offset += 4;
-	};
+	const { uint16, uint32 } = createBufferWriter(header);
 
 	uint32(centralFileSignature);
 	uint16(zipVersion);
@@ -101,7 +128,6 @@ function writeCentralHeader(fields: ZipHeaderFields, fileOffset: number): Buffer
 	uint32(fields.size);
 	uint16(fields.nameLength);
 
-	// Padding fields
 	uint16(0);
 	uint16(0);
 	uint16(0);
@@ -112,23 +138,15 @@ function writeCentralHeader(fields: ZipHeaderFields, fileOffset: number): Buffer
 	return header;
 }
 
+// end record
+
 function writeEndRecord(
 	entryCount: number,
 	directorySize: number,
 	directoryOffset: number,
 ): Buffer {
 	const record = Buffer.alloc(endRecordLength);
-	let offset = 0;
-
-	const uint16 = (value: number) => {
-		record.writeUInt16LE(value, offset);
-		offset += 2;
-	};
-
-	const uint32 = (value: number) => {
-		record.writeUInt32LE(value, offset);
-		offset += 4;
-	};
+	const { uint16, uint32 } = createBufferWriter(record);
 
 	uint32(endRecordSignature);
 	uint16(0);
@@ -141,6 +159,8 @@ function writeEndRecord(
 
 	return record;
 }
+
+// SETUP -----------------------------------------------------------------------
 
 function createZipArchive(entries: readonly ZipEntry[]): Buffer {
 	const files: Buffer[] = [];

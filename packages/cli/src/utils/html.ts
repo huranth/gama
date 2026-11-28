@@ -1,3 +1,5 @@
+// HTML ------------------------------------------------------------------------
+
 export interface DecodedHtmlEntity {
 	text: string;
 	length: number;
@@ -15,6 +17,8 @@ const namedEntities = new Map([
 	["apos", "'"],
 ]);
 
+// html entity
+
 export function decodeHtmlEntity(entity: string): string | undefined {
 	const named = namedEntities.get(entity);
 	if (named !== undefined) return named;
@@ -30,11 +34,15 @@ export function decodeHtmlEntity(entity: string): string | undefined {
 	return undefined;
 }
 
-export function decodeHtmlEntityAt(html: string, index: number): DecodedHtmlEntity | undefined {
+// entity at
+
+export function decodeHtmlEntityAt(
+	html: string,
+	index: number,
+): DecodedHtmlEntity | undefined {
 	const semicolonIndex = html.indexOf(";", index + 1);
 	if (semicolonIndex === -1) return undefined;
 
-	// Longest entity
 	const entityLength = semicolonIndex - index;
 	if (entityLength > maxEntityLength) return undefined;
 
@@ -44,6 +52,8 @@ export function decodeHtmlEntityAt(html: string, index: number): DecodedHtmlEnti
 
 	return { text: decoded, length: entityLength + 1 };
 }
+
+// code point
 
 function decodeCodePoint(codePoint: number): string | undefined {
 	if (!Number.isInteger(codePoint)) return undefined;

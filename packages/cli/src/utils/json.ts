@@ -1,10 +1,20 @@
+// JSON ------------------------------------------------------------------------
+
+import { isRecord } from "@huranth/gama-ai/utils/record";
+
+export { isRecord };
+
 const stringOrComment = /"(?:\\.|[^"\\])*"|\/\/[^\n]*/g;
 
 const stringOrTrailingComma = /"(?:\\.|[^"\\])*"|,(\s*[}\]])/g;
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
+// as record
+
+export function asRecord(value: unknown): Record<string, unknown> | undefined {
+	return isRecord(value) ? value : undefined;
 }
+
+// json comments
 
 export function stripJsonComments(input: string): string {
 	const withoutComments = input.replace(stringOrComment, (match) =>
@@ -13,6 +23,7 @@ export function stripJsonComments(input: string): string {
 
 	return withoutComments.replace(
 		stringOrTrailingComma,
-		(match, tail: string | undefined) => tail ?? (match[0] === '"' ? match : ""),
+		(match, tail: string | undefined) =>
+			tail ?? (match[0] === '"' ? match : ""),
 	);
 }

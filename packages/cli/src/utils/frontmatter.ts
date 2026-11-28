@@ -1,10 +1,16 @@
+// FRONTMATTER -----------------------------------------------------------------
+
 import { parse } from "yaml";
 import { stripBom } from "./text.ts";
+
+// parsed frontmatter
 
 type ParsedFrontmatter<T extends Record<string, unknown>> = {
 	frontmatter: T;
 	body: string;
 };
+
+// split frontmatter
 
 interface SplitFrontmatter {
 	yaml: string | null;
@@ -14,7 +20,9 @@ interface SplitFrontmatter {
 const normalizeNewlines = (value: string): string =>
 	value.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 
-export const parseFrontmatter = <T extends Record<string, unknown> = Record<string, unknown>>(
+export const parseFrontmatter = <
+	T extends Record<string, unknown> = Record<string, unknown>,
+>(
 	content: string,
 ): ParsedFrontmatter<T> => {
 	const { yaml, body } = splitFrontmatter(content);
@@ -24,7 +32,10 @@ export const parseFrontmatter = <T extends Record<string, unknown> = Record<stri
 	return { frontmatter: (parsed ?? {}) as T, body };
 };
 
-export const stripFrontmatter = (content: string): string => parseFrontmatter(content).body;
+export const stripFrontmatter = (content: string): string =>
+	parseFrontmatter(content).body;
+
+// split frontmatter
 
 function splitFrontmatter(content: string): SplitFrontmatter {
 	const normalized = normalizeNewlines(stripBom(content));
@@ -34,7 +45,6 @@ function splitFrontmatter(content: string): SplitFrontmatter {
 	const yamlStart = opening[0].length;
 	const closing = /\n---[ \t]*(?:\n|$)/g;
 
-	// Skip opener
 	closing.lastIndex = yamlStart - 1;
 	const end = closing.exec(normalized);
 	if (!end) return { yaml: null, body: normalized };
