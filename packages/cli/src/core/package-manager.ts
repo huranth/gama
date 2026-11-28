@@ -1,6 +1,9 @@
+// PACKAGE MANAGER -------------------------------------------------------------
+
 import type { ChildProcess, ChildProcessByStdio } from "node:child_process";
 import type { Readable } from "node:stream";
 import { spawnProcess, spawnProcessSync } from "../utils/child-process.ts";
+import { errorMessage as toErrorMessage } from "../utils/errors.ts";
 import { resolvePath } from "../utils/paths.ts";
 import { isStdoutTakenOver } from "./output-guard.ts";
 import * as install from "./pkg/install.ts";
@@ -21,6 +24,8 @@ import type {
 import { getEnv, getExtensionTempFolder } from "./resource-scan.ts";
 import type { SettingsStore } from "./settings.ts";
 
+// API -------------------------------------------------------------------------
+
 export { getExtensionTempFolder };
 
 export type {
@@ -34,6 +39,8 @@ export type {
 	ResolvedPaths,
 	ResolvedResource,
 } from "./pkg/types.ts";
+
+// MANAGER ---------------------------------------------------------------------
 
 export class DefaultPackageManager implements PackageManager {
 	private cwd: string;
@@ -58,11 +65,17 @@ export class DefaultPackageManager implements PackageManager {
 		return sources.addSourceToSettings(this.context(), source, options);
 	}
 
-	removeSourceFromSettings(source: string, options?: { local?: boolean }): boolean {
+	removeSourceFromSettings(
+		source: string,
+		options?: { local?: boolean },
+	): boolean {
 		return sources.removeSourceFromSettings(this.context(), source, options);
 	}
 
-	getInstalledPath(source: string, scope: "user" | "project"): string | undefined {
+	getInstalledPath(
+		source: string,
+		scope: "user" | "project",
+	): string | undefined {
 		return sources.getInstalledPath(this.context(), source, scope);
 	}
 
@@ -70,7 +83,9 @@ export class DefaultPackageManager implements PackageManager {
 		return sources.listConfiguredPackages(this.context());
 	}
 
-	resolve(onMissing?: (source: string) => Promise<MissingSourceAction>): Promise<ResolvedPaths> {
+	resolve(
+		onMissing?: (source: string) => Promise<MissingSourceAction>,
+	): Promise<ResolvedPaths> {
 		return sources.resolvePaths(this.context(), onMissing);
 	}
 
@@ -78,14 +93,21 @@ export class DefaultPackageManager implements PackageManager {
 		sourceList: string[],
 		options?: { local?: boolean; temporary?: boolean },
 	): Promise<ResolvedPaths> {
-		return sources.resolveExtensionSources(this.context(), sourceList, options);
+		return sources.resolveExtensionSources(
+			this.context(),
+			sourceList,
+			options,
+		);
 	}
 
 	install(source: string, options?: { local?: boolean }): Promise<void> {
 		return install.install(this.context(), source, options);
 	}
 
-	installAndPersist(source: string, options?: { local?: boolean }): Promise<void> {
+	installAndPersist(
+		source: string,
+		options?: { local?: boolean },
+	): Promise<void> {
 		return install.installAndPersist(this.context(), source, options);
 	}
 
@@ -93,7 +115,10 @@ export class DefaultPackageManager implements PackageManager {
 		return install.remove(this.context(), source, options);
 	}
 
-	removeAndPersist(source: string, options?: { local?: boolean }): Promise<boolean> {
+	removeAndPersist(
+		source: string,
+		options?: { local?: boolean },
+	): Promise<boolean> {
 		return install.removeAndPersist(this.context(), source, options);
 	}
 
@@ -115,7 +140,8 @@ export class DefaultPackageManager implements PackageManager {
 			emit: (event) => this.emitProgress(event),
 			withProgress: (action, source, message, operation) =>
 				this.withProgress(action, source, message, operation),
-			runCommand: (command, args, options) => this.runCommand(command, args, options),
+			runCommand: (command, args, options) =>
+				this.runCommand(command, args, options),
 			runCommandCapture: (command, args, options) =>
 				this.runCommandCapture(command, args, options),
 			runCommandSync: (command, args) => this.runCommandSync(command, args),
@@ -137,13 +163,22 @@ export class DefaultPackageManager implements PackageManager {
 			await operation();
 			this.emitProgress({ type: "complete", action, source });
 		} catch (error) {
-			const errorMessage = error instanceof Error ? error.message : String(error);
-			this.emitProgress({ type: "error", action, source, message: errorMessage });
+			const errorMessage = toErrorMessage(error);
+			this.emitProgress({
+				type: "error",
+				action,
+				source,
+				message: errorMessage,
+			});
 			throw error;
 		}
 	}
 
-	private spawnCommand(command: string, args: string[], options?: { cwd?: string }): ChildProcess {
+	private spawnCommand(
+		command: string,
+		args: string[],
+		options?: { cwd?: string },
+	): ChildProcess {
 		const env = getEnv();
 		return spawnProcess(command, args, {
 			cwd: options?.cwd,
@@ -200,13 +235,18 @@ export class DefaultPackageManager implements PackageManager {
 					resolvePromise(stdout.trim());
 					return;
 				}
-				const exitStatus = code === null ? `signal ${signal ?? "unknown"}` : `code ${code}`;
+				const exitStatus =
+					code === null ? `signal ${signal ?? "unknown"}` : `code ${code}`;
 				reject(new Error(`Command failed: ${command} (${exitStatus})`));
 			});
 		});
 	}
 
-	private runCommand(command: string, args: string[], options?: { cwd?: string }): Promise<void> {
+	private runCommand(
+		command: string,
+		args: string[],
+		options?: { cwd?: string },
+	): Promise<void> {
 		return new Promise((resolvePromise, reject) => {
 			const child = this.spawnCommand(command, args, options);
 			child.on("error", reject);

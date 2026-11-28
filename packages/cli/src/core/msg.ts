@@ -1,7 +1,16 @@
+// MSG -------------------------------------------------------------------------
+
 import type { AgentMessage } from "@huranth/gama-agent-core";
-import type { ImageContent, Message, TextContent } from "@huranth/gama-ai";
+import type {
+	AssistantMessage,
+	ImageContent,
+	Message,
+	TextContent,
+} from "@huranth/gama-ai";
 import { frameSteeringContent, frameSteeringText } from "./steering.ts";
 import { formatCommandFailure } from "./tools/command-failure.ts";
+
+// MESSAGES --------------------------------------------------------------------
 
 export interface BashExecutionMessage {
 	role: "bashExecution";
@@ -15,6 +24,8 @@ export interface BashExecutionMessage {
 	excludeFromContext?: boolean;
 }
 
+// custom message
+
 export interface CustomMessage<T = unknown> {
 	role: "custom";
 	customType: string;
@@ -24,12 +35,16 @@ export interface CustomMessage<T = unknown> {
 	timestamp: number;
 }
 
+// summary message
+
 export interface BranchSummaryMessage {
 	role: "branchSummary";
 	summary: string;
 	fromId: string | null;
 	timestamp: number;
 }
+
+// summary message
 
 export interface CompactionSummaryMessage {
 	role: "compactionSummary";
@@ -38,15 +53,21 @@ export interface CompactionSummaryMessage {
 	timestamp: number;
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 export const COMPACTION_SUMMARY_PREFIX =
-	`The conversation history before this point was compacted into ` +
-	`the following summary:
+	`<conversation_summary>\n` +
+	`This is a summary of the conversation so far. The original messages ` +
+	`have been condensed to save context space.\n\n<historical_memory>\n`;
 
-<summary>
-`;
-
-export const COMPACTION_SUMMARY_SUFFIX = `
-</summary>`;
+export const COMPACTION_SUMMARY_SUFFIX =
+	`\n</historical_memory>\n</conversation_summary>\n\n` +
+	`Historical memory only: it replaces the earlier conversation. Messages ` +
+	`after it are real messages. The latest user request can appear both in ` +
+	`the memory and after it: the memory then records work already done on it, ` +
+	`so continue that work, do not start over. If no user message follows, ` +
+	`resume the latest request in the memory. Use real tool calls when further ` +
+	`action is needed or give the final response when the work is complete.`;
 
 export const BRANCH_SUMMARY_PREFIX =
 	`The following is a summary of a branch that this conversation ` +
@@ -66,10 +87,14 @@ declare module "@huranth/gama-agent-core" {
 	}
 }
 
+// SETUP -----------------------------------------------------------------------
+
 function parseMessageTimestamp(value: string): number {
 	const time = Date.parse(value);
 	return Number.isFinite(time) ? time : Date.now();
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 export function createBranchSummaryMessage(
 	summary: string,
@@ -84,6 +109,8 @@ export function createBranchSummaryMessage(
 	};
 }
 
+// summary message
+
 export function createCompactionSummaryMessage(
 	summary: string,
 	tokensBefore: number,
@@ -96,6 +123,8 @@ export function createCompactionSummaryMessage(
 		timestamp: parseMessageTimestamp(timestamp),
 	};
 }
+
+// custom message
 
 export function createCustomMessage(
 	customType: string,
@@ -114,6 +143,8 @@ export function createCustomMessage(
 	};
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 export function bashExecutionToText(msg: BashExecutionMessage): string {
 	let text = `Ran \`${msg.command}\`\n`;
 	text += msg.output ? `\`\`\`\n${msg.output}\n\`\`\`` : "No output";
@@ -131,6 +162,8 @@ export function bashExecutionToText(msg: BashExecutionMessage): string {
 	return text;
 }
 
+// text content
+
 function toTextContent(
 	content: string | (TextContent | ImageContent)[],
 ): (TextContent | ImageContent)[] {
@@ -138,6 +171,20 @@ function toTextContent(
 
 	return content;
 }
+
+// assistant message
+
+export function lastAssistantMessage(
+	messages: readonly AgentMessage[],
+): AssistantMessage | undefined {
+	for (let index = messages.length - 1; index >= 0; index--) {
+		const message = messages[index];
+		if (message.role === "assistant") return message;
+	}
+	return undefined;
+}
+
+// convert llm
 
 export function convertToLlm(messages: AgentMessage[]): Message[] {
 	const converted: Message[] = [];
@@ -149,6 +196,8 @@ export function convertToLlm(messages: AgentMessage[]): Message[] {
 
 	return converted;
 }
+
+// llm message
 
 function toLlmMessage(message: AgentMessage): Message | undefined {
 	switch (message.role) {
@@ -172,7 +221,10 @@ function toLlmMessage(message: AgentMessage): Message | undefined {
 				content: [
 					{
 						type: "text",
-						text: BRANCH_SUMMARY_PREFIX + message.summary + BRANCH_SUMMARY_SUFFIX,
+						text:
+							BRANCH_SUMMARY_PREFIX +
+							message.summary +
+							BRANCH_SUMMARY_SUFFIX,
 					},
 				],
 				timestamp: message.timestamp,
@@ -183,7 +235,10 @@ function toLlmMessage(message: AgentMessage): Message | undefined {
 				content: [
 					{
 						type: "text",
-						text: COMPACTION_SUMMARY_PREFIX + message.summary + COMPACTION_SUMMARY_SUFFIX,
+						text:
+							COMPACTION_SUMMARY_PREFIX +
+							message.summary +
+							COMPACTION_SUMMARY_SUFFIX,
 					},
 				],
 				timestamp: message.timestamp,

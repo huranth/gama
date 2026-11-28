@@ -1,21 +1,34 @@
+// PICK ------------------------------------------------------------------------
+
 import type { ThinkingLevel } from "@huranth/gama-agent-core";
-import { type Api, type AuthOperationOptions, type Model, modelsAreEqual } from "@huranth/gama-ai";
+import {
+	type Api,
+	type AuthOperationOptions,
+	type Model,
+	modelsAreEqual,
+} from "@huranth/gama-ai";
 import chalk from "chalk";
 import { minimatch } from "minimatch";
 import { parseThinkingLevel } from "../start/args.ts";
 import { DEFAULT_THINKING_LEVEL } from "./defaults.ts";
 import type { ModelHub } from "./model-run.ts";
 
+// RESULTS ---------------------------------------------------------------------
+
 export interface ScopedModel {
 	model: Model<Api>;
 	thinkingLevel?: ThinkingLevel;
 }
+
+// model result
 
 export interface ParsedModelResult {
 	model: Model<Api> | undefined;
 	thinkingLevel?: ThinkingLevel;
 	warning: string | undefined;
 }
+
+// scope diagnostic
 
 export interface ModelScopeDiagnostic {
 	type: "warning";
@@ -24,10 +37,14 @@ export interface ModelScopeDiagnostic {
 	pattern: string;
 }
 
+// scope result
+
 export interface ResolveModelScopeResult {
 	scopedModels: ScopedModel[];
 	diagnostics: ModelScopeDiagnostic[];
 }
+
+// model result
 
 export interface ResolveCliModelResult {
 	model: Model<Api> | undefined;
@@ -36,11 +53,15 @@ export interface ResolveCliModelResult {
 	error: string | undefined;
 }
 
+// model result
+
 export interface InitialModelResult {
 	model: Model<Api> | undefined;
 	thinkingLevel: ThinkingLevel;
 	fallbackMessage: string | undefined;
 }
+
+// is alias
 
 function isAlias(id: string): boolean {
 	if (id.endsWith("-latest")) return true;
@@ -49,11 +70,23 @@ function isAlias(id: string): boolean {
 	return !datePattern.test(id);
 }
 
-function filterConfiguredAuth(models: readonly Model<Api>[], modelRuntime: ModelHub): Model<Api>[] {
-	return models.filter((model) => modelRuntime.hasConfiguredAuth(model.provider));
+// configured auth
+
+function filterConfiguredAuth(
+	models: readonly Model<Api>[],
+	modelRuntime: ModelHub,
+): Model<Api>[] {
+	return models.filter((model) =>
+		modelRuntime.hasConfiguredAuth(model.provider),
+	);
 }
 
-function findModelsByIdReference(models: readonly Model<Api>[], reference: string): Model<Api>[] {
+// id reference
+
+function findModelsByIdReference(
+	models: readonly Model<Api>[],
+	reference: string,
+): Model<Api>[] {
 	const lower = reference.toLowerCase();
 
 	return models.filter(
@@ -63,15 +96,20 @@ function findModelsByIdReference(models: readonly Model<Api>[], reference: strin
 	);
 }
 
+// scoped model
+
 function pushScopedModel(
 	scopedModels: ScopedModel[],
 	model: Model<Api>,
 	thinkingLevel: ThinkingLevel | undefined,
 ): void {
-	if (scopedModels.some((scoped) => modelsAreEqual(scoped.model, model))) return;
+	if (scopedModels.some((scoped) => modelsAreEqual(scoped.model, model)))
+		return;
 
 	scopedModels.push({ model, thinkingLevel });
 }
+
+// match diagnostic
 
 function noMatchDiagnostic(pattern: string): ModelScopeDiagnostic {
 	return {
@@ -82,12 +120,16 @@ function noMatchDiagnostic(pattern: string): ModelScopeDiagnostic {
 	};
 }
 
+// fallback model
+
 function buildFallbackModel(
 	provider: string,
 	modelId: string,
 	availableModels: Model<Api>[],
 ): Model<Api> | undefined {
-	const providerModels = availableModels.filter((model) => model.provider === provider);
+	const providerModels = availableModels.filter(
+		(model) => model.provider === provider,
+	);
 	if (providerModels.length === 0) return undefined;
 
 	const baseModel = providerModels[0];
@@ -98,6 +140,8 @@ function buildFallbackModel(
 		name: modelId,
 	};
 }
+
+// RESOLUTION ------------------------------------------------------------------
 
 export function findExactModelReferenceMatch(
 	modelReference: string,
@@ -111,7 +155,8 @@ export function findExactModelReferenceMatch(
 	const normalizedReference = trimmedReference.toLowerCase();
 
 	const canonicalMatches = availableModels.filter(
-		(model) => `${model.provider}/${model.id}`.toLowerCase() === normalizedReference,
+		(model) =>
+			`${model.provider}/${model.id}`.toLowerCase() === normalizedReference,
 	);
 	if (canonicalMatches.length === 1) {
 		return canonicalMatches[0];
@@ -147,11 +192,16 @@ export function findExactModelReferenceMatch(
 	return undefined;
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function tryMatchModel(
 	modelPattern: string,
 	availableModels: Model<Api>[],
 ): Model<Api> | undefined {
-	const exactMatch = findExactModelReferenceMatch(modelPattern, availableModels);
+	const exactMatch = findExactModelReferenceMatch(
+		modelPattern,
+		availableModels,
+	);
 	if (exactMatch) {
 		return exactMatch;
 	}
@@ -179,6 +229,8 @@ function tryMatchModel(
 	return datedVersions[0];
 }
 
+// MATH ------------------------------------------------------------------------
+
 export async function resolveModelScopeWithDiagnostics(
 	patterns: string[],
 	modelRuntime: ModelHub,
@@ -189,6 +241,8 @@ export async function resolveModelScopeWithDiagnostics(
 		await modelRuntime.getAvailable(undefined, options),
 	);
 }
+
+// model scope
 
 export async function resolveModelScope(
 	patterns: string[],
@@ -208,6 +262,8 @@ export async function resolveModelScope(
 	return scopedModels;
 }
 
+// PARSE -----------------------------------------------------------------------
+
 export function parseModelPattern(
 	pattern: string,
 	availableModels: Model<Api>[],
@@ -215,7 +271,11 @@ export function parseModelPattern(
 ): ParsedModelResult {
 	const exactMatch = tryMatchModel(pattern, availableModels);
 	if (exactMatch) {
-		return { model: exactMatch, thinkingLevel: undefined, warning: undefined };
+		return {
+			model: exactMatch,
+			thinkingLevel: undefined,
+			warning: undefined,
+		};
 	}
 
 	const lastColonIndex = pattern.lastIndexOf(":");
@@ -251,11 +311,13 @@ export function parseModelPattern(
 			thinkingLevel: undefined,
 			warning:
 				`Invalid thinking level "${suffix}" in pattern "${pattern}". ` +
-				"Using default instead.",
+				"Using default instead",
 		};
 	}
 	return result;
 }
+
+// MATH ------------------------------------------------------------------------
 
 export function resolveModelScopeFromModels(
 	patterns: string[],
@@ -266,7 +328,11 @@ export function resolveModelScopeFromModels(
 	const diagnostics: ModelScopeDiagnostic[] = [];
 
 	for (const pattern of patterns) {
-		if (pattern.includes("*") || pattern.includes("?") || pattern.includes("[")) {
+		if (
+			pattern.includes("*") ||
+			pattern.includes("?") ||
+			pattern.includes("[")
+		) {
 			const colonIndex = pattern.lastIndexOf(":");
 			let globPattern = pattern;
 			let thinkingLevel: ThinkingLevel | undefined;
@@ -280,7 +346,10 @@ export function resolveModelScopeFromModels(
 				}
 			}
 
-			const exactMatch = findExactModelReferenceMatch(globPattern, availableModels);
+			const exactMatch = findExactModelReferenceMatch(
+				globPattern,
+				availableModels,
+			);
 			if (exactMatch) {
 				pushScopedModel(scopedModels, exactMatch, thinkingLevel);
 				continue;
@@ -305,7 +374,10 @@ export function resolveModelScopeFromModels(
 			continue;
 		}
 
-		const { model, thinkingLevel, warning } = parseModelPattern(pattern, availableModels);
+		const { model, thinkingLevel, warning } = parseModelPattern(
+			pattern,
+			availableModels,
+		);
 
 		if (warning) {
 			diagnostics.push({
@@ -326,6 +398,8 @@ export function resolveModelScopeFromModels(
 
 	return { scopedModels, diagnostics };
 }
+
+// READER ----------------------------------------------------------------------
 
 export async function findInitialModel(options: {
 	cliProvider?: string;
@@ -375,11 +449,16 @@ export async function findInitialModel(options: {
 	if (scopedModels.length > 0 && !isContinuing) {
 		const scopedModel = scopedModels[0];
 		const perModel =
-			modelThinkingLevels?.[`${scopedModel.model.provider}/${scopedModel.model.id}`];
+			modelThinkingLevels?.[
+				`${scopedModel.model.provider}/${scopedModel.model.id}`
+			];
 		return {
 			model: scopedModel.model,
 			thinkingLevel:
-				scopedModel.thinkingLevel ?? perModel ?? defaultThinkingLevel ?? DEFAULT_THINKING_LEVEL,
+				scopedModel.thinkingLevel ??
+				perModel ??
+				defaultThinkingLevel ??
+				DEFAULT_THINKING_LEVEL,
 			fallbackMessage: undefined,
 		};
 	}
@@ -388,7 +467,8 @@ export async function findInitialModel(options: {
 		const found = modelRuntime.getModel(defaultProvider, defaultModelId);
 		if (found && modelRuntime.hasConfiguredAuth(found.provider)) {
 			model = found;
-			const perModel = modelThinkingLevels?.[`${defaultProvider}/${defaultModelId}`];
+			const perModel =
+				modelThinkingLevels?.[`${defaultProvider}/${defaultModelId}`];
 			if (perModel) {
 				thinkingLevel = perModel;
 			} else if (defaultThinkingLevel) {
@@ -396,9 +476,9 @@ export async function findInitialModel(options: {
 			}
 			return { model, thinkingLevel, fallbackMessage: undefined };
 		}
-		const reason = !found ? "not in the local model catalog" : "no auth configured";
-		const savedFallbackMessage =
-			`Could not restore model ${defaultProvider}/${defaultModelId} ` + `(${reason}).`;
+		const savedFallbackMessage = !found
+			? "Saved model missing"
+			: "Saved model lacks auth";
 		const availableModels = [...modelRuntime.getAvailableSnapshot()];
 
 		if (availableModels.length > 0) {
@@ -407,7 +487,8 @@ export async function findInitialModel(options: {
 				model: fallbackModel,
 				thinkingLevel: DEFAULT_THINKING_LEVEL,
 				fallbackMessage:
-					`${savedFallbackMessage} Using ` + `${fallbackModel.provider}/${fallbackModel.id}.`,
+					`${savedFallbackMessage}, using ` +
+					`${fallbackModel.provider}/${fallbackModel.id}`,
 			};
 		}
 
@@ -428,8 +509,14 @@ export async function findInitialModel(options: {
 		};
 	}
 
-	return { model: undefined, thinkingLevel: DEFAULT_THINKING_LEVEL, fallbackMessage: undefined };
+	return {
+		model: undefined,
+		thinkingLevel: DEFAULT_THINKING_LEVEL,
+		fallbackMessage: undefined,
+	};
 }
+
+// cli model
 
 export function resolveCliModel(options: {
 	cliProvider?: string;
@@ -457,14 +544,14 @@ export function resolveCliModel(options: {
 		providerMap.set(model.provider.toLowerCase(), model.provider);
 	}
 
-	let provider = cliProvider ? providerMap.get(cliProvider.toLowerCase()) : undefined;
+	let provider = cliProvider
+		? providerMap.get(cliProvider.toLowerCase())
+		: undefined;
 	if (cliProvider && !provider) {
 		return {
 			model: undefined,
 			warning: undefined,
-			error:
-				`Unknown provider "${cliProvider}". ` +
-				"Use --list-models to see available providers/models.",
+			error: `Unknown provider "${cliProvider}", see --list-models`,
 		};
 	}
 
@@ -495,7 +582,10 @@ export function resolveCliModel(options: {
 			};
 		}
 		if (exactMatches.length > 1) {
-			const authenticatedExactMatches = filterConfiguredAuth(exactMatches, modelRuntime);
+			const authenticatedExactMatches = filterConfiguredAuth(
+				exactMatches,
+				modelRuntime,
+			);
 			if (authenticatedExactMatches.length === 1) {
 				return {
 					model: authenticatedExactMatches[0],
@@ -505,21 +595,11 @@ export function resolveCliModel(options: {
 				};
 			}
 
-			const matches = exactMatches
-				.map((model) => `${model.provider}/${model.id}`)
-				.sort((a, b) => a.localeCompare(b))
-				.join(", ");
-			const authHint =
-				authenticatedExactMatches.length === 0
-					? "No matching provider is authenticated."
-					: "More than one matching provider is authenticated.";
 			return {
 				model: undefined,
 				warning: undefined,
 				thinkingLevel: undefined,
-				error:
-					`Model "${cliModel}" is ambiguous across providers: ${matches}. ` +
-					`${authHint} Use --provider or provider/model.`,
+				error: `Ambiguous model "${cliModel}", use --provider`,
 			};
 		}
 	}
@@ -534,9 +614,13 @@ export function resolveCliModel(options: {
 	const candidates = provider
 		? availableModels.filter((model) => model.provider === provider)
 		: availableModels;
-	const { model, thinkingLevel, warning } = parseModelPattern(pattern, candidates, {
-		allowInvalidThinkingLevelFallback: false,
-	});
+	const { model, thinkingLevel, warning } = parseModelPattern(
+		pattern,
+		candidates,
+		{
+			allowInvalidThinkingLevelFallback: false,
+		},
+	);
 
 	if (model) {
 		if (inferredProvider) {
@@ -545,8 +629,14 @@ export function resolveCliModel(options: {
 					candidate.id.toLowerCase() === cliModel.toLowerCase() &&
 					!modelsAreEqual(candidate, model),
 			);
-			if (rawExactMatches.length > 0 && !modelRuntime.hasConfiguredAuth(model.provider)) {
-				const authenticatedRawMatches = filterConfiguredAuth(rawExactMatches, modelRuntime);
+			if (
+				rawExactMatches.length > 0 &&
+				!modelRuntime.hasConfiguredAuth(model.provider)
+			) {
+				const authenticatedRawMatches = filterConfiguredAuth(
+					rawExactMatches,
+					modelRuntime,
+				);
 				if (authenticatedRawMatches.length === 1) {
 					return {
 						model: authenticatedRawMatches[0],
@@ -563,7 +653,12 @@ export function resolveCliModel(options: {
 	if (inferredProvider) {
 		const exact = findModelsByIdReference(availableModels, cliModel)[0];
 		if (exact) {
-			return { model: exact, warning: undefined, thinkingLevel: undefined, error: undefined };
+			return {
+				model: exact,
+				warning: undefined,
+				thinkingLevel: undefined,
+				error: undefined,
+			};
 		}
 		const fallback = parseModelPattern(cliModel, availableModels, {
 			allowInvalidThinkingLevelFallback: false,
@@ -593,15 +688,21 @@ export function resolveCliModel(options: {
 			}
 		}
 
-		const fallbackModel = buildFallbackModel(provider, fallbackPattern, availableModels);
+		const fallbackModel = buildFallbackModel(
+			provider,
+			fallbackPattern,
+			availableModels,
+		);
 		if (fallbackModel) {
 			const requestedThinking = cliThinking ?? fallbackThinking;
 			const model =
 				requestedThinking && requestedThinking !== "off"
 					? { ...fallbackModel, reasoning: true }
 					: fallbackModel;
-			const missing = `Model "${fallbackPattern}" not found for provider "${provider}".`;
-			const customNote = "Using custom model id.";
+			const missing =
+				`Model "${fallbackPattern}" not found for provider ` +
+				`"${provider}".`;
+			const customNote = "Using custom model id";
 			const fallbackWarning = warning
 				? `${warning} ${missing} ${customNote}`
 				: `${missing} ${customNote}`;
@@ -619,6 +720,8 @@ export function resolveCliModel(options: {
 		model: undefined,
 		thinkingLevel: undefined,
 		warning,
-		error: `Model "${display}" not found. Use --list-models to see available models.`,
+		error:
+			`Model "${display}" not found. Use --list-models to see ` +
+			`available models`,
 	};
 }

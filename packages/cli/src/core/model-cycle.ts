@@ -1,11 +1,17 @@
+// MODEL CYCLE -----------------------------------------------------------------
+
 import type { ThinkingLevel } from "@huranth/gama-agent-core";
 import type { Model } from "@huranth/gama-ai/compat";
 import { modelsAreEqual } from "@huranth/gama-ai/compat";
+
+// model candidate
 
 export interface ModelCandidate {
 	model: Model<any>;
 	thinkingLevel?: ThinkingLevel;
 }
+
+// next model
 
 export function pickNextModel(
 	candidates: ModelCandidate[],
@@ -16,7 +22,9 @@ export function pickNextModel(
 		return undefined;
 	}
 
-	const index = candidates.findIndex((candidate) => modelsAreEqual(candidate.model, current));
+	const index = candidates.findIndex((candidate) =>
+		modelsAreEqual(candidate.model, current),
+	);
 
 	if (index === -1) {
 		const first = candidates[0];

@@ -1,3 +1,5 @@
+// MODEL CONFIG ----------------------------------------------------------------
+
 import { readFile } from "node:fs/promises";
 import { type Static, Type } from "typebox";
 import { Compile } from "typebox/compile";
@@ -6,13 +8,23 @@ import { stripJsonComments } from "../utils/json.ts";
 import { normalizePath } from "../utils/paths.ts";
 import { stripBom } from "../utils/text.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 export type ModelsJsonModel = Static<typeof ModelDefinitionSchema>;
+
+// model override
 
 export type ModelsJsonModelOverride = Static<typeof ModelOverrideSchema>;
 
+// json provider
+
 export type ModelsJsonProvider = Static<typeof ProviderConfigSchema>;
 
+// models json
+
 type ModelsJson = Static<typeof ModelsConfigSchema>;
+
+// STATE -----------------------------------------------------------------------
 
 const PercentileCutoffsSchema = Type.Object({
 	p50: Type.Optional(Type.Number()),
@@ -24,7 +36,9 @@ const PercentileCutoffsSchema = Type.Object({
 const OpenRouterRoutingSchema = Type.Object({
 	allow_fallbacks: Type.Optional(Type.Boolean()),
 	require_parameters: Type.Optional(Type.Boolean()),
-	data_collection: Type.Optional(Type.Union([Type.Literal("deny"), Type.Literal("allow")])),
+	data_collection: Type.Optional(
+		Type.Union([Type.Literal("deny"), Type.Literal("allow")]),
+	),
 	zdr: Type.Optional(Type.Boolean()),
 	enforce_distillable_text: Type.Optional(Type.Boolean()),
 	order: Type.Optional(Type.Array(Type.String())),
@@ -49,8 +63,12 @@ const OpenRouterRoutingSchema = Type.Object({
 			request: Type.Optional(Type.Union([Type.Number(), Type.String()])),
 		}),
 	),
-	preferred_min_throughput: Type.Optional(Type.Union([Type.Number(), PercentileCutoffsSchema])),
-	preferred_max_latency: Type.Optional(Type.Union([Type.Number(), PercentileCutoffsSchema])),
+	preferred_min_throughput: Type.Optional(
+		Type.Union([Type.Number(), PercentileCutoffsSchema]),
+	),
+	preferred_max_latency: Type.Optional(
+		Type.Union([Type.Number(), PercentileCutoffsSchema]),
+	),
 });
 
 const VercelGatewayRoutingSchema = Type.Object({
@@ -98,7 +116,10 @@ const OpenAICompletionsCompatSchema = Type.Object({
 	supportsUsageInStreaming: Type.Optional(Type.Boolean()),
 	supportsFinishReason: Type.Optional(Type.Boolean()),
 	maxTokensField: Type.Optional(
-		Type.Union([Type.Literal("max_completion_tokens"), Type.Literal("max_tokens")]),
+		Type.Union([
+			Type.Literal("max_completion_tokens"),
+			Type.Literal("max_tokens"),
+		]),
 	),
 	requiresToolResultName: Type.Optional(Type.Boolean()),
 	requiresAssistantAfterToolResult: Type.Optional(Type.Boolean()),
@@ -119,9 +140,15 @@ const OpenAICompletionsCompatSchema = Type.Object({
 			Type.Literal("ant-ling"),
 		]),
 	),
-	chatTemplateKwargs: Type.Optional(Type.Record(Type.String(), ChatTemplateKwargSchema)),
-	chatTemplateArgs: Type.Optional(Type.Record(Type.String(), ChatTemplateKwargSchema)),
-	cacheControlFormat: Type.Optional(Type.Union([Type.Literal("anthropic"), Type.Literal("none")])),
+	chatTemplateKwargs: Type.Optional(
+		Type.Record(Type.String(), ChatTemplateKwargSchema),
+	),
+	chatTemplateArgs: Type.Optional(
+		Type.Record(Type.String(), ChatTemplateKwargSchema),
+	),
+	cacheControlFormat: Type.Optional(
+		Type.Union([Type.Literal("anthropic"), Type.Literal("none")]),
+	),
 	openRouterRouting: Type.Optional(OpenRouterRoutingSchema),
 	vercelGatewayRouting: Type.Optional(VercelGatewayRoutingSchema),
 	supportsOpenAIGrammarTools: Type.Optional(Type.Boolean()),
@@ -229,7 +256,9 @@ const ModelDefinitionSchema = Type.Object({
 	baseUrl: Type.Optional(Type.String({ minLength: 1 })),
 	reasoning: Type.Optional(Type.Boolean()),
 	thinkingLevelMap: Type.Optional(ThinkingLevelMapSchema),
-	input: Type.Optional(Type.Array(Type.Union([Type.Literal("text"), Type.Literal("image")]))),
+	input: Type.Optional(
+		Type.Array(Type.Union([Type.Literal("text"), Type.Literal("image")])),
+	),
 	inputLimits: Type.Optional(ModelInputLimitsSchema),
 	cost: Type.Optional(ModelCostSchema),
 	promptCache: Type.Optional(ModelPromptCacheSchema),
@@ -244,7 +273,9 @@ const ModelOverrideSchema = Type.Object({
 	name: Type.Optional(Type.String({ minLength: 1 })),
 	reasoning: Type.Optional(Type.Boolean()),
 	thinkingLevelMap: Type.Optional(ThinkingLevelMapSchema),
-	input: Type.Optional(Type.Array(Type.Union([Type.Literal("text"), Type.Literal("image")]))),
+	input: Type.Optional(
+		Type.Array(Type.Union([Type.Literal("text"), Type.Literal("image")])),
+	),
 	inputLimits: Type.Optional(ModelInputLimitsSchema),
 	cost: Type.Optional(
 		Type.Object({
@@ -272,7 +303,9 @@ const ProviderConfigSchema = Type.Object({
 	compat: Type.Optional(ProviderCompatSchema),
 	authHeader: Type.Optional(Type.Boolean()),
 	models: Type.Optional(Type.Array(ModelDefinitionSchema)),
-	modelOverrides: Type.Optional(Type.Record(Type.String(), ModelOverrideSchema)),
+	modelOverrides: Type.Optional(
+		Type.Record(Type.String(), ModelOverrideSchema),
+	),
 });
 
 const ModelsConfigSchema = Type.Object({
@@ -281,14 +314,19 @@ const ModelsConfigSchema = Type.Object({
 
 const validateModelsConfig = Compile(ModelsConfigSchema);
 
+// READER ----------------------------------------------------------------------
+
 function readFieldPath(error: TLocalizedValidationError): string {
 	return error.instancePath.replace(/^\//, "").replace(/\//g, ".");
 }
 
+// RENDER ----------------------------------------------------------------------
+
 function formatValidationPath(error: TLocalizedValidationError): string {
 	if (error.keyword === "required") {
-		const requiredProperties = (error.params as { requiredProperties?: string[] })
-			.requiredProperties;
+		const requiredProperties = (
+			error.params as { requiredProperties?: string[] }
+		).requiredProperties;
 		const requiredProperty = requiredProperties?.[0];
 		if (requiredProperty) {
 			const basePath = readFieldPath(error);
@@ -298,6 +336,8 @@ function formatValidationPath(error: TLocalizedValidationError): string {
 
 	return readFieldPath(error) || "root";
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 function deepFreeze<T>(value: T): T {
 	if (typeof value !== "object" || value === null || Object.isFrozen(value)) {
@@ -311,11 +351,16 @@ function deepFreeze<T>(value: T): T {
 	return Object.freeze(value);
 }
 
+// STORE -----------------------------------------------------------------------
+
 export class ModelConfig {
 	private readonly providers: ReadonlyMap<string, ModelsJsonProvider>;
 	private readonly error: string | undefined;
 
-	private constructor(providers: ReadonlyMap<string, ModelsJsonProvider>, error?: string) {
+	private constructor(
+		providers: ReadonlyMap<string, ModelsJsonProvider>,
+		error?: string,
+	) {
 		this.providers = providers;
 		this.error = error;
 	}
@@ -348,7 +393,10 @@ export class ModelConfig {
 
 			const reason = error instanceof Error ? error.message : error;
 
-			return new ModelConfig(new Map(), `Failed to load models.json: ${reason}${fileNote}`);
+			return new ModelConfig(
+				new Map(),
+				`Failed to load models.json: ${reason}${fileNote}`,
+			);
 		}
 
 		let parsed: unknown;
@@ -358,18 +406,25 @@ export class ModelConfig {
 		} catch (error) {
 			const reason = error instanceof Error ? error.message : error;
 
-			return new ModelConfig(new Map(), `Failed to parse models.json: ${reason}${fileNote}`);
+			return new ModelConfig(
+				new Map(),
+				`Failed to parse models.json: ${reason}${fileNote}`,
+			);
 		}
 
 		if (!validateModelsConfig.Check(parsed)) {
 			const errors = validateModelsConfig
 				.Errors(parsed)
-				.map((error) => `  - ${formatValidationPath(error)}: ${error.message}`)
+				.map(
+					(error) =>
+						`  - ${formatValidationPath(error)}: ${error.message}`,
+				)
 				.join("\n");
 
 			return new ModelConfig(
 				new Map(),
-				`Invalid models.json schema:\n${errors || "Unknown schema error"}${fileNote}`,
+				`Invalid models.json ` +
+					`schema:\n${errors || "Unknown schema error"}${fileNote}`,
 			);
 		}
 

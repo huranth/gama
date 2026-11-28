@@ -1,12 +1,23 @@
+// MODELS STORE ----------------------------------------------------------------
+
 import { join } from "node:path";
-import type { ModelsStore, ModelsStoreEntry, ModelsStoreOperationOptions } from "@huranth/gama-ai";
+import type {
+	ModelsStore,
+	ModelsStoreEntry,
+	ModelsStoreOperationOptions,
+} from "@huranth/gama-ai";
+import { raceWithAbortSignal } from "@huranth/gama-ai/utils/abort";
 import { getAgentDir } from "../config.ts";
-import { raceWithAbortSignal } from "../utils/abort.ts";
+import { isRecord } from "../utils/json.ts";
 import { getFileRevision, normalizePath } from "../utils/paths.ts";
 import { stripBom } from "../utils/text.ts";
 import { type AuthStorageBackend, FileAuthStorageBackend } from "./vault.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 type StoredModels = Record<string, ModelsStoreEntry>;
+
+// file reload
 
 type ModelsFileReload = {
 	controller: AbortController;
@@ -14,13 +25,19 @@ type ModelsFileReload = {
 	readers: number;
 };
 
+// file state
+
 type ModelsFileReadState = {
 	data: StoredModels;
 	revision?: string;
 	reload?: ModelsFileReload;
 };
 
+// STATE -----------------------------------------------------------------------
+
 const sharedModelsFileReadStates = new Map<string, ModelsFileReadState>();
+
+// STORES ----------------------------------------------------------------------
 
 export class InMemoryCodingAgentModelsStore implements ModelsStore {
 	private readonly entries = new Map<string, ModelsStoreEntry>();
@@ -43,11 +60,16 @@ export class InMemoryCodingAgentModelsStore implements ModelsStore {
 		this.entries.set(providerId, structuredClone(entry));
 	}
 
-	async delete(providerId: string, options?: ModelsStoreOperationOptions): Promise<void> {
+	async delete(
+		providerId: string,
+		options?: ModelsStoreOperationOptions,
+	): Promise<void> {
 		options?.signal?.throwIfAborted();
 		this.entries.delete(providerId);
 	}
 }
+
+// models store
 
 export class FileModelsStore implements ModelsStore {
 	private readonly storage: AuthStorageBackend;
@@ -60,7 +82,8 @@ export class FileModelsStore implements ModelsStore {
 
 		const sharedReadState = sharedModelsFileReadStates.get(this.path);
 		this.readState = sharedReadState ?? { data: {} };
-		if (!sharedReadState) sharedModelsFileReadStates.set(this.path, this.readState);
+		if (!sharedReadState)
+			sharedModelsFileReadStates.set(this.path, this.readState);
 	}
 
 	private parse(content: string | undefined): StoredModels {
@@ -68,10 +91,10 @@ export class FileModelsStore implements ModelsStore {
 		let parsed: unknown;
 		try {
 			parsed = JSON.parse(stripBom(content));
-		} catch {
-			throw new Error("Invalid models file");
+		} catch (cause) {
+			throw new Error("Invalid models file", { cause });
 		}
-		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+		if (!isRecord(parsed)) {
 			throw new Error("Invalid models file");
 		}
 		return parsed as StoredModels;
@@ -103,12 +126,15 @@ export class FileModelsStore implements ModelsStore {
 	): Promise<StoredModels> {
 		options?.signal?.throwIfAborted();
 		const revision = getFileRevision(this.path);
-		if (revision !== undefined && revision === readState.revision) return readState.data;
+		if (revision !== undefined && revision === readState.revision)
+			return readState.data;
 		if (!readState.reload) {
 			const controller = new AbortController();
 			const reload: ModelsFileReload = {
 				controller,
-				promise: this.reloadFromStorage(readState, { signal: controller.signal }),
+				promise: this.reloadFromStorage(readState, {
+					signal: controller.signal,
+				}),
 				readers: 0,
 			};
 			readState.reload = reload;
@@ -151,7 +177,9 @@ export class FileModelsStore implements ModelsStore {
 		providerId: string,
 		options?: ModelsStoreOperationOptions,
 	): Promise<ModelsStoreEntry | undefined> {
-		const entry = (await this.readLatest(this.readState, options))[providerId];
+		const entry = (await this.readLatest(this.readState, options))[
+			providerId
+		];
 		options?.signal?.throwIfAborted();
 		return entry ? structuredClone(entry) : undefined;
 	}
@@ -166,7 +194,10 @@ export class FileModelsStore implements ModelsStore {
 		}, options);
 	}
 
-	async delete(providerId: string, options?: ModelsStoreOperationOptions): Promise<void> {
+	async delete(
+		providerId: string,
+		options?: ModelsStoreOperationOptions,
+	): Promise<void> {
 		return this.mutate((current) => {
 			delete current[providerId];
 		}, options);

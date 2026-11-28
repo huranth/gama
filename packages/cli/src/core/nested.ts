@@ -1,3 +1,5 @@
+// NESTED ----------------------------------------------------------------------
+
 import type {
 	AgentTool,
 	AgentToolCall,
@@ -9,20 +11,26 @@ import type {
 	JsonObject,
 	NestedToolCallRecord,
 	NestedToolCalls,
-	TextContent,
 	Usage,
 } from "@huranth/gama-ai";
+import { toolResultText } from "./tool-text.ts";
 import { combineUsage } from "./usage.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 export interface NestedCallSummary {
 	calls: NestedToolCalls | undefined;
 	usage: Usage | undefined;
 }
 
+// call options
+
 export interface NestedToolCallOptions {
 	signal?: AbortSignal;
 	onUpdate?: AgentToolUpdateCallback;
 }
+
+// call host
 
 export interface NestedToolCallHost {
 	getTools(): readonly AgentTool[];
@@ -35,6 +43,8 @@ export interface NestedToolCallHost {
 	): Promise<AgentToolCallOutcome>;
 	emit(event: NestedToolExecutionEvent): Promise<void>;
 }
+
+// execution event
 
 export type NestedToolExecutionEvent =
 	| {
@@ -61,16 +71,22 @@ export type NestedToolExecutionEvent =
 			parentToolCallId: string;
 	  };
 
+// call scope
+
 interface CallScope {
 	recorder: NestedCallRecorder;
 	nextId: number;
 	holdsQueue: boolean;
 }
 
+// release
+
 interface Release {
 	promise: Promise<void>;
 	release: () => void;
 }
+
+// CONSTANTS -------------------------------------------------------------------
 
 export const NESTED_CALL_LIMITS = {
 	maxCalls: 256,
@@ -81,12 +97,7 @@ export const NESTED_CALL_LIMITS = {
 
 const encoder = new TextEncoder();
 
-function textOf(result: AgentToolResult<unknown>): string {
-	return (result.content ?? [])
-		.filter((block): block is TextContent => block.type === "text")
-		.map((block) => block.text)
-		.join("\n");
-}
+// SETUP -----------------------------------------------------------------------
 
 function createRelease(): Release {
 	let release = (): void => {};
@@ -97,6 +108,8 @@ function createRelease(): Release {
 
 	return { promise, release: () => release() };
 }
+
+// RECORDING -------------------------------------------------------------------
 
 export class NestedCallRecorder {
 	private readonly calls: NestedToolCallRecord[] = [];
@@ -126,7 +139,11 @@ export class NestedCallRecorder {
 		return record;
 	}
 
-	finish(record: NestedToolCallRecord | undefined, isError: boolean, errorText: string): void {
+	finish(
+		record: NestedToolCallRecord | undefined,
+		isError: boolean,
+		errorText: string,
+	): void {
 		if (!record) return;
 
 		record.status = isError ? "error" : "ok";
@@ -134,7 +151,8 @@ export class NestedCallRecorder {
 
 		this.startedAt.delete(record);
 
-		if (isError && errorText) record.error = errorText.slice(0, NESTED_CALL_LIMITS.maxErrorChars);
+		if (isError && errorText)
+			record.error = errorText.slice(0, NESTED_CALL_LIMITS.maxErrorChars);
 	}
 
 	addUsage(usage: Usage): void {
@@ -152,11 +170,16 @@ export class NestedCallRecorder {
 
 		return {
 			calls,
-			complete: this.complete && calls.every((call) => call.status !== "unfinished"),
+			complete:
+				this.complete &&
+				calls.every((call) => call.status !== "unfinished"),
 		};
 	}
 
-	private recordArguments(record: NestedToolCallRecord, args: JsonObject | undefined): void {
+	private recordArguments(
+		record: NestedToolCallRecord,
+		args: JsonObject | undefined,
+	): void {
 		const json = JSON.stringify(args ?? {});
 		const bytes = encoder.encode(json).length;
 
@@ -181,6 +204,8 @@ export class NestedCallRecorder {
 		return Math.round(performance.now() - startedAt);
 	}
 }
+
+// RUNNER ----------------------------------------------------------------------
 
 export class NestedToolCallRunner {
 	private readonly host: NestedToolCallHost;
@@ -210,7 +235,11 @@ export class NestedToolCallRunner {
 		await this.emitStart(toolCall, callerId);
 
 		const sequential = this.isSequential(name);
-		const release = await this.acquireQueue(scope, sequential, options.signal);
+		const release = await this.acquireQueue(
+			scope,
+			sequential,
+			options.signal,
+		);
 
 		this.registerChildScope(toolCall.id, scope, release);
 
@@ -238,7 +267,11 @@ export class NestedToolCallRunner {
 			release?.();
 		}
 
-		scope.recorder.finish(record, outcome.isError, textOf(outcome.result));
+		scope.recorder.finish(
+			record,
+			outcome.isError,
+			toolResultText(outcome.result),
+		);
 		if (outcome.result.usage) scope.recorder.addUsage(outcome.result.usage);
 
 		await this.host.emit({
@@ -258,14 +291,20 @@ export class NestedToolCallRunner {
 		this.scopes.delete(toolCallId);
 		if (!scope) return undefined;
 
-		return { calls: scope.recorder.snapshot(), usage: scope.recorder.totalUsage };
+		return {
+			calls: scope.recorder.snapshot(),
+			usage: scope.recorder.totalUsage,
+		};
 	}
 
 	clear(): void {
 		this.scopes.clear();
 	}
 
-	private async emitStart(toolCall: AgentToolCall, callerId: string): Promise<void> {
+	private async emitStart(
+		toolCall: AgentToolCall,
+		callerId: string,
+	): Promise<void> {
 		await this.host.emit({
 			type: "tool_execution_start",
 			toolCallId: toolCall.id,
@@ -275,7 +314,6 @@ export class NestedToolCallRunner {
 		});
 	}
 
-	// Child queue
 	private registerChildScope(
 		toolCallId: string,
 		parentScope: CallScope,
@@ -325,11 +363,12 @@ export class NestedToolCallRunner {
 		const aborted = await waitForQueueTurn(previous, signal);
 		if (!aborted) return next.release;
 
-		// Abort guard
 		next.release();
 		return undefined;
 	}
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 async function waitForQueueTurn(
 	previous: Promise<void>,

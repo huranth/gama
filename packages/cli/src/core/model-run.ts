@@ -1,3 +1,5 @@
+// MODEL RUN -------------------------------------------------------------------
+
 import { dirname, join } from "node:path";
 import {
 	type AnyModel,
@@ -45,9 +47,9 @@ import {
 	type ModelType,
 	type ModelTypeMap,
 	type MutableModels,
+	mergeHeaders,
 	normalizeContext,
 	type Provider,
-	type ProviderHeaders,
 	type ProviderRequestOptions,
 	type ReplyStream,
 	type SimpleStreamOptions,
@@ -55,14 +57,18 @@ import {
 } from "@huranth/gama-ai";
 import * as builtinProviderCatalog from "@huranth/gama-ai/catalog/all";
 import {
+	operationSignal,
+	raceWithAbortSignal,
+} from "@huranth/gama-ai/utils/abort";
+import {
 	assertChatModel,
 	assertClassifierModel,
 	assertImageModel,
 	classifierErrorResult,
 	imageErrorResult,
 } from "@huranth/gama-ai/utils/model-operations";
-import { getAgentDir } from "../config.ts";
-import { operationSignal, raceWithAbortSignal } from "../utils/abort.ts";
+import { BRAND, getAgentDir } from "../config.ts";
+import { errorMessage } from "../utils/errors.ts";
 import {
 	createVirtualModel,
 	findLatestResponse,
@@ -73,7 +79,11 @@ import {
 	withVirtualModels,
 } from "./fake-models.ts";
 import { ModelConfig } from "./model-config.ts";
-import { FileModelsStore, InMemoryCodingAgentModelsStore } from "./models-store.ts";
+import {
+	FileModelsStore,
+	InMemoryCodingAgentModelsStore,
+} from "./models-store.ts";
+import { isTruthyEnvFlag } from "./ping.ts";
 import {
 	type AuthStatus,
 	type CompatibilityRequestConfig,
@@ -87,10 +97,14 @@ import {
 import { RuntimeCredentials } from "./runtime-credentials.ts";
 import { AuthStorage as DefaultAuthStorage } from "./vault.ts";
 
+// MODEL TYPES -----------------------------------------------------------------
+
 interface RegisteredVirtualModel {
 	model: Model<Api>;
 	route: VirtualModelDefinition["route"];
 }
+
+// TYPES -----------------------------------------------------------------------
 
 interface ModelRuntimeSnapshot {
 	all: readonly Model<Api>[];
@@ -99,6 +113,8 @@ interface ModelRuntimeSnapshot {
 	storedProviders: ReadonlySet<string>;
 	auth: ReadonlyMap<string, AuthCheck | undefined>;
 }
+
+// CONFIG ----------------------------------------------------------------------
 
 export interface CreateModelRuntimeOptions {
 	credentials?: CredentialStore;
@@ -113,20 +129,26 @@ export interface CreateModelRuntimeOptions {
 	refreshOnCreate?: boolean;
 }
 
+// RUNTIME TYPES ---------------------------------------------------------------
+
 export interface ModelRuntimeAuthOverrides extends AuthOperationOptions {
 	apiKey?: string;
 	env?: Record<string, string>;
 }
 
-export type CredentialSynchronizationOperation = "setRuntimeApiKey" | "removeRuntimeApiKey";
+// synchronization operation
 
-function readErrorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
+export type CredentialSynchronizationOperation =
+	| "setRuntimeApiKey"
+	| "removeRuntimeApiKey";
+
+// HELPERS ---------------------------------------------------------------------
 
 function modelKey(model: { provider: string; id: string }): string {
 	return `${model.provider}\0${model.id}`;
 }
+
+// HUB -------------------------------------------------------------------------
 
 export class ModelHub implements Models {
 	private readonly models: MutableModels;
@@ -136,7 +158,10 @@ export class ModelHub implements Models {
 	private readonly builtins = new Map<string, Provider>();
 	private readonly nativeExtensionProviders = new Map<string, Provider>();
 	private readonly extensionProviders = new Map<string, ProviderConfigInput>();
-	private readonly virtualModels = new Map<string, Map<string, RegisteredVirtualModel>>();
+	private readonly virtualModels = new Map<
+		string,
+		Map<string, RegisteredVirtualModel>
+	>();
 	private readonly compositionErrors = new Map<string, string>();
 	private readonly compositionWarnings = new Map<string, string>();
 	private readonly modelsPath: string | undefined;
@@ -169,13 +194,17 @@ export class ModelHub implements Models {
 		this.modelsPath = modelsPath;
 		this.modelNetworkEnabled = modelNetworkEnabled;
 		this.includeBuiltinProviders = includeBuiltinProviders;
-		this.defaultBuiltins = new Map(providers.map((provider) => [provider.id, provider]));
+		this.defaultBuiltins = new Map(
+			providers.map((provider) => [provider.id, provider]),
+		);
 		this.activateDefaultBuiltins();
 		this.models = createModels({ credentials, modelsStore });
 		this.rebuildProviders();
 	}
 
-	static async create(options: CreateModelRuntimeOptions = {}): Promise<ModelHub> {
+	static async create(
+		options: CreateModelRuntimeOptions = {},
+	): Promise<ModelHub> {
 		const credentials = new RuntimeCredentials(
 			options.credentials ?? DefaultAuthStorage.create(options.authPath),
 		);
@@ -188,7 +217,8 @@ export class ModelHub implements Models {
 			options.modelsStore ??
 			(modelsPath
 				? new FileModelsStore(
-						options.modelsStorePath ?? join(dirname(modelsPath), "models-store.json"),
+						options.modelsStorePath ??
+							join(dirname(modelsPath), "models-store.json"),
 					)
 				: new InMemoryCodingAgentModelsStore());
 		const runtime = new ModelHub(
@@ -197,12 +227,14 @@ export class ModelHub implements Models {
 			modelsPath,
 			modelsStore,
 			builtinProviderCatalog.builtinProviders(),
-			process.env.GAMA_OFFLINE === undefined,
+			!isTruthyEnvFlag(process.env[BRAND.env.offline]),
 			options.includeBuiltinProviders === true,
 		);
 		runtime.rebuildProviders();
-		const refreshFromNetwork = runtime.modelNetworkEnabled && options.allowModelNetwork === true;
-		const needsTimeout = refreshFromNetwork && options.modelRefreshTimeoutMs !== undefined;
+		const refreshFromNetwork =
+			runtime.modelNetworkEnabled && options.allowModelNetwork === true;
+		const needsTimeout =
+			refreshFromNetwork && options.modelRefreshTimeoutMs !== undefined;
 		const controller = needsTimeout ? new AbortController() : undefined;
 		const timeout = controller
 			? setTimeout(() => controller.abort(), options.modelRefreshTimeoutMs)
@@ -273,17 +305,23 @@ export class ModelHub implements Models {
 		for (const [providerId, warning] of this.compositionWarnings) {
 			errors.push(`Provider "${providerId}": ${warning}`);
 		}
-		if (this.availabilityError) errors.push(`Availability refresh: ${this.availabilityError}`);
+		if (this.availabilityError)
+			errors.push(`Availability refresh: ${this.availabilityError}`);
 		return errors.length > 0 ? errors.join("\n\n") : undefined;
 	}
 
-	getRegisteredProviderConfig(providerId: string): ProviderConfigInput | undefined {
+	getRegisteredProviderConfig(
+		providerId: string,
+	): ProviderConfigInput | undefined {
 		return this.extensionProviders.get(providerId);
 	}
 
 	getRegisteredProviderIds(): readonly string[] {
 		return [
-			...new Set([...this.extensionProviders.keys(), ...this.nativeExtensionProviders.keys()]),
+			...new Set([
+				...this.extensionProviders.keys(),
+				...this.nativeExtensionProviders.keys(),
+			]),
 		];
 	}
 
@@ -291,7 +329,9 @@ export class ModelHub implements Models {
 		return this.nativeExtensionProviders.get(providerId);
 	}
 
-	getCompatibilityRequestConfig(model: Model<Api>): CompatibilityRequestConfig {
+	getCompatibilityRequestConfig(
+		model: Model<Api>,
+	): CompatibilityRequestConfig {
 		return resolveCompatibilityRequestConfig(
 			model,
 			this.config.getProvider(model.provider),
@@ -303,12 +343,17 @@ export class ModelHub implements Models {
 		return this.snapshot.configuredProviders.has(providerId);
 	}
 
-	getPhysicalModel(providerId: string, modelId: string): Model<Api> | undefined {
+	getPhysicalModel(
+		providerId: string,
+		modelId: string,
+	): Model<Api> | undefined {
 		const model = this.models.getModel(providerId, modelId);
 		return model && !isVirtualModel(model) ? model : undefined;
 	}
 
-	listCredentials(options?: AuthOperationOptions): Promise<readonly CredentialInfo[]> {
+	listCredentials(
+		options?: AuthOperationOptions,
+	): Promise<readonly CredentialInfo[]> {
 		return this.credentials.list(options);
 	}
 
@@ -381,7 +426,7 @@ export class ModelHub implements Models {
 			}
 			return provider;
 		} catch (error) {
-			this.compositionErrors.set(providerId, readErrorMessage(error));
+			this.compositionErrors.set(providerId, errorMessage(error));
 			this.compositionWarnings.delete(providerId);
 			return base;
 		}
@@ -389,12 +434,14 @@ export class ModelHub implements Models {
 
 	private recomposeProvider(providerId: string): Provider | undefined {
 		const provider = this.composeProvider(providerId);
-		const virtualModels = [...(this.virtualModels.get(providerId)?.values() ?? [])].map(
-			(entry) => entry.model,
-		);
+		const virtualModels = [
+			...(this.virtualModels.get(providerId)?.values() ?? []),
+		].map((entry) => entry.model);
 
 		if (virtualModels.length > 0) {
-			this.models.setProvider(withVirtualModels(providerId, provider, virtualModels));
+			this.models.setProvider(
+				withVirtualModels(providerId, provider, virtualModels),
+			);
 		} else if (provider) {
 			this.models.setProvider(provider);
 		} else {
@@ -420,7 +467,9 @@ export class ModelHub implements Models {
 		this.snapshot = {
 			...this.snapshot,
 			all,
-			available: all.filter((model) => this.snapshot.configuredProviders.has(model.provider)),
+			available: all.filter((model) =>
+				this.snapshot.configuredProviders.has(model.provider),
+			),
 		};
 	}
 
@@ -445,7 +494,10 @@ export class ModelHub implements Models {
 		this.updateModelSnapshot();
 		this.markProvisionallyConfigured(
 			providerId,
-			configuredRequestAuthStatus(this.config.getProvider(providerId), effective),
+			configuredRequestAuthStatus(
+				this.config.getProvider(providerId),
+				effective,
+			),
 		);
 		this.refreshInBackground();
 	}
@@ -461,7 +513,10 @@ export class ModelHub implements Models {
 		this.updateModelSnapshot();
 		this.markProvisionallyConfigured(
 			provider.id,
-			configuredRequestAuthStatus(this.config.getProvider(provider.id), undefined),
+			configuredRequestAuthStatus(
+				this.config.getProvider(provider.id),
+				undefined,
+			),
 		);
 		this.refreshInBackground();
 	}
@@ -478,13 +533,17 @@ export class ModelHub implements Models {
 		providerId: string,
 		configuredStatus: AuthStatus | undefined,
 	): void {
-		// Config auth
 		if (!configuredStatus?.configured) return;
 
-		const configuredProviders = new Set(this.snapshot.configuredProviders).add(providerId);
+		const configuredProviders = new Set(
+			this.snapshot.configuredProviders,
+		).add(providerId);
 		const auth = new Map(this.snapshot.auth);
 		if (!auth.get(providerId)) {
-			auth.set(providerId, { type: "api_key", source: "configured provider" });
+			auth.set(providerId, {
+				type: "api_key",
+				source: "configured provider",
+			});
 		}
 		this.snapshot = { ...this.snapshot, auth, configuredProviders };
 		this.updateModelSnapshot();
@@ -502,7 +561,8 @@ export class ModelHub implements Models {
 		}
 
 		const models =
-			this.virtualModels.get(providerId) ?? new Map<string, RegisteredVirtualModel>();
+			this.virtualModels.get(providerId) ??
+			new Map<string, RegisteredVirtualModel>();
 		models.set(id, {
 			model: createVirtualModel(definition),
 			route: (request) => definition.route(request),
@@ -516,7 +576,9 @@ export class ModelHub implements Models {
 				type: "api_key",
 				source: "virtual",
 			});
-			const configuredProviders = new Set(this.snapshot.configuredProviders).add(providerId);
+			const configuredProviders = new Set(
+				this.snapshot.configuredProviders,
+			).add(providerId);
 			this.snapshot = { ...this.snapshot, auth, configuredProviders };
 		}
 		this.updateModelSnapshot();
@@ -551,13 +613,19 @@ export class ModelHub implements Models {
 
 		const { failed, ...request } = options;
 		const latest = findLatestResponse(messages);
-		const previousModel = latest && this.getPhysicalModel(latest.provider, latest.model);
-		const failedModel = failed && this.getPhysicalModel(failed.provider, failed.model);
+		const previousModel =
+			latest && this.getPhysicalModel(latest.provider, latest.model);
+		const failedModel =
+			failed && this.getPhysicalModel(failed.provider, failed.model);
 		const previous = previousModel
 			? { model: previousModel, thinkingLevel: latest?.thinkingLevel }
 			: undefined;
 		const failure = failedModel
-			? { model: failedModel, thinkingLevel: failed.thinkingLevel, message: failed }
+			? {
+					model: failedModel,
+					thinkingLevel: failed.thinkingLevel,
+					message: failed,
+				}
 			: undefined;
 
 		const route = await virtual.route({
@@ -568,7 +636,10 @@ export class ModelHub implements Models {
 			messages,
 		});
 
-		const target = this.getPhysicalModel(route.model.provider, route.model.id);
+		const target = this.getPhysicalModel(
+			route.model.provider,
+			route.model.id,
+		);
 		const routed = `${name} routed to ${route.model.provider}/${route.model.id}`;
 		if (!target) {
 			throw new Error(`Not physical model: ${routed}`);
@@ -589,7 +660,10 @@ export class ModelHub implements Models {
 		providerId: string,
 		overrides?: ModelRuntimeAuthOverrides,
 	): Promise<AuthResult | undefined>;
-	getAuth(model: AnyModel, overrides?: ModelRuntimeAuthOverrides): Promise<AuthResult | undefined>;
+	getAuth(
+		model: AnyModel,
+		overrides?: ModelRuntimeAuthOverrides,
+	): Promise<AuthResult | undefined>;
 	async getAuth(
 		providerOrModel: string | AnyModel,
 		overrides: ModelRuntimeAuthOverrides = {},
@@ -642,13 +716,14 @@ export class ModelHub implements Models {
 		signal: AbortSignal,
 		task: () => Promise<T>,
 	): Promise<T> {
-		const previous = this.credentialOperations.get(providerId) ?? Promise.resolve();
+		const previous =
+			this.credentialOperations.get(providerId) ?? Promise.resolve();
 		let markStarted: (() => void) | undefined;
 		const started = new Promise<void>((resolve) => {
 			markStarted = resolve;
 		});
 		const operation = (async () => {
-			await previous.catch(() => {});
+			await previous.catch(() => {}); // previous failure
 			signal.throwIfAborted();
 			markStarted?.();
 			return task();
@@ -685,7 +760,12 @@ export class ModelHub implements Models {
 			this.updateModelSnapshot();
 			await this.refreshProviderAvailability(providerId, signal);
 		} catch (cause) {
-			throw new CredentialSynchronizationError(providerId, operation, credential, { cause });
+			throw new CredentialSynchronizationError(
+				providerId,
+				operation,
+				credential,
+				{ cause },
+			);
 		}
 	}
 
@@ -706,7 +786,10 @@ export class ModelHub implements Models {
 		});
 	}
 
-	removeRuntimeApiKey(providerId: string, options: AuthOperationOptions = {}): Promise<void> {
+	removeRuntimeApiKey(
+		providerId: string,
+		options: AuthOperationOptions = {},
+	): Promise<void> {
 		const signal = operationSignal(options.signal);
 		return this.enqueueCredentialOperation(providerId, signal, async () => {
 			this.credentials.removeRuntimeApiKey(providerId);
@@ -720,7 +803,8 @@ export class ModelHub implements Models {
 	}
 
 	private clearAvailabilityError(errorSeq: number): void {
-		if (errorSeq === this.availabilityErrorSeq) this.availabilityError = undefined;
+		if (errorSeq === this.availabilityErrorSeq)
+			this.availabilityError = undefined;
 	}
 
 	private async runAvailabilityRefresh(
@@ -729,14 +813,22 @@ export class ModelHub implements Models {
 		signal: AbortSignal,
 	): Promise<void> {
 		const providers = this.models.getProviders();
+		const authErrors: string[] = [];
 		const [available, checks, credentials] = await Promise.all([
 			this.models.getAvailable(undefined, { signal }),
 			Promise.all(
 				providers.map(
-					async (provider): Promise<[string, AuthCheck | undefined]> => [
-						provider.id,
-						await this.models.checkAuth(provider.id, { signal }),
-					],
+					async (provider): Promise<[string, AuthCheck | undefined]> => {
+						try {
+							return [
+								provider.id,
+								await this.models.checkAuth(provider.id, { signal }),
+							];
+						} catch (error) {
+							authErrors.push(`${provider.id}: ${errorMessage(error)}`);
+							return [provider.id, undefined];
+						}
+					},
 				),
 			),
 			this.credentials.list({ signal }),
@@ -746,7 +838,9 @@ export class ModelHub implements Models {
 		const auth = new Map(checks);
 		const configuredProviders = new Set(
 			checks
-				.filter((entry): entry is [string, AuthCheck] => entry[1] !== undefined)
+				.filter(
+					(entry): entry is [string, AuthCheck] => entry[1] !== undefined,
+				)
 				.map(([providerId]) => providerId),
 		);
 		this.snapshot = {
@@ -756,7 +850,8 @@ export class ModelHub implements Models {
 			storedProviders: new Set(credentials.map((entry) => entry.providerId)),
 			auth,
 		};
-		this.clearAvailabilityError(errorSeq);
+		if (authErrors.length > 0) this.availabilityError = authErrors.join("\n");
+		else this.clearAvailabilityError(errorSeq);
 	}
 
 	private queueAvailabilityRefresh(signal?: AbortSignal): Promise<void> {
@@ -766,12 +861,17 @@ export class ModelHub implements Models {
 		}
 		const errorSeq = ++this.availabilityErrorSeq;
 		const effectiveSignal = operationSignal(signal);
-		return this.runAvailabilityRefresh(seq, errorSeq, effectiveSignal).catch((error) => {
-			if (errorSeq === this.availabilityErrorSeq && !effectiveSignal.aborted) {
-				this.availabilityError = readErrorMessage(error);
-			}
-			throw error;
-		});
+		return this.runAvailabilityRefresh(seq, errorSeq, effectiveSignal).catch(
+			(error) => {
+				if (
+					errorSeq === this.availabilityErrorSeq &&
+					!effectiveSignal.aborted
+				) {
+					this.availabilityError = errorMessage(error);
+				}
+				throw error;
+			},
+		);
 	}
 
 	private async refreshProviderAvailability(
@@ -779,7 +879,8 @@ export class ModelHub implements Models {
 		signal: AbortSignal,
 	): Promise<void> {
 		++this.availabilityRefreshSeq;
-		const providerSeq = (this.providerAvailabilitySeq.get(providerId) ?? 0) + 1;
+		const providerSeq =
+			(this.providerAvailabilitySeq.get(providerId) ?? 0) + 1;
 		this.providerAvailabilitySeq.set(providerId, providerSeq);
 		const errorSeq = ++this.availabilityErrorSeq;
 		try {
@@ -789,7 +890,8 @@ export class ModelHub implements Models {
 				this.credentials.read(providerId, { signal }),
 			]);
 			signal.throwIfAborted();
-			if (this.providerAvailabilitySeq.get(providerId) !== providerSeq) return;
+			if (this.providerAvailabilitySeq.get(providerId) !== providerSeq)
+				return;
 			const configuredProviders = new Set(this.snapshot.configuredProviders);
 			const storedProviders = new Set(this.snapshot.storedProviders);
 			const authByProvider = new Map(this.snapshot.auth);
@@ -809,13 +911,17 @@ export class ModelHub implements Models {
 			const all = [...this.models.getModels()];
 			const availableById = new Map(
 				[
-					...this.snapshot.available.filter((model) => model.provider !== providerId),
+					...this.snapshot.available.filter(
+						(model) => model.provider !== providerId,
+					),
 					...available,
 				].map((model) => [modelKey(model), model]),
 			);
 			this.snapshot = {
 				all,
-				available: all.flatMap((model) => availableById.get(modelKey(model)) ?? []),
+				available: all.flatMap(
+					(model) => availableById.get(modelKey(model)) ?? [],
+				),
 				configuredProviders,
 				storedProviders,
 				auth: authByProvider,
@@ -827,7 +933,7 @@ export class ModelHub implements Models {
 				errorSeq === this.availabilityErrorSeq &&
 				!signal.aborted
 			) {
-				this.availabilityError = readErrorMessage(error);
+				this.availabilityError = errorMessage(error);
 			}
 			throw error;
 		}
@@ -840,12 +946,18 @@ export class ModelHub implements Models {
 		if (providerId) {
 			const errorSeq = ++this.availabilityErrorSeq;
 			try {
-				const available = await this.models.getAvailable(providerId, options);
+				const available = await this.models.getAvailable(
+					providerId,
+					options,
+				);
 				this.clearAvailabilityError(errorSeq);
 				return available;
 			} catch (error) {
-				if (errorSeq === this.availabilityErrorSeq && !options?.signal?.aborted) {
-					this.availabilityError = readErrorMessage(error);
+				if (
+					errorSeq === this.availabilityErrorSeq &&
+					!options?.signal?.aborted
+				) {
+					this.availabilityError = errorMessage(error);
 				}
 				throw error;
 			}
@@ -854,7 +966,9 @@ export class ModelHub implements Models {
 		return this.snapshot.available;
 	}
 
-	async refresh(options: ModelsRefreshOptions = {}): Promise<ModelsRefreshResult> {
+	async refresh(
+		options: ModelsRefreshOptions = {},
+	): Promise<ModelsRefreshResult> {
 		this.config = await ModelConfig.load(this.modelsPath);
 		if (options.providers) {
 			for (const providerId of new Set(options.providers)) {
@@ -887,7 +1001,9 @@ export class ModelHub implements Models {
 						if (!options.signal?.aborted) {
 							errors.set(
 								providerId,
-								error instanceof Error ? error : new Error(String(error)),
+								error instanceof Error
+									? error
+									: new Error(String(error)),
 							);
 						}
 					}
@@ -896,14 +1012,19 @@ export class ModelHub implements Models {
 		} else {
 			try {
 				await this.queueAvailabilityRefresh(options.signal);
-			} catch {}
+			} catch {
+				// best effort
+			}
 		}
-		return { aborted: result.aborted || (options.signal?.aborted ?? false), errors };
+		return {
+			aborted: result.aborted || (options.signal?.aborted ?? false),
+			errors,
+		};
 	}
 
 	private refreshInBackground(): void {
 		void this.refresh({ allowNetwork: false }).catch((error) => {
-			this.availabilityError = readErrorMessage(error);
+			this.availabilityError = errorMessage(error);
 		});
 	}
 
@@ -916,11 +1037,15 @@ export class ModelHub implements Models {
 	): Promise<{
 		provider: Provider;
 		model: TModel;
-		options: Omit<TOptions, "transformHeaders"> & ProviderRequestOptions<TModel>;
+		options: Omit<TOptions, "transformHeaders"> &
+			ProviderRequestOptions<TModel>;
 	}> {
 		const provider = this.models.getProvider(model.provider);
 		if (!provider) {
-			throw new ModelsError("provider", `Unknown provider: ${model.provider}`);
+			throw new ModelsError(
+				"provider",
+				`Unknown provider: ${model.provider}`,
+			);
 		}
 
 		const resolution = await this.getAuth(model, {
@@ -929,13 +1054,22 @@ export class ModelHub implements Models {
 			signal: options?.signal,
 		});
 		if (!resolution) {
-			throw new ModelsError("auth", `Provider is not configured: ${model.provider}`);
+			throw new ModelsError(
+				"auth",
+				`Provider is not configured: ${model.provider}`,
+			);
 		}
 
 		const { transformHeaders, ...rawProviderOptions } = options ?? {};
-		const providerOptions = rawProviderOptions as Omit<TOptions, "transformHeaders"> &
+		const providerOptions = rawProviderOptions as Omit<
+			TOptions,
+			"transformHeaders"
+		> &
 			ProviderRequestOptions<TModel>;
-		let headers = mergeHeaders(resolution.auth.headers, providerOptions.headers);
+		let headers = mergeHeaders(
+			resolution.auth.headers,
+			providerOptions.headers,
+		);
 		if (transformHeaders) headers = await transformHeaders(headers ?? {});
 		const env =
 			resolution.env || providerOptions.env
@@ -952,7 +1086,8 @@ export class ModelHub implements Models {
 				apiKey: providerOptions.apiKey ?? resolution.auth.apiKey,
 				headers,
 				env,
-			} as Omit<TOptions, "transformHeaders"> & ProviderRequestOptions<TModel>,
+			} as Omit<TOptions, "transformHeaders"> &
+				ProviderRequestOptions<TModel>,
 		};
 	}
 
@@ -1000,8 +1135,10 @@ export class ModelHub implements Models {
 
 				const limit = route.model.maxTokens;
 				const requested = options?.maxTokens;
-				const maxTokens = requested && limit > 0 ? Math.min(requested, limit) : requested;
-				const reasoning = route.thinkingLevel === "off" ? undefined : route.thinkingLevel;
+				const maxTokens =
+					requested && limit > 0 ? Math.min(requested, limit) : requested;
+				const reasoning =
+					route.thinkingLevel === "off" ? undefined : route.thinkingLevel;
 
 				const { apiKey, headers, env, ...rest } = options ?? {};
 				const sameProvider = route.model.provider === model.provider;
@@ -1084,28 +1221,55 @@ export class ModelHub implements Models {
 		);
 	}
 
+	private async runAdapter<
+		TModel extends AnyModel,
+		TOptions extends ProviderRequestOptions<TModel> & ModelsRequestTransforms,
+		TMethod,
+		TResult,
+	>(
+		model: TModel,
+		options: TOptions | undefined,
+		assert: (model: AnyModel) => void,
+		support: string,
+		select: (provider: Provider) => TMethod | undefined,
+		call: (
+			method: TMethod,
+			model: TModel,
+			options: unknown,
+		) => Promise<TResult>,
+		fail: (model: TModel, error: unknown, aborted: boolean) => TResult,
+	): Promise<TResult> {
+		try {
+			assert(model);
+			const prepared = await this.prepareRequest(model, options);
+			const method = select(prepared.provider);
+			if (!method) {
+				throw new ModelsError(
+					"provider",
+					`Provider ${model.provider} does not support ${support}`,
+				);
+			}
+			return await call(method, prepared.model, prepared.options);
+		} catch (error) {
+			return fail(model, error, options?.signal?.aborted ?? false);
+		}
+	}
+
 	async generateImages(
 		model: ImageModel<ImageApi>,
 		context: ImagesContext,
 		options?: ModelsImagesOptions,
 	): Promise<AssistantImages> {
-		try {
-			assertImageModel(model);
-			const prepared = await this.prepareRequest(model, options);
-			if (!prepared.provider.generateImages) {
-				throw new ModelsError(
-					"provider",
-					`Provider ${model.provider} does not support image generation`,
-				);
-			}
-			return await prepared.provider.generateImages(
-				prepared.model,
-				context,
-				prepared.options as ImagesOptions,
-			);
-		} catch (error) {
-			return imageErrorResult(model, error, options?.signal?.aborted);
-		}
+		return this.runAdapter(
+			model,
+			options,
+			assertImageModel,
+			"image generation",
+			(provider) => provider.generateImages,
+			(method, prepared, requestOptions) =>
+				method(prepared, context, requestOptions as ImagesOptions),
+			(image, error, aborted) => imageErrorResult(image, error, aborted),
+		);
 	}
 
 	async classify(
@@ -1113,41 +1277,21 @@ export class ModelHub implements Models {
 		context: ClassifierContext,
 		options?: ModelsClassifierOptions,
 	): Promise<ClassifierResult> {
-		try {
-			assertClassifierModel(model);
-			const prepared = await this.prepareRequest(model, options);
-			if (!prepared.provider.classify) {
-				throw new ModelsError(
-					"provider",
-					`Provider ${model.provider} does not support classification`,
-				);
-			}
-			return await prepared.provider.classify(
-				prepared.model,
-				context,
-				prepared.options as ClassifierOptions,
-			);
-		} catch (error) {
-			return classifierErrorResult(model, error, options?.signal?.aborted);
-		}
+		return this.runAdapter(
+			model,
+			options,
+			assertClassifierModel,
+			"classification",
+			(provider) => provider.classify,
+			(method, prepared, requestOptions) =>
+				method(prepared, context, requestOptions as ClassifierOptions),
+			(classified, error, aborted) =>
+				classifierErrorResult(classified, error, aborted),
+		);
 	}
 }
 
-function mergeHeaders(
-	base: ProviderHeaders | undefined,
-	override: ProviderHeaders | undefined,
-): ProviderHeaders | undefined {
-	if (!base && !override) return undefined;
-	const merged = { ...base };
-	for (const [name, value] of Object.entries(override ?? {})) {
-		const lowerName = name.toLowerCase();
-		for (const existingName of Object.keys(merged)) {
-			if (existingName.toLowerCase() === lowerName) delete merged[existingName];
-		}
-		merged[name] = value;
-	}
-	return merged;
-}
+// API -------------------------------------------------------------------------
 
 export class CredentialSynchronizationError extends Error {
 	readonly providerId: string;
@@ -1161,7 +1305,8 @@ export class CredentialSynchronizationError extends Error {
 		options: ErrorOptions,
 	) {
 		super(
-			`Credential ${operation} committed for ${providerId}, but local synchronization failed`,
+			`Credential ${operation} committed for ${providerId}, but local ` +
+				`synchronization failed`,
 			options,
 		);
 		this.name = "CredentialSynchronizationError";
