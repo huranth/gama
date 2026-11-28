@@ -1,3 +1,5 @@
+// CHECK RUNTIME ---------------------------------------------------------------
+
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
@@ -6,7 +8,13 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-const script = fileURLToPath(new URL("./check-runtime-deps.mjs", import.meta.url));
+// SETUP -----------------------------------------------------------------------
+
+const script = fileURLToPath(
+	new URL("./check-runtime-deps.mjs", import.meta.url),
+);
+
+// CASES -----------------------------------------------------------------------
 
 async function check(t, manifest, source, extraFiles = {}) {
 	const root = await mkdtemp(join(tmpdir(), "gama-runtime-deps-"));
@@ -25,25 +33,44 @@ async function check(t, manifest, source, extraFiles = {}) {
 		await mkdir(join(fullPath, ".."), { recursive: true });
 		await writeFile(fullPath, contents);
 	}
-	return spawnSync(process.execPath, [script], { cwd: root, encoding: "utf8" });
+	return spawnSync(process.execPath, [script], {
+		cwd: root,
+		encoding: "utf8",
+	});
 }
 
-test("rejects undeclared imports even when the workspace package exists", async (t) => {
-	const result = await check(t, {}, 'export { initTheme } from "@huranth/gama-tui/theme";', {
-		"packages/ui/package.json": JSON.stringify({ name: "@huranth/gama-tui", version: "1.0.0" }),
-	});
+// TESTS -----------------------------------------------------------------------
+
+test("rejects undeclared imports even " +
+	"when the workspace package exists", async (t) => {
+	const result = await check(
+		t,
+		{},
+		'export { initTheme } from "@huranth/gama-tui/theme";',
+		{
+			"packages/ui/package.json": JSON.stringify({
+				name: "@huranth/gama-tui",
+				version: "1.0.0",
+			}),
+		},
+	);
 	assert.equal(result.status, 1);
-	assert.match(result.stderr, /src[\\/]index\.ts:1: @huranth\/gama-tui\/theme is not declared/);
+	assert.match(
+		result.stderr,
+		/src[\\/]index\.ts:1: @huranth\/gama-tui\/theme is not declared/,
+	);
 });
 
-test(
-	"accepts runtime declarations, builtins, self imports, relative imports, and erased types",
-	async (t) => {
-		const result = await check(t, {
+test("accepts runtime declarations, builtins, self imports, relative imports, " +
+	"and erased types", async (t) => {
+	const result = await check(
+		t,
+		{
 			dependencies: { "@scope/runtime": "1.0.0" },
 			optionalDependencies: { optional: "1.0.0" },
 			peerDependencies: { peer: "1.0.0" },
-		}, `
+		},
+		`
 
 import "node:fs";
 import "fs/promises";
@@ -60,14 +87,17 @@ import { type OtherType } from "inline-type-only";
 export type { Type } from "export-type-only";
 
 export { type OtherType } from "export-inline-type-only";
-`);
-		assert.equal(result.status, 0, result.stderr);
+`,
+	);
+	assert.equal(result.status, 0, result.stderr);
 });
 
-test(
-	"rejects dev-only dependencies, side-effect imports, mixed exports, and literal runtime loads",
-	async (t) => {
-		const result = await check(t, { devDependencies: { dev: "1.0.0" } }, `
+test("rejects dev-only dependencies, side-effect imports, mixed exports, and " +
+	"literal runtime loads", async (t) => {
+	const result = await check(
+		t,
+		{ devDependencies: { dev: "1.0.0" } },
+		`
 
 import "dev";
 import {} from "empty-import";
@@ -76,14 +106,16 @@ export {} from "empty-export";
 
 export { type T, value } from "mixed-export";
 
+// lazy
 const lazy = () => import("lazy/subpath");
 
 const required = require("required");
 
 const resolved = require.resolve("resolved/subpath");
-`);
-		assert.equal(result.status, 1);
-		const rejected = [
+`,
+	);
+	assert.equal(result.status, 1);
+	const rejected = [
 		"dev",
 		"empty-import",
 		"empty-export",
@@ -93,11 +125,15 @@ const resolved = require.resolve("resolved/subpath");
 		"resolved/subpath",
 	];
 	for (const name of rejected) {
-		assert.ok(result.stderr.includes(`${name} is not declared`), result.stderr);
+		assert.ok(
+			result.stderr.includes(`${name} is not declared`),
+			result.stderr,
+		);
 	}
 });
 
-test("allows imported JSON assets outside the TypeScript include pattern", async (t) => {
+test("allows imported JSON assets outside " +
+	"the TypeScript include pattern", async (t) => {
 	const result = await check(t, {}, 'import data from "./data.json";', {
 		"packages/example/tsconfig.build.json": JSON.stringify({
 			include: ["src/**/*.ts"],
@@ -108,7 +144,8 @@ test("allows imported JSON assets outside the TypeScript include pattern", async
 	assert.equal(result.status, 0, result.stderr);
 });
 
-test("permits dev-only dependencies in sources excluded from the published build", async (t) => {
+test("permits dev-only dependencies in sources excluded from the published " +
+	"build", async (t) => {
 	const result = await check(t, { devDependencies: { server: "1.0.0" } }, "", {
 		"packages/example/tsconfig.build.json": JSON.stringify({
 			include: ["src/**/*.ts"],
@@ -119,21 +156,32 @@ test("permits dev-only dependencies in sources excluded from the published build
 	assert.equal(result.status, 0, result.stderr);
 });
 
+// EXCLUDED --------------------------------------------------------------------
+
 const excludedStatements = [
 	'export * from "./experimental/server";',
 	'import type { Options } from "./experimental/server";',
 ];
 for (const statement of excludedStatements) {
 	test(`rejects excluded code reachable through ${statement}`, async (t) => {
-		const result = await check(t, { devDependencies: { server: "1.0.0" } }, statement, {
-			"packages/example/tsconfig.build.json": JSON.stringify({
-				include: ["src/**/*.ts"],
-				exclude: ["src/experimental"],
-			}),
-			"packages/example/src/experimental/server.ts": 'import "server"; export interface Options {}',
-		});
+		const result = await check(
+			t,
+			{ devDependencies: { server: "1.0.0" } },
+			statement,
+			{
+				"packages/example/tsconfig.build.json": JSON.stringify({
+					include: ["src/**/*.ts"],
+					exclude: ["src/experimental"],
+				}),
+				"packages/example/src/experimental/server.ts":
+					'import "server"; export interface Options {}',
+			},
+		);
 		assert.equal(result.status, 1);
-		assert.match(result.stderr, /is excluded from example's build but imported by it/);
+		assert.match(
+			result.stderr,
+			/is excluded from example's build but imported by it/,
+		);
 		assert.match(result.stderr, /server is not declared/);
 	});
 }
@@ -142,7 +190,10 @@ test("ignores tests, declarations, and private packages", async (t) => {
 	const result = await check(t, {}, "", {
 		"packages/example/test/test.ts": 'import "test-only";',
 		"packages/example/src/index.d.ts": 'import "declaration-only";',
-		"packages/private/package.json": JSON.stringify({ name: "private", private: true }),
+		"packages/private/package.json": JSON.stringify({
+			name: "private",
+			private: true,
+		}),
 		"packages/private/src/index.ts": 'import "private-only";',
 	});
 	assert.equal(result.status, 0, result.stderr);

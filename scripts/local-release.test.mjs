@@ -1,3 +1,5 @@
+// LOCAL RELEASE ---------------------------------------------------------------
+
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,7 +17,11 @@ test("rejects an output directory that contains the repository", () => {
 
 	try {
 		assert.throws(
-			() => prepareOutputDirectory({ outDir: sandbox, force: true }, repository),
+			() =>
+				prepareOutputDirectory(
+					{ outDir: sandbox, force: true },
+					repository,
+				),
 			/must not contain the repository/,
 		);
 		assert.equal(existsSync(repository), true);
