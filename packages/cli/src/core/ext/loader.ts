@@ -1,3 +1,5 @@
+// LOADER ----------------------------------------------------------------------
+
 import * as fs from "node:fs";
 import { createRequire } from "node:module";
 import * as path from "node:path";
@@ -5,14 +7,27 @@ import { fileURLToPath } from "node:url";
 import type { Provider } from "@huranth/gama-ai";
 import type { KeyId } from "@huranth/gama-tui";
 import type { createJiti } from "jiti";
-import { CONFIG_DIR_NAME, getAgentDir, isBunBinary, isBundledNode } from "../../config.ts";
+import {
+	CONFIG_DIR_NAME,
+	getAgentDir,
+	isBunBinary,
+	isBundledNode,
+} from "../../config.ts";
+import { errorMessage } from "../../utils/errors.ts";
 import { resolvePath } from "../../utils/paths.ts";
 import { createEventBus, type EventBus } from "../event-bus.ts";
 import type { ExecOptions } from "../exec.ts";
 import { execCommand } from "../exec.ts";
-import type { ModelRouteRequest, VirtualModelDefinition } from "../fake-models.ts";
-import { readGamaManifest } from "../gama-manifest.ts";
-import { createSyntheticSourceInfo, getSyntheticPathSource, isSyntheticPath } from "../origin.ts";
+import type {
+	ModelRouteRequest,
+	VirtualModelDefinition,
+} from "../fake-models.ts";
+import { resolveExtensionEntries } from "../gama-manifest.ts";
+import {
+	createSyntheticSourceInfo,
+	getSyntheticPathSource,
+	isSyntheticPath,
+} from "../origin.ts";
 import { time } from "../timings.ts";
 import type {
 	EntryRenderer,
@@ -21,6 +36,7 @@ import type {
 	ExtensionFactory,
 	ExtensionRuntime,
 	ExtensionVirtualModel,
+	HandlerFn,
 	LoadExtensionsResult,
 	MarkdownTransformer,
 	MessageRenderer,
@@ -31,12 +47,16 @@ import type {
 } from "./types.ts";
 import { STALE_CONTEXT_MESSAGE } from "./types.ts";
 
-type HandlerFn = (...args: unknown[]) => Promise<unknown>;
+// TYPES -----------------------------------------------------------------------
+
+// cache token
 
 interface ExtensionCacheToken {
 	cwd: string;
 	generation: number;
 }
+
+// RUNTIME ---------------------------------------------------------------------
 
 const require = createRequire(import.meta.url);
 
@@ -49,10 +69,10 @@ const isTypeScriptSourceRuntime =
 
 const usesEmbeddedModules = isBunBinary || isNodeSeaBinary || isBundledNode;
 
-// Unknown path
 const UNKNOWN_PATH = "<unknown>";
 
-// Lazy once
+// HELPERS ---------------------------------------------------------------------
+
 function once<T>(load: () => T): () => T {
 	let value: T | undefined;
 
@@ -64,9 +84,10 @@ function once<T>(load: () => T): () => T {
 
 const getCreateJiti = once(
 	(): Promise<typeof createJiti> =>
-		(usesEmbeddedModules ? import("./jiti-static-loader.ts") : import("./jiti-loader.ts")).then(
-			(module) => module.createJiti,
-		),
+		(usesEmbeddedModules
+			? import("./jiti-static-loader.ts")
+			: import("./jiti-loader.ts")
+		).then((module) => module.createJiti),
 );
 
 const getVirtualModules = once(
@@ -77,14 +98,21 @@ const getVirtualModules = once(
 const getAliases = once((): Record<string, string> => {
 	const __dirname = path.dirname(fileURLToPath(import.meta.url));
 	const entryExtension = isTypeScriptSourceRuntime ? ".ts" : ".js";
-	const packageIndex = path.resolve(__dirname, "../..", `index${entryExtension}`);
+	const packageIndex = path.resolve(
+		__dirname,
+		"../..",
+		`index${entryExtension}`,
+	);
 
 	const typeboxEntry = require.resolve("typebox");
 	const typeboxCompileEntry = require.resolve("typebox/compile");
 	const typeboxValueEntry = require.resolve("typebox/value");
 
 	const packagesRoot = path.resolve(__dirname, "../../../../");
-	const resolveWorkspaceOrImport = (workspaceRelativePath: string, specifier: string): string => {
+	const resolveWorkspaceOrImport = (
+		workspaceRelativePath: string,
+		specifier: string,
+	): string => {
 		const workspacePath = path.join(packagesRoot, workspaceRelativePath);
 		if (fs.existsSync(workspacePath)) {
 			return workspacePath;
@@ -97,7 +125,10 @@ const getAliases = once((): Record<string, string> => {
 		"agent/dist/index.js",
 		"@huranth/gama-agent-core",
 	);
-	const gamaTuiEntry = resolveWorkspaceOrImport("tui/dist/index.js", "@huranth/gama-tui");
+	const gamaTuiEntry = resolveWorkspaceOrImport(
+		"tui/dist/index.js",
+		"@huranth/gama-tui",
+	);
 	const gamaAiCompatEntry = resolveWorkspaceOrImport(
 		"ai/dist/compat.js",
 		"@huranth/gama-ai/compat",
@@ -123,17 +154,23 @@ const getAliases = once((): Record<string, string> => {
 	};
 });
 
+// CACHE -----------------------------------------------------------------------
+
 let extensionCacheCwd: string | undefined;
 
 let extensionCacheGeneration = 0;
 
 const extensionCache = new Map<string, ExtensionFactory>();
 
+// cache-api -------------------------------------------------------------------
+
 export function clearExtensionCache(): void {
 	extensionCache.clear();
 	extensionCacheCwd = undefined;
 	extensionCacheGeneration++;
 }
+
+// cache cwd
 
 function useExtensionCacheCwd(cwd: string): ExtensionCacheToken {
 	const resolvedCwd = resolvePath(cwd);
@@ -143,6 +180,8 @@ function useExtensionCacheCwd(cwd: string): ExtensionCacheToken {
 	extensionCacheCwd = resolvedCwd;
 	return { cwd: resolvedCwd, generation: extensionCacheGeneration };
 }
+
+// RUNTIME AND CACHE -----------------------------------------------------------
 
 export function createExtensionRuntime(): ExtensionRuntime {
 	const notInitialized = () => {
@@ -204,32 +243,47 @@ export function createExtensionRuntime(): ExtensionRuntime {
 			return trackedUnsubscribe;
 		},
 		registerProvider: (name, config, extensionPath = UNKNOWN_PATH) => {
-			runtime.pendingProviderRegistrations.push({ name, config, extensionPath });
+			runtime.pendingProviderRegistrations.push({
+				name,
+				config,
+				extensionPath,
+			});
 		},
 		registerNativeProvider: (provider, extensionPath = UNKNOWN_PATH) => {
-			runtime.pendingNativeProviderRegistrations.push({ provider, extensionPath });
+			runtime.pendingNativeProviderRegistrations.push({
+				provider,
+				extensionPath,
+			});
 		},
 		unregisterProvider: (name) => {
-			runtime.pendingProviderRegistrations = runtime.pendingProviderRegistrations.filter(
-				(registration) => registration.name !== name,
-			);
+			runtime.pendingProviderRegistrations =
+				runtime.pendingProviderRegistrations.filter(
+					(registration) => registration.name !== name,
+				);
 			runtime.pendingNativeProviderRegistrations =
 				runtime.pendingNativeProviderRegistrations.filter(
 					(registration) => registration.provider.id !== name,
 				);
 		},
 		registerVirtualModel: (definition, extensionPath = UNKNOWN_PATH) => {
-			runtime.pendingVirtualModelRegistrations.push({ definition, extensionPath });
+			runtime.pendingVirtualModelRegistrations.push({
+				definition,
+				extensionPath,
+			});
 		},
 		unregisterVirtualModel: (provider, id) => {
-			runtime.pendingVirtualModelRegistrations = runtime.pendingVirtualModelRegistrations.filter(
-				({ definition }) => definition.provider !== provider || definition.id !== id,
-			);
+			runtime.pendingVirtualModelRegistrations =
+				runtime.pendingVirtualModelRegistrations.filter(
+					({ definition }) =>
+						definition.provider !== provider || definition.id !== id,
+				);
 		},
 	};
 
 	return runtime;
 }
+
+// CONTEXT ---------------------------------------------------------------------
 
 function createExtensionAPI(
 	extension: Extension,
@@ -297,7 +351,10 @@ function createExtensionAPI(
 			runtime.refreshTools();
 		},
 
-		registerCommand(name: string, options: Omit<RegisteredCommand, "name" | "sourceInfo">): void {
+		registerCommand(
+			name: string,
+			options: Omit<RegisteredCommand, "name" | "sourceInfo">,
+		): void {
 			assertActive();
 			if (typeof name !== "string" || name.length === 0) {
 				throw new Error(`Missing command name: ${extension.path}`);
@@ -316,34 +373,58 @@ function createExtensionAPI(
 			shortcut: KeyId,
 			options: {
 				description?: string;
-				handler: (ctx: import("./types.ts").ExtensionContext) => Promise<void> | void;
+				handler: (
+					ctx: import("./types.ts").ExtensionContext,
+				) => Promise<void> | void;
 			},
 		): void {
 			assertActive();
-			extension.shortcuts.set(shortcut, { shortcut, extensionPath: extension.path, ...options });
+			extension.shortcuts.set(shortcut, {
+				shortcut,
+				extensionPath: extension.path,
+				...options,
+			});
 		},
 
 		registerFlag(
 			name: string,
-			options: { description?: string; type: "boolean" | "string"; default?: boolean | string },
+			options: {
+				description?: string;
+				type: "boolean" | "string";
+				default?: boolean | string;
+			},
 		): void {
 			assertActive();
-			if (options.default !== undefined && typeof options.default !== options.type) {
+			if (
+				options.default !== undefined &&
+				typeof options.default !== options.type
+			) {
 				throw new Error(`Invalid flag default: ${name}`);
 			}
-			extension.flags.set(name, { name, extensionPath: extension.path, ...options });
+			extension.flags.set(name, {
+				name,
+				extensionPath: extension.path,
+				...options,
+			});
 			if (options.default !== undefined && !runtime.flagValues.has(name)) {
 				if (state === "loading") {
-					if (!pendingFlagValues.has(name)) pendingFlagValues.set(name, options.default);
+					if (!pendingFlagValues.has(name))
+						pendingFlagValues.set(name, options.default);
 				} else {
 					runtime.flagValues.set(name, options.default);
 				}
 			}
 		},
 
-		registerMessageRenderer<T>(customType: string, renderer: MessageRenderer<T>): void {
+		registerMessageRenderer<T>(
+			customType: string,
+			renderer: MessageRenderer<T>,
+		): void {
 			assertActive();
-			extension.messageRenderers.set(customType, renderer as MessageRenderer);
+			extension.messageRenderers.set(
+				customType,
+				renderer as MessageRenderer,
+			);
 		},
 
 		registerMarkdownTransformer(transformer: MarkdownTransformer): void {
@@ -351,7 +432,10 @@ function createExtensionAPI(
 			extension.markdownTransformer = transformer;
 		},
 
-		registerEntryRenderer<T>(customType: string, renderer: EntryRenderer<T>): void {
+		registerEntryRenderer<T>(
+			customType: string,
+			renderer: EntryRenderer<T>,
+		): void {
 			assertActive();
 			extension.entryRenderers ??= new Map();
 			extension.entryRenderers.set(customType, renderer as EntryRenderer);
@@ -446,7 +530,10 @@ function createExtensionAPI(
 			runtime.setThinkingLevel(level);
 		},
 
-		registerProvider(providerOrName: Provider | string, config?: ProviderConfig) {
+		registerProvider(
+			providerOrName: Provider | string,
+			config?: ProviderConfig,
+		) {
 			assertActive();
 			if (typeof providerOrName === "string") {
 				if (!config) throw new Error("Provider config required");
@@ -455,12 +542,16 @@ function createExtensionAPI(
 				);
 				return;
 			}
-			applyRuntimeChange(() => runtime.registerNativeProvider(providerOrName, extension.path));
+			applyRuntimeChange(() =>
+				runtime.registerNativeProvider(providerOrName, extension.path),
+			);
 		},
 
 		unregisterProvider(name: string) {
 			assertActive();
-			applyRuntimeChange(() => runtime.unregisterProvider(name, extension.path));
+			applyRuntimeChange(() =>
+				runtime.unregisterProvider(name, extension.path),
+			);
 		},
 
 		registerVirtualModel<TState>(model: ExtensionVirtualModel<TState>) {
@@ -468,9 +559,14 @@ function createExtensionAPI(
 			const definition: VirtualModelDefinition = {
 				...model,
 				route: (request) =>
-					model.route(request as ModelRouteRequest<TState>, runtime.createContext()),
+					model.route(
+						request as ModelRouteRequest<TState>,
+						runtime.createContext(),
+					),
 			};
-			applyRuntimeChange(() => runtime.registerVirtualModel(definition, extension.path));
+			applyRuntimeChange(() =>
+				runtime.registerVirtualModel(definition, extension.path),
+			);
 		},
 
 		unregisterVirtualModel(provider: string, id: string) {
@@ -485,7 +581,9 @@ function createExtensionAPI(
 			},
 			on(channel, handler) {
 				assertActive();
-				const unsubscribe = runtime.trackEventBusSubscription(eventBus.on(channel, handler));
+				const unsubscribe = runtime.trackEventBusSubscription(
+					eventBus.on(channel, handler),
+				);
 				if (state === "loading") loadingUnsubscribers.push(unsubscribe);
 				return unsubscribe;
 			},
@@ -498,7 +596,8 @@ function createExtensionAPI(
 			if (state !== "loading") return;
 			runtime.assertActive();
 			for (const [name, value] of pendingFlagValues) {
-				if (!runtime.flagValues.has(name)) runtime.flagValues.set(name, value);
+				if (!runtime.flagValues.has(name))
+					runtime.flagValues.set(name, value);
 			}
 			for (const apply of pendingRuntimeChanges) {
 				apply();
@@ -517,6 +616,8 @@ function createExtensionAPI(
 	};
 }
 
+// GUARDS ----------------------------------------------------------------------
+
 function isCurrentCacheToken(
 	cacheToken: ExtensionCacheToken | undefined,
 ): cacheToken is ExtensionCacheToken {
@@ -527,7 +628,12 @@ function isCurrentCacheToken(
 	);
 }
 
-async function loadExtensionModule(extensionPath: string, cacheToken?: ExtensionCacheToken) {
+// LOADING ---------------------------------------------------------------------
+
+async function loadExtensionModule(
+	extensionPath: string,
+	cacheToken?: ExtensionCacheToken,
+) {
 	if (isCurrentCacheToken(cacheToken)) {
 		const cachedFactory = extensionCache.get(extensionPath);
 		if (cachedFactory) {
@@ -559,9 +665,16 @@ async function loadExtensionModule(extensionPath: string, cacheToken?: Extension
 	return factory;
 }
 
-function createExtension(extensionPath: string, resolvedPath: string): Extension {
+// create extension
+
+function createExtension(
+	extensionPath: string,
+	resolvedPath: string,
+): Extension {
 	const source = getSyntheticPathSource(extensionPath) ?? "local";
-	const baseDir = isSyntheticPath(extensionPath) ? undefined : path.dirname(resolvedPath);
+	const baseDir = isSyntheticPath(extensionPath)
+		? undefined
+		: path.dirname(resolvedPath);
 
 	return {
 		path: extensionPath,
@@ -576,6 +689,8 @@ function createExtension(extensionPath: string, resolvedPath: string): Extension
 		shortcuts: new Map(),
 	};
 }
+
+// initialize extension
 
 async function initializeExtension(
 	factory: ExtensionFactory,
@@ -595,8 +710,11 @@ async function initializeExtension(
 		throw error;
 	}
 	time(`${extensionPath} factory`, "extensions");
+
 	return extension;
 }
+
+// load extension
 
 async function loadExtension(
 	extensionPath: string,
@@ -605,7 +723,9 @@ async function loadExtension(
 	runtime: ExtensionRuntime,
 	cacheToken?: ExtensionCacheToken,
 ): Promise<{ extension: Extension | null; error: string | null }> {
-	const resolvedPath = resolvePath(extensionPath, cwd, { normalizeUnicodeSpaces: true });
+	const resolvedPath = resolvePath(extensionPath, cwd, {
+		normalizeUnicodeSpaces: true,
+	});
 
 	try {
 		const factory = await loadExtensionModule(resolvedPath, cacheToken);
@@ -614,7 +734,9 @@ async function loadExtension(
 		if (!factory) {
 			return {
 				extension: null,
-				error: `Extension does not export a valid factory function: ${extensionPath}`,
+				error:
+					`Extension does not export a valid factory function: ` +
+					`${extensionPath}`,
 			};
 		}
 
@@ -629,10 +751,12 @@ async function loadExtension(
 
 		return { extension, error: null };
 	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
+		const message = errorMessage(err);
 		return { extension: null, error: `Failed to load extension: ${message}` };
 	}
 }
+
+// extension factory
 
 export async function loadExtensionFromFactory(
 	factory: ExtensionFactory,
@@ -651,6 +775,8 @@ export async function loadExtensionFromFactory(
 		runtime,
 	);
 }
+
+// extensions internal
 
 async function loadExtensionsInternal(
 	paths: string[],
@@ -694,6 +820,8 @@ async function loadExtensionsInternal(
 	};
 }
 
+// load extensions
+
 export async function loadExtensions(
 	paths: string[],
 	cwd: string,
@@ -702,6 +830,8 @@ export async function loadExtensions(
 ): Promise<LoadExtensionsResult> {
 	return loadExtensionsInternal(paths, cwd, eventBus, runtime);
 }
+
+// extensions cached
 
 export async function loadExtensionsCached(
 	paths: string[],
@@ -712,50 +842,13 @@ export async function loadExtensionsCached(
 	return loadExtensionsInternal(paths, cwd, eventBus, runtime, true);
 }
 
+// DISCOVERY HELPERS -----------------------------------------------------------
+
 function isExtensionFile(name: string): boolean {
 	return name.endsWith(".ts") || name.endsWith(".js");
 }
 
-function isInsideDirectory(root: string, candidate: string): boolean {
-	try {
-		const rel = path.relative(fs.realpathSync(root), fs.realpathSync(candidate));
-		return (
-			rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel))
-		);
-	} catch {
-		return false;
-	}
-}
-
-function resolveExtensionEntries(dir: string): string[] | null {
-	const packageJsonPath = path.join(dir, "package.json");
-	if (fs.existsSync(packageJsonPath)) {
-		const manifest = readGamaManifest(packageJsonPath);
-		if (manifest?.extensions?.length) {
-			const entries: string[] = [];
-			for (const extPath of manifest.extensions) {
-				const resolvedExtPath = path.resolve(dir, extPath);
-				if (isInsideDirectory(dir, resolvedExtPath) && fs.existsSync(resolvedExtPath)) {
-					entries.push(resolvedExtPath);
-				}
-			}
-			if (entries.length > 0) {
-				return entries;
-			}
-		}
-	}
-
-	const indexTs = path.join(dir, "index.ts");
-	const indexJs = path.join(dir, "index.js");
-	if (isInsideDirectory(dir, indexTs) && fs.existsSync(indexTs)) {
-		return [indexTs];
-	}
-	if (isInsideDirectory(dir, indexJs) && fs.existsSync(indexJs)) {
-		return [indexJs];
-	}
-
-	return null;
-}
+// SCANNING --------------------------------------------------------------------
 
 function discoverExtensionsInDir(dir: string): string[] {
 	if (!fs.existsSync(dir)) {
@@ -770,24 +863,30 @@ function discoverExtensionsInDir(dir: string): string[] {
 		for (const entry of entries) {
 			const entryPath = path.join(dir, entry.name);
 
-			if ((entry.isFile() || entry.isSymbolicLink()) && isExtensionFile(entry.name)) {
+			if (
+				(entry.isFile() || entry.isSymbolicLink()) &&
+				isExtensionFile(entry.name)
+			) {
 				discovered.push(entryPath);
 				continue;
 			}
 
 			if (entry.isDirectory() || entry.isSymbolicLink()) {
-				const entries = resolveExtensionEntries(entryPath);
-				if (entries) {
-					discovered.push(...entries);
+				const manifestEntries = resolveExtensionEntries(entryPath);
+				if (manifestEntries) {
+					discovered.push(...manifestEntries);
 				}
 			}
 		}
 	} catch {
+		// unreadable
 		return [];
 	}
 
 	return discovered;
 }
+
+// DISCOVERY API ---------------------------------------------------------------
 
 export async function discoverAndLoadExtensions(
 	configuredPaths: string[],
@@ -817,8 +916,11 @@ export async function discoverAndLoadExtensions(
 	addPaths(discoverExtensionsInDir(globalExtDir));
 
 	for (const p of configuredPaths) {
-		const resolved = resolvePath(p, resolvedCwd, { normalizeUnicodeSpaces: true });
-		const isDirectory = fs.existsSync(resolved) && fs.statSync(resolved).isDirectory();
+		const resolved = resolvePath(p, resolvedCwd, {
+			normalizeUnicodeSpaces: true,
+		});
+		const isDirectory =
+			fs.existsSync(resolved) && fs.statSync(resolved).isDirectory();
 
 		if (isDirectory) {
 			const entries = resolveExtensionEntries(resolved);

@@ -1,5 +1,12 @@
+// EXT -------------------------------------------------------------------------
+
 export type { SourceInfo } from "../origin.ts";
-export type { SlashCommandInfo, SlashCommandSource } from "../slash-commands.ts";
+export type {
+	SlashCommandInfo,
+	SlashCommandSource,
+} from "../slash-commands.ts";
+
+// RUNTIME ---------------------------------------------------------------------
 
 export {
 	createExtensionRuntime,
@@ -7,6 +14,8 @@ export {
 	loadExtensionFromFactory,
 	loadExtensions,
 } from "./loader.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 export type {
 	ExtensionErrorListener,
@@ -114,11 +123,6 @@ export type {
 	NormalizedBuildSystemPromptOptions,
 	PowerShellToolCallEvent,
 	PowerShellToolResultEvent,
-	ProjectTrustContext,
-	ProjectTrustEvent,
-	ProjectTrustEventDecision,
-	ProjectTrustEventResult,
-	ProjectTrustHandler,
 	ProviderChatModelConfig,
 	ProviderClassifierModelConfig,
 	ProviderConfig,
@@ -193,6 +197,8 @@ export type {
 	WriteToolResultEvent,
 } from "./types.ts";
 
+// GUARDS ----------------------------------------------------------------------
+
 export {
 	defineTool,
 	isBashToolResult,
@@ -205,5 +211,7 @@ export {
 	isToolCallEventType,
 	isWriteToolResult,
 } from "./types.ts";
+
+// WRAPPERS --------------------------------------------------------------------
 
 export { wrapRegisteredTool, wrapRegisteredTools } from "./wrapper.ts";

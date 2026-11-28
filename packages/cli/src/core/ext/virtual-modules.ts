@@ -1,3 +1,5 @@
+// VIRTUAL MODULES -------------------------------------------------------------
+
 import * as bundledGamaAgentCore from "@huranth/gama-agent-core";
 import * as bundledGamaAiProviders from "@huranth/gama-ai/catalog/all";
 import * as bundledGamaAiCompat from "@huranth/gama-ai/compat";

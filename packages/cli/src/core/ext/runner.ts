@@ -1,3 +1,5 @@
+// RUNNER ----------------------------------------------------------------------
+
 import type { AgentMessage, AgentTool } from "@huranth/gama-agent-core";
 import {
 	type Api,
@@ -9,6 +11,7 @@ import {
 } from "@huranth/gama-ai";
 import type { KeyId } from "@huranth/gama-tui";
 import { type Theme, theme } from "../../term/theme/theme.ts";
+import { errorMessage as toErrorMessage } from "../../utils/errors.ts";
 import type { ResourceDiagnostic } from "../diagnostics.ts";
 import type { VirtualModelDefinition } from "../fake-models.ts";
 import type { KeybindingsConfig } from "../hotkeys.ts";
@@ -53,14 +56,10 @@ import type {
 	InputEvent,
 	InputEventResult,
 	InputSource,
-	LoadExtensionsResult,
 	MarkdownTransformer,
 	MessageEndEvent,
 	MessageEndEventResult,
 	MessageRenderer,
-	ProjectTrustContext,
-	ProjectTrustEvent,
-	ProjectTrustEventResult,
 	ProviderConfig,
 	RegisteredCommand,
 	RegisteredTool,
@@ -86,17 +85,24 @@ import type {
 } from "./types.ts";
 import { STALE_CONTEXT_MESSAGE } from "./types.ts";
 
-type BuiltInKeyBindings = Partial<Record<KeyId, { keybinding: string; restrictOverride: boolean }>>;
+// TYPES -----------------------------------------------------------------------
+
+type BuiltInKeyBindings = Partial<
+	Record<KeyId, { keybinding: string; restrictOverride: boolean }>
+>;
+
+// combined result
 
 interface BeforeAgentStartCombinedResult {
 	messages: NonNullable<BeforeAgentStartEventResult["message"]>[];
 	systemPromptOptions: NormalizedBuildSystemPromptOptions;
 }
 
+// emit event
+
 type RunnerEmitEvent = Exclude<
 	ExtensionEvent,
 	| ToolCallEvent
-	| ProjectTrustEvent
 	| ToolResultEvent
 	| UserBashEvent
 	| ContextEvent
@@ -111,6 +117,8 @@ type RunnerEmitEvent = Exclude<
 	| AgentBeforeSettleEvent
 >;
 
+// before event
+
 type SessionBeforeEvent = Extract<
 	RunnerEmitEvent,
 	{
@@ -122,11 +130,15 @@ type SessionBeforeEvent = Extract<
 	}
 >;
 
+// event result
+
 type SessionBeforeEventResult =
 	| SessionBeforeSwitchResult
 	| SessionBeforeForkResult
 	| SessionBeforeCompactResult
 	| SessionBeforeTreeResult;
+
+// emit result
 
 type RunnerEmitResult<TEvent extends RunnerEmitEvent> = TEvent extends {
 	type: "session_before_switch";
@@ -140,11 +152,17 @@ type RunnerEmitResult<TEvent extends RunnerEmitEvent> = TEvent extends {
 				? SessionBeforeTreeResult | undefined
 				: undefined;
 
+// HANDLERS --------------------------------------------------------------------
+
 export type ExtensionErrorListener = (error: ExtensionError) => void;
+
+// base event
 
 type BoundaryBaseEvent =
 	| Omit<TurnEndEvent, "entries" | "continue" | "context">
 	| Omit<AgentBeforeSettleEvent, "entries" | "continue" | "context">;
+
+// dispatch result
 
 interface BoundaryDispatchResult {
 	entries: SessionBoundaryDraft[];
@@ -153,11 +171,15 @@ interface BoundaryDispatchResult {
 	valid: boolean;
 }
 
+// HANDLERS --------------------------------------------------------------------
+
 export type NewSessionHandler = (options?: {
 	parentSession?: string;
 	setup?: (sessionManager: SessionStore) => Promise<void>;
 	withSession?: (ctx: ReplacedSessionContext) => Promise<void>;
 }) => Promise<{ cancelled: boolean }>;
+
+// fork handler
 
 export type ForkHandler = (
 	entryId: string,
@@ -166,6 +188,8 @@ export type ForkHandler = (
 		withSession?: (ctx: ReplacedSessionContext) => Promise<void>;
 	},
 ) => Promise<{ cancelled: boolean }>;
+
+// tree handler
 
 export type NavigateTreeHandler = (
 	targetId: string,
@@ -177,16 +201,23 @@ export type NavigateTreeHandler = (
 	},
 ) => Promise<{ cancelled: boolean }>;
 
+// session handler
+
 export type SwitchSessionHandler = (
 	sessionPath: string,
 	options?: { withSession?: (ctx: ReplacedSessionContext) => Promise<void> },
 ) => Promise<{ cancelled: boolean }>;
 
+// reload handler
+
 export type ReloadHandler = () => Promise<void>;
+
+// shutdown handler
 
 export type ShutdownHandler = () => void;
 
-// Reserved binds
+// CONSTANTS -------------------------------------------------------------------
+
 const RESERVED_KEYS = [
 	"app.interrupt",
 	"app.clear",
@@ -208,13 +239,28 @@ const RESERVED_KEYS = [
 	"tui.editor.deleteToLineEnd",
 ] as const;
 
-function snapshotEventHandlers(extensions: Extension[], event: ExtensionEvent["type"]) {
-	return extensions.map((ext) => ({ ext, handlers: ext.handlers.get(event)?.slice() ?? [] }));
+// HELPERS ---------------------------------------------------------------------
+
+function snapshotEventHandlers(
+	extensions: Extension[],
+	event: ExtensionEvent["type"],
+) {
+	return extensions.map((ext) => ({
+		ext,
+		handlers: ext.handlers.get(event)?.slice() ?? [],
+	}));
 }
 
+// same messages
+
 function sameMessages(left: AgentMessage[], right: AgentMessage[]): boolean {
-	return left.length === right.length && left.every((message, index) => message === right[index]);
+	return (
+		left.length === right.length &&
+		left.every((message, index) => message === right[index])
+	);
 }
+
+// system messages
 
 function restoreSystemMessages(
 	current: AgentMessage[],
@@ -226,43 +272,17 @@ function restoreSystemMessages(
 	return head ? [head, ...returned] : returned;
 }
 
-export async function emitProjectTrustEvent(
-	extensionsResult: LoadExtensionsResult,
-	event: ProjectTrustEvent,
-	ctx: ProjectTrustContext,
-): Promise<{ result?: ProjectTrustEventResult; errors: ExtensionError[] }> {
-	const errors: ExtensionError[] = [];
-	for (const { ext, handlers } of snapshotEventHandlers(
-		extensionsResult.extensions,
-		"project_trust",
-	)) {
-		for (const handler of handlers) {
-			try {
-				const handlerResult = (await handler(event, ctx)) as ProjectTrustEventResult;
-				if (handlerResult.trusted === "undecided") {
-					continue;
-				}
-				return { result: handlerResult, errors };
-			} catch (error) {
-				errors.push({
-					extensionPath: ext.path,
-					event: event.type,
-					error: error instanceof Error ? error.message : String(error),
-					stack: error instanceof Error ? error.stack : undefined,
-				});
-			}
-		}
-	}
-	return { errors };
-}
-
-const buildBuiltinKeybindings = (resolvedKeybindings: KeybindingsConfig): BuiltInKeyBindings => {
+const buildBuiltinKeybindings = (
+	resolvedKeybindings: KeybindingsConfig,
+): BuiltInKeyBindings => {
 	const builtinKeybindings = {} as BuiltInKeyBindings;
 
 	for (const [keybinding, keys] of Object.entries(resolvedKeybindings)) {
 		if (keys === undefined) continue;
 		const keyList = Array.isArray(keys) ? keys : [keys];
-		const restrictOverride = (RESERVED_KEYS as readonly string[]).includes(keybinding);
+		const restrictOverride = (RESERVED_KEYS as readonly string[]).includes(
+			keybinding,
+		);
 		for (const key of keyList) {
 			const normalizedKey = key.toLowerCase() as KeyId;
 			const existing = builtinKeybindings[normalizedKey];
@@ -275,6 +295,8 @@ const buildBuiltinKeybindings = (resolvedKeybindings: KeybindingsConfig): BuiltI
 	}
 	return builtinKeybindings;
 };
+
+// GUARDS ----------------------------------------------------------------------
 
 function isUserBashEventResult(value: unknown): value is UserBashEventResult {
 	if (typeof value !== "object" || value === null) return false;
@@ -295,12 +317,16 @@ function isUserBashEventResult(value: unknown): value is UserBashEventResult {
 	return (
 		typeof resultRecord.output === "string" &&
 		"exitCode" in resultRecord &&
-		(resultRecord.exitCode === undefined || typeof resultRecord.exitCode === "number") &&
+		(resultRecord.exitCode === undefined ||
+			typeof resultRecord.exitCode === "number") &&
 		typeof resultRecord.cancelled === "boolean" &&
 		typeof resultRecord.truncated === "boolean" &&
-		(resultRecord.fullOutputPath === undefined || typeof resultRecord.fullOutputPath === "string")
+		(resultRecord.fullOutputPath === undefined ||
+			typeof resultRecord.fullOutputPath === "string")
 	);
 }
+
+// shutdown event
 
 export async function emitSessionShutdownEvent(
 	extensionRunner: PluginHost,
@@ -312,6 +338,8 @@ export async function emitSessionShutdownEvent(
 	}
 	return false;
 }
+
+// UI --------------------------------------------------------------------------
 
 const noOpUIContext: ExtensionUIContext = {
 	select: async () => undefined,
@@ -341,12 +369,19 @@ const noOpUIContext: ExtensionUIContext = {
 	},
 	getAllThemes: () => [],
 	getTheme: () => undefined,
-	setTheme: (_theme: string | Theme) => ({ success: false, error: "UI not available" }),
+	setTheme: (_theme: string | Theme) => ({
+		success: false,
+		error: "UI not available",
+	}),
 	getToolsExpanded: () => false,
 	setToolsExpanded: () => {},
 };
 
+// HOST ------------------------------------------------------------------------
+
 export class PluginHost {
+	// state ----------------------------------------------------------------------
+
 	private extensions: Extension[];
 	private runtime: ExtensionRuntime;
 	private uiContext: ExtensionUIContext;
@@ -358,7 +393,6 @@ export class PluginHost {
 	private getModel: () => Model<Api> | undefined = () => undefined;
 	private getScopedModels: () => readonly ScopedModel[] = () => [];
 	private isIdleFn: () => boolean = () => true;
-	private isProjectTrustedFn: () => boolean = () => true;
 	private getSignalFn: () => AbortSignal | undefined = () => undefined;
 	private waitForIdleFn: () => Promise<void> = async () => {};
 	private abortFn: () => void = () => {};
@@ -370,18 +404,29 @@ export class PluginHost {
 		normalizeBuildSystemPromptOptions({ cwd: this.cwd });
 	private executeToolFn: ExtensionContextActions["executeTool"];
 	private getCallableToolsFn: () => readonly AgentTool[] = () => [];
-	private newSessionHandler: NewSessionHandler = async () => ({ cancelled: false });
+	private newSessionHandler: NewSessionHandler = async () => ({
+		cancelled: false,
+	});
 	private forkHandler: ForkHandler = async () => ({ cancelled: false });
-	private navigateTreeHandler: NavigateTreeHandler = async () => ({ cancelled: false });
-	private switchSessionHandler: SwitchSessionHandler = async () => ({ cancelled: false });
+	private navigateTreeHandler: NavigateTreeHandler = async () => ({
+		cancelled: false,
+	});
+	private switchSessionHandler: SwitchSessionHandler = async () => ({
+		cancelled: false,
+	});
 	private reloadHandler: ReloadHandler = async () => {};
 	private shutdownHandler: ShutdownHandler = () => {};
 	private shortcutDiagnostics: ResourceDiagnostic[] = [];
 	private commandDiagnostics: ResourceDiagnostic[] = [];
 	private staleMessage: string | undefined;
 	private nextUIPromptId = 0;
-	private activeUIPrompts = new Map<number, { kind: UIPromptKind; title?: string }>();
+	private activeUIPrompts = new Map<
+		number,
+		{ kind: UIPromptKind; title?: string }
+	>();
 	private activeUIPrompt: { kind: UIPromptKind; title?: string } | undefined;
+
+	// setup ----------------------------------------------------------------------
 
 	constructor(
 		extensions: Extension[],
@@ -429,7 +474,6 @@ export class PluginHost {
 		this.getModel = contextActions.getModel;
 		this.getScopedModels = contextActions.getScopedModels;
 		this.isIdleFn = contextActions.isIdle;
-		this.isProjectTrustedFn = contextActions.isProjectTrusted;
 		this.getSignalFn = contextActions.getSignal;
 		this.abortFn = contextActions.abort;
 		this.hasPendingMessagesFn = contextActions.hasPendingMessages;
@@ -443,7 +487,8 @@ export class PluginHost {
 		this.executeToolFn = contextActions.executeTool;
 		this.getCallableToolsFn = contextActions.getCallableTools ?? (() => []);
 
-		for (const { name, config, extensionPath } of this.runtime.pendingProviderRegistrations) {
+		for (const { name, config, extensionPath } of this.runtime
+			.pendingProviderRegistrations) {
 			try {
 				if (providerActions?.registerProvider) {
 					providerActions.registerProvider(name, config);
@@ -456,7 +501,8 @@ export class PluginHost {
 		}
 		this.runtime.pendingProviderRegistrations = [];
 
-		for (const { provider, extensionPath } of this.runtime.pendingNativeProviderRegistrations) {
+		for (const { provider, extensionPath } of this.runtime
+			.pendingNativeProviderRegistrations) {
 			try {
 				if (providerActions?.registerNativeProvider) {
 					providerActions.registerNativeProvider(provider);
@@ -475,7 +521,8 @@ export class PluginHost {
 			else this.modelRegistry.registerVirtualModel(definition);
 		};
 
-		for (const { definition, extensionPath } of this.runtime.pendingVirtualModelRegistrations) {
+		for (const { definition, extensionPath } of this.runtime
+			.pendingVirtualModelRegistrations) {
 			try {
 				registerVirtualModel(definition);
 			} catch (err) {
@@ -484,7 +531,6 @@ export class PluginHost {
 		}
 		this.runtime.pendingVirtualModelRegistrations = [];
 
-		// Runtime wiring
 		this.runtime.registerProvider = (name, config) => {
 			if (providerActions?.registerProvider) {
 				providerActions.registerProvider(name, config);
@@ -533,8 +579,13 @@ export class PluginHost {
 		this.reloadHandler = async () => {};
 	}
 
-	setUIContext(uiContext?: ExtensionUIContext, mode: ExtensionMode = "print"): void {
-		this.uiContext = uiContext ? this.wrapUIPromptContext(uiContext) : noOpUIContext;
+	setUIContext(
+		uiContext?: ExtensionUIContext,
+		mode: ExtensionMode = "print",
+	): void {
+		this.uiContext = uiContext
+			? this.wrapUIPromptContext(uiContext)
+			: noOpUIContext;
 		this.mode = mode;
 	}
 
@@ -542,15 +593,23 @@ export class PluginHost {
 		return {
 			...ui,
 			select: (title, options, opts) =>
-				this.withUIPrompt("select", title, () => ui.select(title, options, opts)),
+				this.withUIPrompt("select", title, () =>
+					ui.select(title, options, opts),
+				),
 			confirm: (title, message, opts) =>
-				this.withUIPrompt("confirm", title, () => ui.confirm(title, message, opts)),
+				this.withUIPrompt("confirm", title, () =>
+					ui.confirm(title, message, opts),
+				),
 			input: (title, placeholder, opts) =>
-				this.withUIPrompt("input", title, () => ui.input(title, placeholder, opts)),
+				this.withUIPrompt("input", title, () =>
+					ui.input(title, placeholder, opts),
+				),
 			editor: (title, prefill) =>
 				this.withUIPrompt("editor", title, () => ui.editor(title, prefill)),
 			custom: (factory, options) =>
-				this.withUIPrompt("custom", undefined, () => ui.custom(factory, options)),
+				this.withUIPrompt("custom", undefined, () =>
+					ui.custom(factory, options),
+				),
 		};
 	}
 
@@ -598,7 +657,10 @@ export class PluginHost {
 	}
 
 	private emitUIPromptEvent(
-		event: Extract<RunnerEmitEvent, { type: "ui_prompt_start" | "ui_prompt_end" }>,
+		event: Extract<
+			RunnerEmitEvent,
+			{ type: "ui_prompt_start" | "ui_prompt_end" }
+		>,
 	): void {
 		queueMicrotask(() => {
 			void this.emit(event);
@@ -613,6 +675,8 @@ export class PluginHost {
 		return this.uiContext !== noOpUIContext;
 	}
 
+	// reader ---------------------------------------------------------------------
+
 	getExtensionPaths(): string[] {
 		return this.extensions.map((e) => e.path);
 	}
@@ -626,7 +690,6 @@ export class PluginHost {
 				}
 			}
 		}
-		// Stable order
 		return Array.from(toolsByName.values()).sort((a, b) => {
 			const left = a.definition.name;
 			const right = b.definition.name;
@@ -635,7 +698,9 @@ export class PluginHost {
 		});
 	}
 
-	getToolDefinition(toolName: string): RegisteredTool["definition"] | undefined {
+	getToolDefinition(
+		toolName: string,
+	): RegisteredTool["definition"] | undefined {
 		for (const ext of this.extensions) {
 			const tool = ext.tools.get(toolName);
 			if (tool) {
@@ -665,13 +730,19 @@ export class PluginHost {
 		return new Map(this.runtime.flagValues);
 	}
 
-	getShortcuts(resolvedKeybindings: KeybindingsConfig): Map<KeyId, ExtensionShortcut> {
+	getShortcuts(
+		resolvedKeybindings: KeybindingsConfig,
+	): Map<KeyId, ExtensionShortcut> {
 		this.shortcutDiagnostics = [];
 		const builtinKeybindings = buildBuiltinKeybindings(resolvedKeybindings);
 		const extensionShortcuts = new Map<KeyId, ExtensionShortcut>();
 
 		const addDiagnostic = (message: string, extensionPath: string) => {
-			this.shortcutDiagnostics.push({ type: "warning", message, path: extensionPath });
+			this.shortcutDiagnostics.push({
+				type: "warning",
+				message,
+				path: extensionPath,
+			});
 			if (!this.hasUI()) {
 				console.warn(message);
 			}
@@ -684,8 +755,7 @@ export class PluginHost {
 				const builtInKeybinding = builtinKeybindings[normalizedKey];
 				if (builtInKeybinding?.restrictOverride === true) {
 					addDiagnostic(
-						`Extension shortcut '${key}' from ${shortcut.extensionPath} ` +
-							"conflicts with built-in shortcut. Skipping.",
+						`Shortcut conflicts with built-in, skipped`,
 						shortcut.extensionPath,
 					);
 					continue;
@@ -693,19 +763,16 @@ export class PluginHost {
 
 				if (builtInKeybinding?.restrictOverride === false) {
 					addDiagnostic(
-						`Extension shortcut conflict: '${key}' is built-in shortcut for ` +
-							`${builtInKeybinding.keybinding} and ${shortcut.extensionPath}. ` +
-							`Using ${shortcut.extensionPath}.`,
+						`Shortcut conflicts with built-in, kept`,
 						shortcut.extensionPath,
 					);
 				}
 
-				const existingExtensionShortcut = extensionShortcuts.get(normalizedKey);
+				const existingExtensionShortcut =
+					extensionShortcuts.get(normalizedKey);
 				if (existingExtensionShortcut) {
 					addDiagnostic(
-						`Extension shortcut conflict: '${key}' registered by both ` +
-							`${existingExtensionShortcut.extensionPath} and ${shortcut.extensionPath}. ` +
-							`Using ${shortcut.extensionPath}.`,
+						`Shortcut conflict, using latest`,
 						shortcut.extensionPath,
 					);
 				}
@@ -732,6 +799,8 @@ export class PluginHost {
 		}
 	}
 
+	// errors ---------------------------------------------------------------------
+
 	onError(listener: ExtensionErrorListener): () => void {
 		this.errorListeners.add(listener);
 		return () => this.errorListeners.delete(listener);
@@ -741,18 +810,16 @@ export class PluginHost {
 		this.emitError({
 			extensionPath,
 			event,
-			error: error instanceof Error ? error.message : String(error),
+			error: toErrorMessage(error),
 			stack: error instanceof Error ? error.stack : undefined,
 		});
 	}
 
 	emitError(error: ExtensionError): void {
-		// Snapshot listeners
 		for (const listener of [...this.errorListeners]) {
 			try {
 				listener(error);
 			} catch (listenerError) {
-				// Broken listener
 				console.error("Extension error listener failed:", listenerError);
 			}
 		}
@@ -788,9 +855,13 @@ export class PluginHost {
 		toolName: string,
 		base: () => ToolRenderers | undefined,
 	): ToolRenderers | undefined {
-		const resolvers = this.extensions.flatMap((ext) => ext.toolRenderers ?? []);
+		const resolvers = this.extensions.flatMap(
+			(ext) => ext.toolRenderers ?? [],
+		);
 		const resolve = (index: number): ToolRenderers | undefined =>
-			index < resolvers.length ? resolvers[index](toolName, () => resolve(index + 1)) : base();
+			index < resolvers.length
+				? resolvers[index](toolName, () => resolve(index + 1))
+				: base();
 		return resolve(0);
 	}
 
@@ -823,7 +894,9 @@ export class PluginHost {
 			seen.set(command.name, occurrence);
 
 			let invocationName =
-				(counts.get(command.name) ?? 0) > 1 ? `${command.name}:${occurrence}` : command.name;
+				(counts.get(command.name) ?? 0) > 1
+					? `${command.name}:${occurrence}`
+					: command.name;
 
 			if (takenInvocationNames.has(invocationName)) {
 				let suffix = occurrence;
@@ -855,7 +928,9 @@ export class PluginHost {
 	}
 
 	getCommand(name: string): ResolvedCommand | undefined {
-		return this.resolveRegisteredCommands().find((command) => command.invocationName === name);
+		return this.resolveRegisteredCommands().find(
+			(command) => command.invocationName === name,
+		);
 	}
 
 	shutdown(): void {
@@ -866,6 +941,8 @@ export class PluginHost {
 		this.assertActive();
 		return this.runtime.getActiveTools();
 	}
+
+	// context --------------------------------------------------------------------
 
 	createContext(): ExtensionContext {
 		const runner = this;
@@ -912,10 +989,6 @@ export class PluginHost {
 				runner.assertActive();
 				return runner.isIdleFn();
 			},
-			isProjectTrusted: () => {
-				runner.assertActive();
-				return runner.isProjectTrustedFn();
-			},
 			get signal() {
 				runner.assertActive();
 				return runner.getSignalFn();
@@ -947,40 +1020,57 @@ export class PluginHost {
 		};
 	}
 
-	createToolContext(toolCallId: string, signal: AbortSignal | undefined): ExtensionToolContext {
+	createToolContext(
+		toolCallId: string,
+		signal: AbortSignal | undefined,
+	): ExtensionToolContext {
 		const runner = this;
-		return Object.defineProperties(this.createContext() as ExtensionToolContext, {
-			tools: {
-				get() {
-					runner.assertActive();
-					return runner.getCallableToolsFn();
+		return Object.defineProperties(
+			this.createContext() as ExtensionToolContext,
+			{
+				tools: {
+					get() {
+						runner.assertActive();
+						return runner.getCallableToolsFn();
+					},
+				},
+				executeTool: {
+					value: async (
+						name: string,
+						args: unknown,
+						options: ExecuteToolOptions = {},
+					) => {
+						runner.assertActive();
+						if (!runner.executeToolFn) {
+							return {
+								toolCall: {
+									type: "toolCall",
+									id: `${toolCallId}/0`,
+									name,
+									arguments: {},
+								},
+								result: {
+									content: [
+										{
+											type: "text",
+											text:
+												"Nested tool calls are not available " +
+												"in this context",
+										},
+									],
+									details: {},
+								},
+								isError: true,
+							};
+						}
+						return runner.executeToolFn(toolCallId, name, args, {
+							...options,
+							signal: options.signal ?? signal,
+						});
+					},
 				},
 			},
-			executeTool: {
-				value: async (name: string, args: unknown, options: ExecuteToolOptions = {}) => {
-					runner.assertActive();
-					if (!runner.executeToolFn) {
-						return {
-							toolCall: { type: "toolCall", id: `${toolCallId}/0`, name, arguments: {} },
-							result: {
-								content: [
-									{
-										type: "text",
-										text: "Nested tool calls are not available in this context",
-									},
-								],
-								details: {},
-							},
-							isError: true,
-						};
-					}
-					return runner.executeToolFn(toolCallId, name, args, {
-						...options,
-						signal: options.signal ?? signal,
-					});
-				},
-			},
-		});
+		);
 	}
 
 	createCommandContext(): ExtensionCommandContext {
@@ -1019,6 +1109,8 @@ export class PluginHost {
 		return context;
 	}
 
+	// events ---------------------------------------------------------------------
+
 	async emitBoundary(
 		baseEvent: BoundaryBaseEvent,
 		buildContext: (
@@ -1037,10 +1129,12 @@ export class PluginHost {
 			valid: false,
 		});
 
-		// Abort guard
 		if (ctx.signal?.aborted) return abortedResult();
 
-		for (const { ext, handlers } of snapshotEventHandlers(this.extensions, baseEvent.type)) {
+		for (const { ext, handlers } of snapshotEventHandlers(
+			this.extensions,
+			baseEvent.type,
+		)) {
 			for (const handler of handlers) {
 				const event = {
 					...baseEvent,
@@ -1049,9 +1143,13 @@ export class PluginHost {
 					context,
 				} as TurnEndEvent | AgentBeforeSettleEvent;
 				try {
-					const handlerResult = (await handler(event, ctx)) as BoundaryResult | undefined;
-					if (handlerResult?.entries !== undefined) entries = handlerResult.entries;
-					if (handlerResult?.continue !== undefined) shouldContinue = handlerResult.continue;
+					const handlerResult = (await handler(event, ctx)) as
+						| BoundaryResult
+						| undefined;
+					if (handlerResult?.entries !== undefined)
+						entries = handlerResult.entries;
+					if (handlerResult?.continue !== undefined)
+						shouldContinue = handlerResult.continue;
 				} catch (err) {
 					this.fail(ext.path, baseEvent.type, err);
 				}
@@ -1066,7 +1164,7 @@ export class PluginHost {
 					this.emitError({
 						extensionPath: ext.path,
 						event: baseEvent.type,
-						error: `Invalid boundary entries: ${err instanceof Error ? err.message : String(err)}`,
+						error: `Invalid boundary entries: ${toErrorMessage(err)}`,
 						stack: err instanceof Error ? err.stack : undefined,
 					});
 				}
@@ -1078,7 +1176,9 @@ export class PluginHost {
 			: { entries: [], continue: false, context, valid: false };
 	}
 
-	private isSessionBeforeEvent(event: RunnerEmitEvent): event is SessionBeforeEvent {
+	private isSessionBeforeEvent(
+		event: RunnerEmitEvent,
+	): event is SessionBeforeEvent {
 		return (
 			event.type === "session_before_switch" ||
 			event.type === "session_before_fork" ||
@@ -1087,11 +1187,16 @@ export class PluginHost {
 		);
 	}
 
-	async emit<TEvent extends RunnerEmitEvent>(event: TEvent): Promise<RunnerEmitResult<TEvent>> {
+	async emit<TEvent extends RunnerEmitEvent>(
+		event: TEvent,
+	): Promise<RunnerEmitResult<TEvent>> {
 		const ctx = this.createContext();
 		let result: SessionBeforeEventResult | undefined;
 
-		for (const { ext, handlers } of snapshotEventHandlers(this.extensions, event.type)) {
+		for (const { ext, handlers } of snapshotEventHandlers(
+			this.extensions,
+			event.type,
+		)) {
 			for (const handler of handlers) {
 				try {
 					const handlerResult = await handler(event, ctx);
@@ -1111,15 +1216,23 @@ export class PluginHost {
 		return result as RunnerEmitResult<TEvent>;
 	}
 
-	async emitMessageEnd(event: MessageEndEvent): Promise<AgentMessage | undefined> {
+	async emitMessageEnd(
+		event: MessageEndEvent,
+	): Promise<AgentMessage | undefined> {
 		const ctx = this.createContext();
 		let currentMessage = event.message;
 		let modified = false;
 
-		for (const { ext, handlers } of snapshotEventHandlers(this.extensions, "message_end")) {
+		for (const { ext, handlers } of snapshotEventHandlers(
+			this.extensions,
+			"message_end",
+		)) {
 			for (const handler of handlers) {
 				try {
-					const currentEvent: MessageEndEvent = { ...event, message: currentMessage };
+					const currentEvent: MessageEndEvent = {
+						...event,
+						message: currentMessage,
+					};
 					const handlerResult = (await handler(currentEvent, ctx)) as
 						| MessageEndEventResult
 						| undefined;
@@ -1145,12 +1258,17 @@ export class PluginHost {
 		return modified ? currentMessage : undefined;
 	}
 
-	async emitToolResult(event: ToolResultEvent): Promise<ToolResultEventResult | undefined> {
+	async emitToolResult(
+		event: ToolResultEvent,
+	): Promise<ToolResultEventResult | undefined> {
 		const ctx = this.createContext();
 		const currentEvent: ToolResultEvent = { ...event };
 		let modified = false;
 
-		for (const { ext, handlers } of snapshotEventHandlers(this.extensions, "tool_result")) {
+		for (const { ext, handlers } of snapshotEventHandlers(
+			this.extensions,
+			"tool_result",
+		)) {
 			for (const handler of handlers) {
 				try {
 					const handlerResult = (await handler(currentEvent, ctx)) as
@@ -1169,7 +1287,8 @@ export class PluginHost {
 						modified = true;
 					}
 					if (handlerResult.structuredContent !== undefined) {
-						currentEvent.structuredContent = handlerResult.structuredContent;
+						currentEvent.structuredContent =
+							handlerResult.structuredContent;
 						modified = true;
 					}
 					if (handlerResult.isError !== undefined) {
@@ -1199,11 +1318,16 @@ export class PluginHost {
 		};
 	}
 
-	async emitToolCall(event: ToolCallEvent): Promise<ToolCallEventResult | undefined> {
+	async emitToolCall(
+		event: ToolCallEvent,
+	): Promise<ToolCallEventResult | undefined> {
 		const ctx = this.createContext();
 		let result: ToolCallEventResult | undefined;
 
-		for (const { ext, handlers } of snapshotEventHandlers(this.extensions, "tool_call")) {
+		for (const { ext, handlers } of snapshotEventHandlers(
+			this.extensions,
+			"tool_call",
+		)) {
 			for (const handler of handlers) {
 				try {
 					const handlerResult = await handler(event, ctx);
@@ -1220,10 +1344,15 @@ export class PluginHost {
 		return result;
 	}
 
-	async emitUserBash(event: UserBashEvent): Promise<UserBashEventResult | undefined> {
+	async emitUserBash(
+		event: UserBashEvent,
+	): Promise<UserBashEventResult | undefined> {
 		const ctx = this.createContext();
 
-		for (const { ext, handlers } of snapshotEventHandlers(this.extensions, "user_bash")) {
+		for (const { ext, handlers } of snapshotEventHandlers(
+			this.extensions,
+			"user_bash",
+		)) {
 			for (const handler of handlers) {
 				try {
 					const handlerResult = await handler(event, ctx);
@@ -1246,21 +1375,35 @@ export class PluginHost {
 		const ctx = this.createContext();
 		let currentMessages = structuredClone(messages);
 
-		for (const { ext, handlers } of snapshotEventHandlers(this.extensions, "context")) {
+		for (const { ext, handlers } of snapshotEventHandlers(
+			this.extensions,
+			"context",
+		)) {
 			for (const handler of handlers) {
 				try {
 					const visibleMessages = currentMessages.filter(
 						(message) => message.role !== "system",
 					);
 					const visibleSnapshot = visibleMessages.slice();
-					const event: ContextEvent = { type: "context", messages: visibleMessages };
-					const handlerResult = (await handler(event, ctx)) as ContextEventResult | undefined;
+					const event: ContextEvent = {
+						type: "context",
+						messages: visibleMessages,
+					};
+					const handlerResult = (await handler(event, ctx)) as
+						| ContextEventResult
+						| undefined;
 
 					const returned =
 						handlerResult?.messages ??
-						(sameMessages(visibleMessages, visibleSnapshot) ? undefined : visibleMessages);
+						(sameMessages(visibleMessages, visibleSnapshot)
+							? undefined
+							: visibleMessages);
 					if (!returned) continue;
-					currentMessages = restoreSystemMessages(currentMessages, visibleSnapshot, returned);
+					currentMessages = restoreSystemMessages(
+						currentMessages,
+						visibleSnapshot,
+						returned,
+					);
 				} catch (err) {
 					this.fail(ext.path, "context", err);
 				}
@@ -1273,21 +1416,29 @@ export class PluginHost {
 		)) {
 			for (const handler of handlers) {
 				try {
-					const hadLeadingSystemMessage = currentMessages[0]?.role === "system";
+					const hadLeadingSystemMessage =
+						currentMessages[0]?.role === "system";
 					const event: ContextWithSystemEvent = {
 						type: "context_with_system",
 						messages: currentMessages,
 					};
-					const handlerResult = (await handler(event, ctx)) as ContextEventResult | undefined;
+					const handlerResult = (await handler(event, ctx)) as
+						| ContextEventResult
+						| undefined;
 					currentMessages = handlerResult?.messages ?? currentMessages;
-					if (hadLeadingSystemMessage && currentMessages[0]?.role !== "system") {
+					if (
+						hadLeadingSystemMessage &&
+						currentMessages[0]?.role !== "system"
+					) {
 						this.emitError({
 							extensionPath: ext.path,
 							event: "context_with_system",
 							error:
-								"Handler removed the leading system message; the request has no prompt " +
-								"or initial tool declarations. Keep it at index 0 or replace a dropped " +
-								"prefix with getCurrentSystemMessage().",
+								"Handler removed the leading system message; the " +
+								"request has no prompt " +
+								"or initial tool declarations. Keep it at index 0 or " +
+								"replace a dropped " +
+								"prefix with getCurrentSystemMessage()",
 						});
 					}
 				} catch (err) {
@@ -1326,7 +1477,9 @@ export class PluginHost {
 		return currentPayload;
 	}
 
-	async emitBeforeProviderHeaders(headers: ProviderHeaders): Promise<ProviderHeaders> {
+	async emitBeforeProviderHeaders(
+		headers: ProviderHeaders,
+	): Promise<ProviderHeaders> {
 		const ctx = this.createContext();
 
 		for (const { ext, handlers } of snapshotEventHandlers(
@@ -1354,8 +1507,10 @@ export class PluginHost {
 		images: ImageContent[] | undefined,
 		systemPromptOptions: BuildSystemPromptOptions,
 	): Promise<BeforeAgentStartCombinedResult> {
-		const currentOptions = normalizeBuildSystemPromptOptions(systemPromptOptions);
-		const renderCurrentSystemPrompt = (): string => buildSystemPrompt(currentOptions);
+		const currentOptions =
+			normalizeBuildSystemPromptOptions(systemPromptOptions);
+		const renderCurrentSystemPrompt = (): string =>
+			buildSystemPrompt(currentOptions);
 		const ctx = Object.defineProperties(
 			{},
 			Object.getOwnPropertyDescriptors(this.createContext()),
@@ -1364,7 +1519,8 @@ export class PluginHost {
 			this.assertActive();
 			return renderCurrentSystemPrompt();
 		};
-		const messages: NonNullable<BeforeAgentStartEventResult["message"]>[] = [];
+		const messages: NonNullable<BeforeAgentStartEventResult["message"]>[] =
+			[];
 
 		for (const { ext, handlers } of snapshotEventHandlers(
 			this.extensions,
@@ -1418,23 +1574,38 @@ export class PluginHost {
 		)) {
 			for (const handler of handlers) {
 				try {
-					const event: ResourcesDiscoverEvent = { type: "resources_discover", cwd, reason };
+					const event: ResourcesDiscoverEvent = {
+						type: "resources_discover",
+						cwd,
+						reason,
+					};
 					const handlerResult = await handler(event, ctx);
-					const result = handlerResult as ResourcesDiscoverResult | undefined;
+					const result = handlerResult as
+						| ResourcesDiscoverResult
+						| undefined;
 
 					if (result?.skillPaths?.length) {
 						skillPaths.push(
-							...result.skillPaths.map((path) => ({ path, extensionPath: ext.path })),
+							...result.skillPaths.map((path) => ({
+								path,
+								extensionPath: ext.path,
+							})),
 						);
 					}
 					if (result?.promptPaths?.length) {
 						promptPaths.push(
-							...result.promptPaths.map((path) => ({ path, extensionPath: ext.path })),
+							...result.promptPaths.map((path) => ({
+								path,
+								extensionPath: ext.path,
+							})),
 						);
 					}
 					if (result?.themePaths?.length) {
 						themePaths.push(
-							...result.themePaths.map((path) => ({ path, extensionPath: ext.path })),
+							...result.themePaths.map((path) => ({
+								path,
+								extensionPath: ext.path,
+							})),
 						);
 					}
 				} catch (err) {
@@ -1456,7 +1627,10 @@ export class PluginHost {
 		let currentText = text;
 		let currentImages = images;
 
-		for (const { ext, handlers } of snapshotEventHandlers(this.extensions, "input")) {
+		for (const { ext, handlers } of snapshotEventHandlers(
+			this.extensions,
+			"input",
+		)) {
 			for (const handler of handlers) {
 				try {
 					const event: InputEvent = {
@@ -1466,7 +1640,9 @@ export class PluginHost {
 						source,
 						streamingBehavior,
 					};
-					const result = (await handler(event, ctx)) as InputEventResult | undefined;
+					const result = (await handler(event, ctx)) as
+						| InputEventResult
+						| undefined;
 					if (result?.action === "handled") return result;
 					if (result?.action === "transform") {
 						currentText = result.text;
