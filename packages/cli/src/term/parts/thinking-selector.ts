@@ -1,37 +1,33 @@
+// THINKING SELECTOR -----------------------------------------------------------
+
 import type { ThinkingLevel } from "@huranth/gama-agent-core";
 import {
-	Container,
-	type Focusable,
 	fuzzyFilter,
 	getKeybindings,
-	Input,
 	type SelectItem,
 	SelectList,
 	type SelectListLayoutOptions,
 	Spacer,
 	Text,
 } from "@huranth/gama-tui";
-import { reasoningLevelName } from "../../core/defaults.ts";
+import {
+	reasoningLevelName,
+	THINKING_DESCRIPTIONS,
+} from "../../core/defaults.ts";
 import { getSelectListTheme } from "../theme/theme.ts";
 import { DynamicBorder } from "./dynamic-border.ts";
+import { SearchSelector } from "./search-selector.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const THINKING_SELECT_LIST_LAYOUT: SelectListLayoutOptions = {
 	minPrimaryColumnWidth: 12,
 	maxPrimaryColumnWidth: 32,
 };
 
-const LEVEL_DESCRIPTIONS: Record<ThinkingLevel, string> = {
-	off: "No reasoning",
-	minimal: "Very brief reasoning (~1k tokens)",
-	low: "Light reasoning (~2k tokens)",
-	medium: "Moderate reasoning (~8k tokens)",
-	high: "Deep reasoning (~16k tokens)",
-	xhigh: "Extra-high reasoning (~32k tokens)",
-	max: "Maximum reasoning",
-};
+// SELECTOR --------------------------------------------------------------------
 
-export class ThinkingSelectorComponent extends Container implements Focusable {
-	private searchInput: Input;
+export class ThinkingSelectorComponent extends SearchSelector {
 	private selectList: SelectList;
 	private selectListChildIndex: number;
 	private allItems: SelectItem[];
@@ -39,16 +35,6 @@ export class ThinkingSelectorComponent extends Container implements Focusable {
 	private onCancel: () => void;
 	private onSelectAsDefault?: (level: ThinkingLevel) => void;
 	private currentLevel: ThinkingLevel;
-	private _focused = false;
-
-	get focused(): boolean {
-		return this._focused;
-	}
-
-	set focused(value: boolean) {
-		this._focused = value;
-		this.searchInput.focused = value;
-	}
 
 	constructor(
 		currentLevel: ThinkingLevel,
@@ -69,8 +55,8 @@ export class ThinkingSelectorComponent extends Container implements Focusable {
 			label: reasoningLevelName(level),
 			description:
 				level === defaultThinkingLevel
-					? `${LEVEL_DESCRIPTIONS[level]} (default)`
-					: LEVEL_DESCRIPTIONS[level],
+					? `${THINKING_DESCRIPTIONS[level]} (default)`
+					: THINKING_DESCRIPTIONS[level],
 		}));
 
 		this.addChild(new DynamicBorder());
@@ -78,7 +64,6 @@ export class ThinkingSelectorComponent extends Container implements Focusable {
 		this.addChild(new Text("Reasoning Level", 0, 0));
 		this.addChild(new Spacer(1));
 
-		this.searchInput = new Input();
 		this.searchInput.onSubmit = () => this.selectList.handleInput("\r");
 		this.addChild(this.searchInput);
 		this.addChild(new Spacer(1));
@@ -90,7 +75,10 @@ export class ThinkingSelectorComponent extends Container implements Focusable {
 		this.addChild(new DynamicBorder());
 	}
 
-	private buildSelectList(items: SelectItem[], preselect: ThinkingLevel | undefined): SelectList {
+	private buildSelectList(
+		items: SelectItem[],
+		preselect: ThinkingLevel | undefined,
+	): SelectList {
 		const list = new SelectList(
 			items,
 			Math.max(1, items.length),
@@ -102,7 +90,6 @@ export class ThinkingSelectorComponent extends Container implements Focusable {
 			list.setSelectedIndex(currentIndex);
 		}
 
-		// Keep current
 		list.setCurrentValue(this.currentLevel);
 		list.onSelect = (item) => this.onSelect(item.value as ThinkingLevel);
 		list.onCancel = () => this.onCancel();
@@ -118,7 +105,9 @@ export class ThinkingSelectorComponent extends Container implements Focusable {
 
 	private applyFilter(query: string): void {
 		const filtered = query ? this.filterItems(query) : this.allItems;
-		const selected = this.selectList.getSelectedItem()?.value as ThinkingLevel | undefined;
+		const selected = this.selectList.getSelectedItem()?.value as
+			| ThinkingLevel
+			| undefined;
 		const nextList = this.buildSelectList(filtered, selected);
 
 		this.children[this.selectListChildIndex] = nextList;

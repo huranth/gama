@@ -1,3 +1,5 @@
+// USER MESSAGE ----------------------------------------------------------------
+
 import {
 	type Component,
 	Container,
@@ -9,26 +11,38 @@ import {
 import { theme } from "../theme/theme.ts";
 import { DynamicBorder } from "./dynamic-border.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
+const MAX_VISIBLE = 10;
+
+const EMPTY_CANCEL_DELAY_MS = 100;
+
+// TYPES -----------------------------------------------------------------------
+
 interface UserMessageItem {
 	id: string;
 	text: string;
 	timestamp?: string;
 }
 
+// CLASSES ---------------------------------------------------------------------
+
 class UserMessageList implements Component {
 	private messages: UserMessageItem[] = [];
 	private selectedIndex = 0;
 	public onSelect?: (entryId: string) => void;
 	public onCancel?: () => void;
-	private maxVisible = 10;
 
 	constructor(messages: UserMessageItem[], initialSelectedId?: string) {
 		this.messages = messages;
 		const initialIndex = initialSelectedId
 			? messages.findIndex((message) => message.id === initialSelectedId)
 			: -1;
-		this.selectedIndex = initialIndex >= 0 ? initialIndex : Math.max(0, messages.length - 1);
+		this.selectedIndex =
+			initialIndex >= 0 ? initialIndex : Math.max(0, messages.length - 1);
 	}
+
+	// helpers --------------------------------------------------------------------
 
 	invalidate(): void {}
 
@@ -40,12 +54,12 @@ class UserMessageList implements Component {
 			return lines;
 		}
 
-		const halfVisible = Math.floor(this.maxVisible / 2);
+		const halfVisible = Math.floor(MAX_VISIBLE / 2);
 		const centered = this.selectedIndex - halfVisible;
-		const lastStart = this.messages.length - this.maxVisible;
+		const lastStart = this.messages.length - MAX_VISIBLE;
 
 		const startIndex = Math.max(0, Math.min(centered, lastStart));
-		const endIndex = Math.min(startIndex + this.maxVisible, this.messages.length);
+		const endIndex = Math.min(startIndex + MAX_VISIBLE, this.messages.length);
 
 		for (let i = startIndex; i < endIndex; i++) {
 			const message = this.messages[i];
@@ -56,7 +70,8 @@ class UserMessageList implements Component {
 			const cursor = isSelected ? theme.fg("accent", "> ") : "  ";
 			const maxMsgWidth = width - 2;
 			const truncatedMsg = truncateToWidth(normalizedMessage, maxMsgWidth);
-			const messageLine = cursor + (isSelected ? theme.bold(truncatedMsg) : truncatedMsg);
+			const messageLine =
+				cursor + (isSelected ? theme.bold(truncatedMsg) : truncatedMsg);
 
 			lines.push(messageLine);
 
@@ -82,10 +97,14 @@ class UserMessageList implements Component {
 		const kb = getKeybindings();
 		if (kb.matches(keyData, "tui.select.up")) {
 			this.selectedIndex =
-				this.selectedIndex === 0 ? this.messages.length - 1 : this.selectedIndex - 1;
+				this.selectedIndex === 0
+					? this.messages.length - 1
+					: this.selectedIndex - 1;
 		} else if (kb.matches(keyData, "tui.select.down")) {
 			this.selectedIndex =
-				this.selectedIndex === this.messages.length - 1 ? 0 : this.selectedIndex + 1;
+				this.selectedIndex === this.messages.length - 1
+					? 0
+					: this.selectedIndex + 1;
 		} else if (kb.matches(keyData, "tui.select.confirm")) {
 			const selected = this.messages[this.selectedIndex];
 			if (selected && this.onSelect) {
@@ -98,6 +117,8 @@ class UserMessageList implements Component {
 		}
 	}
 }
+
+// SELECTOR --------------------------------------------------------------------
 
 export class UserMessageSelectorComponent extends Container {
 	private messageList: UserMessageList;
@@ -113,14 +134,7 @@ export class UserMessageSelectorComponent extends Container {
 		this.addChild(new Spacer(1));
 		this.addChild(new Text(theme.bold("Fork from Message"), 1, 0));
 		this.addChild(
-			new Text(
-				theme.fg(
-					"muted",
-					"Select a user message to copy the active path up to that point into a new session",
-				),
-				1,
-				0,
-			),
+			new Text(theme.fg("muted", "Copies path into new session"), 1, 0),
 		);
 		this.addChild(new Spacer(1));
 		this.addChild(new DynamicBorder());
@@ -136,7 +150,7 @@ export class UserMessageSelectorComponent extends Container {
 		this.addChild(new DynamicBorder());
 
 		if (messages.length === 0) {
-			setTimeout(() => onCancel(), 100);
+			setTimeout(() => onCancel(), EMPTY_CANCEL_DELAY_MS);
 		}
 	}
 

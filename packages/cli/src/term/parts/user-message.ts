@@ -1,33 +1,36 @@
+// USER MESSAGE ----------------------------------------------------------------
+
 import {
 	type Color,
 	Container,
-	colorToOklch,
 	Markdown,
 	type MarkdownTheme,
 	mixColors,
 	padLine,
-	parseColor,
 	type TuiMouseEvent,
 	truncateToWidth,
 	visibleWidth,
 } from "@huranth/gama-tui";
 import type { MarkdownTransformer } from "../../core/ext/types.ts";
-import { getMarkdownTheme, type ThemeStyle, theme } from "../theme/theme.ts";
+import { errorMessage as toErrorMessage } from "../../utils/errors.ts";
+import { type ThemeStyle, theme } from "../theme/theme.ts";
+import { stripTrailingSpaces } from "./card.ts";
 import { createMarkdownTransform } from "./markdown-transform.ts";
+import {
+	OSC133_ZONE_END,
+	OSC133_ZONE_FINAL,
+	OSC133_ZONE_START,
+} from "./osc.ts";
 
-const OSC133_ZONE_START = "\x1b]133;A\x07";
-
-const OSC133_ZONE_END = "\x1b]133;B\x07";
-
-const OSC133_ZONE_FINAL = "\x1b]133;C\x07";
+// CONSTANTS -------------------------------------------------------------------
 
 const PROMPT_PAD_ROWS = 2;
 
-const PROMPT_INK_ON_LIGHT = "#16210f";
-
-const PROMPT_INK_ON_DARK = "#e8f6e0";
+const SUMMARY_MIX_AMOUNT = 0.35;
 
 export const PROMPT_SUMMARY_MIN_WORDS = 100;
+
+// TYPES -----------------------------------------------------------------------
 
 export interface PromptSummaryConfig {
 	enabled: boolean;
@@ -36,12 +39,18 @@ export interface PromptSummaryConfig {
 	requestRender?: () => void;
 }
 
+// summary state
+
 type PromptSummaryState = "idle" | "loading" | "ready" | "error";
+
+// prompt cache
 
 interface PromptCache {
 	width: number;
 	lines: string[];
 }
+
+// summary cache
 
 interface SummaryCache extends PromptCache {
 	state: PromptSummaryState;
@@ -49,15 +58,13 @@ interface SummaryCache extends PromptCache {
 	error: string;
 }
 
-// Trim spaces
-function stripTrailingSpaces(line: string): string {
-	return line.replace(/ +((?:\x1b\[[0-9;]*m)*)$/, "$1");
-}
+// prompt ink
 
 function promptInk(): Color {
-	const { l } = colorToOklch(theme.colors.promptBg);
-	return parseColor(l > 0.6 ? PROMPT_INK_ON_LIGHT : PROMPT_INK_ON_DARK);
+	return theme.colors.promptText;
 }
+
+// word count
 
 function wordCount(text: string): number {
 	const trimmed = text.trim();
@@ -74,6 +81,8 @@ function wordCount(text: string): number {
 
 	return trimmed.split(/\s+/).length;
 }
+
+// MESSAGE ---------------------------------------------------------------------
 
 export class UserMessageComponent extends Container {
 	private text: string;
@@ -94,7 +103,6 @@ export class UserMessageComponent extends Container {
 
 	constructor(
 		text: string,
-		_markdownTheme: MarkdownTheme = getMarkdownTheme(),
 		outputPad = 1,
 		markdownTransformers: readonly MarkdownTransformer[] = [],
 	) {
@@ -110,6 +118,8 @@ export class UserMessageComponent extends Container {
 		this.summaryCache = undefined;
 		super.invalidate();
 	}
+
+	// writer ---------------------------------------------------------------------
 
 	setOutputPad(padding: number): void {
 		this.outputPad = padding;
@@ -128,8 +138,13 @@ export class UserMessageComponent extends Container {
 		this.rebuild();
 	}
 
+	// reader ---------------------------------------------------------------------
+
 	private get summaryEligible(): boolean {
-		return Boolean(this.summary?.enabled) && wordCount(this.text) > PROMPT_SUMMARY_MIN_WORDS;
+		return (
+			Boolean(this.summary?.enabled) &&
+			wordCount(this.text) > PROMPT_SUMMARY_MIN_WORDS
+		);
 	}
 
 	private rebuild(): void {
@@ -157,20 +172,34 @@ export class UserMessageComponent extends Container {
 			italic: (text) => theme.italic(text),
 			underline: (text) => text,
 			strikethrough: (text) => theme.strikethrough(text),
-			highlightCode: (code) => code.split("\n").map((line) => this.ink(line)),
+			highlightCode: (code) =>
+				code.split("\n").map((line) => this.ink(line)),
 		};
 	}
 
-	private band(line: string, width: number, bg: Color = theme.colors.promptBg): string {
-		const text = padLine(truncateToWidth(stripTrailingSpaces(line), width, ""), width);
+	private band(
+		line: string,
+		width: number,
+		bg: Color = theme.colors.promptBg,
+	): string {
+		const text = padLine(
+			truncateToWidth(stripTrailingSpaces(line), width, ""),
+			width,
+		);
 		return text
 			.split("\x1b[0m")
 			.map((segment) => theme.style(segment, { bg }))
 			.join("\x1b[0m");
 	}
 
+	// math -----------------------------------------------------------------------
+
 	private summaryBackground(): Color {
-		return mixColors(theme.colors.promptBg, parseColor("#ffffff"), 0.35);
+		return mixColors(
+			theme.colors.promptBg,
+			theme.colors.text,
+			SUMMARY_MIX_AMOUNT,
+		);
 	}
 
 	private renderPromptLines(width: number): string[] {
@@ -187,13 +216,21 @@ export class UserMessageComponent extends Container {
 			{
 				preserveOrderedListMarkers: true,
 				preserveBackslashEscapes: true,
-				transform: createMarkdownTransform("user", false, this.markdownTransformers),
+				transform: createMarkdownTransform(
+					"user",
+					false,
+					this.markdownTransformers,
+				),
 			},
 		).render(width);
 
 		this.promptCache = { width, lines };
 		return lines;
 	}
+
+	// ----------------------------------------------------------------------------
+	// INTERNAL HELPERS
+	// ----------------------------------------------------------------------------
 
 	private buttonLabel(): string {
 		if (this.summaryState === "loading") return "Generating...";
@@ -215,24 +252,33 @@ export class UserMessageComponent extends Container {
 	private buildSummaryLines(width: number): string[] {
 		const indent = " ".repeat(this.outputPad);
 		const clip = (line: string) =>
-			indent + truncateToWidth(line, Math.max(0, width - this.outputPad), "...");
+			indent +
+			truncateToWidth(line, Math.max(0, width - this.outputPad), "...");
 
 		switch (this.summaryState) {
 			case "loading":
-				return [clip(this.ink("Writing summary...", { dim: true }))];
+				return [clip(this.ink("Writing summary", { dim: true }))];
 
 			case "error": {
 				const detail = (this.summaryError.split("\n")[0] ?? "").trim();
 				return [
 					clip(this.ink("Summary failed", { bold: true })),
-					clip(this.ink(detail || "click Retry to try again", { dim: true })),
+					clip(
+						this.ink(detail || "Click Retry to try again", { dim: true }),
+					),
 				];
 			}
 
 			case "ready":
-				return new Markdown(this.summaryText, this.outputPad, 0, this.promptMarkdownTheme(), {
-					color: (content: string) => this.ink(content),
-				}).render(width);
+				return new Markdown(
+					this.summaryText,
+					this.outputPad,
+					0,
+					this.promptMarkdownTheme(),
+					{
+						color: (content: string) => this.ink(content),
+					},
+				).render(width);
 
 			default:
 				return [];
@@ -287,7 +333,7 @@ export class UserMessageComponent extends Container {
 		} catch (error) {
 			if (run !== this.summaryRun) return;
 			this.summaryState = "error";
-			this.summaryError = error instanceof Error ? error.message : String(error);
+			this.summaryError = toErrorMessage(error);
 			this.canvasOpen = true;
 		} finally {
 			if (this.summaryAbort === controller) this.summaryAbort = undefined;
@@ -299,7 +345,10 @@ export class UserMessageComponent extends Container {
 	private activateButton(): void {
 		if (this.summaryState === "loading") return;
 
-		if (this.summaryState === "ready" || (this.summaryState === "error" && this.summaryText)) {
+		if (
+			this.summaryState === "ready" ||
+			(this.summaryState === "error" && this.summaryText)
+		) {
 			this.canvasOpen = !this.canvasOpen;
 			this.requestRender();
 			return;
@@ -313,7 +362,9 @@ export class UserMessageComponent extends Container {
 		else this.invalidate();
 	}
 
-	override handleMouse(event: TuiMouseEvent): ReturnType<Container["handleMouse"]> {
+	override handleMouse(
+		event: TuiMouseEvent,
+	): ReturnType<Container["handleMouse"]> {
 		if (this.summaryEligible) {
 			const target = {
 				component: this,
@@ -323,7 +374,9 @@ export class UserMessageComponent extends Container {
 				height: event.height,
 			};
 			const labelWidth = visibleWidth(this.buttonLabel());
-			const onButton = event.y === this.buttonRow && event.x >= event.width - labelWidth - 1;
+			const onButton =
+				event.y === this.buttonRow &&
+				event.x >= event.width - labelWidth - 1;
 
 			if (
 				onButton &&
@@ -353,8 +406,12 @@ export class UserMessageComponent extends Container {
 	}
 
 	override render(width: number): string[] {
-		const padding = Array.from({ length: PROMPT_PAD_ROWS }, () => this.band("", width));
-		const body = this.renderPromptLines(width).map((line) => this.band(line, width));
+		const padding = Array.from({ length: PROMPT_PAD_ROWS }, () =>
+			this.band("", width),
+		);
+		const body = this.renderPromptLines(width).map((line) =>
+			this.band(line, width),
+		);
 		const lines = [...padding, ...body, this.band("", width)];
 
 		this.buttonRow = -1;
@@ -383,7 +440,8 @@ export class UserMessageComponent extends Container {
 
 		if (lines.length === 0) return lines;
 		lines[0] = OSC133_ZONE_START + lines[0];
-		lines[lines.length - 1] = OSC133_ZONE_END + OSC133_ZONE_FINAL + lines[lines.length - 1];
+		lines[lines.length - 1] =
+			OSC133_ZONE_END + OSC133_ZONE_FINAL + lines[lines.length - 1];
 		return lines;
 	}
 }

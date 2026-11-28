@@ -1,9 +1,15 @@
+// VISUAL TRUNCATE -------------------------------------------------------------
+
 import { type Component, Text, truncateToWidth } from "@huranth/gama-tui";
+
+// truncate result
 
 export interface VisualTruncateResult {
 	visualLines: string[];
 	skippedCount: number;
 }
+
+// preview options
 
 export interface VisualLinePreviewOptions {
 	text: string;
@@ -11,6 +17,8 @@ export interface VisualLinePreviewOptions {
 	keep: "start" | "end";
 	formatHint: (hidden: number) => string;
 }
+
+// TRUNCATION ------------------------------------------------------------------
 
 export function truncateToVisualLines(
 	text: string,
@@ -39,6 +47,8 @@ export function truncateToVisualLines(
 	return { visualLines, skippedCount };
 }
 
+// line preview
+
 export class VisualLinePreview implements Component {
 	private options: VisualLinePreviewOptions;
 	private cachedWidth: number | undefined;
@@ -66,7 +76,13 @@ export class VisualLinePreview implements Component {
 
 	private buildLines(width: number): string[] {
 		const { text, maxVisualLines, keep, formatHint } = this.options;
-		const preview = truncateToVisualLines(text, maxVisualLines, width, 0, keep);
+		const preview = truncateToVisualLines(
+			text,
+			maxVisualLines,
+			width,
+			0,
+			keep,
+		);
 		const lines = preview.visualLines;
 		if (preview.skippedCount === 0) return lines;
 
