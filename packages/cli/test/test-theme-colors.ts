@@ -1,13 +1,22 @@
-// Manual tool
+// THEME COLORS ----------------------------------------------------------------
+
 import fs from "fs";
 import { initTheme, theme } from "../src/term/theme/theme.ts";
+
+// hex rgb
 
 function hexToRgb(hex: string): [number, number, number] {
 	const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
 	return result
-		? [parseInt(result[1], 16), parseInt(result[2], 16), parseInt(result[3], 16)]
+		? [
+				parseInt(result[1], 16),
+				parseInt(result[2], 16),
+				parseInt(result[3], 16),
+			]
 		: [0, 0, 0];
 }
+
+// rgb hex
 
 function rgbToHex(r: number, g: number, b: number): string {
 	return (
@@ -21,6 +30,8 @@ function rgbToHex(r: number, g: number, b: number): string {
 			.join("")
 	);
 }
+
+// rgb hsl
 
 function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
 	r /= 255;
@@ -49,6 +60,8 @@ function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
 	return [h, s, l];
 }
 
+// hsl rgb
+
 function hslToRgb(h: number, s: number, l: number): [number, number, number] {
 	let r: number, g: number, b: number;
 	if (s === 0) {
@@ -71,6 +84,8 @@ function hslToRgb(h: number, s: number, l: number): [number, number, number] {
 	return [Math.round(r * 255), Math.round(g * 255), Math.round(b * 255)];
 }
 
+// get luminance
+
 function getLuminance(r: number, g: number, b: number): number {
 	const lin = (c: number) => {
 		c = c / 255;
@@ -79,6 +94,8 @@ function getLuminance(r: number, g: number, b: number): number {
 	return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
 }
 
+// get contrast
+
 function getContrast(rgb: [number, number, number], bgLum: number): number {
 	const fgLum = getLuminance(...rgb);
 	const lighter = Math.max(fgLum, bgLum);
@@ -86,7 +103,13 @@ function getContrast(rgb: [number, number, number], bgLum: number): number {
 	return (lighter + 0.05) / (darker + 0.05);
 }
 
-function adjustColorToContrast(hex: string, targetContrast: number, againstWhite: boolean): string {
+// color contrast
+
+function adjustColorToContrast(
+	hex: string,
+	targetContrast: number,
+	againstWhite: boolean,
+): string {
 	const rgb = hexToRgb(hex);
 	const [h, s] = rgbToHsl(...rgb);
 	const bgLum = againstWhite ? 1.0 : 0.0;
@@ -112,12 +135,18 @@ function adjustColorToContrast(hex: string, targetContrast: number, againstWhite
 	return rgbToHex(...hslToRgb(h, s, finalL));
 }
 
+// fg ansi
+
 function fgAnsi(hex: string): string {
 	const rgb = hexToRgb(hex);
 	return `\x1b[38;2;${rgb[0]};${rgb[1]};${rgb[2]}m`;
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 const reset = "\x1b[0m";
+
+// cmd contrast
 
 function cmdContrast(targetContrast: number): void {
 	const baseColors = {
@@ -136,7 +165,8 @@ function cmdContrast(targetContrast: number): void {
 		const rgb = hexToRgb(adjusted);
 		const contrast = getContrast(rgb, 1.0);
 		console.log(
-			`  ${name.padEnd(8)} ${fgAnsi(adjusted)}Sample${reset}  ${adjusted}  (${contrast.toFixed(2)}:1)`,
+			`  ${name.padEnd(8)} ${fgAnsi(adjusted)}Sample${reset}  ${adjusted}  ` +
+				`(${contrast.toFixed(2)}:1)`,
 		);
 	}
 
@@ -146,10 +176,13 @@ function cmdContrast(targetContrast: number): void {
 		const rgb = hexToRgb(adjusted);
 		const contrast = getContrast(rgb, 0.0);
 		console.log(
-			`  ${name.padEnd(8)} ${fgAnsi(adjusted)}Sample${reset}  ${adjusted}  (${contrast.toFixed(2)}:1)`,
+			`  ${name.padEnd(8)} ${fgAnsi(adjusted)}Sample${reset}  ${adjusted}  ` +
+				`(${contrast.toFixed(2)}:1)`,
 		);
 	}
 }
+
+// cmd test
 
 function cmdTest(filePath: string): void {
 	if (!fs.existsSync(filePath)) {
@@ -177,6 +210,8 @@ function cmdTest(filePath: string): void {
 	}
 }
 
+// cmd theme
+
 function cmdTheme(themeName: string): void {
 	process.env.COLORTERM = "truecolor";
 	initTheme(themeName);
@@ -184,12 +219,18 @@ function cmdTheme(themeName: string): void {
 	const parseAnsiRgb = (ansi: string): [number, number, number] | null => {
 		const match = ansi.match(/38;2;(\d+);(\d+);(\d+)/);
 		return match
-			? [parseInt(match[1], 10), parseInt(match[2], 10), parseInt(match[3], 10)]
+			? [
+					parseInt(match[1], 10),
+					parseInt(match[2], 10),
+					parseInt(match[3], 10),
+				]
 			: null;
 	};
 
 	const getContrastVsWhite = (colorName: string): string => {
-		const ansi = theme.getFgAnsi(colorName as Parameters<typeof theme.getFgAnsi>[0]);
+		const ansi = theme.getFgAnsi(
+			colorName as Parameters<typeof theme.getFgAnsi>[0],
+		);
 		const rgb = parseAnsiRgb(ansi);
 		if (!rgb) return "(default)";
 		const ratio = getContrast(rgb, 1.0);
@@ -198,7 +239,9 @@ function cmdTheme(themeName: string): void {
 	};
 
 	const getContrastVsBlack = (colorName: string): string => {
-		const ansi = theme.getFgAnsi(colorName as Parameters<typeof theme.getFgAnsi>[0]);
+		const ansi = theme.getFgAnsi(
+			colorName as Parameters<typeof theme.getFgAnsi>[0],
+		);
 		const rgb = parseAnsiRgb(ansi);
 		if (!rgb) return "(default)";
 		const ratio = getContrast(rgb, 0.0);
@@ -207,10 +250,15 @@ function cmdTheme(themeName: string): void {
 	};
 
 	const logColor = (name: string): void => {
-		const sample = theme.fg(name as Parameters<typeof theme.fg>[0], "Sample text");
+		const sample = theme.fg(
+			name as Parameters<typeof theme.fg>[0],
+			"Sample text",
+		);
 		const cw = getContrastVsWhite(name);
 		const cb = getContrastVsBlack(name);
-		console.log(`${name.padEnd(20)} ${sample}  white: ${cw.padEnd(12)} black: ${cb}`);
+		console.log(
+			`${name.padEnd(20)} ${sample}  white: ${cw.padEnd(12)} black: ${cb}`,
+		);
 	};
 
 	console.log(`\n${themeName} theme (WCAG AA = 4.5:1)`);
@@ -243,13 +291,20 @@ function cmdTheme(themeName: string): void {
 	["toolDiffAdded", "toolDiffRemoved", "toolDiffContext"].forEach(logColor);
 
 	console.log("\nThinking");
-	["thinkingOff", "thinkingMinimal", "thinkingLow", "thinkingMedium", "thinkingHigh"].forEach(
-		logColor,
-	);
+	[
+		"thinkingOff",
+		"thinkingMinimal",
+		"thinkingLow",
+		"thinkingMedium",
+		"thinkingHigh",
+	].forEach(logColor);
 
 	console.log("\nBackgrounds");
 	console.log("userMessageBg:", theme.bg("userMessageBg", " Sample "));
-	const searchMatch = theme.bg("searchMatchBg", theme.fg("searchMatchText", " Sample "));
+	const searchMatch = theme.bg(
+		"searchMatchBg",
+		theme.fg("searchMatchText", " Sample "),
+	);
 	console.log("searchMatch:", searchMatch);
 	console.log("searchCurrentMatch:", theme.bold(theme.inverse(searchMatch)));
 	console.log("toolPendingBg:", theme.bg("toolPendingBg", " Sample "));
@@ -268,7 +323,10 @@ if (cmd === "contrast") {
 	cmdTheme(cmd);
 } else {
 	console.log("Usage (from packages/cli):");
-	console.log("  node --import ./src/dev/source-resolver.ts test/test-theme-colors.ts <command>");
+	console.log(
+		"  node --import ./src/dev/source-resolver.ts test/test-theme-colors.ts " +
+			"<command>",
+	);
 	console.log("");
 	console.log("Commands:");
 	console.log("  light|dark     Test built-in theme");

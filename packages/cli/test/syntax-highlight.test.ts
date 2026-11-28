@@ -1,3 +1,5 @@
+// SYNTAX HIGHLIGHT ------------------------------------------------------------
+
 import { resetCapabilitiesCache, setCapabilities } from "@huranth/gama-tui";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { highlightCode, initTheme, theme } from "../src/term/theme/theme.ts";
@@ -7,6 +9,8 @@ import {
 	renderHighlightedHtml,
 	supportsLanguage,
 } from "../src/utils/syntax-highlight.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const eagerLanguages = [
 	"python",
@@ -34,17 +38,24 @@ const eagerLanguagesLoadedAtStartup = eagerLanguages.every(supportsLanguage);
 const uncommonLanguageLoadedAtStartup = supportsLanguage("ada");
 
 describe("syntax highlight renderer", () => {
-	it("loads the twenty most common languages at startup and defers the rest", async () => {
-		expect(eagerLanguagesLoadedAtStartup).toBe(true);
-		expect(uncommonLanguageLoadedAtStartup).toBe(false);
-		await loadAllHighlightLanguages();
-		expect(supportsLanguage("ada")).toBe(true);
-	});
+	it(
+		"loads the twenty most common languages " +
+			"at startup and defers the rest",
+		async () => {
+			expect(eagerLanguagesLoadedAtStartup).toBe(true);
+			expect(uncommonLanguageLoadedAtStartup).toBe(false);
+			await loadAllHighlightLanguages();
+			expect(supportsLanguage("ada")).toBe(true);
+		},
+	);
 
 	it("renders highlighted spans with the provided theme", () => {
-		const rendered = renderHighlightedHtml('<span class="hljs-keyword">const</span> value', {
-			keyword: (text) => `[keyword:${text}]`,
-		});
+		const rendered = renderHighlightedHtml(
+			'<span class="hljs-keyword">const</span> value',
+			{
+				keyword: (text) => `[keyword:${text}]`,
+			},
+		);
 		expect(rendered).toBe("[keyword:const] value");
 	});
 
@@ -58,7 +69,8 @@ describe("syntax highlight renderer", () => {
 	it("inherits parent formatting for unmapped nested scopes", () => {
 		const interpolation = "$" + "{x}";
 		const rendered = renderHighlightedHtml(
-			`<span class="hljs-string">a<span class="hljs-subst">${interpolation}</span>b</span>`,
+			`<span class="hljs-string">a<span ` +
+				`class="hljs-subst">${interpolation}</span>b</span>`,
 			{
 				string: (text) => `[string:${text}]`,
 			},
@@ -68,7 +80,8 @@ describe("syntax highlight renderer", () => {
 
 	it("keeps parent formatting across unscoped nested spans", () => {
 		const rendered = renderHighlightedHtml(
-			'<span class="hljs-string">a<span class="language-xml">b</span>c</span>',
+			'<span class="hljs-string">a<span ' +
+				'class="language-xml">b</span>c</span>',
 			{
 				string: (text) => `[string:${text}]`,
 			},
@@ -104,19 +117,24 @@ describe("theme syntax highlighting", () => {
 	it("colors diff additions and deletions in fenced diff blocks", () => {
 		const lines = highlightCode("-old\n+new\n", "diff");
 
-		expect(lines[0]).toBe(`${theme.getFgAnsi("toolDiffRemoved")}-old\x1b[39m`);
+		expect(lines[0]).toBe(
+			`${theme.getFgAnsi("toolDiffRemoved")}-old\x1b[39m`,
+		);
 		expect(lines[1]).toBe(`${theme.getFgAnsi("toolDiffAdded")}+new\x1b[39m`);
 	});
 
-	it("keeps cli-highlight default styled scopes mapped to theme styles", () => {
-		expect(highlightCode("const re = /foo+/gi;", "javascript")[0]).toContain(
-			`${theme.getFgAnsi("syntaxString")}/foo+/gi\x1b[39m`,
-		);
-		expect(highlightCode("@decorator", "python")[0]).toBe(
-			`${theme.getFgAnsi("muted")}@decorator\x1b[39m`,
-		);
-		expect(highlightCode("<div></div>", "html")[0]).toContain(
-			`${theme.getFgAnsi("syntaxKeyword")}div\x1b[39m`,
-		);
-	});
+	it(
+		"keeps cli-highlight default styled " + "scopes mapped to theme styles",
+		() => {
+			expect(
+				highlightCode("const re = /foo+/gi;", "javascript")[0],
+			).toContain(`${theme.getFgAnsi("syntaxString")}/foo+/gi\x1b[39m`);
+			expect(highlightCode("@decorator", "python")[0]).toBe(
+				`${theme.getFgAnsi("muted")}@decorator\x1b[39m`,
+			);
+			expect(highlightCode("<div></div>", "html")[0]).toContain(
+				`${theme.getFgAnsi("syntaxKeyword")}div\x1b[39m`,
+			);
+		},
+	);
 });

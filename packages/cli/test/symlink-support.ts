@@ -1,8 +1,13 @@
+// SYMLINK SUPPORT -------------------------------------------------------------
+
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-export const DIRECTORY_LINK_TYPE = process.platform === "win32" ? "junction" : "dir";
+export const DIRECTORY_LINK_TYPE =
+	process.platform === "win32" ? "junction" : "dir";
+
+// file symlinks
 
 function probeFileSymlinks(): boolean {
 	const dir = mkdtempSync(join(tmpdir(), "gama-symlink-probe-"));

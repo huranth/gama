@@ -1,3 +1,5 @@
+// THEME CONTROLLER ------------------------------------------------------------
+
 import type { TerminalColors, TUI } from "@huranth/gama-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SettingsStore } from "../src/core/settings.ts";
@@ -10,6 +12,8 @@ import {
 } from "../src/term/theme/theme.ts";
 import { InteractiveThemeController } from "../src/term/theme/theme-controller.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const DARK: TerminalColors = {
 	foreground: { r: 248, g: 248, b: 242 },
 	background: { r: 40, g: 42, b: 54 },
@@ -19,23 +23,34 @@ const LIGHT: TerminalColors = {
 	background: { r: 250, g: 250, b: 250 },
 };
 
-type ColorQueryOptions = { timeoutMs: number; onLateReply?: (colors: TerminalColors) => void };
+// TYPES -----------------------------------------------------------------------
+
+type ColorQueryOptions = {
+	timeoutMs: number;
+	onLateReply?: (colors: TerminalColors) => void;
+};
+
+// create ui
 
 function createUi() {
 	const queryTerminalColors = vi.fn(
 		async (_options: ColorQueryOptions): Promise<TerminalColors> => ({}),
 	);
 	const setTerminalColorSchemeNotifications = vi.fn();
-	let terminalColorSchemeListener: ((terminalTheme: TerminalTheme) => void) | undefined;
+	let terminalColorSchemeListener:
+		| ((terminalTheme: TerminalTheme) => void)
+		| undefined;
 	const unsubscribeTerminalColorScheme = vi.fn();
 	const ui = {
 		invalidate: vi.fn(),
 		requestRender: vi.fn(),
 		setTerminalColorSchemeNotifications,
-		onTerminalColorSchemeChange: vi.fn((listener: (terminalTheme: TerminalTheme) => void) => {
-			terminalColorSchemeListener = listener;
-			return unsubscribeTerminalColorScheme;
-		}),
+		onTerminalColorSchemeChange: vi.fn(
+			(listener: (terminalTheme: TerminalTheme) => void) => {
+				terminalColorSchemeListener = listener;
+				return unsubscribeTerminalColorScheme;
+			},
+		),
 		queryTerminalColors,
 	} as unknown as TUI;
 	return {
@@ -47,6 +62,8 @@ function createUi() {
 			terminalColorSchemeListener?.(terminalTheme),
 	};
 }
+
+// create controller
 
 function createController(
 	ui: TUI,
@@ -60,6 +77,8 @@ function createController(
 		initialThemeSetting,
 	});
 }
+
+// flush
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -88,27 +107,35 @@ describe("InteractiveThemeController", () => {
 		expect(flushSettings).not.toHaveBeenCalled();
 	});
 
-	it("applies the theme immediately and lets startup wait for the colors", async () => {
-		const { ui, queryTerminalColors } = createUi();
-		let answer: (colors: TerminalColors) => void = () => {};
-		queryTerminalColors.mockReturnValue(
-			new Promise((resolve) => {
-				answer = resolve;
-			}),
-		);
-		const controller = createController(ui, () => SettingsStore.inMemory(), "system");
-		controller.applyFromSettings();
+	it(
+		"applies the theme immediately and " + "lets startup wait for the colors",
+		async () => {
+			const { ui, queryTerminalColors } = createUi();
+			let answer: (colors: TerminalColors) => void = () => {};
+			queryTerminalColors.mockReturnValue(
+				new Promise((resolve) => {
+					answer = resolve;
+				}),
+			);
+			const controller = createController(
+				ui,
+				() => SettingsStore.inMemory(),
+				"system",
+			);
+			controller.applyFromSettings();
 
-		expect(theme.name).toBe("system");
-		expect(theme.getFgAnsi("error")).toBe("\x1b[39m");
+			expect(theme.name).toBe("system");
+			expect(theme.getFgAnsi("error")).toBe("\x1b[39m");
 
-		answer(DARK);
-		await controller.waitForTerminalColors();
-		expect(theme.getFgAnsi("error")).toMatch(/^\x1b\[38;/);
-	});
+			answer(DARK);
+			await controller.waitForTerminalColors();
+			expect(theme.getFgAnsi("error")).toMatch(/^\x1b\[38;/);
+		},
+	);
 
 	it(
-		"falls back to palette indices, then applies colors that " + "arrive after the timeout",
+		"falls back to palette indices, then applies colors that " +
+			"arrive after the timeout",
 		async () => {
 			const { ui, queryTerminalColors } = createUi();
 			let lateReply: (colors: TerminalColors) => void = () => {};
@@ -116,7 +143,11 @@ describe("InteractiveThemeController", () => {
 				lateReply = options.onLateReply!;
 				return {};
 			});
-			const controller = createController(ui, () => SettingsStore.inMemory(), "system");
+			const controller = createController(
+				ui,
+				() => SettingsStore.inMemory(),
+				"system",
+			);
 			controller.applyFromSettings();
 			await flush();
 			expect(theme.getFgAnsi("error")).toBe("\x1b[38;5;1m");
@@ -126,32 +157,44 @@ describe("InteractiveThemeController", () => {
 		},
 	);
 
-	it("re-queries the colors on appearance changes and lets them decide", async () => {
-		const {
-			ui,
-			queryTerminalColors,
-			setTerminalColorSchemeNotifications,
-			emitTerminalColorScheme,
-		} = createUi();
-		queryTerminalColors.mockResolvedValue(LIGHT);
-		const controller = createController(ui, () => SettingsStore.inMemory(), "light/dark");
-		controller.applyFromSettings();
-		expect(setTerminalColorSchemeNotifications).toHaveBeenCalledWith(true);
-		await flush();
-		expect(theme.name).toBe("light");
+	it(
+		"re-queries the colors on appearance " + "changes and lets them decide",
+		async () => {
+			const {
+				ui,
+				queryTerminalColors,
+				setTerminalColorSchemeNotifications,
+				emitTerminalColorScheme,
+			} = createUi();
+			queryTerminalColors.mockResolvedValue(LIGHT);
+			const controller = createController(
+				ui,
+				() => SettingsStore.inMemory(),
+				"light/dark",
+			);
+			controller.applyFromSettings();
+			expect(setTerminalColorSchemeNotifications).toHaveBeenCalledWith(true);
+			await flush();
+			expect(theme.name).toBe("light");
 
-		queryTerminalColors.mockResolvedValue(DARK);
-		emitTerminalColorScheme("light");
-		await flush();
-		expect(theme.name).toBe("dark");
-	});
+			queryTerminalColors.mockResolvedValue(DARK);
+			emitTerminalColorScheme("light");
+			await flush();
+			expect(theme.name).toBe("dark");
+		},
+	);
 
 	it(
-		"uses the reported scheme for the system theme when the " + "terminal reports no colors",
+		"uses the reported scheme for the system theme when the " +
+			"terminal reports no colors",
 		async () => {
 			vi.stubEnv("COLORFGBG", "");
 			const { ui, emitTerminalColorScheme } = createUi();
-			const controller = createController(ui, () => SettingsStore.inMemory(), "system");
+			const controller = createController(
+				ui,
+				() => SettingsStore.inMemory(),
+				"system",
+			);
 			controller.applyFromSettings();
 			await flush();
 			expect(theme.appearance).toBe("dark");
@@ -164,7 +207,9 @@ describe("InteractiveThemeController", () => {
 
 	it("re-renders only when the reported colors change", async () => {
 		const { ui, queryTerminalColors } = createUi();
-		const controller = createController(ui, () => SettingsStore.inMemory({ theme: "dark" }));
+		const controller = createController(ui, () =>
+			SettingsStore.inMemory({ theme: "dark" }),
+		);
 		const query = async (colors: TerminalColors) => {
 			queryTerminalColors.mockResolvedValue(colors);
 			controller.applyFromSettings();
@@ -178,8 +223,11 @@ describe("InteractiveThemeController", () => {
 	});
 
 	it("disables terminal appearance updates when disposed", async () => {
-		const { ui, setTerminalColorSchemeNotifications, unsubscribeTerminalColorScheme } =
-			createUi();
+		const {
+			ui,
+			setTerminalColorSchemeNotifications,
+			unsubscribeTerminalColorScheme,
+		} = createUi();
 		const controller = createController(ui, () =>
 			SettingsStore.inMemory({ theme: "light/dark" }),
 		);
@@ -188,7 +236,9 @@ describe("InteractiveThemeController", () => {
 
 		controller.dispose();
 
-		expect(setTerminalColorSchemeNotifications).toHaveBeenLastCalledWith(false);
+		expect(setTerminalColorSchemeNotifications).toHaveBeenLastCalledWith(
+			false,
+		);
 		expect(unsubscribeTerminalColorScheme).toHaveBeenCalledOnce();
 	});
 

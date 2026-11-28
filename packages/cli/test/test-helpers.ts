@@ -1,8 +1,23 @@
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+// TEST HELPERS ----------------------------------------------------------------
+
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { Runner } from "@huranth/gama-agent-core";
-import { registerFauxProvider, streamSimple } from "@huranth/gama-ai/compat";
+import {
+	registerFauxProvider,
+	streamSimple,
+	type Usage,
+} from "@huranth/gama-ai/compat";
+import type { Container } from "@huranth/gama-tui";
+import { ENV_AGENT_DIR } from "../src/config.ts";
 import { createEventBus } from "../src/core/event-bus.ts";
 import type {
 	Extension,
@@ -10,28 +25,44 @@ import type {
 	InlineExtension,
 	LoadExtensionsResult,
 } from "../src/core/ext/index.ts";
-import { createExtensionRuntime, loadExtensionFromFactory } from "../src/core/ext/loader.ts";
+import {
+	createExtensionRuntime,
+	loadExtensionFromFactory,
+} from "../src/core/ext/loader.ts";
 import type { ResourceLoader } from "../src/core/resource-loader.ts";
 import { RunSession } from "../src/core/session/session.ts";
 import { SessionStore } from "../src/core/sessions.ts";
 import { SettingsStore } from "../src/core/settings.ts";
 import { AuthStorage } from "../src/core/vault.ts";
 import { createCodingTools } from "../src/index.ts";
-import { createModelRegistry, getModelRuntime } from "./model-run-test-utils.ts";
+import { stripAnsi } from "../src/utils/ansi.ts";
+import {
+	createModelRegistry,
+	getModelRuntime,
+} from "./model-run-test-utils.ts";
 
-export const API_KEY = process.env.ANTHROPIC_API_KEY;
+// CONSTANTS -------------------------------------------------------------------
 
-// Env override
-const AUTH_PATH = process.env.GAMA_TEST_AUTH_FILE ?? join(homedir(), ".gama", "agent", "auth.json");
+const AUTH_PATH =
+	process.env.GAMA_TEST_AUTH_FILE ??
+	join(homedir(), ".gama", "agent", "auth.json");
+
+// TYPES -----------------------------------------------------------------------
 
 type ApiKeyCredential = {
 	type: "api_key";
 	key: string;
 };
 
+// auth credential
+
 type AuthCredential = ApiKeyCredential;
 
+// storage data
+
 type AuthStorageData = Record<string, AuthCredential>;
+
+// auth storage
 
 function loadAuthStorage(): AuthStorageData {
 	if (!existsSync(AUTH_PATH)) {
@@ -45,7 +76,11 @@ function loadAuthStorage(): AuthStorageData {
 	}
 }
 
-export async function resolveApiKey(provider: string): Promise<string | undefined> {
+// api key
+
+export async function resolveApiKey(
+	provider: string,
+): Promise<string | undefined> {
 	const storage = loadAuthStorage();
 	const entry = storage[provider];
 
@@ -58,20 +93,25 @@ export async function resolveApiKey(provider: string): Promise<string | undefine
 	return undefined;
 }
 
-export function hasAuthForProvider(provider: string): boolean {
-	const storage = loadAuthStorage();
-	return provider in storage;
+// temp session
+
+export function createTempFile(prefix: string): {
+	file: string;
+	dir: string;
+} {
+	const dir = mkdtempSync(join(tmpdir(), prefix));
+	const file = join(dir, "session.jsonl");
+	writeFileSync(file, "\n");
+	return { file, dir };
 }
 
-export const GAMA_AGENT_DIR = dirname(AUTH_PATH);
-
-export function getRealAuthStorage(): AuthStorage {
-	return AuthStorage.create(AUTH_PATH);
-}
+// user msg
 
 export function userMsg(text: string) {
 	return { role: "user" as const, content: text, timestamp: Date.now() };
 }
+
+// assistant msg
 
 export function assistantMsg(text: string) {
 	return {
@@ -93,6 +133,8 @@ export function assistantMsg(text: string) {
 	};
 }
 
+// file roles
+
 export function readSessionFileRoles(file: string): string[] {
 	return readFileSync(file, "utf-8")
 		.trim()
@@ -103,13 +145,16 @@ export function readSessionFileRoles(file: string): string[] {
 		});
 }
 
+// session options
+
 export interface TestSessionOptions {
 	inMemory?: boolean;
 	systemPrompt?: string;
 	settingsOverrides?: Record<string, unknown>;
-	// Options
 	fauxOptions?: Parameters<typeof registerFauxProvider>[0];
 }
+
+// session context
 
 export interface TestSessionContext {
 	session: RunSession;
@@ -119,12 +164,18 @@ export interface TestSessionContext {
 	cleanup: () => void;
 }
 
+// result input
+
 export interface CreateTestExtensionsResultInput {
 	factory: ExtensionFactory;
 	path?: string;
 }
 
+// extension input
+
 type TestExtensionInput = InlineExtension | CreateTestExtensionsResultInput;
+
+// extensions result
 
 export async function createTestExtensionsResult(
 	inputs: TestExtensionInput[],
@@ -138,7 +189,10 @@ export async function createTestExtensionsResult(
 		const isObject = typeof input !== "function";
 		const hasName = isObject && "name" in input;
 		const hasPath =
-			isObject && "path" in input && typeof input.path === "string" && input.path !== "";
+			isObject &&
+			"path" in input &&
+			typeof input.path === "string" &&
+			input.path !== "";
 		const factory = isObject ? input.factory : input;
 		const extensionPath = hasName
 			? `<inline:${input.name}>`
@@ -147,7 +201,13 @@ export async function createTestExtensionsResult(
 				: `<inline:${index + 1}>`;
 
 		extensions.push(
-			await loadExtensionFromFactory(factory, cwd, eventBus, runtime, extensionPath),
+			await loadExtensionFromFactory(
+				factory,
+				cwd,
+				eventBus,
+				runtime,
+				extensionPath,
+			),
 		);
 	}
 
@@ -158,9 +218,124 @@ export async function createTestExtensionsResult(
 	};
 }
 
+// loader options
+
 export interface CreateTestResourceLoaderOptions {
 	extensionsResult?: LoadExtensionsResult;
 }
+
+// deferred
+
+export function deferred(): {
+	promise: Promise<void>;
+	resolve: () => void;
+} {
+	let resolve: (() => void) | undefined;
+	const promise = new Promise<void>((done) => {
+		resolve = done;
+	});
+
+	return { promise, resolve: () => resolve?.() };
+}
+
+// create usage
+
+export function usage(partial: Partial<Usage> = {}): Usage {
+	return {
+		input: 0,
+		output: 0,
+		cacheRead: 0,
+		cacheWrite: 0,
+		totalTokens: 0,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		...partial,
+	};
+}
+
+// cost usage
+
+export function usageWithCost(input: number, cost: number): Usage {
+	const base = usage();
+	return {
+		...base,
+		input,
+		totalTokens: input,
+		cost: { ...base.cost, input: cost, total: cost },
+	};
+}
+
+// usage total
+
+export function createUsage(totalTokens: number): Usage {
+	return usage({ input: totalTokens, totalTokens });
+}
+
+// json response
+
+export function jsonResponse(payload: unknown, status = 200): Response {
+	return new Response(JSON.stringify(payload), {
+		status,
+		headers: { "content-type": "application/json" },
+	});
+}
+
+// agent dir
+
+export function withAgentDir(agentDir: string, fn: () => void): void {
+	const previousAgentDir = process.env[ENV_AGENT_DIR];
+	process.env[ENV_AGENT_DIR] = agentDir;
+	try {
+		fn();
+	} finally {
+		if (previousAgentDir === undefined) {
+			delete process.env[ENV_AGENT_DIR];
+		} else {
+			process.env[ENV_AGENT_DIR] = previousAgentDir;
+		}
+	}
+}
+
+// stdout tty
+
+export function setStdoutIsTTY(value: boolean): void {
+	Object.defineProperty(process.stdout, "isTTY", {
+		configurable: true,
+		value,
+	});
+}
+
+// flush promises
+
+export async function flushPromises(): Promise<void> {
+	await new Promise<void>((resolve) => {
+		setImmediate(resolve);
+	});
+}
+
+// text output
+
+export function getTextOutput(result: {
+	content?: Array<{ type: string; text?: string }>;
+}): string {
+	return (
+		result.content
+			?.filter((block) => block.type === "text")
+			.map((block) => block.text ?? "")
+			.join("\n") ?? ""
+	);
+}
+
+// render container
+
+export function renderContainer(container: Container): string {
+	const text = container.children
+		.flatMap((child) => child.render(120))
+		.join("\n");
+
+	return stripAnsi(text);
+}
+
+// resource loader
 
 export function createTestResourceLoader(
 	options: CreateTestResourceLoaderOptions = {},
@@ -186,10 +361,15 @@ export function createTestResourceLoader(
 	};
 }
 
+// test session
+
 export async function createTestSession(
 	options: TestSessionOptions = {},
 ): Promise<TestSessionContext> {
-	const tempDir = join(tmpdir(), `gama-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+	const tempDir = join(
+		tmpdir(),
+		`gama-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+	);
 	mkdirSync(tempDir, { recursive: true });
 
 	const faux = registerFauxProvider(options.fauxOptions);
@@ -198,13 +378,17 @@ export async function createTestSession(
 		getApiKey: () => "faux-key",
 		initialState: {
 			model,
-			systemPrompt: options.systemPrompt ?? "You are a helpful assistant. Be extremely concise.",
+			systemPrompt:
+				options.systemPrompt ??
+				"You are a helpful assistant. Be extremely concise.",
 			tools: createCodingTools(process.cwd()),
 		},
 		streamFn: streamSimple,
 	});
 
-	const sessionManager = options.inMemory ? SessionStore.inMemory() : SessionStore.create(tempDir);
+	const sessionManager = options.inMemory
+		? SessionStore.inMemory()
+		: SessionStore.create(tempDir);
 	const settingsManager = SettingsStore.create(tempDir, tempDir);
 
 	if (options.settingsOverrides) {
@@ -212,7 +396,10 @@ export async function createTestSession(
 	}
 
 	const authStorage = AuthStorage.create(join(tempDir, "auth.json"));
-	await authStorage.modify(model.provider, async () => ({ type: "api_key", key: "faux-key" }));
+	await authStorage.modify(model.provider, async () => ({
+		type: "api_key",
+		key: "faux-key",
+	}));
 	const modelRegistry = await createModelRegistry(authStorage, tempDir);
 	modelRegistry.registerProvider(model.provider, {
 		baseUrl: model.baseUrl,
@@ -252,32 +439,4 @@ export async function createTestSession(
 	};
 
 	return { session, sessionManager, tempDir, cleanup, faux };
-}
-
-export function buildTestTree(
-	session: SessionStore,
-	structure: {
-		messages: Array<{ role: "user" | "assistant"; text: string; branchFrom?: string }>;
-	},
-): Map<string, string> {
-	const ids = new Map<string, string>();
-
-	for (const msg of structure.messages) {
-		if (msg.branchFrom) {
-			const branchFromId = ids.get(msg.branchFrom);
-			if (!branchFromId) {
-				throw new Error(`Cannot branch from unknown entry: ${msg.branchFrom}`);
-			}
-			session.branch(branchFromId);
-		}
-
-		const id =
-			msg.role === "user"
-				? session.appendMessage(userMsg(msg.text))
-				: session.appendMessage(assistantMsg(msg.text));
-
-		ids.set(msg.text, id);
-	}
-
-	return ids;
 }

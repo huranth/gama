@@ -1,9 +1,19 @@
+// THEME EXPORT ----------------------------------------------------------------
+
 import { colorToHex, okhslColor } from "@huranth/gama-tui";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getThemeExportColors } from "../src/term/theme/theme.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 type ThemeFile = {
 	name: string;
@@ -24,7 +34,9 @@ describe("getThemeExportColors", () => {
 		tempRoot = mkdtempSync(join(tmpdir(), "gama-theme-export-"));
 		previousAgentDir = process.env.GAMA_CODING_AGENT_DIR;
 		process.env.GAMA_CODING_AGENT_DIR = join(tempRoot, "agent");
-		mkdirSync(join(process.env.GAMA_CODING_AGENT_DIR, "themes"), { recursive: true });
+		mkdirSync(join(process.env.GAMA_CODING_AGENT_DIR, "themes"), {
+			recursive: true,
+		});
 	});
 
 	afterEach(() => {
@@ -36,92 +48,129 @@ describe("getThemeExportColors", () => {
 		}
 	});
 
-	it("resolves export variable references using the same syntax as colors", () => {
-		const darkTheme = JSON.parse(
-			readFileSync(new URL("../src/term/theme/dark.json", import.meta.url), "utf-8"),
-		) as ThemeFile;
+	it(
+		"resolves export variable references " +
+			"using the same syntax as colors",
+		() => {
+			const darkTheme = JSON.parse(
+				readFileSync(
+					new URL("../src/term/theme/dark.json", import.meta.url),
+					"utf-8",
+				),
+			) as ThemeFile;
 
-		const customTheme: ThemeFile = {
-			...darkTheme,
-			name: "custom-export-vars",
-			vars: {
-				...(darkTheme.vars ?? {}),
-				pageBgVar: "#112233",
-				pageBgAlias: "pageBgVar",
-				infoBgVar: "#445566",
-				cardBgVar: "#223344",
-			},
-			export: {
-				pageBg: "pageBgAlias",
-				cardBg: "cardBgVar",
-				infoBg: "infoBgVar",
-			},
-		};
+			const customTheme: ThemeFile = {
+				...darkTheme,
+				name: "custom-export-vars",
+				vars: {
+					...(darkTheme.vars ?? {}),
+					pageBgVar: "#112233",
+					pageBgAlias: "pageBgVar",
+					infoBgVar: "#445566",
+					cardBgVar: "#223344",
+				},
+				export: {
+					pageBg: "pageBgAlias",
+					cardBg: "cardBgVar",
+					infoBg: "infoBgVar",
+				},
+			};
 
-		writeFileSync(
-			join(process.env.GAMA_CODING_AGENT_DIR!, "themes", "custom-export-vars.json"),
-			JSON.stringify(customTheme, null, 2),
-		);
+			writeFileSync(
+				join(
+					process.env.GAMA_CODING_AGENT_DIR!,
+					"themes",
+					"custom-export-vars.json",
+				),
+				JSON.stringify(customTheme, null, 2),
+			);
 
-		expect(getThemeExportColors("custom-export-vars")).toEqual({
-			pageBg: "#112233",
-			cardBg: "#223344",
-			infoBg: "#445566",
-		});
-	});
+			expect(getThemeExportColors("custom-export-vars")).toEqual({
+				pageBg: "#112233",
+				cardBg: "#223344",
+				infoBg: "#445566",
+			});
+		},
+	);
 
-	it("converts OKHSL export colors to hex because CSS does not support them", () => {
-		const darkTheme = JSON.parse(
-			readFileSync(new URL("../src/term/theme/dark.json", import.meta.url), "utf-8"),
-		) as ThemeFile;
-		const customTheme: ThemeFile = {
-			...darkTheme,
-			name: "custom-export-okhsl",
-			vars: { card: "okhsl(250 20% 20%)" },
-			export: { pageBg: "okhsl(250 20% 15%)", cardBg: "card", infoBg: "oklch(30% 0.05 80)" },
-		};
-		writeFileSync(
-			join(process.env.GAMA_CODING_AGENT_DIR!, "themes", "custom-export-okhsl.json"),
-			JSON.stringify(customTheme, null, 2),
-		);
+	it(
+		"converts OKHSL export colors to hex " +
+			"because CSS does not support them",
+		() => {
+			const darkTheme = JSON.parse(
+				readFileSync(
+					new URL("../src/term/theme/dark.json", import.meta.url),
+					"utf-8",
+				),
+			) as ThemeFile;
+			const customTheme: ThemeFile = {
+				...darkTheme,
+				name: "custom-export-okhsl",
+				vars: { card: "okhsl(250 20% 20%)" },
+				export: {
+					pageBg: "okhsl(250 20% 15%)",
+					cardBg: "card",
+					infoBg: "oklch(30% 0.05 80)",
+				},
+			};
+			writeFileSync(
+				join(
+					process.env.GAMA_CODING_AGENT_DIR!,
+					"themes",
+					"custom-export-okhsl.json",
+				),
+				JSON.stringify(customTheme, null, 2),
+			);
 
-		expect(getThemeExportColors("custom-export-okhsl")).toEqual({
-			pageBg: colorToHex(okhslColor(250, 0.2, 0.15)),
-			cardBg: colorToHex(okhslColor(250, 0.2, 0.2)),
-			infoBg: "oklch(30% 0.05 80)",
-		});
-	});
+			expect(getThemeExportColors("custom-export-okhsl")).toEqual({
+				pageBg: colorToHex(okhslColor(250, 0.2, 0.15)),
+				cardBg: colorToHex(okhslColor(250, 0.2, 0.2)),
+				infoBg: "oklch(30% 0.05 80)",
+			});
+		},
+	);
 
-	it("resolves recursive vars and converts 256-color export values to hex", () => {
-		const darkTheme = JSON.parse(
-			readFileSync(new URL("../src/term/theme/dark.json", import.meta.url), "utf-8"),
-		) as ThemeFile;
+	it(
+		"resolves recursive vars and converts " +
+			"256-color export values to hex",
+		() => {
+			const darkTheme = JSON.parse(
+				readFileSync(
+					new URL("../src/term/theme/dark.json", import.meta.url),
+					"utf-8",
+				),
+			) as ThemeFile;
 
-		const customTheme: ThemeFile = {
-			...darkTheme,
-			name: "custom-export-recursive",
-			vars: {
-				...(darkTheme.vars ?? {}),
-				deepPageBg: "#abcdef",
-				pageBgAlias: "deepPageBg",
-				cardBgAnsi: 24,
-			},
-			export: {
-				pageBg: "pageBgAlias",
-				cardBg: "cardBgAnsi",
-				infoBg: "",
-			},
-		};
+			const customTheme: ThemeFile = {
+				...darkTheme,
+				name: "custom-export-recursive",
+				vars: {
+					...(darkTheme.vars ?? {}),
+					deepPageBg: "#abcdef",
+					pageBgAlias: "deepPageBg",
+					cardBgAnsi: 24,
+				},
+				export: {
+					pageBg: "pageBgAlias",
+					cardBg: "cardBgAnsi",
+					infoBg: "",
+				},
+			};
 
-		writeFileSync(
-			join(process.env.GAMA_CODING_AGENT_DIR!, "themes", "custom-export-recursive.json"),
-			JSON.stringify(customTheme, null, 2),
-		);
+			writeFileSync(
+				join(
+					process.env.GAMA_CODING_AGENT_DIR!,
+					"themes",
+					"custom-export-recursive.json",
+				),
+				JSON.stringify(customTheme, null, 2),
+			);
 
-		expect(getThemeExportColors("custom-export-recursive")).toEqual({
-			pageBg: "#abcdef",
-			cardBg: "#005f87",
-			infoBg: undefined,
-		});
-	});
+			expect(getThemeExportColors("custom-export-recursive")).toEqual({
+				pageBg: "#abcdef",
+				cardBg: "#005f87",
+				infoBg: undefined,
+			});
+		},
+	);
 });
