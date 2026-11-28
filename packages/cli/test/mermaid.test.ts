@@ -1,8 +1,12 @@
+// MERMAID ---------------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import type { MarkdownTransformContext } from "../src/core/ext/types.ts";
 import type { MermaidRenderingMode } from "../src/core/settings.ts";
 import { createMermaidMarkdownTransformer } from "../src/term/parts/mermaid.ts";
 import type { Theme } from "../src/term/theme/theme.ts";
+
+// transform options
 
 interface TransformOptions {
 	maxWidth?: number;
@@ -12,7 +16,12 @@ interface TransformOptions {
 	theme?: Theme;
 }
 
-function transformMermaid(markdown: string, options: TransformOptions = {}): string {
+// transform mermaid
+
+function transformMermaid(
+	markdown: string,
+	options: TransformOptions = {},
+): string {
 	const transformer = createMermaidMarkdownTransformer({
 		getMode: () => options.mode ?? "streaming",
 		theme: options.theme,
@@ -26,7 +35,9 @@ function transformMermaid(markdown: string, options: TransformOptions = {}): str
 
 describe("Mermaid rendering", () => {
 	it("replaces Mermaid code blocks with Unicode diagrams", () => {
-		const markdown = "Before\n\n```mermaid\nflowchart LR\n  A[Start] --> B[Done]\n```\nAfter";
+		const markdown =
+			"Before\n\n```mermaid\nflowchart LR\n  A[Start] --> " +
+			"B[Done]\n```\nAfter";
 		const rendered = transformMermaid(markdown);
 
 		expect(rendered).toContain("Before");
@@ -50,7 +61,10 @@ describe("Mermaid rendering", () => {
 			fg: (color: string, text: string) => `<${color}>${text}</${color}>`,
 			bold: (text: string) => `<bold>${text}</bold>`,
 		} as Theme;
-		const rendered = transformMermaid("```mermaid\nflowchart LR\n  A --> B\n```", { theme });
+		const rendered = transformMermaid(
+			"```mermaid\nflowchart LR\n  A --> B\n```",
+			{ theme },
+		);
 
 		expect(rendered).toContain("<borderMuted>");
 		expect(rendered).toContain("<accent>");
@@ -59,11 +73,14 @@ describe("Mermaid rendering", () => {
 	it("renders incomplete Mermaid blocks during streaming", () => {
 		const partialMarkdown = "```mermaid\nflowchart LR\n  A --> B";
 
-		expect(transformMermaid(partialMarkdown, { isStreaming: true })).toContain("───▶");
+		expect(
+			transformMermaid(partialMarkdown, { isStreaming: true }),
+		).toContain("───▶");
 	});
 
 	it("renders diagrams with class assignments", () => {
-		const markdown = "```mermaid\nflowchart LR\n  A[Foo]:::highlight --> B[Bar]\n```";
+		const markdown =
+			"```mermaid\nflowchart LR\n  A[Foo]:::highlight --> B[Bar]\n```";
 		const rendered = transformMermaid(markdown);
 
 		expect(rendered).not.toContain("```mermaid");
@@ -88,21 +105,31 @@ describe("Mermaid rendering", () => {
 	});
 
 	it("summarizes additional partial-render warnings", () => {
-		const markdown = "```mermaid\nflowchart LR\n  A[Foo] invalid\n  B[Bar] also-invalid\n```";
+		const markdown =
+			"```mermaid\nflowchart LR\n  A[Foo] invalid\n  B[Bar] " +
+			"also-invalid\n```";
 		const rendered = transformMermaid(markdown);
 
 		expect(rendered).toContain(markdown);
 		expect(rendered).toContain('dropped, expected a link: "invalid"');
 		expect(rendered).toContain("(+1 more)");
-		expect(rendered).not.toContain('dropped, expected a link: "also-invalid"');
+		expect(rendered).not.toContain(
+			'dropped, expected a link: "also-invalid"',
+		);
 	});
 
 	it("respects rendering modes and skips thinking blocks", () => {
 		const markdown = "```mermaid\nflowchart LR\n  A --> B\n```";
 
 		expect(transformMermaid(markdown, { mode: "off" })).toBe(markdown);
-		expect(transformMermaid(markdown, { mode: "final", isStreaming: true })).toBe(markdown);
-		expect(transformMermaid(markdown, { mode: "final" })).not.toContain("```mermaid");
-		expect(transformMermaid(markdown, { messageType: "assistant-thinking" })).toBe(markdown);
+		expect(
+			transformMermaid(markdown, { mode: "final", isStreaming: true }),
+		).toBe(markdown);
+		expect(transformMermaid(markdown, { mode: "final" })).not.toContain(
+			"```mermaid",
+		);
+		expect(
+			transformMermaid(markdown, { messageType: "assistant-thinking" }),
+		).toBe(markdown);
 	});
 });

@@ -1,3 +1,5 @@
+// KIT SESSION -----------------------------------------------------------------
+
 import { existsSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -44,7 +46,9 @@ describe("createAgentSession session manager defaults", () => {
 
 		expect(sessionDir).toBe(expectedSessionDir);
 		const separator = process.platform === "win32" ? "\\" : "/";
-		expect(sessionFile?.startsWith(`${expectedSessionDir}${separator}`)).toBe(true);
+		expect(sessionFile?.startsWith(`${expectedSessionDir}${separator}`)).toBe(
+			true,
+		);
 
 		session.dispose();
 	});
@@ -67,36 +71,47 @@ describe("createAgentSession session manager defaults", () => {
 		session.dispose();
 	});
 
-	it("derives cwd from an explicit sessionManager when cwd is omitted", async () => {
-		const model = testAnthropicModel;
-		expect(model).toBeTruthy();
+	it(
+		"derives cwd from an explicit " + "sessionManager when cwd is omitted",
+		async () => {
+			const model = testAnthropicModel;
+			expect(model).toBeTruthy();
 
-		const sessionCwd = join(tempDir, "session-project");
-		mkdirSync(sessionCwd, { recursive: true });
-		const sessionManager = SessionStore.inMemory(sessionCwd);
-		const { session } = await createAgentSession({
-			agentDir,
-			model: model!,
-			sessionManager,
-		});
+			const sessionCwd = join(tempDir, "session-project");
+			mkdirSync(sessionCwd, { recursive: true });
+			const sessionManager = SessionStore.inMemory(sessionCwd);
+			const { session } = await createAgentSession({
+				agentDir,
+				model: model!,
+				sessionManager,
+			});
 
-		expect(session.sessionManager).toBe(sessionManager);
-		expect(session.systemPrompt).toContain(`<cwd>\n${sessionCwd.replaceAll("\\", "/")}\n</cwd>`);
+			expect(session.sessionManager).toBe(sessionManager);
+			expect(session.systemPrompt).toContain(
+				`<cwd>\n${sessionCwd.replaceAll("\\", "/")}\n</cwd>`,
+			);
 
-		const bashTool = session.agent.state.tools.find((tool) => tool.name === "bash");
-		expect(bashTool).toBeTruthy();
-		const result = await bashTool!.execute("test", {
-			command: process.platform === "win32" ? "pwd -W" : "pwd",
-		});
-		const output = result.content
-			.filter((item): item is { type: "text"; text: string } => item.type === "text")
-			.map((item) => item.text)
-			.join("");
+			const bashTool = session.agent.state.tools.find(
+				(tool) => tool.name === "bash",
+			);
+			expect(bashTool).toBeTruthy();
+			const result = await bashTool!.execute("test", {
+				command: process.platform === "win32" ? "pwd -W" : "pwd",
+				timeout: 30,
+			});
+			const output = result.content
+				.filter(
+					(item): item is { type: "text"; text: string } =>
+						item.type === "text",
+				)
+				.map((item) => item.text)
+				.join("");
 
-		expect(realpathSync(output.trim())).toBe(realpathSync(sessionCwd));
+			expect(realpathSync(output.trim())).toBe(realpathSync(sessionCwd));
 
-		session.dispose();
-	});
+			session.dispose();
+		},
+	);
 
 	it("exposes current session state to the built-in bash tool", async () => {
 		const model = testAnthropicModel;
@@ -110,18 +125,26 @@ describe("createAgentSession session manager defaults", () => {
 		});
 		expect(session.sessionFile).toBeTruthy();
 		expect(session.systemPrompt).toContain(
-			"You can inspect GAMA_* environment variables for current model and session details.",
+			"You can inspect GAMA_* environment variables for current model and " +
+				"session details.",
 		);
 
-		const bashTool = session.agent.state.tools.find((tool) => tool.name === "bash");
+		const bashTool = session.agent.state.tools.find(
+			(tool) => tool.name === "bash",
+		);
 		expect(bashTool).toBeTruthy();
 		const result = await bashTool!.execute("test", {
 			command:
-				`printf '%s\\n' "$GAMA_SESSION_ID" "$GAMA_SESSION_FILE" "$GAMA_PROVIDER" "$GAMA_MODEL` +
+				`printf '%s\\n' "$GAMA_SESSION_ID" "$GAMA_SESSION_FILE" ` +
+				`"$GAMA_PROVIDER" "$GAMA_MODEL` +
 				`" "$GAMA_REASONING_LEVEL"`,
+			timeout: 30,
 		});
 		const output = result.content
-			.filter((item): item is { type: "text"; text: string } => item.type === "text")
+			.filter(
+				(item): item is { type: "text"; text: string } =>
+					item.type === "text",
+			)
 			.map((item) => item.text)
 			.join("");
 

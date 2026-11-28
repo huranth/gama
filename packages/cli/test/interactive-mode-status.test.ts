@@ -1,15 +1,28 @@
+// INTERACTIVE MODE ------------------------------------------------------------
+
 import { homedir } from "node:os";
 import * as path from "node:path";
-import { type AutocompleteProvider, CombinedAutocompleteProvider } from "@huranth/gama-tui";
+import {
+	type AutocompleteProvider,
+	CombinedAutocompleteProvider,
+} from "@huranth/gama-tui";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { MainScreen } from "../../ui/src/main-screen.ts";
-import { type Component, Container, type Focusable, type TUI } from "../../ui/src/screen.ts";
+import {
+	type Component,
+	Container,
+	type Focusable,
+	type TUI,
+} from "../../ui/src/screen.ts";
 import { VirtualTerminal } from "../../ui/test/virtual-terminal.ts";
 import type { AutocompleteProviderFactory } from "../src/core/ext/types.ts";
 import type { SourceInfo } from "../src/core/origin.ts";
 import type { QuietStartup } from "../src/core/settings.ts";
 import { TermApp } from "../src/term/app.ts";
+import { runModelCommand } from "../src/term/handlers/model.ts";
 import { initTheme } from "../src/term/theme/theme.ts";
+
+// last line
 
 function renderLastLine(container: Container, width = 120): string {
 	const last = container.children[container.children.length - 1];
@@ -17,9 +30,13 @@ function renderLastLine(container: Container, width = 120): string {
 	return last.render(width).join("\n");
 }
 
+// render all
+
 function renderAll(container: Container, width = 120): string {
 	return container.children.flatMap((child) => child.render(width)).join("\n");
 }
+
+// focusable component
 
 class TestFocusableComponent implements Component, Focusable {
 	focused = false;
@@ -50,11 +67,15 @@ class TestFocusableComponent implements Component, Focusable {
 	invalidate(): void {}
 }
 
+// flush tui
+
 async function flushTui(tui: TUI, terminal: VirtualTerminal): Promise<void> {
 	tui.requestRender(true);
 	await Promise.resolve();
 	await terminal.waitForRender();
 }
+
+// rendered output
 
 function normalizeRenderedOutput(container: Container, width = 220): string {
 	return renderAll(container, width)
@@ -65,6 +86,8 @@ function normalizeRenderedOutput(container: Container, width = 220): string {
 		.join("\n")
 		.trim();
 }
+
+// TYPES -----------------------------------------------------------------------
 
 type ExtensionFixture = {
 	path: string;
@@ -91,48 +114,61 @@ describe("TermApp.showStatus", () => {
 		(TermApp as any).prototype.showStatus.call(fakeThis, "STATUS_TWO");
 		expect(fakeThis.chatContainer.children).toHaveLength(2);
 		expect(renderLastLine(fakeThis.chatContainer)).toContain("STATUS_TWO");
-		expect(renderLastLine(fakeThis.chatContainer)).not.toContain("STATUS_ONE");
+		expect(renderLastLine(fakeThis.chatContainer)).not.toContain(
+			"STATUS_ONE",
+		);
 	});
 
-	test("appends a new status line if something else was added in between", () => {
-		const fakeThis: any = {
-			chatContainer: new Container(),
-			ui: { requestRender: vi.fn() },
-			lastStatusSpacer: undefined,
-			lastStatusText: undefined,
-		};
+	test(
+		"appends a new status line if " + "something else was added in between",
+		() => {
+			const fakeThis: any = {
+				chatContainer: new Container(),
+				ui: { requestRender: vi.fn() },
+				lastStatusSpacer: undefined,
+				lastStatusText: undefined,
+			};
 
-		(TermApp as any).prototype.showStatus.call(fakeThis, "STATUS_ONE");
-		expect(fakeThis.chatContainer.children).toHaveLength(2);
+			(TermApp as any).prototype.showStatus.call(fakeThis, "STATUS_ONE");
+			expect(fakeThis.chatContainer.children).toHaveLength(2);
 
-		fakeThis.chatContainer.addChild({ render: () => ["OTHER"], invalidate: () => {} });
-		expect(fakeThis.chatContainer.children).toHaveLength(3);
+			fakeThis.chatContainer.addChild({
+				render: () => ["OTHER"],
+				invalidate: () => {},
+			});
+			expect(fakeThis.chatContainer.children).toHaveLength(3);
 
-		(TermApp as any).prototype.showStatus.call(fakeThis, "STATUS_TWO");
-		expect(fakeThis.chatContainer.children).toHaveLength(5);
-		expect(renderLastLine(fakeThis.chatContainer)).toContain("STATUS_TWO");
-	});
+			(TermApp as any).prototype.showStatus.call(fakeThis, "STATUS_TWO");
+			expect(fakeThis.chatContainer.children).toHaveLength(5);
+			expect(renderLastLine(fakeThis.chatContainer)).toContain("STATUS_TWO");
+		},
+	);
 });
 
 describe("TermApp.handleAgentStart", () => {
-	test("clears a lingering retry indicator when the retry attempt starts", () => {
-		const clearStatusIndicator = vi.fn();
-		const fakeThis = {
-			pendingToolCalls: new Set<string>(),
-			clearStatusIndicator,
-			defaultEditor: {},
-		};
+	test(
+		"clears a lingering retry indicator " + "when the retry attempt starts",
+		() => {
+			const clearStatusIndicator = vi.fn();
+			const fakeThis = {
+				pendingToolCalls: new Set<string>(),
+				clearStatusIndicator,
+				defaultEditor: {},
+			};
 
-		(TermApp as any).prototype.handleAgentStart.call(fakeThis);
+			(TermApp as any).prototype.handleAgentStart.call(fakeThis);
 
-		expect(clearStatusIndicator).toHaveBeenCalledWith("retry");
-	});
+			expect(clearStatusIndicator).toHaveBeenCalledWith("retry");
+		},
+	);
 });
 
 describe("TermApp.handleModelCommand", () => {
 	function createModelCommandThis(availableModels: unknown[]): any {
 		return {
-			session: { modelRuntime: { getAvailableSnapshot: () => availableModels } },
+			session: {
+				modelRuntime: { getAvailableSnapshot: () => availableModels },
+			},
 			showModelSelector: vi.fn(),
 			showConnectProviderDialog: vi.fn(),
 			findExactModelMatch: vi.fn(async () => undefined),
@@ -140,65 +176,96 @@ describe("TermApp.handleModelCommand", () => {
 		};
 	}
 
-	test("opens the model selector when providers are already configured", async () => {
-		const fakeThis = createModelCommandThis([{ provider: "tokenharbor", id: "deepseek-v4" }]);
+	test(
+		"opens the model selector when " + "providers are already configured",
+		async () => {
+			const fakeThis = createModelCommandThis([
+				{ provider: "tokenharbor", id: "deepseek-v4" },
+			]);
 
-		await (TermApp as any).prototype.handleModelCommand.call(fakeThis, undefined);
+			await runModelCommand(fakeThis, undefined);
 
-		expect(fakeThis.showModelSelector).toHaveBeenCalledTimes(1);
-		expect(fakeThis.showConnectProviderDialog).not.toHaveBeenCalled();
-	});
+			expect(fakeThis.showModelSelector).toHaveBeenCalledTimes(1);
+			expect(fakeThis.showConnectProviderDialog).not.toHaveBeenCalled();
+		},
+	);
 
-	test("opens the connect dialog only when no models are available", async () => {
-		const fakeThis = createModelCommandThis([]);
+	test(
+		"opens the connect dialog only " + "when no models are available",
+		async () => {
+			const fakeThis = createModelCommandThis([]);
 
-		await (TermApp as any).prototype.handleModelCommand.call(fakeThis, undefined);
+			await runModelCommand(fakeThis, undefined);
 
-		expect(fakeThis.showConnectProviderDialog).toHaveBeenCalledTimes(1);
-		expect(fakeThis.showModelSelector).not.toHaveBeenCalled();
-	});
+			expect(fakeThis.showConnectProviderDialog).toHaveBeenCalledTimes(1);
+			expect(fakeThis.showModelSelector).not.toHaveBeenCalled();
+		},
+	);
 
-	test("fetches catalogs before opening the picker on bare /model", async () => {
-		const fakeThis = createModelCommandThis([{ provider: "tokenharbor", id: "deepseek-v4" }]);
-		const order: string[] = [];
-		fakeThis.fetchModelCatalogsWithLoader = vi.fn(async () => {
-			order.push("fetch");
-		});
-		fakeThis.showModelSelector = vi.fn(() => {
-			order.push("picker");
-		});
+	test(
+		"fetches catalogs before opening " + "the picker on bare /model",
+		async () => {
+			const fakeThis = createModelCommandThis([
+				{ provider: "tokenharbor", id: "deepseek-v4" },
+			]);
+			const order: string[] = [];
+			fakeThis.fetchModelCatalogsWithLoader = vi.fn(async () => {
+				order.push("fetch");
+			});
+			fakeThis.showModelSelector = vi.fn(() => {
+				order.push("picker");
+			});
 
-		await (TermApp as any).prototype.handleModelCommand.call(fakeThis, undefined);
+			await runModelCommand(fakeThis, undefined);
 
-		expect(order).toEqual(["fetch", "picker"]);
-		expect(fakeThis.showModelSelector).toHaveBeenCalledWith(undefined, undefined, {
-			skipInitialRefresh: true,
-		});
-	});
+			expect(order).toEqual(["fetch", "picker"]);
+			expect(fakeThis.showModelSelector).toHaveBeenCalledWith(
+				undefined,
+				undefined,
+				{
+					skipInitialRefresh: true,
+				},
+			);
+		},
+	);
 
-	test("fetches catalogs on /model <term> even when a cached match exists", async () => {
-		const fakeThis = createModelCommandThis([{ provider: "tokenharbor", id: "deepseek-v4" }]);
-		const cachedMatch = { provider: "tokenharbor", id: "deepseek-v4" };
-		fakeThis.findExactModelMatch = vi.fn(async () => cachedMatch);
-		fakeThis.session.setModel = vi.fn(async () => undefined);
-		fakeThis.refreshModelIndicators = vi.fn();
-		fakeThis.showStatus = vi.fn();
-		fakeThis.maybeWarnAboutAnthropicSubscriptionAuth = vi.fn(async () => undefined);
+	test(
+		"fetches catalogs on /model <term> " + "even when a cached match exists",
+		async () => {
+			const fakeThis = createModelCommandThis([
+				{ provider: "tokenharbor", id: "deepseek-v4" },
+			]);
+			const cachedMatch = { provider: "tokenharbor", id: "deepseek-v4" };
+			fakeThis.findExactModelMatch = vi.fn(async () => cachedMatch);
+			fakeThis.session.setModel = vi.fn(async () => undefined);
+			fakeThis.refreshModelIndicators = vi.fn();
+			fakeThis.showStatus = vi.fn();
+			fakeThis.maybeWarnAboutAnthropicSubscriptionAuth = vi.fn(
+				async () => undefined,
+			);
 
-		await (TermApp as any).prototype.handleModelCommand.call(fakeThis, "deepseek");
+			await runModelCommand(fakeThis, "deepseek");
 
-		expect(fakeThis.findExactModelMatch).toHaveBeenCalledWith("deepseek");
-		expect(fakeThis.session.setModel).toHaveBeenCalledWith(cachedMatch, { persist: false });
-	});
+			expect(fakeThis.findExactModelMatch).toHaveBeenCalledWith("deepseek");
+			expect(fakeThis.session.setModel).toHaveBeenCalledWith(cachedMatch, {
+				persist: false,
+			});
+		},
+	);
 
-	test("opens the connect dialog for an explicit connect argument", async () => {
-		const fakeThis = createModelCommandThis([{ provider: "tokenharbor", id: "deepseek-v4" }]);
+	test(
+		"opens the connect dialog for " + "an explicit connect argument",
+		async () => {
+			const fakeThis = createModelCommandThis([
+				{ provider: "tokenharbor", id: "deepseek-v4" },
+			]);
 
-		await (TermApp as any).prototype.handleModelCommand.call(fakeThis, "connect");
+			await runModelCommand(fakeThis, "connect");
 
-		expect(fakeThis.showConnectProviderDialog).toHaveBeenCalledTimes(1);
-		expect(fakeThis.showModelSelector).not.toHaveBeenCalled();
-	});
+			expect(fakeThis.showConnectProviderDialog).toHaveBeenCalledTimes(1);
+			expect(fakeThis.showModelSelector).not.toHaveBeenCalled();
+		},
+	);
 });
 
 describe("TermApp.setToolsExpanded", () => {
@@ -250,11 +317,15 @@ describe("TermApp.createExtensionUIContext setTheme", () => {
 			ui: { requestRender: vi.fn() },
 		};
 
-		const uiContext = (TermApp as any).prototype.createExtensionUIContext.call(fakeThis);
+		const uiContext = (
+			TermApp as any
+		).prototype.createExtensionUIContext.call(fakeThis);
 		const result = uiContext.setTheme("light");
 
 		expect(result.success).toBe(true);
-		expect(fakeThis.themeController.setThemeName).toHaveBeenCalledWith("light");
+		expect(fakeThis.themeController.setThemeName).toHaveBeenCalledWith(
+			"light",
+		);
 		expect(settingsManager.setTheme).toHaveBeenCalledWith("light");
 		expect(currentTheme).toBe("light");
 		expect(fakeThis.ui.requestRender).toHaveBeenCalledTimes(1);
@@ -272,16 +343,23 @@ describe("TermApp.createExtensionUIContext setTheme", () => {
 			settingsManager,
 			themeController: {
 				setThemeInstance: vi.fn(() => ({ success: true })),
-				setThemeName: vi.fn(() => ({ success: false, error: "Theme not found" })),
+				setThemeName: vi.fn(() => ({
+					success: false,
+					error: "Theme not found",
+				})),
 			},
 			ui: { requestRender: vi.fn() },
 		};
 
-		const uiContext = (TermApp as any).prototype.createExtensionUIContext.call(fakeThis);
+		const uiContext = (
+			TermApp as any
+		).prototype.createExtensionUIContext.call(fakeThis);
 		const result = uiContext.setTheme("__missing_theme__");
 
 		expect(result.success).toBe(false);
-		expect(fakeThis.themeController.setThemeName).toHaveBeenCalledWith("__missing_theme__");
+		expect(fakeThis.themeController.setThemeName).toHaveBeenCalledWith(
+			"__missing_theme__",
+		);
 		expect(settingsManager.setTheme).not.toHaveBeenCalled();
 		expect(fakeThis.ui.requestRender).not.toHaveBeenCalled();
 	});
@@ -292,99 +370,108 @@ describe("TermApp.showExtensionCustom", () => {
 		initTheme("dark");
 	});
 
-	test("overlay custom UI reclaims input after non-overlay custom UI closes", async () => {
-		const terminal = new VirtualTerminal(80, 24);
-		const ui: TUI = new MainScreen(terminal);
-		const editorContainer = new Container();
-		const editor = new TestFocusableComponent("EDITOR");
-		const palette = new TestFocusableComponent("PALETTE");
-		const overlay = new TestFocusableComponent("OVERLAY");
-		const replacement = new TestFocusableComponent("REPLACEMENT");
-		let closeOverlay: (value: string) => void = () => {
-			throw new Error("closeOverlay was not initialized");
-		};
-		let closeReplacement: (value: string) => void = () => {
-			throw new Error("closeReplacement was not initialized");
-		};
-		const fakeThis = {
-			editor,
-			editorContainer,
-			keybindings: {},
-			ui,
-			disposeActiveSelector: vi.fn(),
-		};
-		const showExtensionCustom = <T>(
-			factory: (
-				tui: TUI,
-				theme: unknown,
-				keybindings: unknown,
-				done: (result: T) => void,
-			) => Component,
-			options?: { overlay?: boolean },
-		): Promise<T> =>
-			(TermApp as any).prototype.showExtensionCustom.call(
-				fakeThis,
-				factory,
-				options,
-			) as Promise<T>;
+	test(
+		"overlay custom UI reclaims input " +
+			"after non-overlay custom UI closes",
+		async () => {
+			const terminal = new VirtualTerminal(80, 24);
+			const ui: TUI = new MainScreen(terminal);
+			const editorContainer = new Container();
+			const editor = new TestFocusableComponent("EDITOR");
+			const palette = new TestFocusableComponent("PALETTE");
+			const overlay = new TestFocusableComponent("OVERLAY");
+			const replacement = new TestFocusableComponent("REPLACEMENT");
+			let closeOverlay: (value: string) => void = () => {
+				throw new Error("closeOverlay was not initialized");
+			};
+			let closeReplacement: (value: string) => void = () => {
+				throw new Error("closeReplacement was not initialized");
+			};
+			const fakeThis = {
+				editor,
+				editorContainer,
+				keybindings: {},
+				ui,
+				disposeActiveSelector: vi.fn(),
+			};
+			const showExtensionCustom = <T>(
+				factory: (
+					tui: TUI,
+					theme: unknown,
+					keybindings: unknown,
+					done: (result: T) => void,
+				) => Component,
+				options?: { overlay?: boolean },
+			): Promise<T> =>
+				(TermApp as any).prototype.showExtensionCustom.call(
+					fakeThis,
+					factory,
+					options,
+				) as Promise<T>;
 
-		editorContainer.addChild(editor);
-		ui.addChild(editorContainer);
-		ui.addChild(palette);
-		ui.setFocus(palette);
-		ui.start();
-		try {
-			const overlayPromise = showExtensionCustom<string>(
-				(_tui, _theme, _keybindings, done) => {
-					closeOverlay = done;
-					return overlay;
-				},
-				{ overlay: true },
-			);
-			await flushTui(ui, terminal);
-			expect(overlay.focused).toBe(true);
+			editorContainer.addChild(editor);
+			ui.addChild(editorContainer);
+			ui.addChild(palette);
+			ui.setFocus(palette);
+			ui.start();
+			try {
+				const overlayPromise = showExtensionCustom<string>(
+					(_tui, _theme, _keybindings, done) => {
+						closeOverlay = done;
+						return overlay;
+					},
+					{ overlay: true },
+				);
+				await flushTui(ui, terminal);
+				expect(overlay.focused).toBe(true);
 
-			const replacementPromise = showExtensionCustom<string>(
-				(_tui, _theme, _keybindings, done) => {
-					closeReplacement = done;
-					return replacement;
-				},
-			);
-			await flushTui(ui, terminal);
-			expect(replacement.focused).toBe(true);
+				const replacementPromise = showExtensionCustom<string>(
+					(_tui, _theme, _keybindings, done) => {
+						closeReplacement = done;
+						return replacement;
+					},
+				);
+				await flushTui(ui, terminal);
+				expect(replacement.focused).toBe(true);
 
-			closeReplacement("done");
-			await replacementPromise;
-			await flushTui(ui, terminal);
-			terminal.sendInput("x");
-			await flushTui(ui, terminal);
+				closeReplacement("done");
+				await replacementPromise;
+				await flushTui(ui, terminal);
+				terminal.sendInput("x");
+				await flushTui(ui, terminal);
 
-			expect(overlay.inputs).toEqual(["x"]);
-			expect(editor.inputs).toEqual([]);
-			expect(overlay.focused).toBe(true);
+				expect(overlay.inputs).toEqual(["x"]);
+				expect(editor.inputs).toEqual([]);
+				expect(overlay.focused).toBe(true);
 
-			closeOverlay("closed");
-			await overlayPromise;
-		} finally {
-			ui.stop();
-		}
-	});
+				closeOverlay("closed");
+				await overlayPromise;
+			} finally {
+				ui.stop();
+			}
+		},
+	);
 });
 
 describe("TermApp.createExtensionUIContext addAutocompleteProvider", () => {
-	test("stores wrapper factories and rebuilds autocomplete immediately", () => {
-		const wrapper: AutocompleteProviderFactory = (current) => current;
-		const fakeThis = {
-			autocompleteProviderWrappers: [] as AutocompleteProviderFactory[],
-			setupAutocompleteProvider: vi.fn(),
-		};
+	test(
+		"stores wrapper factories and " + "rebuilds autocomplete immediately",
+		() => {
+			const wrapper: AutocompleteProviderFactory = (current) => current;
+			const fakeThis = {
+				autocompleteProviderWrappers: [] as AutocompleteProviderFactory[],
+				setupAutocompleteProvider: vi.fn(),
+			};
 
-		const uiContext = (TermApp as any).prototype.createExtensionUIContext.call(fakeThis);
-		uiContext.addAutocompleteProvider(wrapper);
+			const uiContext = (
+				TermApp as any
+			).prototype.createExtensionUIContext.call(fakeThis);
+			uiContext.addAutocompleteProvider(wrapper);
 
-		expect(fakeThis.autocompleteProviderWrappers).toEqual([wrapper]);
-		expect(fakeThis.setupAutocompleteProvider).toHaveBeenCalledTimes(1);
-	});
+			expect(fakeThis.autocompleteProviderWrappers).toEqual([wrapper]);
+			expect(fakeThis.setupAutocompleteProvider).toHaveBeenCalledTimes(1);
+		},
+	);
 });
 
 describe("TermApp.setupAutocompleteProvider", () => {
@@ -393,32 +480,70 @@ describe("TermApp.setupAutocompleteProvider", () => {
 		const customEditor = { setAutocompleteProvider: vi.fn() };
 		const calls: string[] = [];
 
-		const wrap1: AutocompleteProviderFactory = (current): AutocompleteProvider => ({
+		const wrap1: AutocompleteProviderFactory = (
+			current,
+		): AutocompleteProvider => ({
 			async getSuggestions(lines, cursorLine, cursorCol, options) {
 				calls.push("getSuggestions:wrap1");
-				return current.getSuggestions(lines, cursorLine, cursorCol, options);
+				return current.getSuggestions(
+					lines,
+					cursorLine,
+					cursorCol,
+					options,
+				);
 			},
 			applyCompletion(lines, cursorLine, cursorCol, item, prefix) {
 				calls.push("applyCompletion:wrap1");
-				return current.applyCompletion(lines, cursorLine, cursorCol, item, prefix);
+				return current.applyCompletion(
+					lines,
+					cursorLine,
+					cursorCol,
+					item,
+					prefix,
+				);
 			},
 			shouldTriggerFileCompletion(lines, cursorLine, cursorCol) {
 				calls.push("shouldTrigger:wrap1");
-				return current.shouldTriggerFileCompletion?.(lines, cursorLine, cursorCol) ?? true;
+				return (
+					current.shouldTriggerFileCompletion?.(
+						lines,
+						cursorLine,
+						cursorCol,
+					) ?? true
+				);
 			},
 		});
-		const wrap2: AutocompleteProviderFactory = (current): AutocompleteProvider => ({
+		const wrap2: AutocompleteProviderFactory = (
+			current,
+		): AutocompleteProvider => ({
 			async getSuggestions(lines, cursorLine, cursorCol, options) {
 				calls.push("getSuggestions:wrap2");
-				return current.getSuggestions(lines, cursorLine, cursorCol, options);
+				return current.getSuggestions(
+					lines,
+					cursorLine,
+					cursorCol,
+					options,
+				);
 			},
 			applyCompletion(lines, cursorLine, cursorCol, item, prefix) {
 				calls.push("applyCompletion:wrap2");
-				return current.applyCompletion(lines, cursorLine, cursorCol, item, prefix);
+				return current.applyCompletion(
+					lines,
+					cursorLine,
+					cursorCol,
+					item,
+					prefix,
+				);
 			},
 			shouldTriggerFileCompletion(lines, cursorLine, cursorCol) {
 				calls.push("shouldTrigger:wrap2");
-				return current.shouldTriggerFileCompletion?.(lines, cursorLine, cursorCol) ?? true;
+				return (
+					current.shouldTriggerFileCompletion?.(
+						lines,
+						cursorLine,
+						cursorCol,
+					) ?? true
+				);
 			},
 		});
 
@@ -436,7 +561,9 @@ describe("TermApp.setupAutocompleteProvider", () => {
 		expect(customEditor.setAutocompleteProvider).toHaveBeenCalledTimes(1);
 		const provider = defaultEditor.setAutocompleteProvider.mock
 			.calls[0]?.[0] as AutocompleteProvider;
-		expect(provider).toBe(customEditor.setAutocompleteProvider.mock.calls[0]?.[0]);
+		expect(provider).toBe(
+			customEditor.setAutocompleteProvider.mock.calls[0]?.[0],
+		);
 		expect(provider.shouldTriggerFileCompletion?.(["foo"], 0, 3)).toBe(true);
 		expect(calls).toEqual(["shouldTrigger:wrap2", "shouldTrigger:wrap1"]);
 	});
@@ -451,7 +578,13 @@ describe("TermApp.setupAutocompleteProvider", () => {
 				getSuggestions: (lines, cursorLine, cursorCol, options) =>
 					current.getSuggestions(lines, cursorLine, cursorCol, options),
 				applyCompletion: (lines, cursorLine, cursorCol, item, prefix) =>
-					current.applyCompletion(lines, cursorLine, cursorCol, item, prefix),
+					current.applyCompletion(
+						lines,
+						cursorLine,
+						cursorCol,
+						item,
+						prefix,
+					),
 			});
 
 		const fakeThis = {
@@ -464,7 +597,9 @@ describe("TermApp.setupAutocompleteProvider", () => {
 
 		(
 			TermApp as unknown as {
-				prototype: { setupAutocompleteProvider: (this: typeof fakeThis) => void };
+				prototype: {
+					setupAutocompleteProvider: (this: typeof fakeThis) => void;
+				};
 			}
 		).prototype.setupAutocompleteProvider.call(fakeThis);
 
@@ -475,58 +610,72 @@ describe("TermApp.setupAutocompleteProvider", () => {
 });
 
 describe("TermApp.createBaseAutocompleteProvider", () => {
-	test("matches model command arguments across provider/model order", async () => {
-		type TestModel = { id: string; provider: string; name: string };
-		type FakeInteractiveMode = {
-			session: {
-				scopedModels: Array<{ model: TestModel }>;
-				modelRuntime: { getAvailableSnapshot: () => TestModel[] };
-				promptTemplates: [];
-				extensionRunner: { getRegisteredCommands: () => [] };
-				resourceLoader: { getSkills: () => { skills: [] } };
-			};
-			settingsManager: { getEnableSkillCommands: () => boolean };
-			skillCommands: Map<string, string>;
-			sessionManager: { getCwd: () => string };
-			fdPath: null;
-		};
-
-		const createBaseAutocompleteProvider = (
-			TermApp as unknown as {
-				prototype: {
-					createBaseAutocompleteProvider(this: FakeInteractiveMode): AutocompleteProvider;
+	test(
+		"matches model command arguments " + "across provider/model order",
+		async () => {
+			type TestModel = { id: string; provider: string; name: string };
+			type FakeInteractiveMode = {
+				session: {
+					scopedModels: Array<{ model: TestModel }>;
+					modelRuntime: { getAvailableSnapshot: () => TestModel[] };
+					promptTemplates: [];
+					extensionRunner: { getRegisteredCommands: () => [] };
+					resourceLoader: { getSkills: () => { skills: [] } };
 				};
-			}
-		).prototype.createBaseAutocompleteProvider;
-		const models = [
-			{ id: "gpt-5.2-codex", provider: "github-copilot", name: "GPT-5.2 Codex" },
-			{ id: "gpt-5.5", provider: "openai-codex", name: "GPT-5.5" },
-		];
-		const fakeThis: FakeInteractiveMode = {
-			session: {
-				scopedModels: [],
-				modelRuntime: { getAvailableSnapshot: () => models },
-				promptTemplates: [],
-				extensionRunner: { getRegisteredCommands: () => [] },
-				resourceLoader: { getSkills: () => ({ skills: [] }) },
-			},
-			settingsManager: { getEnableSkillCommands: () => false },
-			skillCommands: new Map(),
-			sessionManager: { getCwd: () => "/tmp" },
-			fdPath: null,
-		};
+				settingsManager: { getEnableSkillCommands: () => boolean };
+				skillCommands: Map<string, string>;
+				sessionManager: { getCwd: () => string };
+				fdPath: null;
+			};
 
-		const provider = createBaseAutocompleteProvider.call(fakeThis);
-		const line = "/model codexgpt";
-		const suggestions = await provider.getSuggestions([line], 0, line.length, {
-			signal: new AbortController().signal,
-		});
+			const createBaseAutocompleteProvider = (
+				TermApp as unknown as {
+					prototype: {
+						createBaseAutocompleteProvider(
+							this: FakeInteractiveMode,
+						): AutocompleteProvider;
+					};
+				}
+			).prototype.createBaseAutocompleteProvider;
+			const models = [
+				{
+					id: "gpt-5.2-codex",
+					provider: "github-copilot",
+					name: "GPT-5.2 Codex",
+				},
+				{ id: "gpt-5.5", provider: "openai-codex", name: "GPT-5.5" },
+			];
+			const fakeThis: FakeInteractiveMode = {
+				session: {
+					scopedModels: [],
+					modelRuntime: { getAvailableSnapshot: () => models },
+					promptTemplates: [],
+					extensionRunner: { getRegisteredCommands: () => [] },
+					resourceLoader: { getSkills: () => ({ skills: [] }) },
+				},
+				settingsManager: { getEnableSkillCommands: () => false },
+				skillCommands: new Map(),
+				sessionManager: { getCwd: () => "/tmp" },
+				fdPath: null,
+			};
 
-		expect(suggestions?.items.map((item) => item.value)).toEqual([
-			"openai-codex/gpt-5.5",
-			"github-copilot/gpt-5.2-codex",
-		]);
-	});
+			const provider = createBaseAutocompleteProvider.call(fakeThis);
+			const line = "/model codexgpt";
+			const suggestions = await provider.getSuggestions(
+				[line],
+				0,
+				line.length,
+				{
+					signal: new AbortController().signal,
+				},
+			);
+
+			expect(suggestions?.items.map((item) => item.value)).toEqual([
+				"openai-codex/gpt-5.5",
+				"github-copilot/gpt-5.2-codex",
+			]);
+		},
+	);
 });
 describe("TermApp.showLoadedResources", () => {
 	beforeAll(() => {
@@ -543,7 +692,10 @@ describe("TermApp.showLoadedResources", () => {
 		appendSystemPromptSources?: Array<{ path: string }>;
 		extensions?: ExtensionFixture[];
 		skills?: Array<{ filePath: string; name: string }>;
-		skillDiagnostics?: Array<{ type: "warning" | "error" | "collision"; message: string }>;
+		skillDiagnostics?: Array<{
+			type: "warning" | "error" | "collision";
+			message: string;
+		}>;
 	}) {
 		const fakeThis: any = {
 			options: { verbose: options.verbose ?? false },
@@ -565,9 +717,12 @@ describe("TermApp.showLoadedResources", () => {
 				},
 				resourceLoader: {
 					getPathMetadata: () => new Map(),
-					getAgentsFiles: () => ({ agentsFiles: options.contextFiles ?? [] }),
+					getAgentsFiles: () => ({
+						agentsFiles: options.contextFiles ?? [],
+					}),
 					getSystemPromptSource: () => options.systemPromptSource,
-					getAppendSystemPromptSources: () => options.appendSystemPromptSources ?? [],
+					getAppendSystemPromptSources: () =>
+						options.appendSystemPromptSources ?? [],
 					getSkills: () => ({
 						skills: options.skills ?? [],
 						diagnostics: options.skillDiagnostics ?? [],
@@ -612,30 +767,39 @@ describe("TermApp.showLoadedResources", () => {
 		return [
 			{
 				path: "/tmp/project/.gama/extensions/answer.ts",
-				sourceInfo: createSourceInfo("/tmp/project/.gama/extensions/answer.ts", {
-					source: "local",
-					scope: "project",
-					origin: "top-level",
-					baseDir: "/tmp/project/.gama/extensions",
-				}),
+				sourceInfo: createSourceInfo(
+					"/tmp/project/.gama/extensions/answer.ts",
+					{
+						source: "local",
+						scope: "project",
+						origin: "top-level",
+						baseDir: "/tmp/project/.gama/extensions",
+					},
+				),
 			},
 			{
 				path: "/tmp/project/.gama/extensions/local-index/index.ts",
-				sourceInfo: createSourceInfo("/tmp/project/.gama/extensions/local-index/index.ts", {
-					source: "local",
-					scope: "project",
-					origin: "top-level",
-					baseDir: "/tmp/project/.gama/extensions",
-				}),
+				sourceInfo: createSourceInfo(
+					"/tmp/project/.gama/extensions/local-index/index.ts",
+					{
+						source: "local",
+						scope: "project",
+						origin: "top-level",
+						baseDir: "/tmp/project/.gama/extensions",
+					},
+				),
 			},
 			{
 				path: "/tmp/agent/extensions/user-index/index.ts",
-				sourceInfo: createSourceInfo("/tmp/agent/extensions/user-index/index.ts", {
-					source: "local",
-					scope: "user",
-					origin: "top-level",
-					baseDir: "/tmp/agent/extensions",
-				}),
+				sourceInfo: createSourceInfo(
+					"/tmp/agent/extensions/user-index/index.ts",
+					{
+						source: "local",
+						scope: "user",
+						origin: "top-level",
+						baseDir: "/tmp/agent/extensions",
+					},
+				),
 			},
 			{
 				path: "/tmp/project/.gama/npm/node_modules/gama-markdown-preview/extensions/index.ts",
@@ -645,7 +809,8 @@ describe("TermApp.showLoadedResources", () => {
 						source: "npm:gama-markdown-preview",
 						scope: "project",
 						origin: "package",
-						baseDir: "/tmp/project/.gama/npm/node_modules/gama-markdown-preview",
+						baseDir:
+							"/tmp/project/.gama/npm/node_modules/gama-markdown-preview",
 					},
 				),
 			},
@@ -657,7 +822,8 @@ describe("TermApp.showLoadedResources", () => {
 						source: "npm:@scope/gama-scoped",
 						scope: "project",
 						origin: "package",
-						baseDir: "/tmp/project/.gama/npm/node_modules/@scope/gama-scoped",
+						baseDir:
+							"/tmp/project/.gama/npm/node_modules/@scope/gama-scoped",
 					},
 				),
 			},
@@ -669,7 +835,8 @@ describe("TermApp.showLoadedResources", () => {
 						source: "git:github.com/HazAT/gama-interactive-subagents",
 						scope: "project",
 						origin: "package",
-						baseDir: "/tmp/project/.gama/git/github.com/HazAT/gama-interactive-subagents",
+						baseDir:
+							"/tmp/project/.gama/git/github.com/HazAT/gama-interactive-subagents",
 					},
 				),
 			},
@@ -684,7 +851,8 @@ describe("TermApp.showLoadedResources", () => {
 						source: "git:github.com/HazAT/gama-interactive-subagents",
 						scope: "project",
 						origin: "package",
-						baseDir: "/tmp/project/.gama/git/github.com/HazAT/gama-interactive-subagents",
+						baseDir:
+							"/tmp/project/.gama/git/github.com/HazAT/gama-interactive-subagents",
 					},
 				),
 			},
@@ -733,28 +901,35 @@ describe("TermApp.showLoadedResources", () => {
 		expect(output).not.toContain("commit");
 	});
 
-	test("shows full resource listing on verbose startup even when tool output is collapsed", () => {
-		const fakeThis = createShowLoadedResourcesThis({
-			quietStartup: true,
-			verbose: true,
-			toolOutputExpanded: false,
-			skills: [{ filePath: "/tmp/skill/SKILL.md", name: "commit" }],
-		});
+	test(
+		"shows full resource listing on verbose startup even when tool output " +
+			"is collapsed",
+		() => {
+			const fakeThis = createShowLoadedResourcesThis({
+				quietStartup: true,
+				verbose: true,
+				toolOutputExpanded: false,
+				skills: [{ filePath: "/tmp/skill/SKILL.md", name: "commit" }],
+			});
 
-		(TermApp as any).prototype.showLoadedResources.call(fakeThis, {
-			force: false,
-		});
+			(TermApp as any).prototype.showLoadedResources.call(fakeThis, {
+				force: false,
+			});
 
-		const output = renderAll(fakeThis.loadedResourcesContainer);
-		expect(output).toContain("[Skills]");
-		expect(output).toContain("/tmp/skill/SKILL.md");
-		expect(output).not.toContain("commit");
-	});
+			const output = renderAll(fakeThis.loadedResourcesContainer);
+			expect(output).toContain("[Skills]");
+			expect(output).toContain("/tmp/skill/SKILL.md");
+			expect(output).not.toContain("commit");
+		},
+	);
 
 	test("abbreviates extensions in compact listing", () => {
 		const fakeThis = createShowLoadedResourcesThis({
 			quietStartup: false,
-			extensions: [{ path: "/tmp/extensions/answer.ts" }, { path: "/tmp/extensions/btw.ts" }],
+			extensions: [
+				{ path: "/tmp/extensions/answer.ts" },
+				{ path: "/tmp/extensions/btw.ts" },
+			],
 		});
 
 		(TermApp as any).prototype.showLoadedResources.call(fakeThis, {
@@ -777,219 +952,262 @@ describe("TermApp.showLoadedResources", () => {
 			force: false,
 		});
 
-		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(`
+		expect(
+			normalizeRenderedOutput(fakeThis.loadedResourcesContainer),
+		).toMatchInlineSnapshot(`
 "[Extensions]
   @scope/gama-scoped, answer.ts, cli-extension.ts,\
  gama-markdown-preview, HazAT/gama-interactive-subagents,\
  HazAT/gama-interactive-subagents:subagents, local-index, user-index"`);
 	});
 
-	test("adds more parent folders until local extension labels are unique", () => {
-		const extensions: ExtensionFixture[] = [
-			{
-				path: "/tmp/alpha/one/index.ts",
-				sourceInfo: createSourceInfo("/tmp/alpha/one/index.ts", {
-					source: "cli",
-					scope: "temporary",
-					origin: "top-level",
-					baseDir: "/tmp/alpha",
-				}),
-			},
-			{
-				path: "/tmp/beta/one/index.ts",
-				sourceInfo: createSourceInfo("/tmp/beta/one/index.ts", {
-					source: "cli",
-					scope: "temporary",
-					origin: "top-level",
-					baseDir: "/tmp/beta",
-				}),
-			},
-			{
-				path: "/tmp/gamma/one/index.ts",
-				sourceInfo: createSourceInfo("/tmp/gamma/one/index.ts", {
-					source: "cli",
-					scope: "temporary",
-					origin: "top-level",
-					baseDir: "/tmp/gamma",
-				}),
-			},
-		];
+	test(
+		"adds more parent folders until " + "local extension labels are unique",
+		() => {
+			const extensions: ExtensionFixture[] = [
+				{
+					path: "/tmp/alpha/one/index.ts",
+					sourceInfo: createSourceInfo("/tmp/alpha/one/index.ts", {
+						source: "cli",
+						scope: "temporary",
+						origin: "top-level",
+						baseDir: "/tmp/alpha",
+					}),
+				},
+				{
+					path: "/tmp/beta/one/index.ts",
+					sourceInfo: createSourceInfo("/tmp/beta/one/index.ts", {
+						source: "cli",
+						scope: "temporary",
+						origin: "top-level",
+						baseDir: "/tmp/beta",
+					}),
+				},
+				{
+					path: "/tmp/gamma/one/index.ts",
+					sourceInfo: createSourceInfo("/tmp/gamma/one/index.ts", {
+						source: "cli",
+						scope: "temporary",
+						origin: "top-level",
+						baseDir: "/tmp/gamma",
+					}),
+				},
+			];
 
-		const fakeThis = createShowLoadedResourcesThis({
-			quietStartup: false,
-			extensions,
-		});
+			const fakeThis = createShowLoadedResourcesThis({
+				quietStartup: false,
+				extensions,
+			});
 
-		(TermApp as any).prototype.showLoadedResources.call(fakeThis, {
-			force: false,
-		});
+			(TermApp as any).prototype.showLoadedResources.call(fakeThis, {
+				force: false,
+			});
 
-		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(`
+			expect(
+				normalizeRenderedOutput(fakeThis.loadedResourcesContainer),
+			).toMatchInlineSnapshot(`
 "[Extensions]
   alpha/one, beta/one, gamma/one"`);
-	});
+		},
+	);
 
-	test("strips index.ts from local extension label, showing parent dir", () => {
-		const extensions: ExtensionFixture[] = [
-			{
-				path: "/tmp/extensions/plan-mode/index.ts",
-				sourceInfo: createSourceInfo("/tmp/extensions/plan-mode/index.ts", {
-					source: "local",
-					scope: "project",
-					origin: "top-level",
-					baseDir: "/tmp/extensions",
-				}),
-			},
-		];
+	test(
+		"strips index.ts from local " + "extension label, showing parent dir",
+		() => {
+			const extensions: ExtensionFixture[] = [
+				{
+					path: "/tmp/extensions/plan-mode/index.ts",
+					sourceInfo: createSourceInfo(
+						"/tmp/extensions/plan-mode/index.ts",
+						{
+							source: "local",
+							scope: "project",
+							origin: "top-level",
+							baseDir: "/tmp/extensions",
+						},
+					),
+				},
+			];
 
-		const fakeThis = createShowLoadedResourcesThis({
-			quietStartup: false,
-			extensions,
-		});
+			const fakeThis = createShowLoadedResourcesThis({
+				quietStartup: false,
+				extensions,
+			});
 
-		(TermApp as any).prototype.showLoadedResources.call(fakeThis, {
-			force: false,
-		});
+			(TermApp as any).prototype.showLoadedResources.call(fakeThis, {
+				force: false,
+			});
 
-		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(`
+			expect(
+				normalizeRenderedOutput(fakeThis.loadedResourcesContainer),
+			).toMatchInlineSnapshot(`
 "[Extensions]
   plan-mode"`);
-	});
+		},
+	);
 
-	test("strips index.js from local extension label, showing parent dir", () => {
-		const extensions: ExtensionFixture[] = [
-			{
-				path: "/tmp/extensions/plan-mode/index.js",
-				sourceInfo: createSourceInfo("/tmp/extensions/plan-mode/index.js", {
-					source: "local",
-					scope: "project",
-					origin: "top-level",
-					baseDir: "/tmp/extensions",
-				}),
-			},
-		];
+	test(
+		"strips index.js from local " + "extension label, showing parent dir",
+		() => {
+			const extensions: ExtensionFixture[] = [
+				{
+					path: "/tmp/extensions/plan-mode/index.js",
+					sourceInfo: createSourceInfo(
+						"/tmp/extensions/plan-mode/index.js",
+						{
+							source: "local",
+							scope: "project",
+							origin: "top-level",
+							baseDir: "/tmp/extensions",
+						},
+					),
+				},
+			];
 
-		const fakeThis = createShowLoadedResourcesThis({
-			quietStartup: false,
-			extensions,
-		});
+			const fakeThis = createShowLoadedResourcesThis({
+				quietStartup: false,
+				extensions,
+			});
 
-		(TermApp as any).prototype.showLoadedResources.call(fakeThis, {
-			force: false,
-		});
+			(TermApp as any).prototype.showLoadedResources.call(fakeThis, {
+				force: false,
+			});
 
-		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(`
+			expect(
+				normalizeRenderedOutput(fakeThis.loadedResourcesContainer),
+			).toMatchInlineSnapshot(`
 "[Extensions]
   plan-mode"`);
-	});
+		},
+	);
 
-	test("mixed single-file and subdirectory index.ts extensions strip index.ts", () => {
-		const extensions: ExtensionFixture[] = [
-			{
-				path: "/tmp/extensions/webfetch.ts",
-				sourceInfo: createSourceInfo("/tmp/extensions/webfetch.ts", {
-					source: "local",
-					scope: "project",
-					origin: "top-level",
-					baseDir: "/tmp/extensions",
-				}),
-			},
-			{
-				path: "/tmp/extensions/plan-mode/index.ts",
-				sourceInfo: createSourceInfo("/tmp/extensions/plan-mode/index.ts", {
-					source: "local",
-					scope: "project",
-					origin: "top-level",
-					baseDir: "/tmp/extensions",
-				}),
-			},
-		];
+	test(
+		"mixed single-file and subdirectory index.ts extensions strip " +
+			"index.ts",
+		() => {
+			const extensions: ExtensionFixture[] = [
+				{
+					path: "/tmp/extensions/webfetch.ts",
+					sourceInfo: createSourceInfo("/tmp/extensions/webfetch.ts", {
+						source: "local",
+						scope: "project",
+						origin: "top-level",
+						baseDir: "/tmp/extensions",
+					}),
+				},
+				{
+					path: "/tmp/extensions/plan-mode/index.ts",
+					sourceInfo: createSourceInfo(
+						"/tmp/extensions/plan-mode/index.ts",
+						{
+							source: "local",
+							scope: "project",
+							origin: "top-level",
+							baseDir: "/tmp/extensions",
+						},
+					),
+				},
+			];
 
-		const fakeThis = createShowLoadedResourcesThis({
-			quietStartup: false,
-			extensions,
-		});
+			const fakeThis = createShowLoadedResourcesThis({
+				quietStartup: false,
+				extensions,
+			});
 
-		(TermApp as any).prototype.showLoadedResources.call(fakeThis, {
-			force: false,
-		});
+			(TermApp as any).prototype.showLoadedResources.call(fakeThis, {
+				force: false,
+			});
 
-		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(`
+			expect(
+				normalizeRenderedOutput(fakeThis.loadedResourcesContainer),
+			).toMatchInlineSnapshot(`
 "[Extensions]
   plan-mode, webfetch.ts"`);
-	});
+		},
+	);
 
-	test("multiple index.ts with unique parent dirs need no disambiguation", () => {
-		const extensions: ExtensionFixture[] = [
-			{
-				path: "/tmp/extensions/foo/index.ts",
-				sourceInfo: createSourceInfo("/tmp/extensions/foo/index.ts", {
-					source: "local",
-					scope: "project",
-					origin: "top-level",
-					baseDir: "/tmp/extensions",
-				}),
-			},
-			{
-				path: "/tmp/extensions/bar/index.ts",
-				sourceInfo: createSourceInfo("/tmp/extensions/bar/index.ts", {
-					source: "local",
-					scope: "project",
-					origin: "top-level",
-					baseDir: "/tmp/extensions",
-				}),
-			},
-		];
+	test(
+		"multiple index.ts with unique " + "parent dirs need no disambiguation",
+		() => {
+			const extensions: ExtensionFixture[] = [
+				{
+					path: "/tmp/extensions/foo/index.ts",
+					sourceInfo: createSourceInfo("/tmp/extensions/foo/index.ts", {
+						source: "local",
+						scope: "project",
+						origin: "top-level",
+						baseDir: "/tmp/extensions",
+					}),
+				},
+				{
+					path: "/tmp/extensions/bar/index.ts",
+					sourceInfo: createSourceInfo("/tmp/extensions/bar/index.ts", {
+						source: "local",
+						scope: "project",
+						origin: "top-level",
+						baseDir: "/tmp/extensions",
+					}),
+				},
+			];
 
-		const fakeThis = createShowLoadedResourcesThis({
-			quietStartup: false,
-			extensions,
-		});
+			const fakeThis = createShowLoadedResourcesThis({
+				quietStartup: false,
+				extensions,
+			});
 
-		(TermApp as any).prototype.showLoadedResources.call(fakeThis, {
-			force: false,
-		});
+			(TermApp as any).prototype.showLoadedResources.call(fakeThis, {
+				force: false,
+			});
 
-		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(`
+			expect(
+				normalizeRenderedOutput(fakeThis.loadedResourcesContainer),
+			).toMatchInlineSnapshot(`
 "[Extensions]
   bar, foo"`);
-	});
+		},
+	);
 
-	test("multiple index.ts with same parent dir name disambiguated with grandparent", () => {
-		const extensions: ExtensionFixture[] = [
-			{
-				path: "/tmp/alpha/tools/index.ts",
-				sourceInfo: createSourceInfo("/tmp/alpha/tools/index.ts", {
-					source: "cli",
-					scope: "temporary",
-					origin: "top-level",
-					baseDir: "/tmp/alpha",
-				}),
-			},
-			{
-				path: "/tmp/beta/tools/index.ts",
-				sourceInfo: createSourceInfo("/tmp/beta/tools/index.ts", {
-					source: "cli",
-					scope: "temporary",
-					origin: "top-level",
-					baseDir: "/tmp/beta",
-				}),
-			},
-		];
+	test(
+		"multiple index.ts with same parent dir name disambiguated with " +
+			"grandparent",
+		() => {
+			const extensions: ExtensionFixture[] = [
+				{
+					path: "/tmp/alpha/tools/index.ts",
+					sourceInfo: createSourceInfo("/tmp/alpha/tools/index.ts", {
+						source: "cli",
+						scope: "temporary",
+						origin: "top-level",
+						baseDir: "/tmp/alpha",
+					}),
+				},
+				{
+					path: "/tmp/beta/tools/index.ts",
+					sourceInfo: createSourceInfo("/tmp/beta/tools/index.ts", {
+						source: "cli",
+						scope: "temporary",
+						origin: "top-level",
+						baseDir: "/tmp/beta",
+					}),
+				},
+			];
 
-		const fakeThis = createShowLoadedResourcesThis({
-			quietStartup: false,
-			extensions,
-		});
+			const fakeThis = createShowLoadedResourcesThis({
+				quietStartup: false,
+				extensions,
+			});
 
-		(TermApp as any).prototype.showLoadedResources.call(fakeThis, {
-			force: false,
-		});
+			(TermApp as any).prototype.showLoadedResources.call(fakeThis, {
+				force: false,
+			});
 
-		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(`
+			expect(
+				normalizeRenderedOutput(fakeThis.loadedResourcesContainer),
+			).toMatchInlineSnapshot(`
 "[Extensions]
   alpha/tools, beta/tools"`);
-	});
+		},
+	);
 
 	test("non-index file in subdirectory stays as filename", () => {
 		const extensions: ExtensionFixture[] = [
@@ -1013,123 +1231,146 @@ describe("TermApp.showLoadedResources", () => {
 			force: false,
 		});
 
-		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(`
+		expect(
+			normalizeRenderedOutput(fakeThis.loadedResourcesContainer),
+		).toMatchInlineSnapshot(`
 "[Extensions]
   main.ts"`);
 	});
 
-	test("package extensions still strip index.ts correctly (regression guard)", () => {
-		const extensions: ExtensionFixture[] = [
-			{
-				path: "/tmp/project/.gama/npm/node_modules/gama-markdown-preview/extensions/index.ts",
-				sourceInfo: createSourceInfo(
-					"/tmp/project/.gama/npm/node_modules/gama-markdown-preview/extensions/index.ts",
-					{
-						source: "npm:gama-markdown-preview",
-						scope: "project",
-						origin: "package",
-						baseDir: "/tmp/project/.gama/npm/node_modules/gama-markdown-preview",
-					},
-				),
-			},
-		];
+	test(
+		"package extensions still strip " +
+			"index.ts correctly (regression guard)",
+		() => {
+			const extensions: ExtensionFixture[] = [
+				{
+					path: "/tmp/project/.gama/npm/node_modules/gama-markdown-preview/extensions/index.ts",
+					sourceInfo: createSourceInfo(
+						"/tmp/project/.gama/npm/node_modules/gama-markdown-preview/extensions/index.ts",
+						{
+							source: "npm:gama-markdown-preview",
+							scope: "project",
+							origin: "package",
+							baseDir:
+								"/tmp/project/.gama/npm/node_modules/gama-markdown-preview",
+						},
+					),
+				},
+			];
 
-		const fakeThis = createShowLoadedResourcesThis({
-			quietStartup: false,
-			extensions,
-		});
+			const fakeThis = createShowLoadedResourcesThis({
+				quietStartup: false,
+				extensions,
+			});
 
-		(TermApp as any).prototype.showLoadedResources.call(fakeThis, {
-			force: false,
-		});
+			(TermApp as any).prototype.showLoadedResources.call(fakeThis, {
+				force: false,
+			});
 
-		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(`
+			expect(
+				normalizeRenderedOutput(fakeThis.loadedResourcesContainer),
+			).toMatchInlineSnapshot(`
 "[Extensions]
   gama-markdown-preview"`);
-	});
+		},
+	);
 
-	test("labels npm sibling extensions relative to the declaring package", () => {
-		const extensions: ExtensionFixture[] = [
-			{
-				path: "/tmp/project/.gama/npm/node_modules/primary-package/index.ts",
-				sourceInfo: createSourceInfo(
-					"/tmp/project/.gama/npm/node_modules/primary-package/index.ts",
-					{
-						source: "npm:primary-package",
-						scope: "project",
-						origin: "package",
-						baseDir: "/tmp/project/.gama/npm/node_modules/primary-package",
-					},
-				),
-			},
-			{
-				path: "/tmp/project/.gama/npm/node_modules/sibling-package/index.ts",
-				sourceInfo: createSourceInfo(
-					"/tmp/project/.gama/npm/node_modules/sibling-package/index.ts",
-					{
-						source: "npm:primary-package",
-						scope: "project",
-						origin: "package",
-						baseDir: "/tmp/project/.gama/npm/node_modules/primary-package",
-					},
-				),
-			},
-		];
+	test(
+		"labels npm sibling extensions " + "relative to the declaring package",
+		() => {
+			const extensions: ExtensionFixture[] = [
+				{
+					path: "/tmp/project/.gama/npm/node_modules/primary-package/index.ts",
+					sourceInfo: createSourceInfo(
+						"/tmp/project/.gama/npm/node_modules/primary-package/index.ts",
+						{
+							source: "npm:primary-package",
+							scope: "project",
+							origin: "package",
+							baseDir:
+								"/tmp/project/.gama/npm/node_modules/primary-package",
+						},
+					),
+				},
+				{
+					path: "/tmp/project/.gama/npm/node_modules/sibling-package/index.ts",
+					sourceInfo: createSourceInfo(
+						"/tmp/project/.gama/npm/node_modules/sibling-package/index.ts",
+						{
+							source: "npm:primary-package",
+							scope: "project",
+							origin: "package",
+							baseDir:
+								"/tmp/project/.gama/npm/node_modules/primary-package",
+						},
+					),
+				},
+			];
 
-		const fakeThis = createShowLoadedResourcesThis({
-			quietStartup: false,
-			extensions,
-		});
+			const fakeThis = createShowLoadedResourcesThis({
+				quietStartup: false,
+				extensions,
+			});
 
-		(TermApp as any).prototype.showLoadedResources.call(fakeThis, {
-			force: false,
-		});
+			(TermApp as any).prototype.showLoadedResources.call(fakeThis, {
+				force: false,
+			});
 
-		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(`
+			expect(
+				normalizeRenderedOutput(fakeThis.loadedResourcesContainer),
+			).toMatchInlineSnapshot(`
 "[Extensions]
   primary-package, primary-package:../sibling-package"`);
-	});
+		},
+	);
 
-	test("labels Windows npm sibling extensions relative to the declaring package", () => {
-		const primaryPath =
-			"C:\\Users\\me\\.gama\\agent\\npm\\node_modules\\primary-package\\index.ts";
-		const siblingPath =
-			"C:\\Users\\me\\.gama\\agent\\npm\\node_modules\\sibling-package\\index.ts";
-		const baseDir = "C:\\Users\\me\\.gama\\agent\\npm\\node_modules\\primary-package";
-		const extensions: ExtensionFixture[] = [
-			{
-				path: primaryPath,
-				sourceInfo: createSourceInfo(primaryPath, {
-					source: "npm:primary-package",
-					scope: "user",
-					origin: "package",
-					baseDir,
-				}),
-			},
-			{
-				path: siblingPath,
-				sourceInfo: createSourceInfo(siblingPath, {
-					source: "npm:primary-package",
-					scope: "user",
-					origin: "package",
-					baseDir,
-				}),
-			},
-		];
+	test(
+		"labels Windows npm sibling extensions relative to the declaring " +
+			"package",
+		() => {
+			const primaryPath =
+				"C:\\Users\\me\\.gama\\agent\\npm\\node_modules\\primary-package\\index.ts";
+			const siblingPath =
+				"C:\\Users\\me\\.gama\\agent\\npm\\node_modules\\sibling-package\\index.ts";
+			const baseDir =
+				"C:\\Users\\me\\.gama\\agent\\npm\\node_modules\\primary-package";
+			const extensions: ExtensionFixture[] = [
+				{
+					path: primaryPath,
+					sourceInfo: createSourceInfo(primaryPath, {
+						source: "npm:primary-package",
+						scope: "user",
+						origin: "package",
+						baseDir,
+					}),
+				},
+				{
+					path: siblingPath,
+					sourceInfo: createSourceInfo(siblingPath, {
+						source: "npm:primary-package",
+						scope: "user",
+						origin: "package",
+						baseDir,
+					}),
+				},
+			];
 
-		const fakeThis = createShowLoadedResourcesThis({
-			quietStartup: false,
-			extensions,
-		});
+			const fakeThis = createShowLoadedResourcesThis({
+				quietStartup: false,
+				extensions,
+			});
 
-		(TermApp as any).prototype.showLoadedResources.call(fakeThis, {
-			force: false,
-		});
+			(TermApp as any).prototype.showLoadedResources.call(fakeThis, {
+				force: false,
+			});
 
-		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(`
+			expect(
+				normalizeRenderedOutput(fakeThis.loadedResourcesContainer),
+			).toMatchInlineSnapshot(`
 "[Extensions]
   primary-package, primary-package:../sibling-package"`);
-	});
+		},
+	);
 
 	test("captures mixed extension layouts in expanded output", () => {
 		const fakeThis = createShowLoadedResourcesThis({
@@ -1142,7 +1383,9 @@ describe("TermApp.showLoadedResources", () => {
 			force: false,
 		});
 
-		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(`
+		expect(
+			normalizeRenderedOutput(fakeThis.loadedResourcesContainer),
+		).toMatchInlineSnapshot(`
 "[Extensions]
   project
     /tmp/project/.gama/extensions/answer.ts
@@ -1160,46 +1403,63 @@ describe("TermApp.showLoadedResources", () => {
     /tmp/temp/cli-extension.ts"`);
 	});
 
-	test("shows context paths relative to cwd while preserving full external paths", () => {
-		const home = homedir();
-		const cwd = path.join(home, "Development", "demo-mono");
-		const fakeThis = createShowLoadedResourcesThis({
-			quietStartup: false,
-			cwd,
-			contextFiles: [
-				{ path: path.join(home, ".gama", "agent", "AGENTS.md") },
-				{ path: path.join(cwd, "AGENTS.md") },
-			],
-		});
+	test(
+		"shows context paths relative to cwd while preserving full external " +
+			"paths",
+		() => {
+			const home = homedir();
+			const cwd = path.join(home, "Development", "demo-mono");
+			const fakeThis = createShowLoadedResourcesThis({
+				quietStartup: false,
+				cwd,
+				contextFiles: [
+					{ path: path.join(home, ".gama", "agent", "AGENTS.md") },
+					{ path: path.join(cwd, "AGENTS.md") },
+				],
+			});
 
-		(TermApp as any).prototype.showLoadedResources.call(fakeThis, {
-			force: false,
-		});
+			(TermApp as any).prototype.showLoadedResources.call(fakeThis, {
+				force: false,
+			});
 
-		const output = renderAll(fakeThis.loadedResourcesContainer).replace(/\\/g, "/");
-		expect(output).toContain("[Context]");
-		expect(output).toContain("~/.gama/agent/AGENTS.md, AGENTS.md");
-		expect(output).not.toContain(`${cwd.replace(/\\/g, "/")}/AGENTS.md`);
-	});
+			const output = renderAll(fakeThis.loadedResourcesContainer).replace(
+				/\\/g,
+				"/",
+			);
+			expect(output).toContain("[Context]");
+			expect(output).toContain("~/.gama/agent/AGENTS.md, AGENTS.md");
+			expect(output).not.toContain(`${cwd.replace(/\\/g, "/")}/AGENTS.md`);
+		},
+	);
 
-	test("shows system prompt context paths before project context files", () => {
-		const cwd = "/tmp/project";
-		const fakeThis = createShowLoadedResourcesThis({
-			quietStartup: false,
-			cwd,
-			systemPromptSource: { path: path.join(cwd, ".gama", "SYSTEM.md") },
-			appendSystemPromptSources: [{ path: path.join(cwd, ".gama", "APPEND_SYSTEM.md") }],
-			contextFiles: [{ path: path.join(cwd, "AGENTS.md") }],
-		});
+	test(
+		"shows system prompt context paths " + "before project context files",
+		() => {
+			const cwd = "/tmp/project";
+			const fakeThis = createShowLoadedResourcesThis({
+				quietStartup: false,
+				cwd,
+				systemPromptSource: { path: path.join(cwd, ".gama", "SYSTEM.md") },
+				appendSystemPromptSources: [
+					{ path: path.join(cwd, ".gama", "APPEND_SYSTEM.md") },
+				],
+				contextFiles: [{ path: path.join(cwd, "AGENTS.md") }],
+			});
 
-		(TermApp as any).prototype.showLoadedResources.call(fakeThis, {
-			force: false,
-		});
+			(TermApp as any).prototype.showLoadedResources.call(fakeThis, {
+				force: false,
+			});
 
-		const output = renderAll(fakeThis.loadedResourcesContainer).replace(/\\/g, "/");
-		expect(output).toContain("[Context]");
-		expect(output).toContain(".gama/SYSTEM.md, .gama/APPEND_SYSTEM.md, AGENTS.md");
-	});
+			const output = renderAll(fakeThis.loadedResourcesContainer).replace(
+				/\\/g,
+				"/",
+			);
+			expect(output).toContain("[Context]");
+			expect(output).toContain(
+				".gama/SYSTEM.md, .gama/APPEND_SYSTEM.md, AGENTS.md",
+			);
+		},
+	);
 
 	test("shows full context paths when expanded", () => {
 		const home = homedir();
@@ -1218,7 +1478,10 @@ describe("TermApp.showLoadedResources", () => {
 			force: false,
 		});
 
-		const output = renderAll(fakeThis.loadedResourcesContainer).replace(/\\/g, "/");
+		const output = renderAll(fakeThis.loadedResourcesContainer).replace(
+			/\\/g,
+			"/",
+		);
 		expect(output).toContain("[Context]");
 		expect(output).toContain("~/.gama/agent/AGENTS.md");
 		expect(output).toContain("~/Development/demo-mono/AGENTS.md");
@@ -1240,33 +1503,53 @@ describe("TermApp.showLoadedResources", () => {
 		expect(fakeThis.loadedResourcesContainer.children).toHaveLength(0);
 	});
 
-	test("hides resource listing but keeps the startup header with header-only quiet startup", () => {
-		const fakeThis = createShowLoadedResourcesThis({
-			quietStartup: "header",
-			skills: [{ filePath: "/tmp/skill/SKILL.md", name: "commit" }],
-		});
+	test(
+		"hides resource listing but keeps the startup header with header-only " +
+			"quiet startup",
+		() => {
+			const fakeThis = createShowLoadedResourcesThis({
+				quietStartup: "header",
+				skills: [{ filePath: "/tmp/skill/SKILL.md", name: "commit" }],
+			});
 
-		(TermApp as any).prototype.showLoadedResources.call(fakeThis, {
-			force: false,
-		});
+			(TermApp as any).prototype.showLoadedResources.call(fakeThis, {
+				force: false,
+			});
 
-		expect(fakeThis.loadedResourcesContainer.children).toHaveLength(0);
-		expect((TermApp as any).prototype.shouldShowStartupHeader.call(fakeThis)).toBe(true);
-		expect((TermApp as any).prototype.shouldShowStartupDetails.call(fakeThis)).toBe(false);
-	});
+			expect(fakeThis.loadedResourcesContainer.children).toHaveLength(0);
+			expect(
+				(TermApp as any).prototype.shouldShowStartupHeader.call(fakeThis),
+			).toBe(true);
+			expect(
+				(TermApp as any).prototype.shouldShowStartupDetails.call(fakeThis),
+			).toBe(false);
+		},
+	);
 
-	test("hides the startup header with full quiet startup unless verbose", () => {
-		const quiet = createShowLoadedResourcesThis({ quietStartup: true });
-		expect((TermApp as any).prototype.shouldShowStartupHeader.call(quiet)).toBe(false);
-		const verbose = createShowLoadedResourcesThis({ quietStartup: "header", verbose: true });
-		expect((TermApp as any).prototype.shouldShowStartupDetails.call(verbose)).toBe(true);
-	});
+	test(
+		"hides the startup header with " + "full quiet startup unless verbose",
+		() => {
+			const quiet = createShowLoadedResourcesThis({ quietStartup: true });
+			expect(
+				(TermApp as any).prototype.shouldShowStartupHeader.call(quiet),
+			).toBe(false);
+			const verbose = createShowLoadedResourcesThis({
+				quietStartup: "header",
+				verbose: true,
+			});
+			expect(
+				(TermApp as any).prototype.shouldShowStartupDetails.call(verbose),
+			).toBe(true);
+		},
+	);
 
 	test("still shows diagnostics on quiet startup when requested", () => {
 		const fakeThis = createShowLoadedResourcesThis({
 			quietStartup: true,
 			skills: [{ filePath: "/tmp/skill/SKILL.md", name: "commit" }],
-			skillDiagnostics: [{ type: "warning", message: "duplicate skill name" }],
+			skillDiagnostics: [
+				{ type: "warning", message: "duplicate skill name" },
+			],
 		});
 
 		(TermApp as any).prototype.showLoadedResources.call(fakeThis, {

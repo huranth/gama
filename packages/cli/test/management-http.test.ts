@@ -1,7 +1,12 @@
+// MANAGEMENT HTTP -------------------------------------------------------------
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchWithRetry } from "../src/utils/management-http.ts";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+	vi.useRealTimers();
+	vi.restoreAllMocks();
+});
 
 describe("fetchWithRetry", () => {
 	it("retries a transient transport failure once", async () => {
@@ -18,13 +23,17 @@ describe("fetchWithRetry", () => {
 
 	it("shares the timeout budget across attempts", async () => {
 		const signals: AbortSignal[] = [];
-		const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
-			if (init?.signal) signals.push(init.signal);
-			if (signals.length === 1) throw new Error("fetch failed");
-			return Response.json({ ok: true });
-		});
+		const fetchMock = vi
+			.spyOn(globalThis, "fetch")
+			.mockImplementation(async (_input, init) => {
+				if (init?.signal) signals.push(init.signal);
+				if (signals.length === 1) throw new Error("fetch failed");
+				return Response.json({ ok: true });
+			});
 
-		const response = await fetchWithRetry("https://example.test", undefined, { timeoutMs: 1000 });
+		const response = await fetchWithRetry("https://example.test", undefined, {
+			timeoutMs: 1000,
+		});
 		expect(response.ok).toBe(true);
 		expect(fetchMock).toHaveBeenCalledTimes(2);
 		expect(signals[0]).toBe(signals[1]);
@@ -37,29 +46,77 @@ describe("fetchWithRetry", () => {
 			controllers.push(controller);
 			return controller.signal;
 		});
-		const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
-			if (fetchMock.mock.calls.length === 1) {
-				controllers[0].abort();
-				init?.signal?.throwIfAborted();
-			}
-			return Response.json({ ok: true });
-		});
+		const fetchMock = vi
+			.spyOn(globalThis, "fetch")
+			.mockImplementation(async (_input, init) => {
+				if (fetchMock.mock.calls.length === 1) {
+					controllers[0].abort();
+					init?.signal?.throwIfAborted();
+				}
+				return Response.json({ ok: true });
+			});
 
-		await fetchWithRetry("https://example.test", undefined, { attemptTimeoutMs: 4000 });
+		await fetchWithRetry("https://example.test", undefined, {
+			attemptTimeoutMs: 4000,
+		});
 
 		expect(fetchMock).toHaveBeenCalledTimes(2);
 		expect(controllers).toHaveLength(2);
 	});
 
-	it("retries transient HTTP responses and returns the successful response", async () => {
+	it(
+		"retries transient HTTP responses " +
+			"and returns the successful response",
+		async () => {
+			const fetchMock = vi
+				.spyOn(globalThis, "fetch")
+				.mockResolvedValueOnce(new Response("busy", { status: 503 }))
+				.mockResolvedValueOnce(Response.json({ ok: true }));
+
+			const response = await fetchWithRetry("https://example.test");
+			expect(response.ok).toBe(true);
+			expect(fetchMock).toHaveBeenCalledTimes(2);
+		},
+	);
+
+	it("waits for Retry-After before retrying", async () => {
+		vi.useFakeTimers();
 		const fetchMock = vi
 			.spyOn(globalThis, "fetch")
-			.mockResolvedValueOnce(new Response("busy", { status: 503 }))
+			.mockResolvedValueOnce(
+				new Response("busy", {
+					status: 429,
+					headers: { "retry-after": "1" },
+				}),
+			)
 			.mockResolvedValueOnce(Response.json({ ok: true }));
 
-		const response = await fetchWithRetry("https://example.test");
+		const pending = fetchWithRetry("https://example.test");
+		await vi.advanceTimersByTimeAsync(999);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+
+		await vi.advanceTimersByTimeAsync(1);
+		const response = await pending;
+
 		expect(response.ok).toBe(true);
 		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+
+	it("stops a retry wait when the caller aborts", async () => {
+		vi.useFakeTimers();
+		const controller = new AbortController();
+		const fetchMock = vi
+			.spyOn(globalThis, "fetch")
+			.mockResolvedValue(new Response("busy", { status: 503 }));
+
+		const pending = fetchWithRetry("https://example.test", {
+			signal: controller.signal,
+		});
+		await vi.advanceTimersByTimeAsync(0);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+
+		controller.abort();
+		await expect(pending).rejects.toThrow();
 	});
 
 	it("does not retry caller cancellation", async () => {

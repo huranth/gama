@@ -1,3 +1,5 @@
+// KIT STREAM ------------------------------------------------------------------
+
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,7 +22,10 @@ import { DefaultResourceLoader } from "../src/core/resource-loader.ts";
 import { SessionStore } from "../src/core/sessions.ts";
 import { type Settings, SettingsStore } from "../src/core/settings.ts";
 import { AuthStorage } from "../src/core/vault.ts";
-import { createModelRegistry, getModelRuntime } from "./model-run-test-utils.ts";
+import {
+	createModelRegistry,
+	getModelRuntime,
+} from "./model-run-test-utils.ts";
 
 describe("createAgentSession stream options", () => {
 	let tempDir: string;
@@ -70,7 +75,13 @@ describe("createAgentSession stream options", () => {
 				cacheRead: promptTokens,
 				cacheWrite: 0,
 				totalTokens: promptTokens,
-				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+				cost: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					total: 0,
+				},
 			},
 			stopReason: "stop",
 			timestamp: Date.now(),
@@ -105,7 +116,10 @@ describe("createAgentSession stream options", () => {
 			type: "api_key",
 			key: "test-api-key",
 		}));
-		const modelRegistry = await createModelRegistry(authStorage, join(agentDir, "models.json"));
+		const modelRegistry = await createModelRegistry(
+			authStorage,
+			join(agentDir, "models.json"),
+		);
 		let capturedOptions: SimpleStreamOptions | undefined;
 
 		modelRegistry.registerProvider(model.provider, {
@@ -117,7 +131,10 @@ describe("createAgentSession stream options", () => {
 
 				const stream = createReplyStream();
 				void (async () => {
-					await providerOptions?.onProviderStreamEvent?.(providerEvent, requestModel);
+					await providerOptions?.onProviderStreamEvent?.(
+						providerEvent,
+						requestModel,
+					);
 					stream.end(createDoneMessage(api));
 				})();
 				return stream;
@@ -162,21 +179,29 @@ describe("createAgentSession stream options", () => {
 		expect(options?.timeoutMs).toBe(1234);
 	});
 
-	it("defaults timeoutMs from httpIdleTimeoutMs for all providers", async () => {
-		const options = await captureStreamOptions("openai-completions", { httpIdleTimeoutMs: 1234 });
+	it(
+		"defaults timeoutMs from " + "httpIdleTimeoutMs for all providers",
+		async () => {
+			const options = await captureStreamOptions("openai-completions", {
+				httpIdleTimeoutMs: 1234,
+			});
 
-		expect(options?.timeoutMs).toBe(1234);
-	});
+			expect(options?.timeoutMs).toBe(1234);
+		},
+	);
 
-	it("lets request timeoutMs override httpIdleTimeoutMs for OpenAI Codex", async () => {
-		const options = await captureStreamOptions(
-			"openai-codex-responses",
-			{ httpIdleTimeoutMs: 1234 },
-			{ timeoutMs: 0 },
-		);
+	it(
+		"lets request timeoutMs override " + "httpIdleTimeoutMs for OpenAI Codex",
+		async () => {
+			const options = await captureStreamOptions(
+				"openai-codex-responses",
+				{ httpIdleTimeoutMs: 1234 },
+				{ timeoutMs: 0 },
+			);
 
-		expect(options?.timeoutMs).toBe(0);
-	});
+			expect(options?.timeoutMs).toBe(0);
+		},
+	);
 
 	it("forwards websocketConnectTimeoutMs from settings", async () => {
 		const options = await captureStreamOptions("openai-codex-responses", {
@@ -234,7 +259,8 @@ describe("createAgentSession stream options", () => {
 	});
 
 	it(
-		"runs before_provider_headers on assembled headers without " + "forwarding the transform",
+		"runs before_provider_headers on assembled headers without " +
+			"forwarding the transform",
 		async () => {
 			const options = await captureStreamOptions(
 				"openai-completions",
@@ -262,10 +288,13 @@ describe("createAgentSession stream options", () => {
 	);
 
 	it(
-		"restores the recorded tool loadout on resume without " + "reactivating extension defaults",
+		"restores the recorded tool loadout on resume without " +
+			"reactivating extension defaults",
 		async () => {
 			const model = createModel("openai-completions");
-			const settingsManager = SettingsStore.inMemory({ defaultTools: ["read", "bash"] });
+			const settingsManager = SettingsStore.inMemory({
+				defaultTools: ["read", "bash"],
+			});
 			const authStorage = AuthStorage.create(join(agentDir, "auth.json"));
 			await authStorage.modify(model.provider, async () => ({
 				type: "api_key",
@@ -280,9 +309,13 @@ describe("createAgentSession stream options", () => {
 			modelRegistry.registerProvider(model.provider, {
 				api: model.api,
 				streamSimple: (requestModel, context) => {
-					requestedTools.push(getCurrentTools(context.messages).map((tool) => tool.name));
+					requestedTools.push(
+						getCurrentTools(context.messages).map((tool) => tool.name),
+					);
 					const system = getCurrentSystemMessage(context.messages);
-					requestedSystemPrompts.push(system ? getSystemMessageText(system) : "");
+					requestedSystemPrompts.push(
+						system ? getSystemMessageText(system) : "",
+					);
 					return createDoneStream(requestModel.api);
 				},
 			});
@@ -292,7 +325,10 @@ describe("createAgentSession stream options", () => {
 					label: "Extension tool",
 					description: "Active by default",
 					parameters: Type.Object({}),
-					execute: async () => ({ content: [{ type: "text", text: "ok" }], details: {} }),
+					execute: async () => ({
+						content: [{ type: "text", text: "ok" }],
+						details: {},
+					}),
 				});
 			};
 			const loadResources = async () => {
@@ -305,7 +341,10 @@ describe("createAgentSession stream options", () => {
 				await loader.reload();
 				return loader;
 			};
-			const sessionManager = SessionStore.create(cwd, join(tempDir, "sessions"));
+			const sessionManager = SessionStore.create(
+				cwd,
+				join(tempDir, "sessions"),
+			);
 			const baseOptions = {
 				cwd,
 				agentDir,
@@ -322,7 +361,11 @@ describe("createAgentSession stream options", () => {
 				});
 				try {
 					await session.prompt("first");
-					expect(session.getActiveToolNames()).toEqual(["read", "bash", "extension_tool"]);
+					expect(session.getActiveToolNames()).toEqual([
+						"read",
+						"bash",
+						"extension_tool",
+					]);
 					session.setActiveToolsByName(["read"]);
 					await session.prompt("second");
 					expect(requestedTools.at(-1)).toEqual(["read"]);
@@ -342,7 +385,9 @@ describe("createAgentSession stream options", () => {
 					expect(resumed.getActiveToolNames()).toEqual(["read"]);
 					await resumed.prompt("third");
 					expect(requestedTools.at(-1)).toEqual(["read"]);
-					expect(requestedSystemPrompts.at(-1)).toBe(requestedSystemPrompts.at(-2));
+					expect(requestedSystemPrompts.at(-1)).toBe(
+						requestedSystemPrompts.at(-2),
+					);
 					resumed.setActiveToolsByName([]);
 					await resumed.prompt("fourth");
 					expect(requestedTools.at(-1)).toEqual([]);
@@ -380,7 +425,9 @@ describe("createAgentSession stream options", () => {
 					noTools: "builtin",
 				});
 				try {
-					expect(extensionOnly.getActiveToolNames()).toEqual(["extension_tool"]);
+					expect(extensionOnly.getActiveToolNames()).toEqual([
+						"extension_tool",
+					]);
 				} finally {
 					extensionOnly.dispose();
 				}

@@ -1,5 +1,9 @@
+// INTERACTIVE MODE ------------------------------------------------------------
+
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { TermApp } from "../src/term/app.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 type FakeUi = {
 	start: () => void;
@@ -7,21 +11,35 @@ type FakeUi = {
 	requestRender: (force?: boolean) => void;
 };
 
+// ctrl zthis
+
 type HandleCtrlZThis = {
 	ui: FakeUi;
 };
 
+// signal handler
+
 type ProcessSignalHandler = () => void;
+
+// ctrl z
 
 type InteractiveModePrototypeWithHandleCtrlZ = {
 	handleCtrlZ(this: HandleCtrlZThis): void;
 };
 
+// ctrl z
+
 function callHandleCtrlZ(context: HandleCtrlZThis): void {
-	(interactiveModePrototype as InteractiveModePrototypeWithHandleCtrlZ).handleCtrlZ.call(context);
+	(
+		interactiveModePrototype as InteractiveModePrototypeWithHandleCtrlZ
+	).handleCtrlZ.call(context);
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 const interactiveModePrototype = TermApp.prototype as unknown;
+
+// stub platform
 
 function stubPlatform(platform: NodeJS.Platform): void {
 	Object.defineProperty(process, "platform", {
@@ -31,7 +49,10 @@ function stubPlatform(platform: NodeJS.Platform): void {
 }
 
 describe("TermApp.handleCtrlZ", () => {
-	const originalPlatformDescriptor = Object.getOwnPropertyDescriptor(process, "platform");
+	const originalPlatformDescriptor = Object.getOwnPropertyDescriptor(
+		process,
+		"platform",
+	);
 
 	afterEach(() => {
 		vi.restoreAllMocks();
@@ -47,11 +68,16 @@ describe("TermApp.handleCtrlZ", () => {
 			requestRender: vi.fn(),
 		};
 		const showStatus = vi.fn();
-		const context: HandleCtrlZThis & { showStatus: (message: string) => void } = {
+		const context: HandleCtrlZThis & {
+			showStatus: (message: string) => void;
+		} = {
 			ui,
 			showStatus,
 		};
-		const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform");
+		const platformDescriptor = Object.getOwnPropertyDescriptor(
+			process,
+			"platform",
+		);
 		Object.defineProperty(process, "platform", {
 			configurable: true,
 			value: "win32",
@@ -72,71 +98,98 @@ describe("TermApp.handleCtrlZ", () => {
 		expect(showStatus).toHaveBeenCalledWith("Suspend unsupported");
 		expect(ui.stop).not.toHaveBeenCalled();
 		expect(setIntervalSpy).not.toHaveBeenCalled();
-		expect(processOnSpy).not.toHaveBeenCalledWith("SIGINT", expect.any(Function));
-		expect(processOnceSpy).not.toHaveBeenCalledWith("SIGCONT", expect.any(Function));
+		expect(processOnSpy).not.toHaveBeenCalledWith(
+			"SIGINT",
+			expect.any(Function),
+		);
+		expect(processOnceSpy).not.toHaveBeenCalledWith(
+			"SIGCONT",
+			expect.any(Function),
+		);
 		expect(processKillSpy).not.toHaveBeenCalled();
 	});
 
-	test("keeps the process alive while suspended and restores the TUI on SIGCONT", () => {
-		stubPlatform("linux");
-		const ui: FakeUi = {
-			start: vi.fn(),
-			stop: vi.fn(),
-			requestRender: vi.fn(),
-		};
-		const context: HandleCtrlZThis = { ui };
-		const keepAliveHandle = setTimeout(() => undefined, 0);
-		clearTimeout(keepAliveHandle);
+	test(
+		"keeps the process alive while suspended and restores the TUI on " +
+			"SIGCONT",
+		() => {
+			stubPlatform("linux");
+			const ui: FakeUi = {
+				start: vi.fn(),
+				stop: vi.fn(),
+				requestRender: vi.fn(),
+			};
+			const context: HandleCtrlZThis = { ui };
+			const keepAliveHandle = setTimeout(() => undefined, 0);
+			clearTimeout(keepAliveHandle);
 
-		let sigintHandler: ProcessSignalHandler | undefined;
-		let sigcontHandler: ProcessSignalHandler | undefined;
+			let sigintHandler: ProcessSignalHandler | undefined;
+			let sigcontHandler: ProcessSignalHandler | undefined;
 
-		const setIntervalSpy = vi.spyOn(globalThis, "setInterval").mockReturnValue(keepAliveHandle);
-		const clearIntervalSpy = vi
-			.spyOn(globalThis, "clearInterval")
-			.mockImplementation(() => undefined);
-		const processOnSpy = vi.spyOn(process, "on").mockImplementation(((
-			event: string,
-			listener: () => void,
-		) => {
-			if (event === "SIGINT") {
-				sigintHandler = listener;
-			}
-			return process;
-		}) as typeof process.on);
-		const processOnceSpy = vi.spyOn(process, "once").mockImplementation(((
-			event: string,
-			listener: () => void,
-		) => {
-			if (event === "SIGCONT") {
-				sigcontHandler = listener;
-			}
-			return process;
-		}) as typeof process.once);
-		const removeListenerSpy = vi
-			.spyOn(process, "removeListener")
-			.mockImplementation(
-				((_event: string, _listener: () => void) => process) as typeof process.removeListener,
+			const setIntervalSpy = vi
+				.spyOn(globalThis, "setInterval")
+				.mockReturnValue(keepAliveHandle);
+			const clearIntervalSpy = vi
+				.spyOn(globalThis, "clearInterval")
+				.mockImplementation(() => undefined);
+			const processOnSpy = vi.spyOn(process, "on").mockImplementation(((
+				event: string,
+				listener: () => void,
+			) => {
+				if (event === "SIGINT") {
+					sigintHandler = listener;
+				}
+				return process;
+			}) as typeof process.on);
+			const processOnceSpy = vi.spyOn(process, "once").mockImplementation(((
+				event: string,
+				listener: () => void,
+			) => {
+				if (event === "SIGCONT") {
+					sigcontHandler = listener;
+				}
+				return process;
+			}) as typeof process.once);
+			const removeListenerSpy = vi
+				.spyOn(process, "removeListener")
+				.mockImplementation(
+					((_event: string, _listener: () => void) =>
+						process) as typeof process.removeListener,
+				);
+			const processKillSpy = vi
+				.spyOn(process, "kill")
+				.mockImplementation(() => true);
+
+			callHandleCtrlZ(context);
+
+			expect(setIntervalSpy).toHaveBeenCalledWith(
+				expect.any(Function),
+				2 ** 30,
 			);
-		const processKillSpy = vi.spyOn(process, "kill").mockImplementation(() => true);
+			expect(processOnSpy).toHaveBeenCalledWith(
+				"SIGINT",
+				expect.any(Function),
+			);
+			expect(processOnceSpy).toHaveBeenCalledWith(
+				"SIGCONT",
+				expect.any(Function),
+			);
+			expect(ui.stop).toHaveBeenCalledTimes(1);
+			expect(processKillSpy).toHaveBeenCalledWith(0, "SIGTSTP");
+			expect(sigintHandler).toBeDefined();
+			expect(sigcontHandler).toBeDefined();
 
-		callHandleCtrlZ(context);
+			sigcontHandler?.();
 
-		expect(setIntervalSpy).toHaveBeenCalledWith(expect.any(Function), 2 ** 30);
-		expect(processOnSpy).toHaveBeenCalledWith("SIGINT", expect.any(Function));
-		expect(processOnceSpy).toHaveBeenCalledWith("SIGCONT", expect.any(Function));
-		expect(ui.stop).toHaveBeenCalledTimes(1);
-		expect(processKillSpy).toHaveBeenCalledWith(0, "SIGTSTP");
-		expect(sigintHandler).toBeDefined();
-		expect(sigcontHandler).toBeDefined();
-
-		sigcontHandler?.();
-
-		expect(clearIntervalSpy).toHaveBeenCalledWith(keepAliveHandle);
-		expect(removeListenerSpy).toHaveBeenCalledWith("SIGINT", sigintHandler);
-		expect(ui.start).toHaveBeenCalledTimes(1);
-		expect(ui.requestRender).toHaveBeenCalledWith(true);
-	});
+			expect(clearIntervalSpy).toHaveBeenCalledWith(keepAliveHandle);
+			expect(removeListenerSpy).toHaveBeenCalledWith(
+				"SIGINT",
+				sigintHandler,
+			);
+			expect(ui.start).toHaveBeenCalledTimes(1);
+			expect(ui.requestRender).toHaveBeenCalledWith(true);
+		},
+	);
 
 	test("cleans up the temporary handlers if suspension fails", () => {
 		stubPlatform("linux");
@@ -150,20 +203,25 @@ describe("TermApp.handleCtrlZ", () => {
 		clearTimeout(keepAliveHandle);
 		const suspendError = new Error("suspend failed");
 
-		const setIntervalSpy = vi.spyOn(globalThis, "setInterval").mockReturnValue(keepAliveHandle);
+		const setIntervalSpy = vi
+			.spyOn(globalThis, "setInterval")
+			.mockReturnValue(keepAliveHandle);
 		const clearIntervalSpy = vi
 			.spyOn(globalThis, "clearInterval")
 			.mockImplementation(() => undefined);
 		vi.spyOn(process, "on").mockImplementation(
-			((_event: string, _listener: () => void) => process) as typeof process.on,
+			((_event: string, _listener: () => void) =>
+				process) as typeof process.on,
 		);
 		const removeListenerSpy = vi
 			.spyOn(process, "removeListener")
 			.mockImplementation(
-				((_event: string, _listener: () => void) => process) as typeof process.removeListener,
+				((_event: string, _listener: () => void) =>
+					process) as typeof process.removeListener,
 			);
 		vi.spyOn(process, "once").mockImplementation(
-			((_event: string, _listener: () => void) => process) as typeof process.once,
+			((_event: string, _listener: () => void) =>
+				process) as typeof process.once,
 		);
 		vi.spyOn(process, "kill").mockImplementation(() => {
 			throw suspendError;
@@ -173,8 +231,14 @@ describe("TermApp.handleCtrlZ", () => {
 		expect(ui.stop).toHaveBeenCalledTimes(1);
 		expect(setIntervalSpy).toHaveBeenCalledTimes(1);
 		expect(clearIntervalSpy).toHaveBeenCalledWith(keepAliveHandle);
-		expect(removeListenerSpy).toHaveBeenCalledWith("SIGINT", expect.any(Function));
-		expect(removeListenerSpy).toHaveBeenCalledWith("SIGCONT", expect.any(Function));
+		expect(removeListenerSpy).toHaveBeenCalledWith(
+			"SIGINT",
+			expect.any(Function),
+		);
+		expect(removeListenerSpy).toHaveBeenCalledWith(
+			"SIGCONT",
+			expect.any(Function),
+		);
 		expect(ui.start).not.toHaveBeenCalled();
 		expect(ui.requestRender).not.toHaveBeenCalled();
 	});

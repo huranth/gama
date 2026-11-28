@@ -1,3 +1,5 @@
+// KIT SKILLS ------------------------------------------------------------------
+
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,44 +42,58 @@ This is a test skill.
 		}
 	});
 
-	it("discover skills by default and expose them on session.skills", async () => {
-		const { session } = await createAgentSession({
-			cwd: tempDir,
-			agentDir: tempDir,
-			sessionManager: SessionStore.inMemory(),
-		});
+	it(
+		"discover skills by default and " + "expose them on session.skills",
+		async () => {
+			const { session } = await createAgentSession({
+				cwd: tempDir,
+				agentDir: tempDir,
+				sessionManager: SessionStore.inMemory(),
+			});
 
-		expect(session.resourceLoader.getSkills().skills.length).toBeGreaterThan(0);
-		expect(session.resourceLoader.getSkills().skills.some((s) => s.name === "test-skill")).toBe(
-			true,
-		);
-	});
+			expect(
+				session.resourceLoader.getSkills().skills.length,
+			).toBeGreaterThan(0);
+			expect(
+				session.resourceLoader
+					.getSkills()
+					.skills.some((s) => s.name === "test-skill"),
+			).toBe(true);
+		},
+	);
 
-	it("save empty skills when resource loader returns none (--no-skills)", async () => {
-		const resourceLoader: ResourceLoader = {
-			getExtensions: () => ({ extensions: [], errors: [], runtime: createExtensionRuntime() }),
-			getSkills: () => ({ skills: [], diagnostics: [] }),
-			getPrompts: () => ({ prompts: [], diagnostics: [] }),
-			getThemes: () => ({ themes: [], diagnostics: [] }),
-			getAgentsFiles: () => ({ agentsFiles: [] }),
-			getSystemPrompt: () => undefined,
-			getSystemPromptSource: () => undefined,
-			getAppendSystemPrompt: () => [],
-			getAppendSystemPromptSources: () => [],
-			extendResources: () => {},
-			reload: async () => {},
-		};
+	it(
+		"save empty skills when resource " + "loader returns none (--no-skills)",
+		async () => {
+			const resourceLoader: ResourceLoader = {
+				getExtensions: () => ({
+					extensions: [],
+					errors: [],
+					runtime: createExtensionRuntime(),
+				}),
+				getSkills: () => ({ skills: [], diagnostics: [] }),
+				getPrompts: () => ({ prompts: [], diagnostics: [] }),
+				getThemes: () => ({ themes: [], diagnostics: [] }),
+				getAgentsFiles: () => ({ agentsFiles: [] }),
+				getSystemPrompt: () => undefined,
+				getSystemPromptSource: () => undefined,
+				getAppendSystemPrompt: () => [],
+				getAppendSystemPromptSources: () => [],
+				extendResources: () => {},
+				reload: async () => {},
+			};
 
-		const { session } = await createAgentSession({
-			cwd: tempDir,
-			agentDir: tempDir,
-			sessionManager: SessionStore.inMemory(),
-			resourceLoader,
-		});
+			const { session } = await createAgentSession({
+				cwd: tempDir,
+				agentDir: tempDir,
+				sessionManager: SessionStore.inMemory(),
+				resourceLoader,
+			});
 
-		expect(session.resourceLoader.getSkills().skills).toEqual([]);
-		expect(session.resourceLoader.getSkills().diagnostics).toEqual([]);
-	});
+			expect(session.resourceLoader.getSkills().skills).toEqual([]);
+			expect(session.resourceLoader.getSkills().diagnostics).toEqual([]);
+		},
+	);
 
 	it("use provided skills when resource loader supplies them", async () => {
 		const customSkill = {
@@ -85,12 +101,18 @@ This is a test skill.
 			description: "A custom skill",
 			filePath: "/fake/path/SKILL.md",
 			baseDir: "/fake/path",
-			sourceInfo: createSyntheticSourceInfo("/fake/path/SKILL.md", { source: "sdk" }),
+			sourceInfo: createSyntheticSourceInfo("/fake/path/SKILL.md", {
+				source: "sdk",
+			}),
 			disableModelInvocation: false,
 		};
 
 		const resourceLoader: ResourceLoader = {
-			getExtensions: () => ({ extensions: [], errors: [], runtime: createExtensionRuntime() }),
+			getExtensions: () => ({
+				extensions: [],
+				errors: [],
+				runtime: createExtensionRuntime(),
+			}),
 			getSkills: () => ({ skills: [customSkill], diagnostics: [] }),
 			getPrompts: () => ({ prompts: [], diagnostics: [] }),
 			getThemes: () => ({ themes: [], diagnostics: [] }),

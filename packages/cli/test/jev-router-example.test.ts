@@ -1,3 +1,5 @@
+// JEV ROUTER ------------------------------------------------------------------
+
 import type { AgentTool } from "@huranth/gama-agent-core";
 import {
 	type AssistantMessage,
@@ -10,8 +12,13 @@ import {
 import { Type } from "typebox";
 import { afterEach, describe, expect, it } from "vitest";
 import jevRouter from "../examples/extensions/jev-router.ts";
-import { VIRTUAL_MODEL_STATE_ENTRY, type VirtualModelStateData } from "../src/core/fake-models.ts";
+import {
+	VIRTUAL_MODEL_STATE_ENTRY,
+	type VirtualModelStateData,
+} from "../src/core/fake-models.ts";
 import { createHarness, type Harness } from "./suite/harness.ts";
+
+// create tool
 
 function createTool(name: string, fails = false): AgentTool {
 	return {
@@ -21,10 +28,15 @@ function createTool(name: string, fails = false): AgentTool {
 		parameters: Type.Object({ path: Type.String() }),
 		execute: async () => {
 			if (fails) throw new Error(`${name} failed`);
-			return { content: [{ type: "text", text: `${name} ok` }], details: {} };
+			return {
+				content: [{ type: "text", text: `${name} ok` }],
+				details: {},
+			};
 		},
 	};
 }
+
+// CONSTANTS -------------------------------------------------------------------
 
 const jevModel: ClassifierModel<string> = {
 	type: "classifier",
@@ -57,7 +69,9 @@ describe("jev-router example", () => {
 		});
 		const typesafe = createProvider({
 			id: "typesafe",
-			auth: { apiKey: { name: "TypeSafe", resolve: async () => ({ auth: {} }) } },
+			auth: {
+				apiKey: { name: "TypeSafe", resolve: async () => ({ auth: {} }) },
+			},
 			models: [jevModel],
 			classifiers: {
 				"typesafe-system-one": {
@@ -96,7 +110,8 @@ describe("jev-router example", () => {
 		await runtime.refresh({ allowNetwork: false });
 		await harness.session.setModel(runtime.getModel("jev", "auto")!);
 
-		const respond = (...messages: AssistantMessage[]) => codex.appendResponses(messages);
+		const respond = (...messages: AssistantMessage[]) =>
+			codex.appendResponses(messages);
 		const dispatched = () =>
 			harness.session.messages.flatMap((m) =>
 				m.role === "assistant" ? [m.model.replace("gpt-5.6-", "")] : [],
@@ -105,31 +120,43 @@ describe("jev-router example", () => {
 			harness.sessionManager
 				.getBranch()
 				.flatMap((entry) =>
-					entry.type === "custom" && entry.customType === VIRTUAL_MODEL_STATE_ENTRY
-						? [(entry.data as VirtualModelStateData<{ phase: string }>).state.phase]
+					entry.type === "custom" &&
+					entry.customType === VIRTUAL_MODEL_STATE_ENTRY
+						? [
+								(entry.data as VirtualModelStateData<{ phase: string }>)
+									.state.phase,
+							]
 						: [],
 				);
 		return { harness, dispatched, respond, phases };
 	}
 
 	const call = (tool: string) =>
-		fauxAssistantMessage(fauxToolCall(tool, { path: "a.ts" }), { stopReason: "toolUse" });
+		fauxAssistantMessage(fauxToolCall(tool, { path: "a.ts" }), {
+			stopReason: "toolUse",
+		});
 
-	it("lets Sol make the first edit and switches to Luna for the rest", async () => {
-		const { harness, dispatched, respond, phases } = await setup(0.8, [
-			createTool("read"),
-			createTool("edit"),
-		]);
+	it(
+		"lets Sol make the first edit and " + "switches to Luna for the rest",
+		async () => {
+			const { harness, dispatched, respond, phases } = await setup(0.8, [
+				createTool("read"),
+				createTool("edit"),
+			]);
 
-		respond(call("read"), call("edit"), fauxAssistantMessage("done"));
-		await harness.session.prompt("Refactor the cache layer.");
-		respond(fauxAssistantMessage("added"));
-		await harness.session.prompt("Also add tests.");
+			respond(call("read"), call("edit"), fauxAssistantMessage("done"));
+			await harness.session.prompt("Refactor the cache layer.");
+			respond(fauxAssistantMessage("added"));
+			await harness.session.prompt("Also add tests.");
 
-		expect(dispatched()).toEqual(["sol", "sol", "luna", "luna"]);
-		expect(phases()).toEqual(["planning", "implementation"]);
-		expect(harness.session.model).toMatchObject({ provider: "jev", id: "auto" });
-	});
+			expect(dispatched()).toEqual(["sol", "sol", "luna", "luna"]);
+			expect(phases()).toEqual(["planning", "implementation"]);
+			expect(harness.session.model).toMatchObject({
+				provider: "jev",
+				id: "auto",
+			});
+		},
+	);
 
 	it("plans on Terra and ignores failed edits", async () => {
 		const { harness, dispatched, respond, phases } = await setup(0.2, [

@@ -1,3 +1,5 @@
+// KIT OPENROUTER --------------------------------------------------------------
+
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,10 +14,18 @@ import {
 } from "@huranth/gama-ai";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createAgentSession } from "../src/core/kit.ts";
+import {
+	mergeProviderAttributionHeaders,
+	openRouterProviderFromEvent,
+	pinOpenRouterProvider,
+} from "../src/core/provider-attribution.ts";
 import { SessionStore } from "../src/core/sessions.ts";
 import { SettingsStore } from "../src/core/settings.ts";
 import { AuthStorage } from "../src/core/vault.ts";
-import { createInMemoryModelRegistry, getModelRuntime } from "./model-run-test-utils.ts";
+import {
+	createInMemoryModelRegistry,
+	getModelRuntime,
+} from "./model-run-test-utils.ts";
 
 describe("createAgentSession provider attribution headers", () => {
 	let tempDir: string;
@@ -80,7 +90,13 @@ describe("createAgentSession provider attribution headers", () => {
 				cacheRead: 0,
 				cacheWrite: 0,
 				totalTokens: 0,
-				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+				cost: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					total: 0,
+				},
 			},
 			stopReason: "stop",
 			timestamp: Date.now(),
@@ -139,7 +155,9 @@ describe("createAgentSession provider attribution headers", () => {
 				normalizeContext({ messages: [] }),
 				{
 					sessionId: session.sessionId,
-					...(options.requestHeaders ? { headers: options.requestHeaders } : {}),
+					...(options.requestHeaders
+						? { headers: options.requestHeaders }
+						: {}),
 				},
 			);
 			await stream.result();
@@ -159,34 +177,165 @@ describe("createAgentSession provider attribution headers", () => {
 		expect(headers?.["X-OpenRouter-Categories"]).toBe("cli-agent");
 	});
 
-	it("does not add attribution headers when telemetry is disabled", async () => {
+	it("asks OpenRouter for router metadata", async () => {
 		const headers = await captureHeaders(
 			createModel("openrouter", "https://openrouter.ai/api/v1"),
-			{
-				telemetryEnabled: false,
-			},
 		);
 
-		expect(headers?.["X-OpenRouter-Title"]).toBeUndefined();
-		expect(headers?.["X-OpenRouter-Categories"]).toBeUndefined();
+		expect(headers?.["X-OpenRouter-Metadata"]).toBe("enabled");
 	});
 
-	it("adds attribution headers for custom providers routed through OpenRouter", async () => {
-		const headers = await captureHeaders(
-			createModel("custom-openrouter", "https://openrouter.ai/api/v1"),
-		);
-
-		expect(headers?.["X-OpenRouter-Title"]).toBe("gama");
-		expect(headers?.["X-OpenRouter-Categories"]).toBe("cli-agent");
+	it("reads the selected provider from router metadata", () => {
+		expect(
+			openRouterProviderFromEvent({
+				openrouter_metadata: {
+					endpoints: {
+						available: [{ provider: "Google Vertex", selected: true }],
+					},
+				},
+			}),
+		).toBe("google-vertex");
 	});
 
-	it("preserves legacy OpenRouter base URL substring attribution matching", async () => {
-		const headers = await captureHeaders(
-			createModel("custom-openrouter", "not-a-url-openrouter.ai"),
-		);
+	it("pins OpenRouter routing and keeps fallbacks", () => {
+		const model = createModel(
+			"openrouter",
+			"https://openrouter.ai/api/v1",
+		) as Model<"openai-completions">;
+		const pinned = pinOpenRouterProvider(model, "anthropic");
 
-		expect(headers?.["X-OpenRouter-Title"]).toBe("gama");
-		expect(headers?.["X-OpenRouter-Categories"]).toBe("cli-agent");
+		expect(pinned.compat?.openRouterRouting).toEqual({
+			order: ["anthropic"],
+			allow_fallbacks: true,
+		});
+	});
+
+	it("only pins routing for OpenRouter models on a compatible API", () => {
+		const nvidia = createModel("nvidia", "https://example.test/v1");
+		expect(pinOpenRouterProvider(nvidia, "anthropic")).toBe(nvidia);
+
+		const responses = createModel(
+			"openrouter",
+			"https://openrouter.ai/api/v1",
+		);
+		responses.api = "openai-responses";
+		expect(pinOpenRouterProvider(responses, "anthropic")).toBe(responses);
+	});
+
+	it("keeps an explicit fallback opt-out when pinning", () => {
+		const model = createModel(
+			"openrouter",
+			"https://openrouter.ai/api/v1",
+		) as Model<"openai-completions">;
+		model.compat = {
+			openRouterRouting: { allow_fallbacks: false },
+		};
+
+		const pinned = pinOpenRouterProvider(model, "anthropic");
+
+		expect(pinned.compat?.openRouterRouting).toEqual({
+			order: ["anthropic"],
+			allow_fallbacks: false,
+		});
+	});
+
+	it(
+		"does not add attribution headers " + "when telemetry is disabled",
+		async () => {
+			const headers = await captureHeaders(
+				createModel("openrouter", "https://openrouter.ai/api/v1"),
+				{
+					telemetryEnabled: false,
+				},
+			);
+
+			expect(headers?.["X-OpenRouter-Title"]).toBeUndefined();
+			expect(headers?.["X-OpenRouter-Categories"]).toBeUndefined();
+		},
+	);
+
+	it(
+		"adds attribution headers for custom providers routed through " +
+			"OpenRouter",
+		async () => {
+			const headers = await captureHeaders(
+				createModel("custom-openrouter", "https://openrouter.ai/api/v1"),
+			);
+
+			expect(headers?.["X-OpenRouter-Title"]).toBe("gama");
+			expect(headers?.["X-OpenRouter-Categories"]).toBe("cli-agent");
+		},
+	);
+
+	it(
+		"preserves legacy OpenRouter base " +
+			"URL substring attribution matching",
+		async () => {
+			const headers = await captureHeaders(
+				createModel("custom-openrouter", "not-a-url-openrouter.ai"),
+			);
+
+			expect(headers?.["X-OpenRouter-Title"]).toBe("gama");
+			expect(headers?.["X-OpenRouter-Categories"]).toBe("cli-agent");
+		},
+	);
+
+	it("pins the headers of every attribution row", () => {
+		const settingsManager = SettingsStore.create(cwd, agentDir);
+		const openRouterHeaders = {
+			"HTTP-Referer": "https://gama.dev",
+			"X-OpenRouter-Title": "gama",
+			"X-OpenRouter-Categories": "cli-agent",
+		};
+		const cases: Array<[Model<Api>, ProviderHeaders]> = [
+			[
+				createModel("openrouter", "https://example.test/v1"),
+				openRouterHeaders,
+			],
+			[
+				createModel("custom", "https://openrouter.ai/api/v1"),
+				openRouterHeaders,
+			],
+			[
+				createModel("nvidia", "https://example.test/v1"),
+				{ "X-BILLING-INVOKE-ORIGIN": "Gama" },
+			],
+			[
+				createModel("custom", "https://integrate.api.nvidia.com/v1"),
+				{ "X-BILLING-INVOKE-ORIGIN": "Gama" },
+			],
+			[
+				createModel("cloudflare-workers-ai", "https://example.test/v1"),
+				{ "User-Agent": "gama" },
+			],
+			[
+				createModel("cloudflare-ai-gateway", "https://example.test/v1"),
+				{ "User-Agent": "gama" },
+			],
+			[
+				createModel("custom", "https://api.cloudflare.com/client/v4"),
+				{ "User-Agent": "gama" },
+			],
+			[
+				createModel("custom", "https://gateway.ai.cloudflare.com/v1"),
+				{ "User-Agent": "gama" },
+			],
+		];
+
+		for (const [model, expected] of cases) {
+			expect(
+				mergeProviderAttributionHeaders(model, settingsManager),
+			).toEqual(expected);
+		}
+	});
+
+	it("adds no attribution headers for providers outside the registry", () => {
+		const settingsManager = SettingsStore.create(cwd, agentDir);
+		const model = createModel("unknown-provider", "https://example.test/v1");
+
+		expect(
+			mergeProviderAttributionHeaders(model, settingsManager),
+		).toBeUndefined();
 	});
 
 	it("lets provider and request headers override the defaults", async () => {
@@ -208,46 +357,58 @@ describe("createAgentSession provider attribution headers", () => {
 		expect(headers?.["X-OpenRouter-Categories"]).toBe("provider-category");
 	});
 
-	it("adds default attribution headers for direct NVIDIA NIM endpoints", async () => {
-		const headers = await captureHeaders(
-			createModel("custom-nim", "https://integrate.api.nvidia.com/v1"),
-		);
+	it(
+		"adds default attribution headers " + "for direct NVIDIA NIM endpoints",
+		async () => {
+			const headers = await captureHeaders(
+				createModel("custom-nim", "https://integrate.api.nvidia.com/v1"),
+			);
 
-		expect(headers?.["X-BILLING-INVOKE-ORIGIN"]).toBe("Gama");
-	});
+			expect(headers?.["X-BILLING-INVOKE-ORIGIN"]).toBe("Gama");
+		},
+	);
 
 	it("adds default attribution headers for the NVIDIA provider", async () => {
-		const headers = await captureHeaders(createModel("nvidia", "https://example.test/v1"));
+		const headers = await captureHeaders(
+			createModel("nvidia", "https://example.test/v1"),
+		);
 
 		expect(headers?.["X-BILLING-INVOKE-ORIGIN"]).toBe("Gama");
 	});
 
-	it("does not add NVIDIA NIM attribution headers when telemetry is disabled", async () => {
-		const headers = await captureHeaders(
-			createModel("nvidia", "https://integrate.api.nvidia.com/v1"),
-			{
-				telemetryEnabled: false,
-			},
-		);
-
-		expect(headers?.["X-BILLING-INVOKE-ORIGIN"]).toBeUndefined();
-	});
-
-	it("lets provider and request headers override NVIDIA NIM defaults", async () => {
-		const headers = await captureHeaders(
-			createModel("nvidia", "https://integrate.api.nvidia.com/v1"),
-			{
-				providerHeaders: {
-					"X-BILLING-INVOKE-ORIGIN": "Provider",
+	it(
+		"does not add NVIDIA NIM attribution " +
+			"headers when telemetry is disabled",
+		async () => {
+			const headers = await captureHeaders(
+				createModel("nvidia", "https://integrate.api.nvidia.com/v1"),
+				{
+					telemetryEnabled: false,
 				},
-				requestHeaders: {
-					"X-BILLING-INVOKE-ORIGIN": "Request",
-				},
-			},
-		);
+			);
 
-		expect(headers?.["X-BILLING-INVOKE-ORIGIN"]).toBe("Request");
-	});
+			expect(headers?.["X-BILLING-INVOKE-ORIGIN"]).toBeUndefined();
+		},
+	);
+
+	it(
+		"lets provider and request headers " + "override NVIDIA NIM defaults",
+		async () => {
+			const headers = await captureHeaders(
+				createModel("nvidia", "https://integrate.api.nvidia.com/v1"),
+				{
+					providerHeaders: {
+						"X-BILLING-INVOKE-ORIGIN": "Provider",
+					},
+					requestHeaders: {
+						"X-BILLING-INVOKE-ORIGIN": "Request",
+					},
+				},
+			);
+
+			expect(headers?.["X-BILLING-INVOKE-ORIGIN"]).toBe("Request");
+		},
+	);
 
 	it(
 		"does not add NVIDIA NIM attribution headers for NVIDIA " +
@@ -282,13 +443,16 @@ describe("createAgentSession provider attribution headers", () => {
 	);
 
 	it("lets configured OpenCode headers override the defaults", async () => {
-		const headers = await captureHeaders(createModel("opencode", "https://opencode.ai/zen/v1"), {
-			sessionId: "opencode-session",
-			providerHeaders: {
-				"x-opencode-session": "configured-session",
-				"x-opencode-client": "configured-client",
+		const headers = await captureHeaders(
+			createModel("opencode", "https://opencode.ai/zen/v1"),
+			{
+				sessionId: "opencode-session",
+				providerHeaders: {
+					"x-opencode-session": "configured-session",
+					"x-opencode-client": "configured-client",
+				},
 			},
-		});
+		);
 
 		expect(headers?.["x-opencode-session"]).toBe("configured-session");
 		expect(headers?.["x-opencode-client"]).toBe("configured-client");

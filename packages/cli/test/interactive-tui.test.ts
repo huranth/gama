@@ -1,9 +1,20 @@
-import type { Component, Terminal, TUI, WheelScrollLines } from "@huranth/gama-tui";
+// INTERACTIVE TUI -------------------------------------------------------------
+
+import type {
+	Component,
+	Terminal,
+	TUI,
+	WheelScrollLines,
+} from "@huranth/gama-tui";
 import { Container, isViewportTUI, Text } from "@huranth/gama-tui";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { VirtualTerminal } from "../../ui/test/virtual-terminal.ts";
 import type { FullscreenExitOutput, TuiMode } from "../src/core/settings.ts";
-import { createInteractiveTui, createInteractiveTuiReference, TermApp } from "../src/term/app.ts";
+import {
+	createInteractiveTui,
+	createInteractiveTuiReference,
+	TermApp,
+} from "../src/term/app.ts";
 import {
 	BranchSummaryStatusIndicator,
 	CompactionStatusIndicator,
@@ -14,6 +25,8 @@ import {
 } from "../src/term/parts/status-indicator.ts";
 import { initTheme } from "../src/term/theme/theme.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const clipboardMocks = vi.hoisted(() => ({
 	copyToClipboard: vi.fn<(text: string) => Promise<void>>(),
 	readClipboardFilePaths: vi.fn<() => Promise<string[] | null>>(),
@@ -21,6 +34,8 @@ const clipboardMocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../src/utils/clipboard.ts", () => clipboardMocks);
+
+// recording terminal
 
 class RecordingTerminal extends VirtualTerminal implements Terminal {
 	readonly writes: string[] = [];
@@ -43,6 +58,8 @@ class RecordingTerminal extends VirtualTerminal implements Terminal {
 	}
 }
 
+// TYPES -----------------------------------------------------------------------
+
 type CopyCommandContext = {
 	session: { getLastAssistantText: () => string | undefined };
 	ui: ReturnType<typeof createInteractiveTui>;
@@ -50,21 +67,38 @@ type CopyCommandContext = {
 	showError: (message: string) => void;
 };
 
-type CopyCommandOptions = { flashConfirmation?: boolean; preferSelection?: boolean };
+// command options
 
-type CopyCommandPrototype = {
-	handleCopyCommand(this: CopyCommandContext, options?: CopyCommandOptions): Promise<void>;
+type CopyCommandOptions = {
+	flashConfirmation?: boolean;
+	preferSelection?: boolean;
 };
 
-const copyCommandPrototype = TermApp.prototype as unknown as CopyCommandPrototype;
+// command prototype
+
+type CopyCommandPrototype = {
+	handleCopyCommand(
+		this: CopyCommandContext,
+		options?: CopyCommandOptions,
+	): Promise<void>;
+};
+
+const copyCommandPrototype =
+	TermApp.prototype as unknown as CopyCommandPrototype;
+
+// status editor
 
 type StatusEditor = {
 	embedWorkingStatus: boolean;
 	setWorkingStatusIndicator: (indicator: StatusIndicator | undefined) => void;
 };
 
+// status context
+
 type ClearStatusContext = {
-	activeStatusIndicator: { kind: StatusIndicatorKind; dispose: () => void } | undefined;
+	activeStatusIndicator:
+		| { kind: StatusIndicatorKind; dispose: () => void }
+		| undefined;
 	activeWorkingIndicatorEmbedded: boolean;
 	statusContainer: Container;
 	defaultEditor: StatusEditor;
@@ -72,19 +106,30 @@ type ClearStatusContext = {
 	options: { tuiMode?: TuiMode };
 	ui: { getClearOnShrink: () => boolean };
 	idleStatus: Component;
-	setEditorWorkingStatusIndicator(indicator: StatusIndicator | undefined): boolean;
+	setEditorWorkingStatusIndicator(
+		indicator: StatusIndicator | undefined,
+	): boolean;
 };
 
+// mode prototype
+
 type InteractiveModePrototype = {
-	showStatusIndicator(this: ClearStatusContext, indicator: StatusIndicator): void;
-	clearStatusIndicator(this: ClearStatusContext, kind?: StatusIndicatorKind): void;
+	showStatusIndicator(
+		this: ClearStatusContext,
+		indicator: StatusIndicator,
+	): void;
+	clearStatusIndicator(
+		this: ClearStatusContext,
+		kind?: StatusIndicatorKind,
+	): void;
 	setEditorWorkingStatusIndicator(
 		this: ClearStatusContext,
 		indicator: StatusIndicator | undefined,
 	): boolean;
 };
 
-const interactiveModePrototype = TermApp.prototype as unknown as InteractiveModePrototype;
+const interactiveModePrototype =
+	TermApp.prototype as unknown as InteractiveModePrototype;
 
 describe("createInteractiveTui", () => {
 	it("selects the alternate-screen renderer only when requested", async () => {
@@ -99,7 +144,9 @@ describe("createInteractiveTui", () => {
 		expect(isViewportTUI(mainTui)).toBe(false);
 		mainTui.start();
 		await mainTerminal.waitForRender();
-		expect(mainTerminal.writes.some((write) => write.includes("\x1b[?1049h"))).toBe(false);
+		expect(
+			mainTerminal.writes.some((write) => write.includes("\x1b[?1049h")),
+		).toBe(false);
 		mainTui.stop();
 
 		const altTerminal = new RecordingTerminal();
@@ -113,105 +160,128 @@ describe("createInteractiveTui", () => {
 		expect(isViewportTUI(altTui)).toBe(true);
 		altTui.start();
 		await altTerminal.waitForRender();
-		expect(altTerminal.writes.some((write) => write.includes("\x1b[?1049h"))).toBe(true);
+		expect(
+			altTerminal.writes.some((write) => write.includes("\x1b[?1049h")),
+		).toBe(true);
 		altTui.stop();
 	});
 
-	it("replaces the renderer and restores the previous screen for resume-hint exits", async () => {
-		const terminal = new RecordingTerminal(40, 8);
-		const renderer = createInteractiveTui({
-			tuiMode: "regular",
-			showHardwareCursor: false,
-			logDirectory: "/tmp",
-			terminal,
-		});
-		let stableUi: TUI;
-		const invalidatedModes: TuiMode[] = [];
-		const component: Component & { focused: boolean } = {
-			focused: false,
-			render: () => ["content"],
-			invalidate: () => invalidatedModes.push(stableUi.mode),
-		};
-		renderer.addChild(component);
-		renderer.setFocus(component);
+	it(
+		"replaces the renderer and restores the previous screen for resume-hint " +
+			"exits",
+		async () => {
+			const terminal = new RecordingTerminal(40, 8);
+			const renderer = createInteractiveTui({
+				tuiMode: "regular",
+				showHardwareCursor: false,
+				logDirectory: "/tmp",
+				terminal,
+			});
+			let stableUi: TUI;
+			const invalidatedModes: TuiMode[] = [];
+			const component: Component & { focused: boolean } = {
+				focused: false,
+				render: () => ["content"],
+				invalidate: () => invalidatedModes.push(stableUi.mode),
+			};
+			renderer.addChild(component);
+			renderer.setFocus(component);
 
-		type SwitchContext = {
-			runtimeHost: {
-				session: {
-					settingsManager: {
-						getFullscreenCopyOnSelect: () => boolean;
-						getFullscreenWheelScrollLines: () => WheelScrollLines;
+			type SwitchContext = {
+				runtimeHost: {
+					session: {
+						settingsManager: {
+							getFullscreenCopyOnSelect: () => boolean;
+							getFullscreenWheelScrollLines: () => WheelScrollLines;
+						};
 					};
 				};
+				renderer: ReturnType<typeof createInteractiveTui>;
+				ui: TUI;
+				fullscreenLayoutRoot: Component;
+				options: { tuiMode?: TuiMode };
+				themeController: { rebindTui: () => void };
+				extensionTerminalInputSubscriptions: Set<never>;
 			};
-			renderer: ReturnType<typeof createInteractiveTui>;
-			ui: TUI;
-			fullscreenLayoutRoot: Component;
-			options: { tuiMode?: TuiMode };
-			themeController: { rebindTui: () => void };
-			extensionTerminalInputSubscriptions: Set<never>;
-		};
-		const context = Object.assign(Object.create(TermApp.prototype), {
-			runtimeHost: {
-				session: {
-					settingsManager: {
-						getFullscreenCopyOnSelect: () => true,
-						getFullscreenWheelScrollLines: () => "auto",
+			const context = Object.assign(Object.create(TermApp.prototype), {
+				runtimeHost: {
+					session: {
+						settingsManager: {
+							getFullscreenCopyOnSelect: () => true,
+							getFullscreenWheelScrollLines: () => "auto",
+						},
 					},
 				},
-			},
-			renderer,
-			ui: undefined as unknown as TUI,
-			fullscreenLayoutRoot: component,
-			options: { tuiMode: "regular" as TuiMode },
-			themeController: { rebindTui: () => {} },
-			extensionTerminalInputSubscriptions: new Set<never>(),
-		}) as SwitchContext;
-		stableUi = createInteractiveTuiReference(() => context.renderer);
-		context.ui = stableUi;
-		const { stopInteractiveTui, switchTuiMode } = TermApp.prototype as unknown as {
-			stopInteractiveTui(this: SwitchContext, fullscreenExitOutput: FullscreenExitOutput): void;
-			switchTuiMode(this: SwitchContext, mode: TuiMode, restoreProgress?: boolean): boolean;
-		};
+				renderer,
+				ui: undefined as unknown as TUI,
+				fullscreenLayoutRoot: component,
+				options: { tuiMode: "regular" as TuiMode },
+				themeController: { rebindTui: () => {} },
+				extensionTerminalInputSubscriptions: new Set<never>(),
+			}) as SwitchContext;
+			stableUi = createInteractiveTuiReference(() => context.renderer);
+			context.ui = stableUi;
+			const { stopInteractiveTui, switchTuiMode } =
+				TermApp.prototype as unknown as {
+					stopInteractiveTui(
+						this: SwitchContext,
+						fullscreenExitOutput: FullscreenExitOutput,
+					): void;
+					switchTuiMode(
+						this: SwitchContext,
+						mode: TuiMode,
+						restoreProgress?: boolean,
+					): boolean;
+				};
 
-		renderer.start();
-		await terminal.waitForRender();
-		expect(switchTuiMode.call(context, "fullscreen", false)).toBe(true);
-		await terminal.waitForRender();
+			renderer.start();
+			await terminal.waitForRender();
+			expect(switchTuiMode.call(context, "fullscreen", false)).toBe(true);
+			await terminal.waitForRender();
 
-		expect(stableUi.mode).toBe("fullscreen");
-		expect(context.renderer.children).toEqual([component]);
-		expect(context.renderer.getFocusedComponent()).toBe(component);
-		expect(component.focused).toBe(true);
-		expect(invalidatedModes).toEqual(["fullscreen"]);
-		expect([terminal.startCount, terminal.stopCount]).toEqual([2, 1]);
+			expect(stableUi.mode).toBe("fullscreen");
+			expect(context.renderer.children).toEqual([component]);
+			expect(context.renderer.getFocusedComponent()).toBe(component);
+			expect(component.focused).toBe(true);
+			expect(invalidatedModes).toEqual(["fullscreen"]);
+			expect([terminal.startCount, terminal.stopCount]).toEqual([2, 1]);
 
-		stopInteractiveTui.call(context, "resume-hint");
+			stopInteractiveTui.call(context, "resume-hint");
 
-		expect(stableUi.mode).toBe("fullscreen");
-		expect([terminal.startCount, terminal.stopCount]).toEqual([2, 2]);
-	});
+			expect(stableUi.mode).toBe("fullscreen");
+			expect([terminal.startCount, terminal.stopCount]).toEqual([2, 2]);
+		},
+	);
 });
 
 describe("TermApp right-click paste", () => {
-	it("feeds clipboard text to the focused component as a bracketed paste", async () => {
-		clipboardMocks.readClipboardText.mockResolvedValue("clipboard text");
-		const handleInput = vi.fn<(data: string) => void>();
-		const target = { render: () => [], invalidate: () => {}, handleInput } satisfies Component;
-		const requestRender = vi.fn();
-		const context = {
-			renderer: { getFocusedComponent: () => target },
-			ui: { requestRender },
-		};
-		const prototype = TermApp.prototype as unknown as {
-			handleRightClickPaste(this: typeof context): Promise<void>;
-		};
+	it(
+		"feeds clipboard text to the focused " + "component as a bracketed paste",
+		async () => {
+			clipboardMocks.readClipboardText.mockResolvedValue("clipboard text");
+			const handleInput = vi.fn<(data: string) => void>();
+			const target = {
+				render: () => [],
+				invalidate: () => {},
+				handleInput,
+			} satisfies Component;
+			const requestRender = vi.fn();
+			const context = {
+				renderer: { getFocusedComponent: () => target },
+				ui: { requestRender },
+			};
+			const prototype = TermApp.prototype as unknown as {
+				handleRightClickPaste(this: typeof context): Promise<void>;
+			};
 
-		await prototype.handleRightClickPaste.call(context);
+			await prototype.handleRightClickPaste.call(context);
 
-		expect(handleInput).toHaveBeenCalledWith("\x1b[200~clipboard text\x1b[201~");
-		expect(requestRender).toHaveBeenCalledOnce();
-	});
+			expect(handleInput).toHaveBeenCalledWith(
+				"\x1b[200~clipboard text\x1b[201~",
+			);
+			expect(requestRender).toHaveBeenCalledOnce();
+		},
+	);
 });
 
 describe("TermApp copy confirmation", () => {
@@ -220,51 +290,59 @@ describe("TermApp copy confirmation", () => {
 		clipboardMocks.copyToClipboard.mockResolvedValue(undefined);
 	});
 
-	it("copies an active fullscreen selection when copy-on-select is disabled", async () => {
-		const terminal = new RecordingTerminal(40, 4);
-		const ui = createInteractiveTui({
-			tuiMode: "fullscreen",
-			showHardwareCursor: false,
-			logDirectory: "/tmp",
-			terminal,
-			fullscreenCopyOnSelect: false,
-		});
-		const getLastAssistantText = vi.fn(() => "assistant response");
-		const showStatus = vi.fn();
-		const showError = vi.fn();
-		const context: CopyCommandContext = {
-			session: { getLastAssistantText },
-			ui,
-			showStatus,
-			showError,
-		};
-		ui.addChild(new Text("alpha\nbeta\ngamma\ndelta", 0, 0));
-
-		ui.start();
-		try {
-			await terminal.waitForRender();
-			terminal.sendInput("\x1b[<0;1;1M");
-			terminal.sendInput("\x1b[<32;4;2M");
-			terminal.sendInput("\x1b[<0;4;2m");
-			await terminal.waitForRender();
-			clipboardMocks.copyToClipboard.mockClear();
-
-			await copyCommandPrototype.handleCopyCommand.call(context, {
-				flashConfirmation: true,
-				preferSelection: true,
+	it(
+		"copies an active fullscreen selection " +
+			"when copy-on-select is disabled",
+		async () => {
+			const terminal = new RecordingTerminal(40, 4);
+			const ui = createInteractiveTui({
+				tuiMode: "fullscreen",
+				showHardwareCursor: false,
+				logDirectory: "/tmp",
+				terminal,
+				fullscreenCopyOnSelect: false,
 			});
-			await terminal.waitForRender();
+			const getLastAssistantText = vi.fn(() => "assistant response");
+			const showStatus = vi.fn();
+			const showError = vi.fn();
+			const context: CopyCommandContext = {
+				session: { getLastAssistantText },
+				ui,
+				showStatus,
+				showError,
+			};
+			ui.addChild(new Text("alpha\nbeta\ngamma\ndelta", 0, 0));
 
-			expect(clipboardMocks.copyToClipboard).toHaveBeenCalledOnce();
-			expect(clipboardMocks.copyToClipboard).toHaveBeenCalledWith("alpha\nbeta");
-			expect(getLastAssistantText).not.toHaveBeenCalled();
-			expect(showStatus).not.toHaveBeenCalled();
-			expect(showError).not.toHaveBeenCalled();
-			expect(terminal.getViewport().some((line) => line.includes("Copied!"))).toBe(true);
-		} finally {
-			ui.stop();
-		}
-	});
+			ui.start();
+			try {
+				await terminal.waitForRender();
+				terminal.sendInput("\x1b[<0;1;1M");
+				terminal.sendInput("\x1b[<32;4;2M");
+				terminal.sendInput("\x1b[<0;4;2m");
+				await terminal.waitForRender();
+				clipboardMocks.copyToClipboard.mockClear();
+
+				await copyCommandPrototype.handleCopyCommand.call(context, {
+					flashConfirmation: true,
+					preferSelection: true,
+				});
+				await terminal.waitForRender();
+
+				expect(clipboardMocks.copyToClipboard).toHaveBeenCalledOnce();
+				expect(clipboardMocks.copyToClipboard).toHaveBeenCalledWith(
+					"alpha\nbeta",
+				);
+				expect(getLastAssistantText).not.toHaveBeenCalled();
+				expect(showStatus).not.toHaveBeenCalled();
+				expect(showError).not.toHaveBeenCalled();
+				expect(
+					terminal.getViewport().some((line) => line.includes("Copied!")),
+				).toBe(true);
+			} finally {
+				ui.stop();
+			}
+		},
+	);
 
 	it(
 		"copies the last assistant message with an active fullscreen " +
@@ -304,11 +382,15 @@ describe("TermApp copy confirmation", () => {
 				await terminal.waitForRender();
 
 				expect(clipboardMocks.copyToClipboard).toHaveBeenCalledOnce();
-				expect(clipboardMocks.copyToClipboard).toHaveBeenCalledWith("assistant response");
+				expect(clipboardMocks.copyToClipboard).toHaveBeenCalledWith(
+					"assistant response",
+				);
 				expect(getLastAssistantText).toHaveBeenCalledOnce();
 				expect(showStatus).not.toHaveBeenCalled();
 				expect(showError).not.toHaveBeenCalled();
-				expect(terminal.getViewport().some((line) => line.includes("Copied!"))).toBe(true);
+				expect(
+					terminal.getViewport().some((line) => line.includes("Copied!")),
+				).toBe(true);
 			} finally {
 				ui.stop();
 			}
@@ -341,39 +423,47 @@ describe("TermApp copy confirmation", () => {
 			});
 			await terminal.waitForRender();
 
-			expect(clipboardMocks.copyToClipboard).toHaveBeenCalledWith("assistant response");
+			expect(clipboardMocks.copyToClipboard).toHaveBeenCalledWith(
+				"assistant response",
+			);
 			expect(showStatus).not.toHaveBeenCalled();
 			expect(showError).not.toHaveBeenCalled();
-			expect(terminal.getViewport().some((line) => line.includes("Copied!"))).toBe(true);
+			expect(
+				terminal.getViewport().some((line) => line.includes("Copied!")),
+			).toBe(true);
 		} finally {
 			ui.stop();
 		}
 	});
 
-	it("keeps the status-line confirmation for the copy shortcut in regular mode", async () => {
-		const ui = createInteractiveTui({
-			tuiMode: "regular",
-			showHardwareCursor: false,
-			logDirectory: "/tmp",
-			terminal: new RecordingTerminal(),
-		});
-		const showStatus = vi.fn();
-		const showError = vi.fn();
-		const context: CopyCommandContext = {
-			session: { getLastAssistantText: () => "assistant response" },
-			ui,
-			showStatus,
-			showError,
-		};
+	it(
+		"keeps the status-line confirmation for the copy shortcut in regular " +
+			"mode",
+		async () => {
+			const ui = createInteractiveTui({
+				tuiMode: "regular",
+				showHardwareCursor: false,
+				logDirectory: "/tmp",
+				terminal: new RecordingTerminal(),
+			});
+			const showStatus = vi.fn();
+			const showError = vi.fn();
+			const context: CopyCommandContext = {
+				session: { getLastAssistantText: () => "assistant response" },
+				ui,
+				showStatus,
+				showError,
+			};
 
-		await copyCommandPrototype.handleCopyCommand.call(context, {
-			flashConfirmation: true,
-			preferSelection: true,
-		});
+			await copyCommandPrototype.handleCopyCommand.call(context, {
+				flashConfirmation: true,
+				preferSelection: true,
+			});
 
-		expect(showStatus).toHaveBeenCalledWith("Message copied");
-		expect(showError).not.toHaveBeenCalled();
-	});
+			expect(showStatus).toHaveBeenCalledWith("Message copied");
+			expect(showError).not.toHaveBeenCalled();
+		},
+	);
 });
 
 describe("clear-on-shrink status spacing", () => {
@@ -382,12 +472,18 @@ describe("clear-on-shrink status spacing", () => {
 		(embedWorkingStatus) => {
 			initTheme("dark");
 			const tui = { requestRender: vi.fn() } as unknown as TUI;
-			const editor: StatusEditor = { embedWorkingStatus, setWorkingStatusIndicator: vi.fn() };
+			const editor: StatusEditor = {
+				embedWorkingStatus,
+				setWorkingStatusIndicator: vi.fn(),
+			};
 			const context: ClearStatusContext = {
 				activeStatusIndicator: undefined,
 				activeWorkingIndicatorEmbedded: false,
 				statusContainer: new Container(),
-				defaultEditor: { embedWorkingStatus: true, setWorkingStatusIndicator: vi.fn() },
+				defaultEditor: {
+					embedWorkingStatus: true,
+					setWorkingStatusIndicator: vi.fn(),
+				},
 				editor,
 				options: { tuiMode: "regular" },
 				ui: { getClearOnShrink: () => true },
@@ -405,11 +501,18 @@ describe("clear-on-shrink status spacing", () => {
 			];
 			try {
 				for (const indicator of indicators) {
-					interactiveModePrototype.showStatusIndicator.call(context, indicator);
+					interactiveModePrototype.showStatusIndicator.call(
+						context,
+						indicator,
+					);
 					expect(context.activeStatusIndicator).toBe(indicator);
-					expect(context.activeWorkingIndicatorEmbedded).toBe(embedWorkingStatus);
+					expect(context.activeWorkingIndicatorEmbedded).toBe(
+						embedWorkingStatus,
+					);
 					if (embedWorkingStatus) {
-						expect(editor.setWorkingStatusIndicator).toHaveBeenLastCalledWith(indicator);
+						expect(
+							editor.setWorkingStatusIndicator,
+						).toHaveBeenLastCalledWith(indicator);
 						expect(context.statusContainer.children).toHaveLength(0);
 					} else {
 						expect(context.statusContainer.children).toEqual([indicator]);
@@ -423,7 +526,12 @@ describe("clear-on-shrink status spacing", () => {
 		},
 	);
 
-	it.each<StatusIndicatorKind>(["working", "compaction", "branchSummary", "retry"])(
+	it.each<StatusIndicatorKind>([
+		"working",
+		"compaction",
+		"branchSummary",
+		"retry",
+	])(
 		"does not reserve separate status height for an embedded %s indicator",
 		(kind) => {
 			const dispose = vi.fn();
@@ -447,39 +555,53 @@ describe("clear-on-shrink status spacing", () => {
 			interactiveModePrototype.clearStatusIndicator.call(context);
 
 			expect(dispose).toHaveBeenCalledOnce();
-			expect(editor.setWorkingStatusIndicator).toHaveBeenCalledWith(undefined);
+			expect(editor.setWorkingStatusIndicator).toHaveBeenCalledWith(
+				undefined,
+			);
 			expect(context.statusContainer.children).toHaveLength(0);
 		},
 	);
 
-	it("uses the standalone row for a custom editor that has not opted in", () => {
-		for (const [tuiMode, expectedChildren] of [
-			["regular", 1],
-			["fullscreen", 0],
-		] as const) {
-			const defaultEditor: StatusEditor = {
-				embedWorkingStatus: true,
-				setWorkingStatusIndicator: vi.fn(),
-			};
-			const customEditor = { embedWorkingStatus: false, setWorkingStatusIndicator: vi.fn() };
-			const context: ClearStatusContext = {
-				activeStatusIndicator: { kind: "working", dispose: vi.fn() },
-				activeWorkingIndicatorEmbedded: false,
-				statusContainer: new Container(),
-				defaultEditor,
-				editor: customEditor,
-				options: { tuiMode },
-				ui: { getClearOnShrink: () => true },
-				idleStatus: new Text("", 0, 0),
-				setEditorWorkingStatusIndicator:
-					interactiveModePrototype.setEditorWorkingStatusIndicator,
-			};
+	it(
+		"uses the standalone row for a " + "custom editor that has not opted in",
+		() => {
+			for (const [tuiMode, expectedChildren] of [
+				["regular", 1],
+				["fullscreen", 0],
+			] as const) {
+				const defaultEditor: StatusEditor = {
+					embedWorkingStatus: true,
+					setWorkingStatusIndicator: vi.fn(),
+				};
+				const customEditor = {
+					embedWorkingStatus: false,
+					setWorkingStatusIndicator: vi.fn(),
+				};
+				const context: ClearStatusContext = {
+					activeStatusIndicator: { kind: "working", dispose: vi.fn() },
+					activeWorkingIndicatorEmbedded: false,
+					statusContainer: new Container(),
+					defaultEditor,
+					editor: customEditor,
+					options: { tuiMode },
+					ui: { getClearOnShrink: () => true },
+					idleStatus: new Text("", 0, 0),
+					setEditorWorkingStatusIndicator:
+						interactiveModePrototype.setEditorWorkingStatusIndicator,
+				};
 
-			interactiveModePrototype.clearStatusIndicator.call(context);
+				interactiveModePrototype.clearStatusIndicator.call(context);
 
-			expect(defaultEditor.setWorkingStatusIndicator).toHaveBeenCalledWith(undefined);
-			expect(customEditor.setWorkingStatusIndicator).not.toHaveBeenCalled();
-			expect(context.statusContainer.children).toHaveLength(expectedChildren);
-		}
-	});
+				expect(
+					defaultEditor.setWorkingStatusIndicator,
+				).toHaveBeenCalledWith(undefined);
+				expect(
+					customEditor.setWorkingStatusIndicator,
+				).not.toHaveBeenCalled();
+				expect(context.statusContainer.children).toHaveLength(
+					expectedChildren,
+				);
+			}
+		},
+	);
 });
