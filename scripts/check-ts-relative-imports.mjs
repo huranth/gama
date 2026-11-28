@@ -1,3 +1,5 @@
+// CHECK TS --------------------------------------------------------------------
+
 import { readdirSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { SyntaxKind } from "typescript/unstable/ast";
@@ -12,9 +14,20 @@ import {
 } from "typescript/unstable/ast/is";
 import { API } from "typescript/unstable/sync";
 
-const ignoredDirectories = new Set([".git", "coverage", "dist", "node_modules"]);
+// CONSTANTS -------------------------------------------------------------------
+
+const ignoredDirectories = new Set([
+	".git",
+	"coverage",
+	"dist",
+	"node_modules",
+]);
+
+// STATE -----------------------------------------------------------------------
 
 const files = [];
+
+// SCAN ------------------------------------------------------------------------
 
 function collectTypescriptFiles(directory) {
 	for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -25,20 +38,30 @@ function collectTypescriptFiles(directory) {
 			continue;
 		}
 
-		if (entry.isFile() && entry.name.endsWith(".ts") && !entry.name.endsWith(".d.ts")) {
+		if (
+			entry.isFile() &&
+			entry.name.endsWith(".ts") &&
+			!entry.name.endsWith(".d.ts")
+		) {
 			files.push(join(directory, entry.name));
 		}
 	}
 }
 
+// literal like
 function isStringLiteralLike(node) {
-	return node !== undefined && (isStringLiteral(node) || isNoSubstitutionTemplateLiteral(node));
+	return (
+		node !== undefined &&
+		(isStringLiteral(node) || isNoSubstitutionTemplateLiteral(node))
+	);
 }
 
+// script specifier
 function isRelativeJavaScriptSpecifier(specifier) {
 	return /^\.\.?\//.test(specifier) && /\.js(?:[?#].*)?$/.test(specifier);
 }
 
+// type specifier
 function getImportTypeSpecifier(node) {
 	if (!isLiteralTypeNode(node.argument)) return undefined;
 	if (!isStringLiteralLike(node.argument.literal)) return undefined;
@@ -56,29 +79,45 @@ const config = JSON.stringify({
 	files: files.map((file) => resolve(file)),
 });
 
+// API -------------------------------------------------------------------------
+
 const api = new API({
 	cwd: process.cwd(),
 	fs: {
-		fileExists: (fileName) => (resolve(fileName) === configPath ? true : undefined),
-		readFile: (fileName) => (resolve(fileName) === configPath ? config : undefined),
+		fileExists: (fileName) =>
+			resolve(fileName) === configPath ? true : undefined,
+		readFile: (fileName) =>
+			resolve(fileName) === configPath ? config : undefined,
 	},
 });
 
 try {
-	const program = api.updateSnapshot({ openProjects: [configPath] }).getProject(configPath).program;
+	const program = api
+		.updateSnapshot({ openProjects: [configPath] })
+		.getProject(configPath).program;
 	for (const file of files.sort()) {
 		const sourceFile = program.getSourceFile(resolve(file));
 
 		function checkSpecifier(node) {
 			if (!isRelativeJavaScriptSpecifier(node.text)) return;
-			const { line, character } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
-			failures.push(`${relative(".", file)}:${line + 1}:${character + 1}: ${node.text}`);
+			const { line, character } = sourceFile.getLineAndCharacterOfPosition(
+				node.getStart(sourceFile),
+			);
+			failures.push(
+				`${relative(".", file)}:${line + 1}:${character + 1}: ${node.text}`,
+			);
 		}
 
 		function visit(node) {
-			if (isImportDeclaration(node) && isStringLiteralLike(node.moduleSpecifier)) {
+			if (
+				isImportDeclaration(node) &&
+				isStringLiteralLike(node.moduleSpecifier)
+			) {
 				checkSpecifier(node.moduleSpecifier);
-			} else if (isExportDeclaration(node) && isStringLiteralLike(node.moduleSpecifier)) {
+			} else if (
+				isExportDeclaration(node) &&
+				isStringLiteralLike(node.moduleSpecifier)
+			) {
 				checkSpecifier(node.moduleSpecifier);
 			} else if (
 				isCallExpression(node) &&
@@ -101,7 +140,9 @@ try {
 }
 
 if (failures.length > 0) {
-	console.error("Relative .js imports are not allowed in non-declaration .ts files:");
+	console.error(
+		"Relative .js imports are not allowed in non-declaration .ts files:",
+	);
 	for (const failure of failures) {
 		console.error(`  ${failure}`);
 	}

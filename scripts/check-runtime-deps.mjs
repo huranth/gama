@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 
+// CHECK RUNTIME ---------------------------------------------------------------
+
 import { existsSync, readFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { isAbsolute, join, relative, resolve } from "node:path";
@@ -18,11 +20,19 @@ import {
 import { API } from "typescript/unstable/sync";
 import { getPublicWorkspacePackages } from "./release-packages.mjs";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const fallbackConfigName = "tsconfig.runtime-deps-fallback.json";
+
+// PROJECTS --------------------------------------------------------------------
 
 const fallbackConfig = JSON.stringify({ include: ["src/**/*"] });
 
+// STATE -----------------------------------------------------------------------
+
 const failures = [];
+
+// ANALYSIS --------------------------------------------------------------------
 
 function checkSource(source, manifest) {
 	const file = source.fileName;
@@ -34,14 +44,29 @@ function checkSource(source, manifest) {
 	]);
 
 	function checkSpecifier(node) {
-		if (!node || !(isStringLiteral(node) || isNoSubstitutionTemplateLiteral(node))) return;
+		if (
+			!node ||
+			!(isStringLiteral(node) || isNoSubstitutionTemplateLiteral(node))
+		)
+			return;
 		const specifier = node.text;
-		if (specifier.startsWith(".") || specifier.startsWith("/") || isBuiltin(specifier)) return;
-		const name = specifier.split("/").slice(0, specifier.startsWith("@") ? 2 : 1).join("/");
+		if (
+			specifier.startsWith(".") ||
+			specifier.startsWith("/") ||
+			isBuiltin(specifier)
+		)
+			return;
+		const name = specifier
+			.split("/")
+			.slice(0, specifier.startsWith("@") ? 2 : 1)
+			.join("/");
 		if (declared.has(name)) return;
-		const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+		const { line } = source.getLineAndCharacterOfPosition(
+			node.getStart(source),
+		);
 		const position = `${file}:${line + 1}:`;
-		const message = `${specifier} is not declared in ${manifest.name}'s runtime dependencies`;
+		const message = `${specifier} is not declared in ${manifest.name}'s ` +
+			`runtime dependencies`;
 		failures.push(`${position} ${message}`);
 	}
 
@@ -73,7 +98,8 @@ function checkSource(source, manifest) {
 		} else if (
 			isCallExpression(node) &&
 			(node.expression.kind === SyntaxKind.ImportKeyword ||
-				(isIdentifier(node.expression) && node.expression.text === "require") ||
+				(isIdentifier(node.expression) &&
+					node.expression.text === "require") ||
 				(isPropertyAccessExpression(node.expression) &&
 					node.expression.getText(source) === "require.resolve"))
 		) {
@@ -84,27 +110,42 @@ function checkSource(source, manifest) {
 	visit(source);
 }
 
+// PROJECTS --------------------------------------------------------------------
+
 const packages = getPublicWorkspacePackages()
-	.map(({ directory }) => ({ directory, sourceDirectory: resolve(directory, "src") }))
+	.map(({ directory }) => ({
+		directory,
+		sourceDirectory: resolve(directory, "src"),
+	}))
 	.filter(({ sourceDirectory }) => existsSync(sourceDirectory))
 	.map(({ directory, sourceDirectory }) => {
 		const configPath = resolve(directory, "tsconfig.build.json");
 		return {
 			sourceDirectory,
-			manifest: JSON.parse(readFileSync(join(directory, "package.json"), "utf8")),
-			configPath: existsSync(configPath) ? configPath : resolve(directory, fallbackConfigName),
+			manifest: JSON.parse(
+				readFileSync(join(directory, "package.json"), "utf8"),
+			),
+			configPath: existsSync(configPath)
+				? configPath
+				: resolve(directory, fallbackConfigName),
 		};
 	});
 
 const fallbackConfigs = new Set(
-	packages.map(({ configPath }) => configPath).filter((path) => path.endsWith(fallbackConfigName)),
+	packages
+		.map(({ configPath }) => configPath)
+		.filter((path) => path.endsWith(fallbackConfigName)),
 );
+
+// API -------------------------------------------------------------------------
 
 const api = new API({
 	cwd: process.cwd(),
 	fs: {
-		fileExists: (fileName) => (fallbackConfigs.has(resolve(fileName)) ? true : undefined),
-		readFile: (fileName) => (fallbackConfigs.has(resolve(fileName)) ? fallbackConfig : undefined),
+		fileExists: (fileName) =>
+			fallbackConfigs.has(resolve(fileName)) ? true : undefined,
+		readFile: (fileName) =>
+			fallbackConfigs.has(resolve(fileName)) ? fallbackConfig : undefined,
 	},
 });
 try {
@@ -114,7 +155,9 @@ try {
 		const project = snapshot.getProject(configPath);
 		const diagnostics = project.program.getConfigFileParsingDiagnostics();
 		if (diagnostics.length > 0) {
-			const text = diagnostics.map((diagnostic) => diagnostic.text).join("\n");
+			const text = diagnostics
+				.map((diagnostic) => diagnostic.text)
+				.join("\n");
 			throw new Error(text);
 		}
 		const roots = new Set(project.rootFiles.map((file) => resolve(file)));
@@ -123,7 +166,10 @@ try {
 			const path = relative(sourceDirectory, resolve(fileName));
 			if (path.startsWith("..") || isAbsolute(path)) continue;
 			if (!roots.has(resolve(fileName))) {
-				failures.push(`${fileName} is excluded from ${manifest.name}'s build but imported by it`);
+				failures.push(
+					`${fileName} is excluded from ${manifest.name}'s build but ` +
+						`imported by it`,
+				);
 			}
 			checkSource(project.program.getSourceFile(fileName), manifest);
 		}

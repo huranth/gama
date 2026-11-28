@@ -1,9 +1,19 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+// PROFILE NODE ----------------------------------------------------------------
+
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+} from "node:fs";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
+
+// STATE -----------------------------------------------------------------------
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 
@@ -24,6 +34,8 @@ const defaultBunProfileDir = join(repoRoot, "profiles-bun");
 const agentDirEnvName = "GAMA_CODING_AGENT_DIR";
 
 const startupBenchmarkEnvName = "GAMA_STARTUP_BENCHMARK";
+
+// HELP ------------------------------------------------------------------------
 
 function printHelp() {
 	console.log(`Usage:
@@ -60,6 +72,8 @@ Notes:
 `);
 }
 
+// PARSE -----------------------------------------------------------------------
+
 function parseIntegerFlag(value, name) {
 	const parsed = Number.parseInt(value, 10);
 	if (!Number.isFinite(parsed) || parsed < 0) {
@@ -68,6 +82,7 @@ function parseIntegerFlag(value, name) {
 	return parsed;
 }
 
+// parse runtime
 function parseRuntime(value) {
 	if (value === "auto" || value === "node" || value === "bun") {
 		return value;
@@ -75,12 +90,15 @@ function parseRuntime(value) {
 	throw new Error(`Invalid --runtime: ${value}`);
 }
 
+// parse mode
 function parseMode(value) {
 	if (value === "tui" || value === "rpc") {
 		return value;
 	}
 	throw new Error(`Invalid --mode: ${value}`);
 }
+
+// SETUP -----------------------------------------------------------------------
 
 function parseArgs(argv) {
 	const options = {
@@ -185,11 +203,14 @@ function parseArgs(argv) {
 	return options;
 }
 
+// RUNTIME ---------------------------------------------------------------------
+
 function detectRuntimeFromPackageManager() {
 	const userAgent = process.env.npm_config_user_agent ?? "";
 	return userAgent.startsWith("bun/") ? "bun" : "node";
 }
 
+// resolve runtime
 function resolveRuntime(requestedRuntime) {
 	if (requestedRuntime === "auto") {
 		return detectRuntimeFromPackageManager();
@@ -197,6 +218,7 @@ function resolveRuntime(requestedRuntime) {
 	return requestedRuntime;
 }
 
+// profile dir
 function resolveProfileDir(runtime, requestedProfileDir) {
 	if (requestedProfileDir) {
 		return requestedProfileDir;
@@ -204,14 +226,17 @@ function resolveProfileDir(runtime, requestedProfileDir) {
 	return runtime === "bun" ? defaultBunProfileDir : defaultNodeProfileDir;
 }
 
+// resolve label
 function resolveLabel(mode, requestedLabel) {
 	return requestedLabel ?? `${mode}-startup`;
 }
 
+// format ms
 function formatMs(value) {
 	return `${value.toFixed(1)}ms`;
 }
 
+// display path
 function toDisplayPath(path) {
 	const relativePath = relative(repoRoot, path);
 	if (relativePath !== "" && !relativePath.startsWith("..")) {
@@ -220,12 +245,16 @@ function toDisplayPath(path) {
 	return path;
 }
 
+// REPORT ----------------------------------------------------------------------
+
 function summarize(values) {
 	const sorted = [...values].sort((a, b) => a - b);
 	const total = sorted.reduce((sum, value) => sum + value, 0);
 	const middle = Math.floor(sorted.length / 2);
 	const evenLength = sorted.length % 2 === 0;
-	const median = evenLength ? (sorted[middle - 1] + sorted[middle]) / 2 : sorted[middle];
+	const median = evenLength
+		? (sorted[middle - 1] + sorted[middle]) / 2
+		: sorted[middle];
 	return {
 		min: sorted[0],
 		max: sorted[sorted.length - 1],
@@ -234,6 +263,7 @@ function summarize(values) {
 	};
 }
 
+// startup timings
 function parseStartupTimings(stderr) {
 	const lines = stderr.split(/\r?\n/);
 	const timings = new Map();
@@ -260,6 +290,7 @@ function parseStartupTimings(stderr) {
 	return timings;
 }
 
+// timing maps
 function summarizeTimingMaps(runs) {
 	const valuesByLabel = new Map();
 	for (const run of runs) {
@@ -280,9 +311,14 @@ function summarizeTimingMaps(runs) {
 	return summaries;
 }
 
+// metric name
 function toMetricName(label) {
 	return `${label.replaceAll(/[^a-zA-Z0-9]+/g, "_").replaceAll(/^_+|_+$/g, "")}_ms`;
 }
+
+// -----------------------------------------------------------------------------
+// BENCHMARKS
+// -----------------------------------------------------------------------------
 
 async function waitForExit(child, errorPrefix) {
 	return await new Promise((resolve, reject) => {
@@ -296,6 +332,8 @@ async function waitForExit(child, errorPrefix) {
 		});
 	});
 }
+
+// BUILD -----------------------------------------------------------------------
 
 async function runBuild(bundle) {
 	process.stdout.write(
@@ -325,7 +363,12 @@ async function runBuild(bundle) {
 		},
 		{
 			label: "Coding-agent build",
-			args: ["run", bundle ? "build" : "build:unbundled", "--workspace", "packages/cli"],
+			args: [
+				"run",
+				bundle ? "build" : "build:unbundled",
+				"--workspace",
+				"packages/cli",
+			],
 		},
 	];
 
@@ -351,19 +394,34 @@ async function runBuild(bundle) {
 		const exitCode = await waitForExit(child, command.label);
 		if (exitCode !== 0) {
 			if (stdout.trim()) {
-				process.stdout.write(`${stdout}${stdout.endsWith("\n") ? "" : "\n"}`);
+				process.stdout.write(
+					`${stdout}${stdout.endsWith("\n") ? "" : "\n"}`,
+				);
 			}
 			if (stderr.trim()) {
-				process.stderr.write(`${stderr}${stderr.endsWith("\n") ? "" : "\n"}`);
+				process.stderr.write(
+					`${stderr}${stderr.endsWith("\n") ? "" : "\n"}`,
+				);
 			}
 			throw new Error(`${command.label} failed with exit code ${exitCode}`);
 		}
 	}
 
-	process.stdout.write(`Build completed in ${formatMs(performance.now() - startedAt)}\n`);
+	process.stdout.write(
+		`Build completed in ${formatMs(performance.now() - startedAt)}\n`,
+	);
 }
 
-function getRuntimeCommand(runtime, mode, profileDir, profileName, cpuProfile, nodeEntryPath) {
+// ENV -------------------------------------------------------------------------
+
+function getRuntimeCommand(
+	runtime,
+	mode,
+	profileDir,
+	profileName,
+	cpuProfile,
+	nodeEntryPath,
+) {
 	const benchmarkArgs = ["--no-session"];
 	if (mode === "rpc") {
 		benchmarkArgs.push("--mode", "rpc");
@@ -372,7 +430,11 @@ function getRuntimeCommand(runtime, mode, profileDir, profileName, cpuProfile, n
 	if (runtime === "bun") {
 		const args = [];
 		if (cpuProfile) {
-			args.push("--cpu-prof", `--cpu-prof-dir=${profileDir}`, `--cpu-prof-name=${profileName}`);
+			args.push(
+				"--cpu-prof",
+				`--cpu-prof-dir=${profileDir}`,
+				`--cpu-prof-name=${profileName}`,
+			);
 		}
 		args.push(srcCliPath, ...benchmarkArgs);
 		return {
@@ -383,7 +445,11 @@ function getRuntimeCommand(runtime, mode, profileDir, profileName, cpuProfile, n
 
 	const args = [];
 	if (cpuProfile) {
-		args.push("--cpu-prof", `--cpu-prof-dir=${profileDir}`, `--cpu-prof-name=${profileName}`);
+		args.push(
+			"--cpu-prof",
+			`--cpu-prof-dir=${profileDir}`,
+			`--cpu-prof-name=${profileName}`,
+		);
 	}
 	args.push(nodeEntryPath, ...benchmarkArgs);
 	return {
@@ -392,6 +458,7 @@ function getRuntimeCommand(runtime, mode, profileDir, profileName, cpuProfile, n
 	};
 }
 
+// benchmark env
 function createBenchmarkEnv(options, isolatedAgentDir) {
 	const env = { ...process.env, GAMA_TIMING: "1" };
 	if (options.agentDir) {
@@ -409,7 +476,15 @@ function createBenchmarkEnv(options, isolatedAgentDir) {
 	return env;
 }
 
-async function runTuiBenchmarkRun({ runtime, runIndex, measuredIndex, options, profileDir }) {
+// BENCHMARKS ------------------------------------------------------------------
+
+async function runTuiBenchmarkRun({
+	runtime,
+	runIndex,
+	measuredIndex,
+	options,
+	profileDir,
+}) {
 	const runNumber = runIndex + 1;
 	const suffix = String(runNumber).padStart(3, "0");
 	const profileName = `${options.label}-${suffix}.cpuprofile`;
@@ -444,16 +519,23 @@ async function runTuiBenchmarkRun({ runtime, runIndex, measuredIndex, options, p
 	});
 
 	const startedAt = performance.now();
-	const runLabel = measuredIndex === undefined ? `warmup ${runNumber}` : `run ${measuredIndex}`;
+	const runLabel =
+		measuredIndex === undefined
+			? `warmup ${runNumber}`
+			: `run ${measuredIndex}`;
 	const exitCode = await waitForExit(child, `Benchmark ${runLabel}`);
 	const elapsedMs = performance.now() - startedAt;
 
 	try {
 		if (exitCode !== 0) {
-			throw new Error(stderr.trim() || `Benchmark child exited with code ${exitCode}`);
+			throw new Error(
+				stderr.trim() || `Benchmark child exited with code ${exitCode}`,
+			);
 		}
 
-		const profilePath = options.cpuProfile ? join(profileDir, profileName) : undefined;
+		const profilePath = options.cpuProfile
+			? join(profileDir, profileName)
+			: undefined;
 		if (profilePath && !existsSync(profilePath)) {
 			throw new Error(`CPU profile was not written: ${profilePath}`);
 		}
@@ -465,6 +547,8 @@ async function runTuiBenchmarkRun({ runtime, runIndex, measuredIndex, options, p
 		}
 	}
 }
+
+// RPC -------------------------------------------------------------------------
 
 function splitJsonLines(buffer, onLine) {
 	let remaining = buffer;
@@ -479,7 +563,14 @@ function splitJsonLines(buffer, onLine) {
 	}
 }
 
-async function runRpcBenchmarkRun({ runtime, runIndex, measuredIndex, options, profileDir }) {
+// rpc benchmark
+async function runRpcBenchmarkRun({
+	runtime,
+	runIndex,
+	measuredIndex,
+	options,
+	profileDir,
+}) {
 	const runNumber = runIndex + 1;
 	const suffix = String(runNumber).padStart(3, "0");
 	const profileName = `${options.label}-${suffix}.cpuprofile`;
@@ -524,16 +615,24 @@ async function runRpcBenchmarkRun({ runtime, runIndex, measuredIndex, options, p
 			try {
 				parsed = JSON.parse(line);
 			} catch (error) {
-				responseError = error instanceof Error ? error.message : String(error);
+				responseError =
+					error instanceof Error ? error.message : String(error);
 				return;
 			}
 
-			if (parsed?.type !== "response" || parsed.id !== requestId || parsed.command !== "get_state") {
+			if (
+				parsed?.type !== "response" ||
+				parsed.id !== requestId ||
+				parsed.command !== "get_state"
+			) {
 				return;
 			}
 
 			if (parsed.success !== true) {
-				responseError = typeof parsed.error === "string" ? parsed.error : "get_state failed";
+				responseError =
+					typeof parsed.error === "string"
+						? parsed.error
+						: "get_state failed";
 				return;
 			}
 
@@ -550,9 +649,14 @@ async function runRpcBenchmarkRun({ runtime, runIndex, measuredIndex, options, p
 	});
 
 	child.stdin.setDefaultEncoding("utf8");
-	child.stdin.write(`${JSON.stringify({ id: requestId, type: "get_state" })}\n`);
+	child.stdin.write(
+		`${JSON.stringify({ id: requestId, type: "get_state" })}\n`,
+	);
 
-	const runLabel = measuredIndex === undefined ? `warmup ${runNumber}` : `run ${measuredIndex}`;
+	const runLabel =
+		measuredIndex === undefined
+			? `warmup ${runNumber}`
+			: `run ${measuredIndex}`;
 	const exitCode = await waitForExit(child, `Benchmark ${runLabel}`);
 
 	try {
@@ -560,18 +664,28 @@ async function runRpcBenchmarkRun({ runtime, runIndex, measuredIndex, options, p
 			throw new Error(responseError);
 		}
 		if (readyElapsedMs === undefined) {
-			throw new Error(stderr.trim() || "RPC benchmark did not receive get_state response");
+			throw new Error(
+				stderr.trim() || "RPC benchmark did not receive get_state response",
+			);
 		}
 		if (exitCode !== 0) {
-			throw new Error(stderr.trim() || `Benchmark child exited with code ${exitCode}`);
+			throw new Error(
+				stderr.trim() || `Benchmark child exited with code ${exitCode}`,
+			);
 		}
 
-		const profilePath = options.cpuProfile ? join(profileDir, profileName) : undefined;
+		const profilePath = options.cpuProfile
+			? join(profileDir, profileName)
+			: undefined;
 		if (profilePath && !existsSync(profilePath)) {
 			throw new Error(`CPU profile was not written: ${profilePath}`);
 		}
 
-		return { elapsedMs: readyElapsedMs, profilePath, timings: parseStartupTimings(stderr) };
+		return {
+			elapsedMs: readyElapsedMs,
+			profilePath,
+			timings: parseStartupTimings(stderr),
+		};
 	} finally {
 		if (tempRoot) {
 			rmSync(tempRoot, { recursive: true, force: true });
@@ -579,12 +693,17 @@ async function runRpcBenchmarkRun({ runtime, runIndex, measuredIndex, options, p
 	}
 }
 
+// benchmark
 async function runBenchmarkRun(params) {
 	if (params.options.mode === "rpc") {
 		return await runRpcBenchmarkRun(params);
 	}
 	return await runTuiBenchmarkRun(params);
 }
+
+// -----------------------------------------------------------------------------
+// MAIN
+// -----------------------------------------------------------------------------
 
 async function main() {
 	const options = parseArgs(process.argv.slice(2));
@@ -594,11 +713,18 @@ async function main() {
 	}
 
 	if (options.agentDir && options.isolatedAgentDir) {
-		throw new Error("--agent-dir and --isolated-agent-dir cannot be combined");
+		throw new Error(
+			"--agent-dir and --isolated-agent-dir cannot be combined",
+		);
 	}
 
-	if (options.mode === "tui" && (!process.stdin.isTTY || !process.stdout.isTTY)) {
-		throw new Error("TUI benchmark must be run from an interactive terminal.");
+	if (
+		options.mode === "tui" &&
+		(!process.stdin.isTTY || !process.stdout.isTTY)
+	) {
+		throw new Error(
+			"TUI benchmark must be run from an interactive terminal.",
+		);
 	}
 
 	const runtime = resolveRuntime(options.runtime);
@@ -640,7 +766,8 @@ async function main() {
 	const measuredRuns = [];
 	const totalRuns = options.warmup + options.runs;
 	for (let runIndex = 0; runIndex < totalRuns; runIndex++) {
-		const measuredIndex = runIndex >= options.warmup ? runIndex - options.warmup + 1 : undefined;
+		const measuredIndex =
+			runIndex >= options.warmup ? runIndex - options.warmup + 1 : undefined;
 		const result = await runBenchmarkRun({
 			runtime,
 			runIndex,
@@ -649,8 +776,13 @@ async function main() {
 			profileDir,
 		});
 
-		const stepLabel = measuredIndex === undefined ? `warmup ${runIndex + 1}` : `run ${measuredIndex}`;
-		process.stdout.write(`[${stepLabel}] elapsed=${formatMs(result.elapsedMs)}\n`);
+		const stepLabel =
+			measuredIndex === undefined
+				? `warmup ${runIndex + 1}`
+				: `run ${measuredIndex}`;
+		process.stdout.write(
+			`[${stepLabel}] elapsed=${formatMs(result.elapsedMs)}\n`,
+		);
 
 		if (measuredIndex !== undefined) {
 			measuredRuns.push(result);
@@ -662,6 +794,8 @@ async function main() {
 		return;
 	}
 
+	// report ---------------------------------------------------------------------
+
 	const elapsedSummary = summarize(measuredRuns.map((run) => run.elapsedMs));
 	const timingSummaries = summarizeTimingMaps(measuredRuns);
 	const maxElapsedRun = measuredRuns.reduce((slowest, run) => {
@@ -669,40 +803,70 @@ async function main() {
 	});
 	if (measuredRuns.length === 1) {
 		process.stdout.write("\nResult\n");
-		process.stdout.write(`  runtime:          ${runtime}${options.bundle ? " (bundle)" : ""}\n`);
+		process.stdout.write(
+			`  runtime:          ${runtime}${options.bundle ? " (bundle)" : ""}\n`,
+		);
 		process.stdout.write(`  mode:             ${options.mode}\n`);
-		process.stdout.write(`  elapsed:          ${formatMs(measuredRuns[0].elapsedMs)}\n`);
+		process.stdout.write(
+			`  elapsed:          ${formatMs(measuredRuns[0].elapsedMs)}\n`,
+		);
 		for (const [label, summary] of timingSummaries.entries()) {
 			process.stdout.write(`  ${label}: ${formatMs(summary.median)}\n`);
 		}
 		if (options.cpuProfile && maxElapsedRun.profilePath) {
-			process.stdout.write(`  selected profile: ${toDisplayPath(maxElapsedRun.profilePath)}\n`);
-			process.stdout.write(`  profiles dir:     ${toDisplayPath(profileDir)}\n`);
+			process.stdout.write(
+				`  selected profile: ${toDisplayPath(maxElapsedRun.profilePath)}\n`,
+			);
+			process.stdout.write(
+				`  profiles dir:     ${toDisplayPath(profileDir)}\n`,
+			);
 		}
-		process.stdout.write(`METRIC startup_time_ms=${measuredRuns[0].elapsedMs.toFixed(1)}\n`);
+		process.stdout.write(
+			`METRIC startup_time_ms=${measuredRuns[0].elapsedMs.toFixed(1)}\n`,
+		);
 		for (const [label, summary] of timingSummaries.entries()) {
-			process.stdout.write(`METRIC ${toMetricName(label)}=${summary.median.toFixed(1)}\n`);
+			process.stdout.write(
+				`METRIC ${toMetricName(label)}=${summary.median.toFixed(1)}\n`,
+			);
 		}
 		return;
 	}
 
 	process.stdout.write("\nSummary\n");
-	process.stdout.write(`  runtime:          ${runtime}${options.bundle ? " (bundle)" : ""}\n`);
+	process.stdout.write(
+		`  runtime:          ${runtime}${options.bundle ? " (bundle)" : ""}\n`,
+	);
 	process.stdout.write(`  mode:             ${options.mode}\n`);
-	process.stdout.write(`  elapsed min:      ${formatMs(elapsedSummary.min)}\n`);
-	process.stdout.write(`  elapsed median:   ${formatMs(elapsedSummary.median)}\n`);
-	process.stdout.write(`  elapsed avg:      ${formatMs(elapsedSummary.avg)}\n`);
-	process.stdout.write(`  elapsed max:      ${formatMs(elapsedSummary.max)}\n`);
+	process.stdout.write(
+		`  elapsed min:      ${formatMs(elapsedSummary.min)}\n`,
+	);
+	process.stdout.write(
+		`  elapsed median:   ${formatMs(elapsedSummary.median)}\n`,
+	);
+	process.stdout.write(
+		`  elapsed avg:      ${formatMs(elapsedSummary.avg)}\n`,
+	);
+	process.stdout.write(
+		`  elapsed max:      ${formatMs(elapsedSummary.max)}\n`,
+	);
 	for (const [label, summary] of timingSummaries.entries()) {
 		process.stdout.write(`  ${label} median: ${formatMs(summary.median)}\n`);
 	}
 	if (options.cpuProfile && maxElapsedRun.profilePath) {
-		process.stdout.write(`  selected profile: ${toDisplayPath(maxElapsedRun.profilePath)}\n`);
-		process.stdout.write(`  profiles dir:     ${toDisplayPath(profileDir)}\n`);
+		process.stdout.write(
+			`  selected profile: ${toDisplayPath(maxElapsedRun.profilePath)}\n`,
+		);
+		process.stdout.write(
+			`  profiles dir:     ${toDisplayPath(profileDir)}\n`,
+		);
 	}
-	process.stdout.write(`METRIC startup_time_ms=${elapsedSummary.median.toFixed(1)}\n`);
+	process.stdout.write(
+		`METRIC startup_time_ms=${elapsedSummary.median.toFixed(1)}\n`,
+	);
 	for (const [label, summary] of timingSummaries.entries()) {
-		process.stdout.write(`METRIC ${toMetricName(label)}=${summary.median.toFixed(1)}\n`);
+		process.stdout.write(
+			`METRIC ${toMetricName(label)}=${summary.median.toFixed(1)}\n`,
+		);
 	}
 }
 

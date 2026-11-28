@@ -1,7 +1,13 @@
+// CHECK PINNED ----------------------------------------------------------------
+
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const dependencySections = ["dependencies", "devDependencies", "optionalDependencies"];
+const dependencySections = [
+	"dependencies",
+	"devDependencies",
+	"optionalDependencies",
+];
 
 const exactVersionPattern =
 	/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
@@ -10,8 +16,11 @@ const ignoredDirectories = new Set([".git", "dist", "node_modules"]);
 
 const internalPackageNames = new Set(["@huranth/gama-bus"]);
 
+// STATE -----------------------------------------------------------------------
+
 const packageJsonFiles = [];
 
+// json files
 function collectPackageJsonFiles(directory) {
 	for (const entry of readdirSync(directory, { withFileTypes: true })) {
 		if (entry.isDirectory()) {
@@ -27,15 +36,19 @@ function collectPackageJsonFiles(directory) {
 	}
 }
 
+// workspace dependency
 function isInternalWorkspaceDependency(name) {
 	return name.startsWith("@huranth/gama-") || internalPackageNames.has(name);
 }
 
+// registry specifier
 function isNonRegistrySpecifier(specifier) {
-	return /^(?:workspace:|file:|link:|portal:|git\+|github:|git:|https?:|ssh:|git:\/\/)/
-		.test(specifier);
+	return /^(?:workspace:|file:|link:|portal:|git\+|github:|git:|https?:|ssh:|git:\/\/)/.test(
+		specifier,
+	);
 }
 
+// version specifier
 function getVersionSpecifier(specifier) {
 	if (!specifier.startsWith("npm:")) return specifier;
 	const aliasTarget = specifier.slice("npm:".length);
@@ -56,9 +69,15 @@ for (const file of packageJsonFiles.sort()) {
 		if (!dependencies) continue;
 
 		for (const [name, specifier] of Object.entries(dependencies)) {
-			if (isInternalWorkspaceDependency(name) || isNonRegistrySpecifier(specifier)) continue;
+			if (
+				isInternalWorkspaceDependency(name) ||
+				isNonRegistrySpecifier(specifier)
+			)
+				continue;
 			if (exactVersionPattern.test(getVersionSpecifier(specifier))) continue;
-			failures.push(`${file}: ${section}.${name} must be pinned, found ${specifier}`);
+			failures.push(
+				`${file}: ${section}.${name} must be pinned, found ${specifier}`,
+			);
 		}
 	}
 }

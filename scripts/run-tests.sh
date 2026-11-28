@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# RUN TESTS --------------------------------------------------------------------
+
 set -euo pipefail
 
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -22,7 +24,8 @@ tmp_dir="$(native_path "$test_root/tmp")"
 cache_dir="$(native_path "$test_root/cache")"
 
 mkdir -p "$test_root/home/.config" "$test_root/tmp" "$test_root/cache/npm"
-touch "$test_root/.gama-test-owned" "$test_root/npm-userconfig" "$test_root/npm-globalconfig"
+touch "$test_root/.gama-test-owned" \
+	"$test_root/npm-userconfig" "$test_root/npm-globalconfig"
 
 cleanup() {
 	local status=$?
@@ -30,15 +33,18 @@ cleanup() {
 
 	case "$test_root" in
 		"$temp_parent"/gama-test.*)
-			if [[ -d "$test_root" && ! -L "$test_root" && -f "$test_root/.gama-test-owned" ]]; then
+			if [[ -d "$test_root" && ! -L "$test_root" &&
+				-f "$test_root/.gama-test-owned" ]]; then
 				rm -rf -- "$test_root"
 			else
-				printf "Refusing to remove unverified test directory: %s\n" "$test_root" >&2
+				printf "Refusing to remove unverified test directory: %s\n" \
+					"$test_root" >&2
 				[[ $status -ne 0 ]] || status=1
 			fi
 			;;
 		*)
-			printf "Refusing to remove unexpected test directory: %s\n" "$test_root" >&2
+			printf "Refusing to remove unexpected test directory: %s\n" \
+				"$test_root" >&2
 			[[ $status -ne 0 ]] || status=1
 			;;
 	esac
@@ -78,7 +84,8 @@ for name in SystemRoot SYSTEMROOT WINDIR COMSPEC PATHEXT; do
 	[[ -z "$value" ]] || test_env+=("$name=$value")
 done
 
-for name in ALL_PROXY HTTP_PROXY HTTPS_PROXY NO_PROXY all_proxy http_proxy https_proxy no_proxy; do
+for name in ALL_PROXY HTTP_PROXY HTTPS_PROXY NO_PROXY \
+	all_proxy http_proxy https_proxy no_proxy; do
 	value="${!name-}"
 	[[ -z "$value" ]] || test_env+=("$name=$value")
 done
@@ -91,7 +98,8 @@ done
 echo "Running tests without API keys in isolated home: $test_root/home"
 
 if ! env -i "${test_env[@]}" node scripts/provision-test-tools.mjs; then
-	echo "Continuing without tool provisioning: offline machines rely on system ripgrep." >&2
+	echo "Continuing without tool provisioning:" \
+		"offline machines rely on system ripgrep." >&2
 fi
 
 env -i "${test_env[@]}" npm test

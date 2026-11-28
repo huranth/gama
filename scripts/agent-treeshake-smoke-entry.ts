@@ -1,7 +1,10 @@
+// AGENT TREESHAKE -------------------------------------------------------------
+
 import { Runner } from "@huranth/gama-agent-core";
 import { createProvider, envApiKeyAuth, type Model } from "@huranth/gama-ai";
 import { openAICompletionsApi } from "@huranth/gama-ai/wire/openai-completions.lazy";
 import { createModels } from "@huranth/gama-ai/models";
+
 
 const baseUrl = "https://example.test/v1";
 
@@ -32,6 +35,7 @@ models.setProvider(
 
 const resolved = models.getModel("smoke", "smoke-model");
 if (!resolved) throw new Error("Smoke-test model not found");
+
 
 export const agent = new Runner({
 	initialState: { model: resolved },
