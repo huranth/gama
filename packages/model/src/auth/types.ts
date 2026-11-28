@@ -1,4 +1,8 @@
+// AUTH TYPES ------------------------------------------------------------------
+
 import type { ProviderEnv, ProviderHeaders } from "../types.ts";
+
+// CREDENTIALS -----------------------------------------------------------------
 
 export interface ModelAuth {
 	apiKey?: string;
@@ -6,25 +10,38 @@ export interface ModelAuth {
 	baseUrl?: string;
 }
 
+// key credential
+
 export interface ApiKeyCredential {
 	type: "api_key";
 	key?: string;
 	env?: ProviderEnv;
 }
 
+// credential
+
 export type Credential = ApiKeyCredential;
+
+// credential info
 
 export interface CredentialInfo {
 	providerId: string;
 	type: Credential["type"];
 }
 
+// STORES ----------------------------------------------------------------------
+
 export interface AuthOperationOptions {
 	signal?: AbortSignal;
 }
 
+// credential store
+
 export interface CredentialStore {
-	read(providerId: string, options?: AuthOperationOptions): Promise<Credential | undefined>;
+	read(
+		providerId: string,
+		options?: AuthOperationOptions,
+	): Promise<Credential | undefined>;
 
 	list(options?: AuthOperationOptions): Promise<readonly CredentialInfo[]>;
 
@@ -37,10 +54,14 @@ export interface CredentialStore {
 	delete(providerId: string, options?: AuthOperationOptions): Promise<void>;
 }
 
+// INTERACTION -----------------------------------------------------------------
+
 export interface AuthContext {
 	env(name: string): Promise<string | undefined>;
 	fileExists(path: string): Promise<boolean>;
 }
+
+// auth result
 
 export interface AuthResult {
 	auth: ModelAuth;
@@ -48,12 +69,18 @@ export interface AuthResult {
 	source?: string;
 }
 
+// auth check
+
 export interface AuthCheck {
 	source?: string;
 	type: "api_key";
 }
 
+// auth type
+
 export type AuthType = "api_key";
+
+// auth prompt
 
 export type AuthPrompt = { signal?: AbortSignal } & (
 	| { type: "text"; message: string; placeholder?: string }
@@ -61,15 +88,23 @@ export type AuthPrompt = { signal?: AbortSignal } & (
 	| {
 			type: "select";
 			message: string;
-			options: readonly { id: string; label: string; description?: string }[];
+			options: readonly {
+				id: string;
+				label: string;
+				description?: string;
+			}[];
 	  }
 	| { type: "manual_code"; message: string; placeholder?: string }
 );
+
+// info link
 
 export interface AuthInfoLink {
 	url: string;
 	label?: string;
 }
+
+// auth event
 
 export type AuthEvent =
 	| { type: "info"; message: string; links?: readonly AuthInfoLink[] }
@@ -83,6 +118,8 @@ export type AuthEvent =
 	  }
 	| { type: "progress"; message: string };
 
+// API -------------------------------------------------------------------------
+
 export interface AuthInteraction {
 	signal?: AbortSignal;
 
@@ -90,7 +127,11 @@ export interface AuthInteraction {
 	notify(event: AuthEvent): void;
 }
 
+// auth interaction
+
 export type ProviderAuthInteraction = AuthInteraction & { signal: AbortSignal };
+
+// key auth
 
 export interface ApiKeyAuth {
 	name: string;
@@ -109,6 +150,8 @@ export interface ApiKeyAuth {
 		signal: AbortSignal;
 	}): Promise<AuthResult | undefined>;
 }
+
+// provider auth
 
 export interface ProviderAuth {
 	apiKey?: ApiKeyAuth;

@@ -1,18 +1,32 @@
+// CREDENTIAL STORE ------------------------------------------------------------
+
 import { operationSignal, raceWithAbortSignal } from "../utils/abort.ts";
-import type { AuthOperationOptions, Credential, CredentialInfo, CredentialStore } from "./types.ts";
+import type {
+	AuthOperationOptions,
+	Credential,
+	CredentialInfo,
+	CredentialStore,
+} from "./types.ts";
+
+// STORE -----------------------------------------------------------------------
 
 export class InMemoryCredentialStore implements CredentialStore {
 	private credentials = new Map<string, Credential>();
 
 	private chains = new Map<string, Promise<unknown>>();
 
-	async read(providerId: string, options?: AuthOperationOptions): Promise<Credential | undefined> {
+	async read(
+		providerId: string,
+		options?: AuthOperationOptions,
+	): Promise<Credential | undefined> {
 		options?.signal?.throwIfAborted();
 
 		return this.credentials.get(providerId);
 	}
 
-	async list(options?: AuthOperationOptions): Promise<readonly CredentialInfo[]> {
+	async list(
+		options?: AuthOperationOptions,
+	): Promise<readonly CredentialInfo[]> {
 		options?.signal?.throwIfAborted();
 
 		return [...this.credentials].map(([providerId, credential]) => ({
@@ -61,17 +75,20 @@ export class InMemoryCredentialStore implements CredentialStore {
 		const previous = this.chains.get(providerId) ?? Promise.resolve();
 
 		const queued = (async () => {
-			await previous.catch(() => {});
+			// previous failure
+			await previous.catch(() => undefined);
 			signal.throwIfAborted();
 
 			return task();
 		})();
 
-		const tail = queued.catch(() => {});
+		// tail order
+		const tail = queued.catch(() => undefined);
 		this.chains.set(providerId, tail);
 
 		void tail.then(() => {
-			if (this.chains.get(providerId) === tail) this.chains.delete(providerId);
+			if (this.chains.get(providerId) === tail)
+				this.chains.delete(providerId);
 		});
 
 		return raceWithAbortSignal(queued, signal);

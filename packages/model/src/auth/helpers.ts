@@ -1,12 +1,22 @@
+// AUTH HELPERS ----------------------------------------------------------------
+
 import type { ApiKeyAuth } from "./types.ts";
 
-export function envApiKeyAuth(name: string, envVars: readonly string[]): ApiKeyAuth {
+// key auth
+
+export function envApiKeyAuth(
+	name: string,
+	envVars: readonly string[],
+): ApiKeyAuth {
 	return {
 		name,
 		login: async (interaction) => {
 			interaction.signal.throwIfAborted();
 
-			const key = await interaction.prompt({ type: "secret", message: `Enter ${name}` });
+			const key = await interaction.prompt({
+				type: "secret",
+				message: `Enter ${name}`,
+			});
 			interaction.signal.throwIfAborted();
 
 			return { type: "api_key", key };

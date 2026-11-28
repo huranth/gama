@@ -1,3 +1,5 @@
+// RESOLVE ---------------------------------------------------------------------
+
 import type { ProviderEnv } from "../types.ts";
 import { operationSignal, raceWithAbortSignal } from "../utils/abort.ts";
 import { ModelsError } from "../utils/models-error.ts";
@@ -13,18 +15,28 @@ import type {
 
 export { ModelsError, type ModelsErrorCode } from "../utils/models-error.ts";
 
+// RESOLUTION ------------------------------------------------------------------
+
 export interface AuthResolutionOverrides {
 	apiKey?: string;
 	env?: ProviderEnv;
 	signal?: AbortSignal;
 }
 
-function overlayEnvAuthContext(base: AuthContext, env: ProviderEnv): AuthContext {
+// HELPERS ---------------------------------------------------------------------
+
+function overlayEnvAuthContext(
+	base: AuthContext,
+	env: ProviderEnv,
+): AuthContext {
 	return {
-		env: async (name) => (env[name] !== undefined ? env[name] : await base.env(name)),
+		env: async (name) =>
+			env[name] !== undefined ? env[name] : await base.env(name),
 		fileExists: (path) => base.fileExists(path),
 	};
 }
+
+// ERRORS ----------------------------------------------------------------------
 
 async function resolveApiKey(
 	authContext: AuthContext,
@@ -36,13 +48,19 @@ async function resolveApiKey(
 	try {
 		return await apiKey.resolve({ ctx: authContext, credential, signal });
 	} catch (error) {
-		throw new ModelsError("auth", `API key auth failed for provider ${providerId}`, {
-			cause: error,
-		});
+		throw new ModelsError(
+			"auth",
+			`API key auth failed for provider ${providerId}`,
+			{
+				cause: error,
+			},
+		);
 	}
 }
 
-async function readCredential(
+// read credential
+
+export async function readCredential(
 	credentials: CredentialStore,
 	providerId: string,
 	signal: AbortSignal,
@@ -50,11 +68,17 @@ async function readCredential(
 	try {
 		return await credentials.read(providerId, { signal });
 	} catch (error) {
-		throw new ModelsError("auth", `Credential store read failed for ${providerId}`, {
-			cause: error,
-		});
+		throw new ModelsError(
+			"auth",
+			`Credential store read failed for ${providerId}`,
+			{
+				cause: error,
+			},
+		);
 	}
 }
+
+// API -------------------------------------------------------------------------
 
 export function resolveProviderAuth(
 	provider: { id: string; auth: ProviderAuth },
@@ -74,6 +98,8 @@ export function resolveProviderAuth(
 
 	return raceWithAbortSignal(resolution, signal);
 }
+
+// RESOLVE ---------------------------------------------------------------------
 
 async function resolveProviderAuthWithSignal(
 	provider: { id: string; auth: ProviderAuth },
@@ -98,18 +124,36 @@ async function resolveProviderAuthWithSignal(
 			env: overrides.env,
 		};
 
-		return resolveApiKey(requestAuthContext, apiKey, provider.id, credential, signal);
+		return resolveApiKey(
+			requestAuthContext,
+			apiKey,
+			provider.id,
+			credential,
+			signal,
+		);
 	}
 
 	const stored = await readCredential(credentials, provider.id, signal);
 
 	if (!stored) {
-		return resolveApiKey(requestAuthContext, apiKey, provider.id, undefined, signal);
+		return resolveApiKey(
+			requestAuthContext,
+			apiKey,
+			provider.id,
+			undefined,
+			signal,
+		);
 	}
 
 	const credential = overrides?.env
 		? { ...stored, env: { ...stored.env, ...overrides.env } }
 		: stored;
 
-	return resolveApiKey(requestAuthContext, apiKey, provider.id, credential, signal);
+	return resolveApiKey(
+		requestAuthContext,
+		apiKey,
+		provider.id,
+		credential,
+		signal,
+	);
 }
