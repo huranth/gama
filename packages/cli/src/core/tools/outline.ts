@@ -1,38 +1,43 @@
+// OUTLINE ---------------------------------------------------------------------
+
 import { readFile as fsReadFile, stat as fsStat } from "node:fs/promises";
 import nodePath from "node:path";
 import type { AgentTool } from "@huranth/gama-agent-core";
 import { type Static, Type } from "typebox";
+import { errorCode, errorMessage } from "../../utils/errors.ts";
+import { splitLines } from "../../utils/text.ts";
 import type { ExtensionContext, ToolDefinition } from "../ext/types.ts";
 import { assertNotAborted } from "./abort.ts";
 import { resolveToCwd } from "./path-utils.ts";
+import { DEFAULT_LIMIT, MIN_LIMIT, normalizeLimit } from "./shared.ts";
 import { wrapToolDefinition } from "./tool-definition-wrapper.ts";
 
-const DEFAULT_LIMIT = 200;
+// CONSTANTS -------------------------------------------------------------------
 
-const MAX_LIMIT = 1000;
+const BYTES_PER_MB = 1024 * 1024;
 
-const MIN_LIMIT = 1;
+const MAX_FILE_BYTES = 2 * BYTES_PER_MB;
 
-const MAX_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_DECLARATION_LOOKAHEAD = 30;
 
-const MAX_OUTPUT_BYTES = 16 * 1024;
-
-const FOOTER_RESERVE = 64;
-
-// Named fragments
-// Exact joining
 const joinPattern = (parts: string[]): RegExp => new RegExp(parts.join(""));
 
 const joinAlternatives = (parts: string[]): string => parts.join("|");
 
 const outlineSchema = Type.Object({
-	path: Type.String({ description: "Path to the file to index (relative or absolute)" }),
+	path: Type.String({ description: "File to index, relative or absolute" }),
 	limit: Type.Optional(
-		Type.Number({ description: `Maximum number of entries (default: ${DEFAULT_LIMIT})` }),
+		Type.Number({
+			description: "Max entries, all of them unless you cap it",
+		}),
 	),
 });
 
+// TYPES -----------------------------------------------------------------------
+
 export type OutlineToolInput = Static<typeof outlineSchema>;
+
+// outline entry
 
 export interface OutlineEntry {
 	start: number;
@@ -41,18 +46,26 @@ export interface OutlineEntry {
 	depth: number;
 }
 
+// tool details
+
 export interface OutlineToolDetails {
 	entries: OutlineEntry[];
 	truncated: boolean;
 	language?: string;
 }
 
+// tool options
+
 export interface OutlineToolOptions {}
+
+// PROMPT ----------------------------------------------------------------------
 
 export const outlineToolSystemPromptContribution = {
 	snippet: "File outline",
-	guidelines: ["Outline before read"],
+	guidelines: ["Outline first, then read"],
 } as const;
+
+// LANGUAGES -------------------------------------------------------------------
 
 type Language =
 	| "ts"
@@ -72,11 +85,15 @@ type Language =
 	| "yaml"
 	| "toml";
 
+// comment rules
+
 type CommentRules = {
 	line?: string;
 	block?: [string, string];
 	strings: string[];
 };
+
+// item
 
 type Item = {
 	start: number;
@@ -84,7 +101,6 @@ type Item = {
 	depth: number;
 };
 
-// Language table
 const EXTENSIONS: Record<string, Language> = {
 	ts: "ts",
 	tsx: "ts",
@@ -164,11 +180,9 @@ const BASH_STYLE: CommentRules = {
 	strings: ['"', "'", "`"],
 };
 
-function normalizeLimit(limit: number | undefined): number {
-	if (limit === undefined || !Number.isFinite(limit)) return DEFAULT_LIMIT;
+// HELPERS ---------------------------------------------------------------------
 
-	return Math.max(MIN_LIMIT, Math.min(MAX_LIMIT, Math.floor(limit)));
-}
+// detect language
 
 function detectLanguage(filePath: string): Language | undefined {
 	const base = nodePath.basename(filePath).toLowerCase();
@@ -180,7 +194,11 @@ function detectLanguage(filePath: string): Language | undefined {
 	return EXTENSIONS[base.slice(dot + 1)];
 }
 
-function commentRules(language: Language | undefined): CommentRules | undefined {
+// comment rules
+
+function commentRules(
+	language: Language | undefined,
+): CommentRules | undefined {
 	switch (language) {
 		case "ts":
 		case "go":
@@ -207,21 +225,23 @@ function commentRules(language: Language | undefined): CommentRules | undefined 
 	}
 }
 
-function sourceLines(source: string): string[] {
-	const lines = source.split("\n").map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
+// SOURCE ----------------------------------------------------------------------
 
-	if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
-
-	return lines;
-}
+// count indent
 
 function countIndent(line: string): number {
-	return line.replace(/\t/g, "    ").length - line.replace(/\t/g, "    ").trimStart().length;
+	const expanded = line.replace(/\t/g, "    ");
+
+	return expanded.length - expanded.trimStart().length;
 }
+
+// is blank
 
 function isBlank(line: string): boolean {
 	return line.trim().length === 0;
 }
+
+// line at
 
 function lineAt(lineStarts: number[], index: number): number {
 	let low = 0;
@@ -236,8 +256,13 @@ function lineAt(lineStarts: number[], index: number): number {
 	return low + 1;
 }
 
-// Mask strings
-function maskSource(source: string, rules: CommentRules | undefined, language?: Language): string {
+// mask source
+
+function maskSource(
+	source: string,
+	rules: CommentRules | undefined,
+	language?: Language,
+): string {
 	if (!rules) return source;
 
 	let out = "";
@@ -328,7 +353,8 @@ function maskSource(source: string, rules: CommentRules | undefined, language?: 
 	return out;
 }
 
-// Brace ranges
+// STRUCTURE -------------------------------------------------------------------
+
 function lineDepths(lines: string[]): number[] {
 	const depths: number[] = [];
 	let depth = 0;
@@ -344,7 +370,13 @@ function lineDepths(lines: string[]): number[] {
 	return depths;
 }
 
-function findBraceEnd(lines: string[], start: number, baseDepth: number): number {
+// brace end
+
+function findBraceEnd(
+	lines: string[],
+	start: number,
+	baseDepth: number,
+): number {
 	let depth = baseDepth;
 	let opened = false;
 
@@ -364,8 +396,14 @@ function findBraceEnd(lines: string[], start: number, baseDepth: number): number
 	return lines.length - 1;
 }
 
-function findDeclarationEnd(lines: string[], start: number, baseDepth: number): number {
-	const limit = Math.min(lines.length, start + 30);
+// declaration end
+
+function findDeclarationEnd(
+	lines: string[],
+	start: number,
+	baseDepth: number,
+): number {
+	const limit = Math.min(lines.length, start + MAX_DECLARATION_LOOKAHEAD);
 
 	for (let line = start; line < limit; line++) {
 		for (let index = 0; index < lines[line].length; index++) {
@@ -381,11 +419,39 @@ function findDeclarationEnd(lines: string[], start: number, baseDepth: number): 
 	return start;
 }
 
-function makeEntry(start: number, end: number, name: string, depth: number): OutlineEntry {
+// make entry
+
+function makeEntry(
+	start: number,
+	end: number,
+	name: string,
+	depth: number,
+): OutlineEntry {
 	return { start: start + 1, end: Math.max(start, end) + 1, name, depth };
 }
 
-// Language scanners
+// entry range
+
+function entriesFrom(
+	items: Array<{ start: number; name: string; depth?: number }>,
+	end: number,
+	startOffset: number,
+	endOffset: number,
+): OutlineEntry[] {
+	return items.map((item, index) => {
+		const start = item.start + startOffset;
+		const next = items[index + 1]?.start ?? end;
+		return makeEntry(
+			start,
+			Math.max(start, next - endOffset),
+			item.name,
+			item.depth ?? 0,
+		);
+	});
+}
+
+// SCANNERS --------------------------------------------------------------------
+
 function scanTs(lines: string[]): OutlineEntry[] {
 	const entries: OutlineEntry[] = [];
 	const depths = lineDepths(lines);
@@ -414,16 +480,21 @@ function scanTs(lines: string[]): OutlineEntry[] {
 		const match = pattern.exec(lines[line]);
 		if (!match) continue;
 
-		const keyword = match[2] ? match[2].replace("*", "").trim() : `${match[1]} enum`;
+		const keyword = match[2]
+			? match[2].replace("*", "").trim()
+			: `${match[1]} enum`;
 		const name = `${keyword} ${match[3]}`;
 		const end = findDeclarationEnd(lines, line, 0);
 		entries.push(makeEntry(line, end, name, 0));
 
-		if (keyword === "class") entries.push(...scanTsMembers(lines, depths, line, end));
+		if (keyword === "class")
+			entries.push(...scanTsMembers(lines, depths, line, end));
 	}
 
 	return entries;
 }
+
+// ts members
 
 function scanTsMembers(
 	lines: string[],
@@ -442,7 +513,12 @@ function scanTsMembers(
 		"override",
 		"declare",
 	]);
-	const methodModifiers = joinAlternatives([memberModifiers, "async", "get", "set"]);
+	const methodModifiers = joinAlternatives([
+		memberModifiers,
+		"async",
+		"get",
+		"set",
+	]);
 	const memberIdent = "#?([A-Za-z_$][\\w$]*)";
 	const method = joinPattern([
 		"^\\s*(?:(?:",
@@ -470,11 +546,14 @@ function scanTsMembers(
 		}
 
 		const fieldMatch = field.exec(lines[line]);
-		if (fieldMatch) entries.push(makeEntry(line, line, `field ${fieldMatch[1]}`, 1));
+		if (fieldMatch)
+			entries.push(makeEntry(line, line, `field ${fieldMatch[1]}`, 1));
 	}
 
 	return entries;
 }
+
+// PYTHON ----------------------------------------------------------------------
 
 function scanPython(lines: string[]): OutlineEntry[] {
 	const entries: OutlineEntry[] = [];
@@ -486,7 +565,8 @@ function scanPython(lines: string[]): OutlineEntry[] {
 		if (!match) continue;
 
 		const indent = countIndent(lines[line]);
-		while (indents.length > 0 && indent <= indents[indents.length - 1]) indents.pop();
+		while (indents.length > 0 && indent <= indents[indents.length - 1])
+			indents.pop();
 
 		let end = line;
 		for (let next = line + 1; next < lines.length; next++) {
@@ -495,12 +575,16 @@ function scanPython(lines: string[]): OutlineEntry[] {
 			end = next;
 		}
 
-		entries.push(makeEntry(line, end, `${match[2]} ${match[3]}`, indents.length));
+		entries.push(
+			makeEntry(line, end, `${match[2]} ${match[3]}`, indents.length),
+		);
 		indents.push(indent);
 	}
 
 	return entries;
 }
+
+// SYSTEMS ---------------------------------------------------------------------
 
 function scanRust(lines: string[]): OutlineEntry[] {
 	const entries: OutlineEntry[] = [];
@@ -546,11 +630,15 @@ function scanRust(lines: string[]): OutlineEntry[] {
 		const name = fnMatch
 			? `fn ${fnMatch[1]}`
 			: [itemMatch?.[1], itemMatch?.[2]].filter(Boolean).join(" ");
-		entries.push(makeEntry(line, findDeclarationEnd(lines, line, 0), name, 0));
+		entries.push(
+			makeEntry(line, findDeclarationEnd(lines, line, 0), name, 0),
+		);
 	}
 
 	return entries;
 }
+
+// scan go
 
 function scanGo(lines: string[]): OutlineEntry[] {
 	const entries: OutlineEntry[] = [];
@@ -567,7 +655,9 @@ function scanGo(lines: string[]): OutlineEntry[] {
 		if (!match) continue;
 
 		const name = `${funcMatch ? "func" : "type"} ${match[1]}`;
-		entries.push(makeEntry(line, findDeclarationEnd(lines, line, 0), name, 0));
+		entries.push(
+			makeEntry(line, findDeclarationEnd(lines, line, 0), name, 0),
+		);
 	}
 
 	return entries;
@@ -588,6 +678,8 @@ const CONTROL_NAMES = new Set([
 	"throw",
 	"synchronized",
 ]);
+
+// scan cfamily
 
 function scanCFamily(lines: string[]): OutlineEntry[] {
 	const entries: OutlineEntry[] = [];
@@ -675,11 +767,19 @@ function scanCFamily(lines: string[]): OutlineEntry[] {
 		const typeMatch = typePattern.exec(lines[line]);
 		if (typeMatch) {
 			const name = `${typeMatch[1]} ${typeMatch[2]}`;
-			entries.push(makeEntry(line, findDeclarationEnd(lines, line, depth), name, depth));
+			entries.push(
+				makeEntry(
+					line,
+					findDeclarationEnd(lines, line, depth),
+					name,
+					depth,
+				),
+			);
 			continue;
 		}
 
-		const match = namedFuncPattern.exec(lines[line]) ?? funcPattern.exec(lines[line]);
+		const match =
+			namedFuncPattern.exec(lines[line]) ?? funcPattern.exec(lines[line]);
 		if (!match || CONTROL_NAMES.has(match[1])) continue;
 
 		const keyword = namedFuncPattern.test(lines[line]) ? "func" : "function";
@@ -689,6 +789,8 @@ function scanCFamily(lines: string[]): OutlineEntry[] {
 
 	return entries;
 }
+
+// scan bash
 
 function scanBash(lines: string[]): OutlineEntry[] {
 	const entries: OutlineEntry[] = [];
@@ -705,7 +807,9 @@ function scanBash(lines: string[]): OutlineEntry[] {
 			const match = pattern.exec(lines[line]);
 			if (!match) continue;
 
-			entries.push(makeEntry(line, findBraceEnd(lines, line, 0), match[1], 0));
+			entries.push(
+				makeEntry(line, findBraceEnd(lines, line, 0), match[1], 0),
+			);
 			break;
 		}
 	}
@@ -713,14 +817,21 @@ function scanBash(lines: string[]): OutlineEntry[] {
 	return entries;
 }
 
+// SCRIPTING -------------------------------------------------------------------
+
 function rubyOpener(line: string): string | undefined {
 	const plain = line.trim();
-	const match = /^(def|class|module|if|unless|while|until|case|begin|for|do)\b/.exec(plain);
+	const match =
+		/^(def|class|module|if|unless|while|until|case|begin|for|do)\b/.exec(
+			plain,
+		);
 	if (match) return match[1];
 	if (/\bdo\s*(?:\|[^|]*\|)?\s*$/.test(plain)) return "do";
 
 	return undefined;
 }
+
+// scan ruby
 
 function scanRuby(lines: string[]): OutlineEntry[] {
 	const entries: OutlineEntry[] = [];
@@ -731,7 +842,8 @@ function scanRuby(lines: string[]): OutlineEntry[] {
 
 		if (/^\s*end\b/.test(text)) {
 			const item = stack.pop();
-			if (item?.name) entries.push(makeEntry(item.start, line, item.name, item.depth));
+			if (item?.name)
+				entries.push(makeEntry(item.start, line, item.name, item.depth));
 			continue;
 		}
 
@@ -744,11 +856,17 @@ function scanRuby(lines: string[]): OutlineEntry[] {
 				: /^\s*(?:class|module)\s+([A-Za-z_]\w*[?!]?)/;
 		const name = nameMatch.exec(text)?.[1];
 		const depth = stack.length;
-		stack.push(name ? { start: line, name: `${opener} ${name}`, depth } : { start: line, depth });
+		stack.push(
+			name
+				? { start: line, name: `${opener} ${name}`, depth }
+				: { start: line, depth },
+		);
 	}
 
 	return entries;
 }
+
+// scan markdown
 
 function scanMarkdown(lines: string[]): OutlineEntry[] {
 	const items: Item[] = [];
@@ -771,14 +889,14 @@ function scanMarkdown(lines: string[]): OutlineEntry[] {
 		}
 
 		const underline = lines[line + 1]?.match(/^(=+|-+)\s*$/);
-		if (underline && !isBlank(text)) items.push({ start: line, name: text.trim(), depth: 0 });
+		if (underline && !isBlank(text))
+			items.push({ start: line, name: text.trim(), depth: 0 });
 	}
 
-	return items.map((item, index) => {
-		const next = items[index + 1]?.start ?? lines.length;
-		return makeEntry(item.start, next - 1, item.name, item.depth);
-	});
+	return entriesFrom(items, lines.length, 0, 1);
 }
+
+// DATA ------------------------------------------------------------------------
 
 function scanJson(source: string, lines: string[]): OutlineEntry[] {
 	const lineStarts = [0];
@@ -830,14 +948,10 @@ function scanJson(source: string, lines: string[]): OutlineEntry[] {
 		}
 	}
 
-	return keys.map((key, index) => {
-		const start = key.start - 1;
-		const next = keys[index + 1]?.start ?? closeLine;
-		const end = Math.max(start, next - 2);
-
-		return makeEntry(start, end, key.name, 0);
-	});
+	return entriesFrom(keys, closeLine, -1, 2);
 }
+
+// key lines
 
 function scanKeyLines(lines: string[], language: Language): OutlineEntry[] {
 	const items: Item[] = [];
@@ -850,7 +964,11 @@ function scanKeyLines(lines: string[], language: Language): OutlineEntry[] {
 		if (language === "yaml") {
 			const match = yamlKey.exec(text);
 			if (!match || /^(---|\.\.\.)\s*$/.test(text)) continue;
-			items.push({ start: line, name: match[1].trim().replace(/^['"]|['"]$/g, ""), depth: 0 });
+			items.push({
+				start: line,
+				name: match[1].trim().replace(/^['"]|['"]$/g, ""),
+				depth: 0,
+			});
 			continue;
 		}
 
@@ -864,11 +982,10 @@ function scanKeyLines(lines: string[], language: Language): OutlineEntry[] {
 		if (match) items.push({ start: line, name: match[1], depth: 0 });
 	}
 
-	return items.map((item, index) => {
-		const next = items[index + 1]?.start ?? lines.length;
-		return makeEntry(item.start, next - 1, item.name, item.depth);
-	});
+	return entriesFrom(items, lines.length, 0, 1);
 }
+
+// FALLBACK --------------------------------------------------------------------
 
 function scanFallback(lines: string[]): OutlineEntry[] {
 	const entries: OutlineEntry[] = [];
@@ -913,17 +1030,29 @@ function scanFallback(lines: string[]): OutlineEntry[] {
 		if (!match) continue;
 
 		const name = [match[1], match[2]].filter(Boolean).join(" ");
-		entries.push(makeEntry(line, findDeclarationEnd(lines, line, 0), name, 0));
+		entries.push(
+			makeEntry(line, findDeclarationEnd(lines, line, 0), name, 0),
+		);
 	}
 
 	return entries;
 }
 
-function scanSource(source: string, language: Language | undefined): OutlineEntry[] {
-	const lines = sourceLines(source);
+// scan source
+
+function scanSource(
+	source: string,
+	language: Language | undefined,
+): OutlineEntry[] {
+	const lines = splitLines(source);
 	const raw =
-		language === "markdown" || language === "json" || language === "yaml" || language === "toml";
-	const masked = raw ? lines : sourceLines(maskSource(source, commentRules(language), language));
+		language === "markdown" ||
+		language === "json" ||
+		language === "yaml" ||
+		language === "toml";
+	const masked = raw
+		? lines
+		: splitLines(maskSource(source, commentRules(language), language));
 
 	switch (language) {
 		case "ts":
@@ -957,13 +1086,29 @@ function scanSource(source: string, language: Language | undefined): OutlineEntr
 	}
 }
 
-function sortEntries(entries: OutlineEntry[]): OutlineEntry[] {
-	return [...entries].sort((a, b) => a.start - b.start || a.depth - b.depth || a.end - b.end);
+// OUTPUT ----------------------------------------------------------------------
+
+// read error
+
+function readError(error: unknown): never {
+	if (errorCode(error) === "ENOENT") throw new Error("Path missing");
+
+	throw new Error(`Read failed: ${errorMessage(error)}`);
 }
+
+function sortEntries(entries: OutlineEntry[]): OutlineEntry[] {
+	return [...entries].sort(
+		(a, b) => a.start - b.start || a.depth - b.depth || a.end - b.end,
+	);
+}
+
+// clean name
 
 function cleanName(name: string): string {
 	return name.replace(/\s+/g, " ").trim();
 }
+
+// format entry
 
 function formatEntry(entry: OutlineEntry): string {
 	const indent = "  ".repeat(entry.depth + 1);
@@ -971,7 +1116,8 @@ function formatEntry(entry: OutlineEntry): string {
 	return `${indent}${entry.start}-${entry.end} ${cleanName(entry.name)}`;
 }
 
-// Render output
+// render index
+
 function renderIndex(
 	displayPath: string,
 	lineCount: number,
@@ -981,18 +1127,12 @@ function renderIndex(
 	const sorted = sortEntries(entries);
 	const lines: string[] = [];
 	const shown: OutlineEntry[] = [];
-	let bytes = Buffer.byteLength(`${displayPath} (${lineCount} lines)\n`, "utf-8");
 
 	for (const entry of sorted) {
 		if (shown.length >= limit) break;
 
-		const line = formatEntry(entry);
-		const lineBytes = Buffer.byteLength(line, "utf-8") + (lines.length > 0 ? 1 : 0);
-		if (bytes + lineBytes + FOOTER_RESERVE > MAX_OUTPUT_BYTES) break;
-
-		lines.push(line);
+		lines.push(formatEntry(entry));
 		shown.push(entry);
-		bytes += lineBytes;
 	}
 
 	const remaining = sorted.length - shown.length;
@@ -1010,13 +1150,16 @@ function renderIndex(
 	};
 }
 
-// Tool factory
+// TOOL ------------------------------------------------------------------------
+
 export function createOutlineTool(
 	cwd: string,
 	options?: OutlineToolOptions,
 ): AgentTool<typeof outlineSchema> {
 	return wrapToolDefinition(createOutlineToolDefinition(cwd, options));
 }
+
+// tool definition
 
 export function createOutlineToolDefinition(
 	cwd: string,
@@ -1026,9 +1169,11 @@ export function createOutlineToolDefinition(
 		name: "outline",
 		label: "outline",
 		description:
-			"Outline a file with exact start-end line ranges so you can read only what matters. " +
-			"Supports common languages, Markdown, JSON, YAML, and TOML. " +
-			`Output is capped at ${DEFAULT_LIMIT} entries and ${MAX_OUTPUT_BYTES / 1024}KB.`,
+			"Outline a file with exact start-end line ranges so you can read " +
+			"only what matters. " +
+			"Handles common languages plus Markdown, JSON, YAML, and TOML. " +
+			"Returns every entry " +
+			"unless you pass limit to cap the count",
 		promptSnippet: outlineToolSystemPromptContribution.snippet,
 		promptGuidelines: [...outlineToolSystemPromptContribution.guidelines],
 		parameters: outlineSchema,
@@ -1042,21 +1187,12 @@ export function createOutlineToolDefinition(
 			assertNotAborted(signal);
 
 			const absolutePath = resolveToCwd(path, ctx?.cwd || cwd);
-			const stats = await fsStat(absolutePath).catch((error: unknown) => {
-				if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-					throw new Error("Path missing");
-				}
-				const reason = error instanceof Error ? error.message : "unknown";
-				throw new Error(`Read failed: ${reason}`);
-			});
+			const stats = await fsStat(absolutePath).catch(readError);
 
 			if (!stats.isFile()) throw new Error("Not a file");
 			if (stats.size > MAX_FILE_BYTES) throw new Error("File too large");
 
-			const buffer = await fsReadFile(absolutePath).catch((error: unknown) => {
-				const reason = error instanceof Error ? error.message : "unknown";
-				throw new Error(`Read failed: ${reason}`);
-			});
+			const buffer = await fsReadFile(absolutePath).catch(readError);
 
 			assertNotAborted(signal);
 
@@ -1067,14 +1203,16 @@ export function createOutlineToolDefinition(
 			const entries = scanSource(source, language);
 			const result = renderIndex(
 				path,
-				sourceLines(source).length,
+				splitLines(source).length,
 				entries,
-				normalizeLimit(limit),
+				normalizeLimit(limit, DEFAULT_LIMIT, MIN_LIMIT),
 			);
 
 			return {
 				content: [{ type: "text" as const, text: result.text }],
-				details: language ? { ...result.details, language } : result.details,
+				details: language
+					? { ...result.details, language }
+					: result.details,
 			};
 		},
 	};

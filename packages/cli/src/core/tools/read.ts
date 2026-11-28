@@ -1,5 +1,11 @@
+// READ ------------------------------------------------------------------------
+
 import { constants, createReadStream } from "node:fs";
-import { access as fsAccess, readFile as fsReadFile, stat as fsStat } from "node:fs/promises";
+import {
+	access as fsAccess,
+	readFile as fsReadFile,
+	stat as fsStat,
+} from "node:fs/promises";
 import { createInterface } from "node:readline";
 import type { AgentTool } from "@huranth/gama-agent-core";
 import type {
@@ -10,46 +16,70 @@ import type {
 	TextContent,
 } from "@huranth/gama-ai";
 import { type Static, Type } from "typebox";
+import { errorCode } from "../../utils/errors.ts";
 import { processImage } from "../../utils/image-process.ts";
 import { detectSupportedImageMimeTypeFromFile } from "../../utils/mime.ts";
-import { stripBom } from "../../utils/text.ts";
+import { splitLines, stripBom } from "../../utils/text.ts";
 import type { ExtensionContext, ToolDefinition } from "../ext/types.ts";
 import { assertNotAborted } from "./abort.ts";
 import type { FileReadTracker } from "./file-read-tracker.ts";
 import { resolveReadPathAsync } from "./path-utils.ts";
 import { wrapToolDefinition } from "./tool-definition-wrapper.ts";
 import {
-	DEFAULT_MAX_BYTES,
-	DEFAULT_MAX_LINES,
 	formatSize,
+	NO_TRUNCATION,
 	type TruncationResult,
 	truncateHead,
 } from "./truncate.ts";
 import { readRenderers } from "./ui/read.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const BYTES_PER_KB = 1024;
 
 const MAX_BUFFERED_TEXT_BYTES = 4 * BYTES_PER_KB * BYTES_PER_KB;
 
+const MAX_TEXT_OUTPUT_BYTES = 8 * BYTES_PER_KB * BYTES_PER_KB;
+
+const BINARY_SAMPLE_BYTES = 8000;
+
+const BINARY_REPLACEMENT_LIMIT = 4;
+
 const readSchema = Type.Object({
-	path: Type.String({ description: "Path to the file to read (relative or absolute)" }),
+	path: Type.String({
+		description: "Path to the file to read (relative or absolute)",
+	}),
 	offset: Type.Optional(
-		Type.Number({ description: "Line number to start reading from (1-indexed)" }),
+		Type.Number({
+			description: "Line number to start reading from (1-indexed)",
+		}),
 	),
-	limit: Type.Optional(Type.Number({ description: "Maximum number of lines to read" })),
+	limit: Type.Optional(
+		Type.Number({ description: "Maximum number of lines to read" }),
+	),
 });
 
+// TYPES -----------------------------------------------------------------------
+
 export type ReadToolInput = Static<typeof readSchema>;
+
+// tool details
 
 export interface ReadToolDetails {
 	truncation?: TruncationResult;
 }
 
+// read operations
+
 export interface ReadOperations {
 	readFile: (absolutePath: string) => Promise<Buffer>;
 	access: (absolutePath: string) => Promise<void>;
-	detectImageMimeType?: (absolutePath: string) => Promise<string | null | undefined>;
+	detectImageMimeType?: (
+		absolutePath: string,
+	) => Promise<string | null | undefined>;
 }
+
+// tool options
 
 export interface ReadToolOptions {
 	autoResizeImages?: boolean;
@@ -58,9 +88,11 @@ export interface ReadToolOptions {
 	tracker?: FileReadTracker;
 }
 
+// PROMPT ----------------------------------------------------------------------
+
 export const readToolSystemPromptContribution = {
 	snippet: "Read file contents",
-	guidelines: ["Use read to examine files instead of cat or sed."],
+	guidelines: ["Use read to examine files instead of cat or sed"],
 } as const;
 
 const defaultReadOperations: ReadOperations = {
@@ -68,6 +100,8 @@ const defaultReadOperations: ReadOperations = {
 	access: (path) => fsAccess(path, constants.R_OK),
 	detectImageMimeType: detectSupportedImageMimeTypeFromFile,
 };
+
+// read context
 
 type ReadContext = {
 	absolutePath: string;
@@ -79,11 +113,15 @@ type ReadContext = {
 	model: Model<Api> | undefined;
 };
 
+// read outcome
+
 type ReadOutcome = {
 	content: (TextContent | ImageContent)[];
 	details: ReadToolDetails | undefined;
 	isError?: true;
 };
+
+// READ TOOL -------------------------------------------------------------------
 
 export function createReadTool(
 	cwd: string,
@@ -91,6 +129,8 @@ export function createReadTool(
 ): AgentTool<typeof readSchema> {
 	return wrapToolDefinition(createReadToolDefinition(cwd, options));
 }
+
+// tool definition
 
 export function createReadToolDefinition(
 	cwd: string,
@@ -105,31 +145,39 @@ export function createReadToolDefinition(
 		name: "read",
 		label: "read",
 		description:
-			"Read the contents of a file. Supports text files and images (jpg, png, gif, " +
-			"webp, bmp). Images are sent as attachments. For text files, output is truncated " +
-			`to ${DEFAULT_MAX_LINES} lines or ${DEFAULT_MAX_BYTES / BYTES_PER_KB}KB ` +
-			"(whichever is hit first). Use offset/limit for large files. " +
-			"When you need the full file, continue with offset until complete.",
+			"Read file contents. Handles text and images (jpg, png, gif, webp, " +
+			"bmp), and " +
+			"sends images as attachments. Text output is capped for very large " +
+			"streams; use " +
+			"offset/limit to page through big files",
 		promptSnippet: readToolSystemPromptContribution.snippet,
 		promptGuidelines: [...readToolSystemPromptContribution.guidelines],
 		parameters: readSchema,
 		constrainedSampling: { type: "json_schema", strict: "prefer" },
 		async execute(
 			_toolCallId,
-			{ path, offset, limit }: { path: string; offset?: number; limit?: number },
+			{
+				path,
+				offset,
+				limit,
+			}: { path: string; offset?: number; limit?: number },
 			signal?: AbortSignal,
 			_onUpdate?,
 			ctx?: ExtensionContext,
 		): Promise<ReadOutcome> {
 			try {
-				const absolutePath = await resolveReadPathAsync(path, ctx?.cwd || cwd);
+				const absolutePath = await resolveReadPathAsync(
+					path,
+					ctx?.cwd || cwd,
+				);
 				assertNotAborted(signal);
 
 				await assertAccess(absolutePath, ops);
 				assertNotAborted(signal);
 
 				const model = ctx?.model;
-				const resizeOptions = model?.inputLimits?.images?.resize ?? fallbackResizeOptions;
+				const resizeOptions =
+					model?.inputLimits?.images?.resize ?? fallbackResizeOptions;
 				const context: ReadContext = {
 					absolutePath,
 					displayPath: path,
@@ -160,20 +208,9 @@ export function createReadToolDefinition(
 	};
 }
 
-function splitLines(text: string): string[] {
-	const lines = text.split("\n").map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
+// HELPERS ---------------------------------------------------------------------
 
-	if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
-
-	return lines;
-}
-
-function errorCode(error: unknown): string | undefined {
-	if (!(error instanceof Error) || !("code" in error)) return undefined;
-	if (typeof error.code !== "string") return undefined;
-
-	return error.code;
-}
+// describe error
 
 function describeReadError(error: unknown): Error {
 	switch (errorCode(error)) {
@@ -189,19 +226,33 @@ function describeReadError(error: unknown): Error {
 	}
 }
 
-function getNonVisionImageNote(model: Model<Api> | undefined): string | undefined {
+// image note
+
+function getNonVisionImageNote(
+	model: Model<Api> | undefined,
+): string | undefined {
 	if (!model || model.input.includes("image")) return undefined;
 
-	return "[Current model does not support images. The image will be omitted from this request.]";
+	return (
+		"[Current model does not support images, the image is omitted from " +
+		"this request]"
+	);
 }
 
-async function assertAccess(absolutePath: string, ops: ReadOperations): Promise<void> {
+// GUARDS ----------------------------------------------------------------------
+
+async function assertAccess(
+	absolutePath: string,
+	ops: ReadOperations,
+): Promise<void> {
 	try {
 		await ops.access(absolutePath);
 	} catch (error) {
 		throw describeReadError(error);
 	}
 }
+
+// READER ----------------------------------------------------------------------
 
 async function readFileBuffer(context: ReadContext): Promise<Buffer> {
 	try {
@@ -211,19 +262,27 @@ async function readFileBuffer(context: ReadContext): Promise<Buffer> {
 	}
 }
 
+// binary buffer
+
 function isBinaryBuffer(buffer: Buffer): boolean {
-	const sample = buffer.subarray(0, 8000);
+	const sample = buffer.subarray(0, BINARY_SAMPLE_BYTES);
 	if (sample.includes(0)) return true;
 	const text = sample.toString("utf-8");
-	return (text.match(/\uFFFD/g)?.length ?? 0) > 4;
+	const replacements = text.match(/\uFFFD/g)?.length ?? 0;
+
+	return replacements > BINARY_REPLACEMENT_LIMIT;
 }
+
+// binary outcome
 
 function binaryReadOutcome(context: ReadContext): ReadOutcome {
 	return {
 		content: [
 			{
 				type: "text",
-				text: `Could not read ${context.displayPath}, it looks like a binary file.`,
+				text:
+					`Could not read ${context.displayPath}, it looks like a ` +
+					`binary file`,
 			},
 		],
 		details: undefined,
@@ -231,7 +290,12 @@ function binaryReadOutcome(context: ReadContext): ReadOutcome {
 	};
 }
 
-async function readImage(context: ReadContext, mimeType: string): Promise<ReadOutcome> {
+// IMAGE -----------------------------------------------------------------------
+
+async function readImage(
+	context: ReadContext,
+	mimeType: string,
+): Promise<ReadOutcome> {
 	const buffer = await readFileBuffer(context);
 	const processed = await processImage(buffer, mimeType, {
 		autoResizeImages: context.autoResizeImages,
@@ -244,7 +308,11 @@ async function readImage(context: ReadContext, mimeType: string): Promise<ReadOu
 
 		if (note) text += `\n${note}`;
 
-		return { content: [{ type: "text", text }], details: undefined, isError: true };
+		return {
+			content: [{ type: "text", text }],
+			details: undefined,
+			isError: true,
+		};
 	}
 
 	let text = `Read image file [${processed.mimeType}]`;
@@ -262,6 +330,8 @@ async function readImage(context: ReadContext, mimeType: string): Promise<ReadOu
 	};
 }
 
+// TEXT ------------------------------------------------------------------------
+
 async function readText(
 	context: ReadContext,
 	offset: number | undefined,
@@ -276,7 +346,10 @@ async function readText(
 	}
 
 	if (context.ops === defaultReadOperations) {
-		const stats = await fsStat(context.absolutePath).catch(() => undefined);
+		const stats = await fsStat(context.absolutePath).catch(() => {
+			// no file
+			return undefined;
+		});
 		if (stats && stats.size > MAX_BUFFERED_TEXT_BYTES) {
 			return readTextStream(context, offset, limit, signal);
 		}
@@ -291,9 +364,12 @@ async function readText(
 		throw new Error("Offset too big");
 	}
 
-	const endLine = limit === undefined ? lines.length : Math.min(startLine + limit, lines.length);
+	const endLine =
+		limit === undefined
+			? lines.length
+			: Math.min(startLine + limit, lines.length);
 	const selected = lines.slice(startLine, endLine).join("\n");
-	const truncation = truncateHead(selected);
+	const truncation = truncateHead(selected, NO_TRUNCATION);
 	const output = formatTextOutput({
 		truncation,
 		totalLines: lines.length,
@@ -310,8 +386,13 @@ async function readText(
 		!truncation.truncated &&
 		!truncation.firstLineExceedsLimit;
 	context.tracker?.markRead(context.absolutePath, { complete });
-	return { content: [{ type: "text", text: output.text }], details: output.details };
+	return {
+		content: [{ type: "text", text: output.text }],
+		details: output.details,
+	};
 }
+
+// STREAM ----------------------------------------------------------------------
 
 async function readTextStream(
 	context: ReadContext,
@@ -323,9 +404,11 @@ async function readTextStream(
 	const stream = createReadStream(context.absolutePath, { encoding: "utf-8" });
 	const lines = createInterface({ input: stream, crlfDelay: Infinity });
 	const selected: string[] = [];
-	let lineCount = 0;
 	let selectedBytes = 0;
-	const maxSelectedLines = DEFAULT_MAX_LINES + 1;
+	let lineCount = 0;
+	let hasMoreLines = false;
+	let reachedByteLimit = false;
+	let oversizedFirstLine: string | undefined;
 
 	try {
 		for await (const raw of lines) {
@@ -336,14 +419,21 @@ async function readTextStream(
 
 			if (lineCount - 1 < startLine) continue;
 
-			const bytes = Buffer.byteLength(line, "utf-8") + (selected.length > 0 ? 1 : 0);
-			selected.push(line);
-			selectedBytes += bytes;
+			if (limit !== undefined && selected.length >= limit) {
+				hasMoreLines = true;
+				break;
+			}
 
-			// Early stop
-			if (limit !== undefined && selected.length >= limit) break;
-			if (selected.length >= maxSelectedLines) break;
-			if (selectedBytes > DEFAULT_MAX_BYTES) break;
+			const lineBytes =
+				Buffer.byteLength(line, "utf-8") + (selected.length > 0 ? 1 : 0);
+			if (selectedBytes + lineBytes > MAX_TEXT_OUTPUT_BYTES) {
+				reachedByteLimit = true;
+				if (selected.length === 0) oversizedFirstLine = line;
+				break;
+			}
+
+			selected.push(line);
+			selectedBytes += lineBytes;
 		}
 	} finally {
 		lines.close();
@@ -363,31 +453,79 @@ async function readTextStream(
 		throw new Error("Offset too big");
 	}
 
-	const endLine = limit === undefined ? lineCount : Math.min(startLine + limit, lineCount);
+	if (oversizedFirstLine !== undefined) {
+		const truncation: TruncationResult = {
+			content: "",
+			truncated: true,
+			truncatedBy: "bytes",
+			totalLines: lineCount,
+			totalBytes: Buffer.byteLength(oversizedFirstLine, "utf-8"),
+			outputLines: 0,
+			outputBytes: 0,
+			lastLinePartial: false,
+			firstLineExceedsLimit: true,
+			maxLines: Number.POSITIVE_INFINITY,
+			maxBytes: MAX_TEXT_OUTPUT_BYTES,
+		};
+		context.tracker?.markRead(context.absolutePath, { complete: false });
+
+		return {
+			content: [
+				{
+					type: "text",
+					text: formatTextOutput({
+						truncation,
+						totalLines: lineCount,
+						firstLine: oversizedFirstLine,
+						startLine,
+						offset,
+						limit,
+						displayPath: context.displayPath,
+					}).text,
+				},
+			],
+			details: { truncation },
+		};
+	}
+
+	const endLine =
+		limit === undefined ? lineCount : Math.min(startLine + limit, lineCount);
 	const truncation = {
-		...truncateHead(selected.join("\n")),
+		...truncateHead(selected.join("\n"), {
+			maxLines: Number.POSITIVE_INFINITY,
+			maxBytes: MAX_TEXT_OUTPUT_BYTES,
+		}),
+		truncated: reachedByteLimit,
+		truncatedBy: reachedByteLimit ? ("bytes" as const) : null,
 		totalLines: Math.max(0, endLine - startLine),
 	};
 	const output = formatTextOutput({
 		truncation,
-		// Scanned lines
 		totalLines: lineCount,
 		firstLine: selected[0] ?? "",
 		startLine,
 		offset,
 		limit,
 		displayPath: context.displayPath,
+		hasMoreLines,
 	});
 
 	const complete =
 		startLine === 0 &&
+		!hasMoreLines &&
+		!reachedByteLimit &&
 		endLine === lineCount &&
 		!truncation.truncated &&
 		!truncation.firstLineExceedsLimit;
 	context.tracker?.markRead(context.absolutePath, { complete });
 
-	return { content: [{ type: "text", text: output.text }], details: output.details };
+	return {
+		content: [{ type: "text", text: output.text }],
+		details: output.details,
+	};
 }
+
+// FORMAT ----------------------------------------------------------------------
 
 function formatTextOutput(input: {
 	truncation: TruncationResult;
@@ -397,8 +535,17 @@ function formatTextOutput(input: {
 	offset: number | undefined;
 	limit: number | undefined;
 	displayPath: string;
+	hasMoreLines?: boolean;
 }): { text: string; details: ReadToolDetails | undefined } {
-	const { truncation, totalLines, firstLine, startLine, limit, displayPath } = input;
+	const {
+		truncation,
+		totalLines,
+		firstLine,
+		startLine,
+		limit,
+		displayPath,
+		hasMoreLines,
+	} = input;
 	const startLineDisplay = startLine + 1;
 
 	if (truncation.firstLineExceedsLimit) {
@@ -407,9 +554,9 @@ function formatTextOutput(input: {
 		return {
 			text:
 				`[Line ${startLineDisplay} is ${firstLineSize}, ` +
-				`exceeds ${formatSize(DEFAULT_MAX_BYTES)} limit. ` +
+				`exceeds ${formatSize(truncation.maxBytes)} limit. ` +
 				`Use bash: sed -n '${startLineDisplay}p' ${displayPath} ` +
-				`| head -c ${DEFAULT_MAX_BYTES}]`,
+				`| head -c ${truncation.maxBytes}]`,
 			details: { truncation },
 		};
 	}
@@ -418,13 +565,28 @@ function formatTextOutput(input: {
 		const endLineDisplay = startLineDisplay + truncation.outputLines - 1;
 		const nextOffset = endLineDisplay + 1;
 		const limitNote =
-			truncation.truncatedBy === "lines" ? "" : ` (${formatSize(DEFAULT_MAX_BYTES)} limit)`;
+			truncation.truncatedBy === "lines"
+				? ""
+				: ` (${formatSize(truncation.maxBytes)} limit)`;
 
 		return {
 			text:
-				`${truncation.content}\n\n[Showing lines ${startLineDisplay}-${endLineDisplay} ` +
-				`of ${totalLines}${limitNote}. Use offset=${nextOffset} to continue.]`,
+				`${truncation.content}\n\n[Showing lines ` +
+				`${startLineDisplay}-${endLineDisplay} ` +
+				`of ${totalLines}${limitNote}. Use offset=${nextOffset} to ` +
+				`continue.]`,
 			details: { truncation },
+		};
+	}
+
+	if (hasMoreLines) {
+		const nextOffset = startLine + truncation.outputLines + 1;
+
+		return {
+			text:
+				`${truncation.content}\n\n[More lines in file. Use ` +
+				`offset=${nextOffset} to continue.]`,
+			details: undefined,
 		};
 	}
 

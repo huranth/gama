@@ -1,37 +1,54 @@
+// EDIT DIFF -------------------------------------------------------------------
+
+import { constants } from "node:fs";
+import { access, readFile } from "node:fs/promises";
+import {
+	foldForFuzzyMatch,
+	fuzzyFindText,
+	normalizeForFuzzyMatch,
+	normalizeToLF,
+	splitBom,
+} from "@huranth/gama-ai/utils/edit-match";
+import {
+	DEFAULT_PATCH_CONTEXT,
+	generateUnifiedPatch,
+} from "@huranth/gama-ai/utils/patch";
 import * as Diff from "diff";
-import { constants } from "fs";
-import { access, readFile } from "fs/promises";
-import { splitBom } from "../../utils/text.ts";
+import { errorCode, errorMessage } from "../../utils/errors.ts";
 import { resolveToCwd } from "./path-utils.ts";
 
-const defaultContextLines = 4;
+// re-export
+
+export { generateUnifiedPatch };
+
+// TYPES -----------------------------------------------------------------------
 
 export interface Edit {
 	oldText: string;
 	newText: string;
 }
 
+// edits result
+
 export interface AppliedEditsResult {
 	baseContent: string;
 	newContent: string;
 }
+
+// diff result
 
 export interface EditDiffResult {
 	diff: string;
 	firstChangedLine: number | undefined;
 }
 
+// diff error
+
 export interface EditDiffError {
 	error: string;
 }
 
-export interface FuzzyMatchResult {
-	found: boolean;
-	index: number;
-	matchLength: number;
-	usedFuzzyMatch: boolean;
-	contentForReplacement: string;
-}
+// matched edit
 
 interface MatchedEdit {
 	editIndex: number;
@@ -40,37 +57,28 @@ interface MatchedEdit {
 	newText: string;
 }
 
-type TextReplacement = Pick<MatchedEdit, "matchIndex" | "matchLength" | "newText">;
+// text replacement
 
-// Line endings
-export function normalizeToLF(text: string): string {
-	return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-}
+type TextReplacement = Pick<
+	MatchedEdit,
+	"matchIndex" | "matchLength" | "newText"
+>;
+
+// NORMALIZING -----------------------------------------------------------------
+
+// restore crlf
 
 export function restoreCrlf(text: string): string {
 	return text.replace(/\n/g, "\r\n");
 }
 
+// uniform crlf
+
 export function isUniformCrlf(content: string): boolean {
 	return content.includes("\r\n") && !/\r(?!\n)|(?<!\r)\n/.test(content);
 }
 
-// Folding
-function foldForFuzzyMatch(text: string): string {
-	return text
-		.normalize("NFKC")
-		.replace(/[\u2018\u2019\u201A\u201B]/g, "'")
-		.replace(/[\u201C\u201D\u201E\u201F]/g, '"')
-		.replace(/[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]/g, "-")
-		.replace(/[\u00A0\u2002-\u200A\u202F\u205F\u3000]/g, " ");
-}
-
-export function normalizeForFuzzyMatch(text: string): string {
-	return foldForFuzzyMatch(text)
-		.split("\n")
-		.map((line) => line.trimEnd())
-		.join("\n");
-}
+// count occurrences
 
 function countOccurrences(content: string, oldText: string): number {
 	const fuzzyContent = normalizeForFuzzyMatch(content);
@@ -78,6 +86,8 @@ function countOccurrences(content: string, oldText: string): number {
 
 	return countOverlapping(fuzzyContent, fuzzyOldText);
 }
+
+// count overlapping
 
 function countOverlapping(content: string, oldText: string): number {
 	if (!oldText) return 0;
@@ -93,53 +103,25 @@ function countOverlapping(content: string, oldText: string): number {
 	return count;
 }
 
-// Error messages
-function reasonForCode(code: unknown): string | undefined {
+// ERRORS ----------------------------------------------------------------------
+
+function reasonForCode(error: unknown): string | undefined {
+	const code = errorCode(error);
 	if (code === "ENOENT") return "File missing";
 	if (code === "EACCES" || code === "EPERM") return "Access denied";
 	if (code === "EISDIR") return "Is directory";
 	return undefined;
 }
 
-// Search
-export function fuzzyFindText(content: string, oldText: string): FuzzyMatchResult {
-	const exactIndex = content.indexOf(oldText);
+// EDITING ---------------------------------------------------------------------
 
-	if (exactIndex !== -1) {
-		return {
-			found: true,
-			index: exactIndex,
-			matchLength: oldText.length,
-			usedFuzzyMatch: false,
-			contentForReplacement: content,
-		};
-	}
+// REPLACE ---------------------------------------------------------------------
 
-	const fuzzyContent = normalizeForFuzzyMatch(content);
-	const fuzzyOldText = normalizeForFuzzyMatch(oldText);
-	const fuzzyIndex = fuzzyContent.indexOf(fuzzyOldText);
-
-	if (fuzzyIndex === -1) {
-		return {
-			found: false,
-			index: -1,
-			matchLength: 0,
-			usedFuzzyMatch: false,
-			contentForReplacement: content,
-		};
-	}
-
-	return {
-		found: true,
-		index: fuzzyIndex,
-		matchLength: fuzzyOldText.length,
-		usedFuzzyMatch: true,
-		contentForReplacement: fuzzyContent,
-	};
-}
-
-// Replacements
-function applyReplacements(content: string, replacements: TextReplacement[], offset = 0): string {
+function applyReplacements(
+	content: string,
+	replacements: TextReplacement[],
+	offset = 0,
+): string {
 	let result = content;
 
 	for (let i = replacements.length - 1; i >= 0; i--) {
@@ -153,18 +135,7 @@ function applyReplacements(content: string, replacements: TextReplacement[], off
 	return result;
 }
 
-// Patches
-export function generateUnifiedPatch(
-	path: string,
-	oldContent: string,
-	newContent: string,
-	contextLines = defaultContextLines,
-): string {
-	return Diff.createTwoFilesPatch(path, path, oldContent, newContent, undefined, undefined, {
-		context: contextLines,
-		headerOptions: Diff.FILE_HEADERS_ONLY,
-	});
-}
+// CLUSTERS --------------------------------------------------------------------
 
 interface ClusterMap {
 	chars: string[];
@@ -172,7 +143,8 @@ interface ClusterMap {
 	ends: number[];
 }
 
-// Cluster map
+// cluster map
+
 function buildClusterMap(original: string): ClusterMap {
 	const chars: string[] = [];
 	const starts: number[] = [];
@@ -205,7 +177,8 @@ function buildClusterMap(original: string): ClusterMap {
 	return { chars, starts, ends };
 }
 
-// Fuzzy spans
+// spans original
+
 function mapSpansToOriginal(
 	original: string,
 	fuzzy: string,
@@ -217,7 +190,8 @@ function mapSpansToOriginal(
 		throw new Error("No match");
 	}
 
-	const cutsCluster = (at: number) => at > 0 && at < fuzzy.length && starts[at] === starts[at - 1];
+	const cutsCluster = (at: number) =>
+		at > 0 && at < fuzzy.length && starts[at] === starts[at - 1];
 
 	return spans.map((span) => {
 		const first = span.matchIndex;
@@ -230,21 +204,30 @@ function mapSpansToOriginal(
 		const matchIndex = first < fuzzy.length ? starts[first] : original.length;
 		const matchEnd = last > first ? ends[last - 1] : matchIndex;
 
-		return { matchIndex, matchLength: matchEnd - matchIndex, newText: span.newText };
+		return {
+			matchIndex,
+			matchLength: matchEnd - matchIndex,
+			newText: span.newText,
+		};
 	});
 }
 
-// Match edits
+// MATCH -----------------------------------------------------------------------
+
 function matchAllEdits(
 	edits: Edit[],
 	baseContent: string,
 ): { matchedEdits: MatchedEdit[]; usedFuzzyMatch: boolean } {
-	const initialMatches = edits.map((edit) => fuzzyFindText(baseContent, edit.oldText));
+	const initialMatches = edits.map((edit) =>
+		fuzzyFindText(baseContent, edit.oldText),
+	);
 
-	// CR folding
 	const usedFuzzyMatch =
-		baseContent.includes("\r") || initialMatches.some((match) => match.usedFuzzyMatch);
-	const searchContent = usedFuzzyMatch ? normalizeForFuzzyMatch(baseContent) : baseContent;
+		baseContent.includes("\r") ||
+		initialMatches.some((match) => match.usedFuzzyMatch);
+	const searchContent = usedFuzzyMatch
+		? normalizeForFuzzyMatch(baseContent)
+		: baseContent;
 
 	const matchedEdits: MatchedEdit[] = [];
 
@@ -286,7 +269,8 @@ function matchAllEdits(
 	return { matchedEdits, usedFuzzyMatch };
 }
 
-// Apply edits
+// APPLY -----------------------------------------------------------------------
+
 export function applyEditsToNormalizedContent(
 	normalizedContent: string,
 	edits: Edit[],
@@ -302,11 +286,18 @@ export function applyEditsToNormalizedContent(
 		}
 	}
 
-	const { matchedEdits, usedFuzzyMatch } = matchAllEdits(normalizedEdits, normalizedContent);
+	const { matchedEdits, usedFuzzyMatch } = matchAllEdits(
+		normalizedEdits,
+		normalizedContent,
+	);
 
 	const baseContent = normalizedContent;
 	const replacements = usedFuzzyMatch
-		? mapSpansToOriginal(baseContent, normalizeForFuzzyMatch(baseContent), matchedEdits)
+		? mapSpansToOriginal(
+				baseContent,
+				normalizeForFuzzyMatch(baseContent),
+				matchedEdits,
+			)
 		: matchedEdits;
 	const newContent = applyReplacements(baseContent, replacements);
 
@@ -316,6 +307,8 @@ export function applyEditsToNormalizedContent(
 
 	return { baseContent, newContent };
 }
+
+// DIFF ------------------------------------------------------------------------
 
 export async function computeEditsDiff(
 	path: string,
@@ -328,27 +321,31 @@ export async function computeEditsDiff(
 		try {
 			await access(absolutePath, constants.R_OK);
 		} catch (error) {
-			const code = error instanceof Error && "code" in error ? error.code : undefined;
-
-			return { error: reasonForCode(code) ?? "Edit failed" };
+			return { error: reasonForCode(error) ?? "Edit failed" };
 		}
 
 		const rawContent = await readFile(absolutePath, "utf-8");
 		const { text: content } = splitBom(rawContent);
-		const normalized = isUniformCrlf(content) ? normalizeToLF(content) : content;
-		const { baseContent, newContent } = applyEditsToNormalizedContent(normalized, edits);
+		const normalized = isUniformCrlf(content)
+			? normalizeToLF(content)
+			: content;
+		const { baseContent, newContent } = applyEditsToNormalizedContent(
+			normalized,
+			edits,
+		);
 
 		return generateDiffString(baseContent, newContent);
 	} catch (err) {
-		return { error: err instanceof Error ? err.message : String(err) };
+		return { error: errorMessage(err) };
 	}
 }
 
-// Visual diff
+// RENDER ----------------------------------------------------------------------
+
 export function generateDiffString(
 	oldContent: string,
 	newContent: string,
-	contextLines = defaultContextLines,
+	contextLines = DEFAULT_PATCH_CONTEXT,
 ): { diff: string; firstChangedLine: number | undefined } {
 	const parts = Diff.diffLines(oldContent, newContent);
 	const output: string[] = [];
@@ -392,7 +389,8 @@ export function generateDiffString(
 			continue;
 		}
 
-		const nextPartIsChange = i < parts.length - 1 && (parts[i + 1].added || parts[i + 1].removed);
+		const nextPartIsChange =
+			i < parts.length - 1 && (parts[i + 1].added || parts[i + 1].removed);
 		const hasLeadingChange = lastWasChange;
 		const hasTrailingChange = nextPartIsChange;
 
@@ -406,7 +404,8 @@ export function generateDiffString(
 			} else {
 				const leadingLines = raw.slice(0, contextLines);
 				const trailingLines = raw.slice(raw.length - contextLines);
-				const skippedLines = raw.length - leadingLines.length - trailingLines.length;
+				const skippedLines =
+					raw.length - leadingLines.length - trailingLines.length;
 
 				for (const line of leadingLines) {
 					output.push(` ${pad(oldLineNum)} ${line}`);

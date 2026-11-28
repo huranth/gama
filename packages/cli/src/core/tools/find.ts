@@ -1,3 +1,5 @@
+// FIND ------------------------------------------------------------------------
+
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -7,39 +9,57 @@ import { ensureTool } from "../../utils/tools-manager.ts";
 import type { ExtensionContext, ToolDefinition } from "../ext/types.ts";
 import { ABORT_MESSAGE, assertNotAborted } from "./abort.ts";
 import { pathExists, resolveToCwd } from "./path-utils.ts";
+import {
+	DEFAULT_LIMIT,
+	finalizeToolResult,
+	LIMIT_FACTOR,
+	MIN_LIMIT,
+	normalizeLimit,
+	normalizePattern,
+} from "./shared.ts";
 import { wrapToolDefinition } from "./tool-definition-wrapper.ts";
-import { DEFAULT_MAX_BYTES, formatSize, type TruncationResult, truncateHead } from "./truncate.ts";
+import {
+	DEFAULT_MAX_BYTES,
+	formatSize,
+	formatTruncationReason,
+	type TruncationResult,
+	truncateHead,
+} from "./truncate.ts";
 import { findRenderers } from "./ui/find.ts";
 
-const DEFAULT_LIMIT = 1000;
-
-const BYTES_PER_KB = 1024;
-
-const MIN_LIMIT = 1;
-
-const LIMIT_FACTOR = 2;
+// CONSTANTS -------------------------------------------------------------------
 
 const DEFAULT_IGNORES = ["**/node_modules/**", "**/.git/**"];
 
 const findSchema = Type.Object({
 	pattern: Type.String({
-		description: "Glob pattern to match files, e.g. '*.ts', '**/*.json', or 'src/**/*.spec.ts'",
+		description: "Glob to match files, like *.ts or src/**/*.spec.ts",
 	}),
 	path: Type.Optional(
-		Type.String({ description: "Directory to search in (default: current directory)" }),
+		Type.String({
+			description: "Directory to search, current directory if omitted",
+		}),
 	),
 	limit: Type.Optional(
-		Type.Number({ description: `Maximum number of results (default: ${DEFAULT_LIMIT})` }),
+		Type.Number({
+			description: "Max results, all of them unless you cap it",
+		}),
 	),
 });
 
+// TYPES -----------------------------------------------------------------------
+
 export type FindToolInput = Static<typeof findSchema>;
+
+// tool details
 
 export interface FindToolDetails {
 	truncation?: TruncationResult;
 	resultCount?: number;
 	resultLimitReached?: number;
 }
+
+// find operations
 
 export interface FindOperations {
 	exists: (absolutePath: string) => Promise<boolean> | boolean;
@@ -50,9 +70,13 @@ export interface FindOperations {
 	) => Promise<string[]> | string[];
 }
 
+// tool options
+
 export interface FindToolOptions {
 	operations?: FindOperations;
 }
+
+// args input
 
 type FdArgsInput = {
 	pattern: string;
@@ -61,13 +85,17 @@ type FdArgsInput = {
 	ops: FindOperations;
 };
 
+// pattern args
+
 type PatternArgs = {
 	effectivePattern: string;
 	fullPath: boolean;
 };
 
+// PROMPT ----------------------------------------------------------------------
+
 export const findToolSystemPromptContribution = {
-	snippet: "Find files by glob pattern (respects .gitignore)",
+	snippet: "Find files by glob pattern, respects .gitignore",
 	guidelines: [],
 } as const;
 
@@ -76,31 +104,36 @@ const defaultFindOperations: FindOperations = {
 	glob: () => [],
 };
 
-function normalizeLimit(limit: number | undefined): number {
-	if (limit === undefined || !Number.isFinite(limit)) return DEFAULT_LIMIT;
+// HELPERS ---------------------------------------------------------------------
 
-	return Math.max(MIN_LIMIT, Math.floor(limit));
-}
+// PATHS -----------------------------------------------------------------------
 
 export function relativizeFindResultPath(
 	resultPath: string,
 	searchPath: string,
-	pathModule: Pick<typeof path, "sep" | "isAbsolute" | "relative" | "basename"> = path,
+	pathModule: Pick<
+		typeof path,
+		"sep" | "isAbsolute" | "relative" | "basename"
+	> = path,
 ): string {
 	const hadTrailingSeparator =
-		resultPath.endsWith(pathModule.sep) || (pathModule.sep === "\\" && resultPath.endsWith("/"));
+		resultPath.endsWith(pathModule.sep) ||
+		(pathModule.sep === "\\" && resultPath.endsWith("/"));
 	const relativePath = pathModule.isAbsolute(resultPath)
 		? pathModule.relative(searchPath, resultPath)
 		: resultPath;
-	// Cross-drive
 	const normalizedPath = pathModule.isAbsolute(relativePath)
 		? pathModule.basename(relativePath)
 		: relativePath;
 
 	const posixPath = normalizedPath.split(pathModule.sep).join("/");
 
-	return hadTrailingSeparator && !posixPath.endsWith("/") ? `${posixPath}/` : posixPath;
+	return hadTrailingSeparator && !posixPath.endsWith("/")
+		? `${posixPath}/`
+		: posixPath;
 }
+
+// resolve pattern
 
 function resolvePattern(normalizedPattern: string): PatternArgs {
 	const fullPath = normalizedPattern.includes("/");
@@ -111,12 +144,19 @@ function resolvePattern(normalizedPattern: string): PatternArgs {
 	const prefixNeeded = fullPath && !rooted;
 
 	return {
-		effectivePattern: prefixNeeded ? `**/${normalizedPattern}` : normalizedPattern,
+		effectivePattern: prefixNeeded
+			? `**/${normalizedPattern}`
+			: normalizedPattern,
 		fullPath,
 	};
 }
 
-async function hasGitDir(startPath: string, ops: FindOperations): Promise<boolean> {
+// git dir
+
+async function hasGitDir(
+	startPath: string,
+	ops: FindOperations,
+): Promise<boolean> {
 	let current = startPath;
 
 	while (true) {
@@ -129,15 +169,26 @@ async function hasGitDir(startPath: string, ops: FindOperations): Promise<boolea
 	}
 }
 
+// ARGS ------------------------------------------------------------------------
+
 async function buildFdArgs(input: FdArgsInput): Promise<string[]> {
-	const args = ["--glob", "--color=never", "--hidden", "--exclude", ".git"];
+	const args = [
+		"--glob",
+		"--color=never",
+		"--hidden",
+		"--exclude",
+		".git",
+		"--exclude",
+		"node_modules",
+	];
 
-	if (!(await hasGitDir(input.searchPath, input.ops))) args.push("--no-require-git");
+	if (!(await hasGitDir(input.searchPath, input.ops)))
+		args.push("--no-require-git");
 
-	args.push("--max-results", String(input.limit));
+	if (Number.isFinite(input.limit))
+		args.push("--max-results", String(input.limit));
 
-	const normalizedPattern =
-		process.platform === "win32" ? input.pattern.replaceAll("\\", "/") : input.pattern;
+	const normalizedPattern = normalizePattern(input.pattern);
 	const { effectivePattern, fullPath } = resolvePattern(normalizedPattern);
 
 	if (fullPath) args.push("--full-path");
@@ -147,6 +198,8 @@ async function buildFdArgs(input: FdArgsInput): Promise<string[]> {
 	return args;
 }
 
+// SUMMARIZE -------------------------------------------------------------------
+
 function summarizeFindResults(
 	results: string[],
 	searchPath: string,
@@ -155,18 +208,20 @@ function summarizeFindResults(
 ) {
 	const hasMore = results.length > limit;
 	const visible = hasMore ? results.slice(0, limit) : results;
-	const relativized = visible.map((line) => relativizeFindResultPath(line, searchPath));
+	const relativized = visible.map((line) =>
+		relativizeFindResultPath(line, searchPath),
+	);
 
 	if (relativized.length === 0) {
 		return {
-			content: [{ type: "text" as const, text: "No files found matching pattern" }],
+			content: [
+				{ type: "text" as const, text: "No files found matching pattern" },
+			],
 			details: { resultCount: 0 },
 		};
 	}
 
-	const truncation = truncateHead(relativized.join("\n"), {
-		maxLines: Number.MAX_SAFE_INTEGER,
-	});
+	const truncation = truncateHead(relativized.join("\n"));
 	const details: FindToolDetails = { resultCount: relativized.length };
 	const notices: string[] = [];
 
@@ -176,19 +231,14 @@ function summarizeFindResults(
 	}
 
 	if (truncation.truncated) {
-		notices.push(`${formatSize(DEFAULT_MAX_BYTES)} limit reached`);
+		notices.push(formatTruncationReason(truncation));
 		details.truncation = truncation;
 	}
 
-	let output = truncation.content;
-
-	if (notices.length > 0) output += `\n\n[${notices.join(". ")}]`;
-
-	return {
-		content: [{ type: "text" as const, text: output }],
-		details: Object.keys(details).length > 0 ? details : undefined,
-	};
+	return finalizeToolResult(truncation.content, notices, details);
 }
+
+// NOTICES ---------------------------------------------------------------------
 
 function limitNotice(limit: number, suggestMore: boolean): string {
 	if (!suggestMore) return `${limit} results limit reached`;
@@ -199,9 +249,15 @@ function limitNotice(limit: number, suggestMore: boolean): string {
 	);
 }
 
+// clean lines
+
 function cleanLines(lines: string[]): string[] {
-	return lines.map((line) => line.replace(/\r$/, "")).filter((line) => line.length > 0);
+	return lines
+		.map((line) => line.replace(/\r$/, ""))
+		.filter((line) => line.length > 0);
 }
+
+// find error
 
 function findError(stderr: string, cause?: unknown): Error {
 	const last = stderr.trim().split("\n").pop() ?? "";
@@ -212,6 +268,8 @@ function findError(stderr: string, cause?: unknown): Error {
 	return new Error(detail ? `Find failed: ${detail}` : "Find failed");
 }
 
+// RUNNER ----------------------------------------------------------------------
+
 function runFd(
 	fdPath: string,
 	args: string[],
@@ -221,57 +279,63 @@ function runFd(
 ) {
 	if (signal?.aborted) return Promise.reject(new Error(ABORT_MESSAGE));
 
-	return new Promise<ReturnType<typeof summarizeFindResults>>((resolve, reject) => {
-		const child = spawn(fdPath, args, {
-			stdio: ["ignore", "pipe", "pipe"],
-			windowsHide: true,
-		});
-		const rl = createInterface({ input: child.stdout });
-		const lines: string[] = [];
-		let stderr = "";
+	return new Promise<ReturnType<typeof summarizeFindResults>>(
+		(resolve, reject) => {
+			const child = spawn(fdPath, args, {
+				stdio: ["ignore", "pipe", "pipe"],
+				windowsHide: true,
+			});
+			const rl = createInterface({ input: child.stdout });
+			const lines: string[] = [];
+			let stderr = "";
 
-		const cleanup = () => rl.close();
+			const cleanup = () => rl.close();
 
-		const onAbort = () => {
-			if (!child.killed) child.kill();
+			const onAbort = () => {
+				if (!child.killed) child.kill();
 
-			cleanup();
-			reject(new Error(ABORT_MESSAGE));
-		};
-
-		signal?.addEventListener("abort", onAbort, { once: true });
-
-		child.stderr?.on("data", (chunk) => {
-			stderr += chunk.toString();
-		});
-
-		rl.on("line", (line) => {
-			lines.push(line);
-		});
-
-		child.on("error", (error) => {
-			cleanup();
-			reject(findError(stderr, error));
-		});
-
-		child.on("close", (code) => {
-			cleanup();
-			signal?.removeEventListener("abort", onAbort);
-
-			if (signal?.aborted) {
+				cleanup();
 				reject(new Error(ABORT_MESSAGE));
-				return;
-			}
+			};
 
-			if (code !== 0) {
-				reject(findError(stderr));
-				return;
-			}
+			signal?.addEventListener("abort", onAbort, { once: true });
 
-			resolve(summarizeFindResults(cleanLines(lines), searchPath, limit, true));
-		});
-	});
+			child.stderr?.on("data", (chunk) => {
+				stderr += chunk.toString();
+			});
+
+			rl.on("line", (line) => {
+				lines.push(line);
+			});
+
+			child.on("error", (error) => {
+				cleanup();
+				reject(findError(stderr, error));
+			});
+
+			child.on("close", (code) => {
+				cleanup();
+				signal?.removeEventListener("abort", onAbort);
+
+				if (signal?.aborted) {
+					reject(new Error(ABORT_MESSAGE));
+					return;
+				}
+
+				if (code !== 0) {
+					reject(findError(stderr));
+					return;
+				}
+
+				resolve(
+					summarizeFindResults(cleanLines(lines), searchPath, limit, true),
+				);
+			});
+		},
+	);
 }
+
+// IMPLEMENTATION --------------------------------------------------------------
 
 export function createFindToolDefinition(
 	cwd: string,
@@ -283,15 +347,22 @@ export function createFindToolDefinition(
 		name: "find",
 		label: "find",
 		description:
-			"Search for files by glob pattern. Returns matching file paths relative to " +
-			"the search directory. Respects .gitignore. Globs use /; on Windows, backslashes become /. " +
-			"Match a literal [ with a character class, e.g. q[[]1[]]. Output is truncated to " +
-			`${DEFAULT_LIMIT} results or ${DEFAULT_MAX_BYTES / BYTES_PER_KB}KB (whichever is hit first).`,
+			"Find files by glob. Returns matching paths relative to the search " +
+			"directory " +
+			"and respects .gitignore. Globs use /; on Windows backslashes become " +
+			"/. Match a " +
+			"literal [ with a character class, like q[[]1[]]. Output stops at " +
+			`${formatSize(DEFAULT_MAX_BYTES)}; pass ` +
+			"limit to cap the count sooner",
 		promptSnippet: findToolSystemPromptContribution.snippet,
 		parameters: findSchema,
 		async execute(
 			_toolCallId,
-			{ pattern, path: searchDir, limit }: { pattern: string; path?: string; limit?: number },
+			{
+				pattern,
+				path: searchDir,
+				limit,
+			}: { pattern: string; path?: string; limit?: number },
 			signal?: AbortSignal,
 			_onUpdate?,
 			ctx?: ExtensionContext,
@@ -299,7 +370,7 @@ export function createFindToolDefinition(
 			assertNotAborted(signal);
 
 			const searchPath = resolveToCwd(searchDir || ".", ctx?.cwd || cwd);
-			const effectiveLimit = normalizeLimit(limit);
+			const effectiveLimit = normalizeLimit(limit, DEFAULT_LIMIT, MIN_LIMIT);
 			const ops = customOps ?? defaultFindOperations;
 
 			if (!(await ops.exists(searchPath))) {
@@ -316,7 +387,12 @@ export function createFindToolDefinition(
 
 				assertNotAborted(signal);
 
-				return summarizeFindResults(results, searchPath, effectiveLimit, false);
+				return summarizeFindResults(
+					results,
+					searchPath,
+					effectiveLimit,
+					false,
+				);
 			}
 
 			const fdPath = await ensureTool("fd");
@@ -339,6 +415,8 @@ export function createFindToolDefinition(
 		...findRenderers,
 	};
 }
+
+// TOOL ------------------------------------------------------------------------
 
 export function createFindTool(
 	cwd: string,
