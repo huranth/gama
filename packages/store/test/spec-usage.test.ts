@@ -1,4 +1,11 @@
-import { type AssistantMessage, type Models, type ToolCall, Type } from "@huranth/gama-ai";
+// USAGE -----------------------------------------------------------------------
+
+import {
+	type AssistantMessage,
+	type Models,
+	type ToolCall,
+	Type,
+} from "@huranth/gama-ai";
 import type { Context, Draft } from "@huranth/gama-bus";
 import {
 	type ConversationId,
@@ -27,7 +34,12 @@ import {
 	wrapTool,
 } from "@huranth/gama-durable";
 import { expect, expectTypeOf, it } from "vitest";
-import { CodingTools, createBashTool, createEditTool, createReadTool } from "../src/ops/index.ts";
+import {
+	CodingTools,
+	createBashTool,
+	createEditTool,
+	createReadTool,
+} from "../src/ops/index.ts";
 import type { ExecutionEnv } from "../src/system/index.ts";
 
 declare const context: Context;
@@ -40,20 +52,41 @@ declare const haiku: { readonly provider: string; readonly modelId: string };
 declare const sonnet: { readonly provider: string; readonly modelId: string };
 declare const worktree: string;
 declare const name: string;
+
+// local env
+
 declare function localEnv(cwd: string): ExecutionEnv;
 declare const containers: {
 	env(image: string, cwd: string, context: Context): Promise<ExecutionEnv>;
 };
+
+// agents md
+
 declare function renderAgentsMd(): string | undefined;
+
+// render skills
+
 declare function renderSkills(): string | undefined;
+
+// is dangerous
+
 declare function isDangerous(call: ToolCall): boolean;
+
+// writes
+
 declare function writes(call: ToolCall): boolean;
+
+// second pass
+
 declare function requestSecondPass(
 	answer: AssistantMessage,
 	api: HookApi,
 	context: Context,
 ): Promise<{ readonly continue: UserInput } | undefined>;
 declare const metrics: { record(name: string, ms: number): void };
+
+// answer text
+
 declare function answerText(
 	api: ToolExecutionApi,
 	entry: EntryId,
@@ -63,8 +96,20 @@ declare const payments: {
 	charge(key: string): Promise<{ id: string }>;
 	cancel(checkpoint: { phase: string }): Promise<void>;
 };
+
+// new key
+
 declare function newKey(): string;
-declare function receiptEntry(receipt: { id: string }): { kind: string; data: { id: string } };
+
+// receipt entry
+
+declare function receiptEntry(receipt: { id: string }): {
+	kind: string;
+	data: { id: string };
+};
+
+// TYPES -----------------------------------------------------------------------
+
 interface SettingsStore {
 	get(key: "timeoutMs"): number;
 	get(key: "autoCompact"): boolean;
@@ -72,9 +117,15 @@ interface SettingsStore {
 }
 
 declare const manager: SettingsStore;
-declare const Anchor: ReturnType<typeof defineTask<null, { phase: "hold" }, null>>;
-declare const Reporter: ReturnType<typeof defineTask<null, { phase: "report" }, null>>;
+declare const Anchor: ReturnType<
+	typeof defineTask<null, { phase: "hold" }, null>
+>;
+declare const Reporter: ReturnType<
+	typeof defineTask<null, { phase: "report" }, null>
+>;
 declare const subagentTool: ReturnType<typeof createReadTool>;
+
+// examples
 
 function examples() {
 	const readTool = createReadTool();
@@ -85,7 +136,10 @@ function examples() {
 		name: "context-files",
 		sections: [section("agents-md", renderAgentsMd)],
 	});
-	const Skills = defineExtension({ name: "skills", sections: [section("skills", renderSkills)] });
+	const Skills = defineExtension({
+		name: "skills",
+		sections: [section("skills", renderSkills)],
+	});
 	const SkillsV2 = defineExtension({
 		name: "skills",
 		sections: [section("skills", renderSkills)],
@@ -93,8 +147,13 @@ function examples() {
 	const Coding = defineExtension({
 		name: "coding",
 		sections: [
-			section("preamble", () => "You are an expert coding assistant.", { tag: false }),
-			section("cwd", (input) => input.env && `Working directory: ${input.env.cwd}`),
+			section("preamble", () => "You are an expert coding assistant.", {
+				tag: false,
+			}),
+			section(
+				"cwd",
+				(input) => input.env && `Working directory: ${input.env.cwd}`,
+			),
 		],
 	});
 	const Permissions = defineExtension({
@@ -109,7 +168,11 @@ function examples() {
 	const Reviewer = defineExtension({
 		name: "reviewer",
 		sections: [
-			section("role", () => "You review diffs. Report problems as a list. Never edit files."),
+			section(
+				"role",
+				() =>
+					"You review diffs. Report problems as a list. Never edit files.",
+			),
 		],
 		hooks: [hook(GenerationTask, { onYield: requestSecondPass })],
 	});
@@ -132,7 +195,9 @@ function examples() {
 	});
 	const Venv = defineExtension({
 		name: "venv",
-		tools: [createBashTool({ commandPrefix: "source .vsystem/bin/activate" })],
+		tools: [
+			createBashTool({ commandPrefix: "source .vsystem/bin/activate" }),
+		],
 	});
 
 	const PlanModeDoc = defineDoc<{ enabled: boolean }>({
@@ -148,8 +213,8 @@ function examples() {
 		hooks: [
 			hook(ToolTask, {
 				beforeTool: async (call, api, context) =>
-					(await api.snapshot(PlanModeDoc, api.conversationId, context))?.enabled &&
-					writes(call)
+					(await api.snapshot(PlanModeDoc, api.conversationId, context))
+						?.enabled && writes(call)
 						? { block: "Plan mode: read-only" }
 						: undefined,
 			}),
@@ -161,19 +226,24 @@ function examples() {
 		tools: [
 			defineTool({
 				name: "subagent",
-				description: "Delegate a self-contained task to a subagent and get its answer back.",
+				description:
+					"Delegate a self-contained task to a subagent and get its " +
+					"answer back.",
 				parameters: Type.Object({ task: Type.String() }),
 				replay: "safe",
 				execute: async (args, api, context) => {
 					const { task } = args;
 					const child = await api.commit(async (tx) => {
-						const existing = (await tx.scanConversations({ ownerTaskId: api.taskId }, 1))
-							.items[0];
+						const existing = (
+							await tx.scanConversations({ ownerTaskId: api.taskId }, 1)
+						).items[0];
 						if (existing !== undefined) return existing.id;
 						const created = await tx.createConversation({
 							ownership: { kind: "task", taskId: api.taskId },
 						});
-						await configure(tx, created.id, { extensions: { remove: [Subagent] } });
+						await configure(tx, created.id, {
+							extensions: { remove: [Subagent] },
+						});
 						return created.id;
 					}, context);
 					await api.details({ conversationId: child }, context);
@@ -183,11 +253,18 @@ function examples() {
 						content: task,
 						requestId: `subagent:${api.taskId}`,
 					} as const;
-					const settled = await (await handle.submit(request, context)).wait(context);
+					const settled = await (
+						await handle.submit(request, context)
+					).wait(context);
 					if (settled.status !== "done" || settled.type !== "input")
 						throw new Error(`Subagent failed: ${settled.status}`);
 					return {
-						content: [{ type: "text", text: await answerText(api, settled.answer, context) }],
+						content: [
+							{
+								type: "text",
+								text: await answerText(api, settled.answer, context),
+							},
+						],
 					};
 				},
 			}),
@@ -202,7 +279,11 @@ function examples() {
 
 	const Chat = defineExtension({
 		name: "chat",
-		sections: [section("preamble", () => "You are a helpful assistant.", { tag: false })],
+		sections: [
+			section("preamble", () => "You are a helpful assistant.", {
+				tag: false,
+			}),
+		],
 	});
 
 	type Charge = { phase: "prepare" } | { phase: "charge"; key: string };
@@ -213,17 +294,26 @@ function examples() {
 		phases: {
 			prepare: async (_task, runtime, context) => {
 				await runtime.commit(
-					() => ({ status: "running", checkpoint: { phase: "charge", key: newKey() } }),
+					() => ({
+						status: "running",
+						checkpoint: { phase: "charge", key: newKey() },
+					}),
 					context,
 				);
 			},
 			charge: async (task, runtime, context) => {
 				const receipt = await payments.charge(task.state.checkpoint.key);
 				await runtime.commit(async (tx, current) => {
-					const entry = await tx.appendEntry(current.conversationId, receiptEntry(receipt));
+					const entry = await tx.appendEntry(
+						current.conversationId,
+						receiptEntry(receipt),
+					);
 					return {
 						status: "terminal",
-						outcome: { status: "completed", result: { entryId: entry.id } },
+						outcome: {
+							status: "completed",
+							result: { entryId: entry.id },
+						},
 					};
 				}, context);
 			},
@@ -231,7 +321,10 @@ function examples() {
 		abort: async (task, runtime, context) => {
 			await payments.cancel(task.state.checkpoint);
 			await runtime.commit(
-				() => ({ status: "terminal", outcome: { status: "aborted", reason: "user" } }),
+				() => ({
+					status: "terminal",
+					outcome: { status: "aborted", reason: "user" },
+				}),
 				context,
 			);
 		},
@@ -250,7 +343,11 @@ function examples() {
 			const child = await tx.createConversation({
 				ownership: { kind: "task", taskId: api.taskId },
 			});
-			await configure(tx, child.id, { model: haiku, tools: [readTool], cwd: worktree });
+			await configure(tx, child.id, {
+				model: haiku,
+				tools: [readTool],
+				cwd: worktree,
+			});
 		},
 
 		liveSettings: () => {
@@ -286,7 +383,11 @@ function examples() {
 					models,
 					registry,
 					env: async ({ conversationId, cwd, read }, context) => {
-						const container = await read.snapshot(ContainerDoc, conversationId, context);
+						const container = await read.snapshot(
+							ContainerDoc,
+							conversationId,
+							context,
+						);
 						return container !== undefined
 							? containers.env(container.image, cwd ?? "/work", context)
 							: localEnv(cwd ?? process.cwd());
@@ -314,12 +415,22 @@ function examples() {
 				{
 					models,
 					registry,
-					settings: { extensions: [CodingTools, Coding, ContextFiles, Skills, Permissions] },
+					settings: {
+						extensions: [
+							CodingTools,
+							Coding,
+							ContextFiles,
+							Skills,
+							Permissions,
+						],
+					},
 					env: ({ cwd }) => localEnv(cwd ?? process.cwd()),
 				},
 				context,
 			);
-			const root = await harness.root(context, { agent: { model: sonnet, cwd: process.cwd() } });
+			const root = await harness.root(context, {
+				agent: { model: sonnet, cwd: process.cwd() },
+			});
 
 			await root.configure({ tools: { remove: [editTool] } }, context);
 			await root.configure({ tools: { remove: [bashTool] } }, context);
@@ -347,10 +458,14 @@ function examples() {
 				ownership: { kind: "conversation" },
 				background: true,
 			});
-			const child = await tx.createConversation({ ownership: { kind: "task", taskId: anchor } });
+			const child = await tx.createConversation({
+				ownership: { kind: "task", taskId: anchor },
+			});
 			await configure(tx, child.id, {
 				extensions: { remove: [SubagentTools] },
-				instructions: `You are the subagent "${name}". Answer the main agent's requests.`,
+				instructions:
+					`You are the subagent "${name}". Answer the main ` +
+					`agent's requests.`,
 			});
 		},
 

@@ -1,3 +1,5 @@
+// SESSION STATES --------------------------------------------------------------
+
 import { defineDoc, defineDocFamily } from "@huranth/gama-durable";
 import { describe, expect, it } from "vitest";
 import { getReplicatedStateInternals } from "../../bus/src/peers/state-internals.ts";
@@ -9,7 +11,11 @@ import {
 	openTestSession,
 } from "./session-support.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 type State = { value: number; retained: { label: string } };
+
+// CONSTANTS -------------------------------------------------------------------
 
 const StateDoc = defineDoc<State>({
 	kind: "state.state",
@@ -26,9 +32,14 @@ const FamilyDoc = defineDocFamily<{ value: number }, string>({
 	initial: (seed) => ({ value: seed.length }),
 });
 
+// create state
+
 async function createState(): Promise<ReturnType<typeof openTestSession>> {
 	const harness = openTestSession();
-	await harness.session.commit((tx) => tx.doc(StateDoc).then(() => undefined), context);
+	await harness.session.commit(
+		(tx) => tx.doc(StateDoc).then(() => undefined),
+		context,
+	);
 	await flush();
 	return harness;
 }
@@ -38,34 +49,43 @@ describe("Session document states", () => {
 		const { session, storage } = openTestSession();
 		const commits = storage.commits.length;
 		expect(await session.documentState(StateDoc, context)).toBeUndefined();
-		expect(await session.documentState(FamilyDoc, "missing", context)).toBeUndefined();
+		expect(
+			await session.documentState(FamilyDoc, "missing", context),
+		).toBeUndefined();
 		expect(storage.commits).toHaveLength(commits);
 		expect(storage.mintCount).toBe(0);
 	});
 
-	it("returns a hydrated read-only state with contiguous Chord deliveries", async () => {
-		const { session } = await createState();
-		const baseline = (await session.snapshot(StateDoc, context))!;
-		const state = (await session.documentState(StateDoc, context))!;
-		const deliveries: Array<{ value: Readonly<State> | null; sequence: number }> = [];
-		state.subscribe((value, _context, delivery) =>
-			deliveries.push({ value, sequence: delivery.sequence }),
-		);
-		expect(state.value).toBe(baseline);
+	it(
+		"returns a hydrated read-only state " +
+			"with contiguous Chord deliveries",
+		async () => {
+			const { session } = await createState();
+			const baseline = (await session.snapshot(StateDoc, context))!;
+			const state = (await session.documentState(StateDoc, context))!;
+			const deliveries: Array<{
+				value: Readonly<State> | null;
+				sequence: number;
+			}> = [];
+			state.subscribe((value, _context, delivery) =>
+				deliveries.push({ value, sequence: delivery.sequence }),
+			);
+			expect(state.value).toBe(baseline);
 
-		await session.commit(async (tx) => {
-			(await tx.doc(StateDoc)).value = 1;
-		}, context);
-		await session.commit(async (tx) => {
-			(await tx.doc(StateDoc)).value = 2;
-		}, context);
-		await flush();
+			await session.commit(async (tx) => {
+				(await tx.doc(StateDoc)).value = 1;
+			}, context);
+			await session.commit(async (tx) => {
+				(await tx.doc(StateDoc)).value = 2;
+			}, context);
+			await flush();
 
-		expect(deliveries.map(({ sequence }) => sequence)).toEqual([0, 1, 2]);
-		expect(deliveries.map(({ value }) => value?.value)).toEqual([0, 1, 2]);
-		expect(state.value).toBe(await session.snapshot(StateDoc, context));
-		state.dispose();
-	});
+			expect(deliveries.map(({ sequence }) => sequence)).toEqual([0, 1, 2]);
+			expect(deliveries.map(({ value }) => value?.value)).toEqual([0, 1, 2]);
+			expect(state.value).toBe(await session.snapshot(StateDoc, context));
+			state.dispose();
+		},
+	);
 
 	it("creates independent disposable states for one incarnation", async () => {
 		const { session } = await createState();
@@ -89,64 +109,79 @@ describe("Session document states", () => {
 		second.dispose();
 	});
 
-	it("shares exact committed value and operation references with Chord", async () => {
-		const { session, publications } = await createState();
-		const state = (await session.documentState(StateDoc, context))!;
-		let receivedOps: unknown;
-		getReplicatedStateInternals(state)!.subscribe((ops) => {
-			receivedOps = ops;
-		});
-		await session.commit(async (tx) => {
-			(await tx.doc(StateDoc)).value = 4;
-		}, context);
-		await flush();
-		const published = documentChanges(publications.at(-1)!)[0]!;
-		expect(state.value).toBe(published.value);
-		expect(receivedOps).toBe(published.ops);
-		expect(state.value?.retained).toBe((await session.snapshot(StateDoc, context))!.retained);
-		state.dispose();
-	});
+	it(
+		"shares exact committed value and " + "operation references with Chord",
+		async () => {
+			const { session, publications } = await createState();
+			const state = (await session.documentState(StateDoc, context))!;
+			let receivedOps: unknown;
+			getReplicatedStateInternals(state)!.subscribe((ops) => {
+				receivedOps = ops;
+			});
+			await session.commit(async (tx) => {
+				(await tx.doc(StateDoc)).value = 4;
+			}, context);
+			await flush();
+			const published = documentChanges(publications.at(-1)!)[0]!;
+			expect(state.value).toBe(published.value);
+			expect(receivedOps).toBe(published.ops);
+			expect(state.value?.retained).toBe(
+				(await session.snapshot(StateDoc, context))!.retained,
+			);
+			state.dispose();
+		},
+	);
 
-	it("captures a late baseline without redelivering an already covered commit", async () => {
-		const { session } = await createState();
-		await session.commit(async (tx) => {
-			(await tx.doc(StateDoc)).value = 1;
-		}, context);
-		const state = (await session.documentState(StateDoc, context))!;
-		const deliveries: number[] = [];
-		state.subscribe((_value, _context, delivery) => deliveries.push(delivery.sequence));
-		await flush();
-		expect(state.value?.value).toBe(1);
-		expect(deliveries).toEqual([0]);
-		state.dispose();
-	});
+	it(
+		"captures a late baseline without redelivering an already covered " +
+			"commit",
+		async () => {
+			const { session } = await createState();
+			await session.commit(async (tx) => {
+				(await tx.doc(StateDoc)).value = 1;
+			}, context);
+			const state = (await session.documentState(StateDoc, context))!;
+			const deliveries: number[] = [];
+			state.subscribe((_value, _context, delivery) =>
+				deliveries.push(delivery.sequence),
+			);
+			await flush();
+			expect(state.value?.value).toBe(1);
+			expect(deliveries).toEqual([0]);
+			state.dispose();
+		},
+	);
 
-	it("publishes null retirement and never follows a replacement incarnation", async () => {
-		const { session } = await createState();
-		const oldState = (await session.documentState(StateDoc, context))!;
-		let retirementOps: unknown;
-		getReplicatedStateInternals(oldState)!.subscribe((ops) => {
-			retirementOps = ops;
-		});
-		await session.commit(async (tx) => {
-			await tx.retireDoc(StateDoc);
-			(await tx.doc(StateDoc)).value = 10;
-		}, context);
-		await flush();
-		expect(oldState.value).toBeNull();
-		expect(retirementOps).toEqual([["r", null]]);
+	it(
+		"publishes null retirement and never " +
+			"follows a replacement incarnation",
+		async () => {
+			const { session } = await createState();
+			const oldState = (await session.documentState(StateDoc, context))!;
+			let retirementOps: unknown;
+			getReplicatedStateInternals(oldState)!.subscribe((ops) => {
+				retirementOps = ops;
+			});
+			await session.commit(async (tx) => {
+				await tx.retireDoc(StateDoc);
+				(await tx.doc(StateDoc)).value = 10;
+			}, context);
+			await flush();
+			expect(oldState.value).toBeNull();
+			expect(retirementOps).toEqual([["r", null]]);
 
-		const replacement = (await session.documentState(StateDoc, context))!;
-		expect(replacement.value?.value).toBe(10);
-		await session.commit(async (tx) => {
-			(await tx.doc(StateDoc)).value = 11;
-		}, context);
-		await flush();
-		expect(oldState.value).toBeNull();
-		expect(replacement.value?.value).toBe(11);
-		oldState.dispose();
-		replacement.dispose();
-	});
+			const replacement = (await session.documentState(StateDoc, context))!;
+			expect(replacement.value?.value).toBe(10);
+			await session.commit(async (tx) => {
+				(await tx.doc(StateDoc)).value = 11;
+			}, context);
+			await flush();
+			expect(oldState.value).toBeNull();
+			expect(replacement.value?.value).toBe(11);
+			oldState.dispose();
+			replacement.dispose();
+		},
+	);
 
 	it("cold-loads a definition-free fork copy", async () => {
 		const Copied = defineDoc<{ value: number }>({
@@ -166,8 +201,11 @@ describe("Session document states", () => {
 		}, context);
 		const childId = await session.commit(
 			async (tx) =>
-				(await tx.forkConversation(parentId, entry.id, { ownership: { kind: "ownerless" } }))
-					.id,
+				(
+					await tx.forkConversation(parentId, entry.id, {
+						ownership: { kind: "ownerless" },
+					})
+				).id,
 			context,
 		);
 		const reads = storage.documentReadCount;
@@ -177,58 +215,75 @@ describe("Session document states", () => {
 		state.dispose();
 	});
 
-	it("hydrates a migrated tracker without writing, skipping an equal update", async () => {
-		const Old = defineDoc<{ value: number }>({
-			kind: "state.migration",
-			version: 1,
-			scope: "session",
-			initial: () => ({ value: 3 }),
-		});
-		const Current = defineDoc<{ value: number; migrated: boolean }>({
-			kind: "state.migration",
-			version: 2,
-			scope: "session",
-			initial: () => ({ value: 0, migrated: false }),
-			migrate: (value) => ({ value: value.value as number, migrated: true }),
-		});
-		const { session, storage } = openTestSession();
-		await session.commit((tx) => tx.doc(Old).then(() => undefined), context);
-		await session.unloadDocuments();
-		const commits = storage.commits.length;
-		const state = (await session.documentState(Current, context))!;
-		expect(state.value).toEqual({ value: 3, migrated: true });
-		expect(storage.commits).toHaveLength(commits);
-		const baseline = state.value;
+	it(
+		"hydrates a migrated tracker without " +
+			"writing, skipping an equal update",
+		async () => {
+			const Old = defineDoc<{ value: number }>({
+				kind: "state.migration",
+				version: 1,
+				scope: "session",
+				initial: () => ({ value: 3 }),
+			});
+			const Current = defineDoc<{ value: number; migrated: boolean }>({
+				kind: "state.migration",
+				version: 2,
+				scope: "session",
+				initial: () => ({ value: 0, migrated: false }),
+				migrate: (value) => ({
+					value: value.value as number,
+					migrated: true,
+				}),
+			});
+			const { session, storage } = openTestSession();
+			await session.commit(
+				(tx) => tx.doc(Old).then(() => undefined),
+				context,
+			);
+			await session.unloadDocuments();
+			const commits = storage.commits.length;
+			const state = (await session.documentState(Current, context))!;
+			expect(state.value).toEqual({ value: 3, migrated: true });
+			expect(storage.commits).toHaveLength(commits);
+			const baseline = state.value;
 
-		await session.commit((tx) => tx.doc(Current).then(() => undefined), context);
-		await flush();
-		expect(storage.commits).toHaveLength(commits + 1);
-		expect(state.value).toBe(baseline);
-		await session.commit(async (tx) => {
-			(await tx.doc(Current)).value = 4;
-		}, context);
-		await flush();
-		expect(state.value).toEqual({ value: 4, migrated: true });
-		state.dispose();
-	});
+			await session.commit(
+				(tx) => tx.doc(Current).then(() => undefined),
+				context,
+			);
+			await flush();
+			expect(storage.commits).toHaveLength(commits + 1);
+			expect(state.value).toBe(baseline);
+			await session.commit(async (tx) => {
+				(await tx.doc(Current)).value = 4;
+			}, context);
+			await flush();
+			expect(state.value).toEqual({ value: 4, migrated: true });
+			state.dispose();
+		},
+	);
 
-	it("continues from exact committed values after the tracker cache unloads", async () => {
-		const { session, storage } = await createState();
-		const state = (await session.documentState(StateDoc, context))!;
-		const baseline = state.value;
-		const reads = storage.documentReadCount;
-		await session.unloadDocuments();
-		const reloaded = await session.snapshot(StateDoc, context);
-		expect(reloaded).toEqual(baseline);
-		expect(reloaded).not.toBe(baseline);
-		expect(storage.documentReadCount).toBeGreaterThan(reads);
-		await session.commit(async (tx) => {
-			(await tx.doc(StateDoc)).value = 6;
-		}, context);
-		await flush();
-		expect(state.value?.value).toBe(6);
-		state.dispose();
-	});
+	it(
+		"continues from exact committed values " +
+			"after the tracker cache unloads",
+		async () => {
+			const { session, storage } = await createState();
+			const state = (await session.documentState(StateDoc, context))!;
+			const baseline = state.value;
+			const reads = storage.documentReadCount;
+			await session.unloadDocuments();
+			const reloaded = await session.snapshot(StateDoc, context);
+			expect(reloaded).toEqual(baseline);
+			expect(reloaded).not.toBe(baseline);
+			expect(storage.documentReadCount).toBeGreaterThan(reads);
+			await session.commit(async (tx) => {
+				(await tx.doc(StateDoc)).value = 6;
+			}, context);
+			await flush();
+			expect(state.value?.value).toBe(6);
+			state.dispose();
+		},
+	);
 
 	it("exposes trusted shared immutable values without freezing", async () => {
 		const { session } = await createState();

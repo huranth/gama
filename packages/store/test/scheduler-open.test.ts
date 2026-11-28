@@ -1,3 +1,5 @@
+// SCHEDULER OPEN --------------------------------------------------------------
+
 import { describe, expect, it, vi } from "vitest";
 import { TaskScheduler } from "../src/engine/scheduler.ts";
 import { context } from "./session-support.ts";
