@@ -1,7 +1,13 @@
+// SESSION RETRY ---------------------------------------------------------------
+
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type AgentEvent, type AgentTool, Runner } from "@huranth/gama-agent-core";
+import {
+	type AgentEvent,
+	type AgentTool,
+	Runner,
+} from "@huranth/gama-agent-core";
 import {
 	type AssistantMessage,
 	type AssistantMessageEvent,
@@ -13,6 +19,7 @@ import { RunSession } from "../src/core/session/session.ts";
 import { SessionStore } from "../src/core/sessions.ts";
 import { SettingsStore } from "../src/core/settings.ts";
 import { AuthStorage } from "../src/core/vault.ts";
+import { createAssistantMessage as makeMsg } from "./assistant-fixture.ts";
 import {
 	createModelRegistry,
 	getModelRuntime,
@@ -21,7 +28,12 @@ import {
 } from "./model-run-test-utils.ts";
 import { createTestResourceLoader } from "./test-helpers.ts";
 
-class MockAssistantStream extends EventStream<AssistantMessageEvent, AssistantMessage> {
+// assistant stream
+
+class MockAssistantStream extends EventStream<
+	AssistantMessageEvent,
+	AssistantMessage
+> {
 	constructor() {
 		super(
 			(event) => event.type === "done" || event.type === "error",
@@ -34,29 +46,16 @@ class MockAssistantStream extends EventStream<AssistantMessageEvent, AssistantMe
 	}
 }
 
+// assistant message
+
 function createAssistantMessage(
 	text: string,
 	overrides?: Partial<AssistantMessage>,
 ): AssistantMessage {
-	return {
-		role: "assistant",
-		content: [{ type: "text", text }],
-		api: "anthropic-messages",
-		provider: "anthropic",
-		model: "mock",
-		usage: {
-			input: 0,
-			output: 0,
-			cacheRead: 0,
-			cacheWrite: 0,
-			totalTokens: 0,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-		},
-		stopReason: "stop",
-		timestamp: Date.now(),
-		...overrides,
-	};
+	return makeMsg(text, overrides);
 }
+
+// TYPES -----------------------------------------------------------------------
 
 type SessionWithExtensionEmitHook = {
 	_emitExtensionEvent: (event: AgentEvent) => Promise<void>;
@@ -89,7 +88,8 @@ describe("RunSession retry", () => {
 		const failCount = options?.failCount ?? 1;
 		const maxRetries = options?.maxRetries ?? 3;
 		const maxAgentDelayMs = options?.maxAgentDelayMs ?? 60000;
-		const delayAssistantMessageEndMs = options?.delayAssistantMessageEndMs ?? 0;
+		const delayAssistantMessageEndMs =
+			options?.delayAssistantMessageEndMs ?? 0;
 		let callCount = 0;
 
 		const model = testAnthropicModel;
@@ -122,7 +122,10 @@ describe("RunSession retry", () => {
 		const authStorage = AuthStorage.create(join(tempDir, "auth.json"));
 		const modelRegistry = await createModelRegistry(authStorage, tempDir);
 		registerTestAnthropicProvider(modelRegistry);
-		await authStorage.modify("anthropic", async () => ({ type: "api_key", key: "test-key" }));
+		await authStorage.modify("anthropic", async () => ({
+			type: "api_key",
+			key: "test-key",
+		}));
 		settingsManager.applyOverrides({
 			retry: { enabled: true, maxRetries, baseDelayMs: 1, maxAgentDelayMs },
 		});
@@ -137,11 +140,18 @@ describe("RunSession retry", () => {
 		});
 
 		if (delayAssistantMessageEndMs > 0) {
-			const sessionWithHook = session as unknown as SessionWithExtensionEmitHook;
-			const original = sessionWithHook._emitExtensionEvent.bind(sessionWithHook);
+			const sessionWithHook =
+				session as unknown as SessionWithExtensionEmitHook;
+			const original =
+				sessionWithHook._emitExtensionEvent.bind(sessionWithHook);
 			sessionWithHook._emitExtensionEvent = async (event: AgentEvent) => {
-				if (event.type === "message_end" && event.message.role === "assistant") {
-					await new Promise((resolve) => setTimeout(resolve, delayAssistantMessageEndMs));
+				if (
+					event.type === "message_end" &&
+					event.message.role === "assistant"
+				) {
+					await new Promise((resolve) =>
+						setTimeout(resolve, delayAssistantMessageEndMs),
+					);
 				}
 				await original(event);
 			};
@@ -154,8 +164,10 @@ describe("RunSession retry", () => {
 		const created = await createSession({ failCount: 1 });
 		const events: string[] = [];
 		created.session.subscribe((event) => {
-			if (event.type === "auto_retry_start") events.push(`start:${event.attempt}`);
-			if (event.type === "auto_retry_end") events.push(`end:success=${event.success}`);
+			if (event.type === "auto_retry_start")
+				events.push(`start:${event.attempt}`);
+			if (event.type === "auto_retry_end")
+				events.push(`end:success=${event.success}`);
 		});
 
 		await created.session.prompt("Test");
@@ -169,8 +181,10 @@ describe("RunSession retry", () => {
 		const created = await createSession({ failCount: 99, maxRetries: 2 });
 		const events: string[] = [];
 		created.session.subscribe((event) => {
-			if (event.type === "auto_retry_start") events.push(`start:${event.attempt}`);
-			if (event.type === "auto_retry_end") events.push(`end:success=${event.success}`);
+			if (event.type === "auto_retry_start")
+				events.push(`start:${event.attempt}`);
+			if (event.type === "auto_retry_end")
+				events.push(`end:success=${event.success}`);
 		});
 
 		await created.session.prompt("Test");
@@ -183,7 +197,11 @@ describe("RunSession retry", () => {
 	});
 
 	it("caps agent retry delay", async () => {
-		const created = await createSession({ failCount: 4, maxRetries: 5, maxAgentDelayMs: 5 });
+		const created = await createSession({
+			failCount: 4,
+			maxRetries: 5,
+			maxAgentDelayMs: 5,
+		});
 		const delays: number[] = [];
 		created.session.subscribe((event) => {
 			if (event.type === "auto_retry_start") delays.push(event.delayMs);
@@ -195,9 +213,13 @@ describe("RunSession retry", () => {
 	});
 
 	it(
-		"prompt waits for retry completion even when assistant message_end " + "handling is delayed",
+		"prompt waits for retry completion even when assistant message_end " +
+			"handling is delayed",
 		async () => {
-			const created = await createSession({ failCount: 1, delayAssistantMessageEndMs: 40 });
+			const created = await createSession({
+				failCount: 1,
+				delayAssistantMessageEndMs: 40,
+			});
 
 			await created.session.prompt("Test");
 
@@ -242,8 +264,13 @@ describe("RunSession retry", () => {
 		const authStorage = AuthStorage.create(join(tempDir, "auth.json"));
 		const modelRegistry = await createModelRegistry(authStorage, tempDir);
 		registerTestAnthropicProvider(modelRegistry);
-		await authStorage.modify("anthropic", async () => ({ type: "api_key", key: "test-key" }));
-		settingsManager.applyOverrides({ retry: { enabled: true, maxRetries: 3, baseDelayMs: 1 } });
+		await authStorage.modify("anthropic", async () => ({
+			type: "api_key",
+			key: "test-key",
+		}));
+		settingsManager.applyOverrides({
+			retry: { enabled: true, maxRetries: 3, baseDelayMs: 1 },
+		});
 		session = new RunSession({
 			agent,
 			sessionManager,
@@ -255,8 +282,10 @@ describe("RunSession retry", () => {
 
 		const events: string[] = [];
 		session.subscribe((event) => {
-			if (event.type === "auto_retry_start") events.push(`start:${event.attempt}`);
-			if (event.type === "auto_retry_end") events.push(`end:success=${event.success}`);
+			if (event.type === "auto_retry_start")
+				events.push(`start:${event.attempt}`);
+			if (event.type === "auto_retry_end")
+				events.push(`end:success=${event.success}`);
 		});
 
 		await session.prompt("Test");
@@ -265,21 +294,118 @@ describe("RunSession retry", () => {
 		expect(events).toEqual(["start:1", "end:success=true"]);
 	});
 
-	it("prompt waits for full agent loop when retry produces tool calls", async () => {
+	it(
+		"prompt waits for full agent loop " + "when retry produces tool calls",
+		async () => {
+			let callCount = 0;
+			const toolExecuted = { value: false };
+
+			const echoTool: AgentTool = {
+				name: "echo",
+				label: "Echo",
+				description: "Echo text back",
+				parameters: Type.Object({ text: Type.String() }),
+				execute: async () => {
+					toolExecuted.value = true;
+					return {
+						content: [{ type: "text", text: "echoed" }],
+						details: undefined,
+					};
+				},
+			};
+
+			const model = testAnthropicModel;
+			const agent = new Runner({
+				getApiKey: () => "test-key",
+				initialState: { model, systemPrompt: "Test", tools: [] },
+				streamFn: () => {
+					callCount++;
+					const stream = new MockAssistantStream();
+					queueMicrotask(() => {
+						if (callCount === 1) {
+							const msg = createAssistantMessage("", {
+								stopReason: "error",
+								errorMessage: "overloaded_error",
+							});
+							stream.push({ type: "start", partial: msg });
+							stream.push({
+								type: "error",
+								reason: "error",
+								error: msg,
+							});
+						} else if (callCount === 2) {
+							const msg: AssistantMessage = {
+								...createAssistantMessage("Looking that up now."),
+								stopReason: "toolUse",
+								content: [
+									{ type: "text", text: "Looking that up now." },
+									{
+										type: "toolCall",
+										id: "call_1",
+										name: "echo",
+										arguments: { text: "hello" },
+									},
+								],
+							};
+							stream.push({ type: "start", partial: msg });
+							stream.push({
+								type: "done",
+								reason: "toolUse",
+								message: msg,
+							});
+						} else {
+							const msg = createAssistantMessage("Final answer.");
+							stream.push({ type: "start", partial: msg });
+							stream.push({
+								type: "done",
+								reason: "stop",
+								message: msg,
+							});
+						}
+					});
+					return stream;
+				},
+			});
+
+			const sessionManager = SessionStore.inMemory();
+			const settingsManager = SettingsStore.create(tempDir, tempDir);
+			const authStorage = AuthStorage.create(join(tempDir, "auth.json"));
+			const modelRegistry = await createModelRegistry(authStorage, tempDir);
+			registerTestAnthropicProvider(modelRegistry);
+			await authStorage.modify("anthropic", async () => ({
+				type: "api_key",
+				key: "test-key",
+			}));
+			settingsManager.applyOverrides({
+				retry: { enabled: true, maxRetries: 3, baseDelayMs: 1 },
+			});
+
+			session = new RunSession({
+				agent,
+				sessionManager,
+				settingsManager,
+				cwd: tempDir,
+				modelRuntime: getModelRuntime(modelRegistry),
+				resourceLoader: createTestResourceLoader(),
+				baseToolsOverride: { echo: echoTool },
+			});
+
+			await session.prompt("Test");
+
+			expect(callCount).toBe(3);
+			expect(toolExecuted.value).toBe(true);
+			expect(session.isStreaming).toBe(false);
+			await session.prompt("Follow-up");
+			expect(callCount).toBe(4);
+		},
+	);
+
+	it("abortRetry cancels an active retry", async () => {
 		let callCount = 0;
-		const toolExecuted = { value: false };
-
-		const echoTool: AgentTool = {
-			name: "echo",
-			label: "Echo",
-			description: "Echo text back",
-			parameters: Type.Object({ text: Type.String() }),
-			execute: async () => {
-				toolExecuted.value = true;
-				return { content: [{ type: "text", text: "echoed" }], details: undefined };
-			},
-		};
-
+		let retryStarted: () => void = () => {};
+		const retryStartedPromise = new Promise<void>((resolve) => {
+			retryStarted = resolve;
+		});
 		const model = testAnthropicModel;
 		const agent = new Runner({
 			getApiKey: () => "test-key",
@@ -287,48 +413,41 @@ describe("RunSession retry", () => {
 			streamFn: () => {
 				callCount++;
 				const stream = new MockAssistantStream();
-				queueMicrotask(() => {
-					if (callCount === 1) {
+				if (callCount === 1) {
+					queueMicrotask(() => {
 						const msg = createAssistantMessage("", {
 							stopReason: "error",
 							errorMessage: "overloaded_error",
 						});
 						stream.push({ type: "start", partial: msg });
 						stream.push({ type: "error", reason: "error", error: msg });
-					} else if (callCount === 2) {
-						const msg: AssistantMessage = {
-							...createAssistantMessage("Looking that up now."),
-							stopReason: "toolUse",
-							content: [
-								{ type: "text", text: "Looking that up now." },
-								{
-									type: "toolCall",
-									id: "call_1",
-									name: "echo",
-									arguments: { text: "hello" },
-								},
-							],
-						};
+					});
+				} else {
+					retryStarted();
+					setTimeout(() => {
+						const msg = createAssistantMessage("", {
+							stopReason: "error",
+							errorMessage: "overloaded_error",
+						});
 						stream.push({ type: "start", partial: msg });
-						stream.push({ type: "done", reason: "toolUse", message: msg });
-					} else {
-						const msg = createAssistantMessage("Final answer.");
-						stream.push({ type: "start", partial: msg });
-						stream.push({ type: "done", reason: "stop", message: msg });
-					}
-				});
+						stream.push({ type: "error", reason: "error", error: msg });
+					}, 50);
+				}
 				return stream;
 			},
 		});
-
 		const sessionManager = SessionStore.inMemory();
 		const settingsManager = SettingsStore.create(tempDir, tempDir);
 		const authStorage = AuthStorage.create(join(tempDir, "auth.json"));
 		const modelRegistry = await createModelRegistry(authStorage, tempDir);
 		registerTestAnthropicProvider(modelRegistry);
-		await authStorage.modify("anthropic", async () => ({ type: "api_key", key: "test-key" }));
-		settingsManager.applyOverrides({ retry: { enabled: true, maxRetries: 3, baseDelayMs: 1 } });
-
+		await authStorage.modify("anthropic", async () => ({
+			type: "api_key",
+			key: "test-key",
+		}));
+		settingsManager.applyOverrides({
+			retry: { enabled: true, maxRetries: 3, baseDelayMs: 1 },
+		});
 		session = new RunSession({
 			agent,
 			sessionManager,
@@ -336,15 +455,14 @@ describe("RunSession retry", () => {
 			cwd: tempDir,
 			modelRuntime: getModelRuntime(modelRegistry),
 			resourceLoader: createTestResourceLoader(),
-			baseToolsOverride: { echo: echoTool },
 		});
 
-		await session.prompt("Test");
+		const prompt = session.prompt("Test");
+		await retryStartedPromise;
+		session.abortRetry();
+		await prompt;
 
-		expect(callCount).toBe(3);
-		expect(toolExecuted.value).toBe(true);
-		expect(session.isStreaming).toBe(false);
-		await session.prompt("Follow-up");
-		expect(callCount).toBe(4);
-	});
+		expect(callCount).toBe(2);
+		expect(session.isRetrying).toBe(false);
+	}, 2000);
 });

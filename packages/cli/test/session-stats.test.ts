@@ -1,3 +1,5 @@
+// SESSION STATS ---------------------------------------------------------------
+
 import { Runner } from "@huranth/gama-agent-core";
 import {
 	type AssistantMessage,
@@ -11,6 +13,7 @@ import { SessionStore } from "../src/core/sessions.ts";
 import { SettingsStore } from "../src/core/settings.ts";
 import { getUsageCostBreakdown } from "../src/core/usage.ts";
 import { AuthStorage } from "../src/core/vault.ts";
+import { createAssistantMessage as makeMsg } from "./assistant-fixture.ts";
 import {
 	createInMemoryModelRegistry,
 	getModelRuntime,
@@ -19,7 +22,11 @@ import {
 } from "./model-run-test-utils.ts";
 import { createTestResourceLoader } from "./test-helpers.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const model = testAnthropicModel;
+
+// create usage
 
 function createUsage(totalTokens: number): Usage {
 	return {
@@ -38,22 +45,23 @@ function createUsage(totalTokens: number): Usage {
 	};
 }
 
+// assistant message
+
 function createAssistantMessage(
 	text: string,
 	totalTokens: number,
 	timestamp: number,
 ): AssistantMessage {
-	return {
-		role: "assistant",
-		content: [{ type: "text", text }],
+	return makeMsg(text, {
 		api: model.api,
 		provider: model.provider,
 		model: model.id,
 		usage: createUsage(totalTokens),
-		stopReason: "stop",
 		timestamp,
-	};
+	});
 }
+
+// user message
 
 function createUserMessage(text: string, timestamp: number) {
 	return {
@@ -62,6 +70,8 @@ function createUserMessage(text: string, timestamp: number) {
 		timestamp,
 	};
 }
+
+// result message
 
 function createToolResultMessage(usage: Usage): ToolResultMessage {
 	return {
@@ -75,11 +85,16 @@ function createToolResultMessage(usage: Usage): ToolResultMessage {
 	};
 }
 
+// create session
+
 async function createSession() {
 	const settingsManager = SettingsStore.inMemory();
 	const sessionManager = SessionStore.inMemory();
 	const authStorage = AuthStorage.inMemory();
-	await authStorage.modify("anthropic", async () => ({ type: "api_key", key: "test-key" }));
+	await authStorage.modify("anthropic", async () => ({
+		type: "api_key",
+		key: "test-key",
+	}));
 	const modelRegistry = await createInMemoryModelRegistry(authStorage);
 	registerTestAnthropicProvider(modelRegistry);
 	const session = new RunSession({
@@ -103,7 +118,12 @@ async function createSession() {
 	return { session, sessionManager };
 }
 
-function syncAgentMessages(session: RunSession, sessionManager: SessionStore): void {
+// agent messages
+
+function syncAgentMessages(
+	session: RunSession,
+	sessionManager: SessionStore,
+): void {
 	session.agent.state.messages = sessionManager.buildSessionContext().messages;
 }
 
@@ -120,7 +140,9 @@ describe("RunSession.getSessionStats", () => {
 			expect(stats.contextUsage).toEqual(session.getContextUsage());
 			expect(stats.contextUsage?.tokens).toBe(200);
 			expect(stats.contextUsage?.contextWindow).toBe(model.contextWindow);
-			expect(stats.contextUsage?.percent).toBe((200 / model.contextWindow) * 100);
+			expect(stats.contextUsage?.percent).toBe(
+				(200 / model.contextWindow) * 100,
+			);
 		} finally {
 			session.dispose();
 		}
@@ -132,7 +154,12 @@ describe("RunSession.getSessionStats", () => {
 		try {
 			sessionManager.appendMessage(createUserMessage("hello", 1));
 			const answer = createAssistantMessage("hi", 1000, 2);
-			answer.usage = { ...createUsage(1000), input: 250, cacheRead: 750, cacheWrite: 0 };
+			answer.usage = {
+				...createUsage(1000),
+				input: 250,
+				cacheRead: 750,
+				cacheWrite: 0,
+			};
 			sessionManager.appendMessage(answer);
 			syncAgentMessages(session, sessionManager);
 
@@ -148,48 +175,68 @@ describe("RunSession.getSessionStats", () => {
 		}
 	});
 
-	it("reports unknown current context usage immediately after compaction", async () => {
-		const { session, sessionManager } = await createSession();
-
-		try {
-			sessionManager.appendMessage(createUserMessage("first", 1));
-			sessionManager.appendMessage(createAssistantMessage("response1", 180_000, 2));
-			const keptUserId = sessionManager.appendMessage(createUserMessage("second", 3));
-			sessionManager.appendMessage(createAssistantMessage("response2", 195_000, 4));
-			sessionManager.appendCompaction("summary", keptUserId, 195_000);
-			sessionManager.appendMessage(createUserMessage("third", 5));
-			syncAgentMessages(session, sessionManager);
-
-			const stats = session.getSessionStats();
-			expect(stats.tokens.input).toBe(375_000);
-			expect(stats.contextUsage).toBeDefined();
-			expect(stats.contextUsage?.tokens).toBeNull();
-			expect(stats.contextUsage?.percent).toBeNull();
-		} finally {
-			session.dispose();
-		}
-	});
-
 	it(
-		"uses post-compaction usage for current context instead " + "of stale kept usage",
+		"reports unknown current context " + "usage immediately after compaction",
 		async () => {
 			const { session, sessionManager } = await createSession();
 
 			try {
 				sessionManager.appendMessage(createUserMessage("first", 1));
-				sessionManager.appendMessage(createAssistantMessage("response1", 180_000, 2));
-				const keptUserId = sessionManager.appendMessage(createUserMessage("second", 3));
-				sessionManager.appendMessage(createAssistantMessage("response2", 195_000, 4));
+				sessionManager.appendMessage(
+					createAssistantMessage("response1", 180_000, 2),
+				);
+				const keptUserId = sessionManager.appendMessage(
+					createUserMessage("second", 3),
+				);
+				sessionManager.appendMessage(
+					createAssistantMessage("response2", 195_000, 4),
+				);
 				sessionManager.appendCompaction("summary", keptUserId, 195_000);
 				sessionManager.appendMessage(createUserMessage("third", 5));
-				sessionManager.appendMessage(createAssistantMessage("response3", 25_000, 6));
+				syncAgentMessages(session, sessionManager);
+
+				const stats = session.getSessionStats();
+				expect(stats.tokens.input).toBe(375_000);
+				expect(stats.contextUsage).toBeDefined();
+				expect(stats.contextUsage?.tokens).toBeNull();
+				expect(stats.contextUsage?.percent).toBeNull();
+			} finally {
+				session.dispose();
+			}
+		},
+	);
+
+	it(
+		"uses post-compaction usage for current context instead " +
+			"of stale kept usage",
+		async () => {
+			const { session, sessionManager } = await createSession();
+
+			try {
+				sessionManager.appendMessage(createUserMessage("first", 1));
+				sessionManager.appendMessage(
+					createAssistantMessage("response1", 180_000, 2),
+				);
+				const keptUserId = sessionManager.appendMessage(
+					createUserMessage("second", 3),
+				);
+				sessionManager.appendMessage(
+					createAssistantMessage("response2", 195_000, 4),
+				);
+				sessionManager.appendCompaction("summary", keptUserId, 195_000);
+				sessionManager.appendMessage(createUserMessage("third", 5));
+				sessionManager.appendMessage(
+					createAssistantMessage("response3", 25_000, 6),
+				);
 				syncAgentMessages(session, sessionManager);
 
 				const stats = session.getSessionStats();
 				expect(stats.tokens.input).toBe(400_000);
 				expect(stats.contextUsage).toBeDefined();
 				expect(stats.contextUsage?.tokens).toBe(25_000);
-				expect(stats.contextUsage?.percent).toBe((25_000 / model.contextWindow) * 100);
+				expect(stats.contextUsage?.percent).toBe(
+					(25_000 / model.contextWindow) * 100,
+				);
 			} finally {
 				session.dispose();
 			}
@@ -206,7 +253,13 @@ describe("RunSession.getSessionStats", () => {
 				cacheRead: 30,
 				cacheWrite: 40,
 				totalTokens: 100,
-				cost: { input: 0.1, output: 0.2, cacheRead: 0.3, cacheWrite: 0.4, total: 1 },
+				cost: {
+					input: 0.1,
+					output: 0.2,
+					cacheRead: 0.3,
+					cacheWrite: 0.4,
+					total: 1,
+				},
 			});
 			syncAgentMessages(session, sessionManager);
 
@@ -228,15 +281,30 @@ describe("RunSession.getSessionStats", () => {
 		const { session, sessionManager } = await createSession();
 
 		try {
-			const firstKeptEntryId = sessionManager.appendMessage(createUserMessage("hello", 1));
-			sessionManager.appendCompaction("summary", firstKeptEntryId, 100, undefined, false, {
-				input: 10,
-				output: 20,
-				cacheRead: 30,
-				cacheWrite: 40,
-				totalTokens: 100,
-				cost: { input: 0.1, output: 0.2, cacheRead: 0.3, cacheWrite: 0.4, total: 1 },
-			});
+			const firstKeptEntryId = sessionManager.appendMessage(
+				createUserMessage("hello", 1),
+			);
+			sessionManager.appendCompaction(
+				"summary",
+				firstKeptEntryId,
+				100,
+				undefined,
+				false,
+				{
+					input: 10,
+					output: 20,
+					cacheRead: 30,
+					cacheWrite: 40,
+					totalTokens: 100,
+					cost: {
+						input: 0.1,
+						output: 0.2,
+						cacheRead: 0.3,
+						cacheWrite: 0.4,
+						total: 1,
+					},
+				},
+			);
 			syncAgentMessages(session, sessionManager);
 
 			const stats = session.getSessionStats();
@@ -264,7 +332,13 @@ describe("RunSession.getSessionStats", () => {
 					cacheRead: 30,
 					cacheWrite: 40,
 					totalTokens: 100,
-					cost: { input: 0.1, output: 0.2, cacheRead: 0.3, cacheWrite: 0.4, total: 1 },
+					cost: {
+						input: 0.1,
+						output: 0.2,
+						cacheRead: 0.3,
+						cacheWrite: 0.4,
+						total: 1,
+					},
 				}),
 			);
 			syncAgentMessages(session, sessionManager);
@@ -283,49 +357,82 @@ describe("RunSession.getSessionStats", () => {
 		}
 	});
 
-	it("groups tool and summary usage separately from model-attributed usage", () => {
-		const sessionManager = SessionStore.inMemory();
-		const rootId = sessionManager.appendMessage(createUserMessage("hello", 1));
-		sessionManager.appendMessage({
-			...createAssistantMessage("response", 100, 2),
-			usage: { ...createUsage(100), cost: { ...createUsage(100).cost, total: 0.5 } },
-		});
-		sessionManager.appendMessage(
-			createToolResultMessage({
-				...createUsage(100),
-				cost: { ...createUsage(100).cost, total: 1 },
-			}),
-		);
-		sessionManager.appendCompaction("summary", rootId, 100, undefined, false, {
-			...createUsage(100),
-			cost: { ...createUsage(100).cost, total: 2 },
-		});
-		sessionManager.branchWithSummary(null, "branch summary", undefined, false, {
-			...createUsage(100),
-			cost: { ...createUsage(100).cost, total: 3 },
-		});
+	it(
+		"groups tool and summary usage " +
+			"separately from model-attributed usage",
+		() => {
+			const sessionManager = SessionStore.inMemory();
+			const rootId = sessionManager.appendMessage(
+				createUserMessage("hello", 1),
+			);
+			sessionManager.appendMessage({
+				...createAssistantMessage("response", 100, 2),
+				usage: {
+					...createUsage(100),
+					cost: { ...createUsage(100).cost, total: 0.5 },
+				},
+			});
+			sessionManager.appendMessage(
+				createToolResultMessage({
+					...createUsage(100),
+					cost: { ...createUsage(100).cost, total: 1 },
+				}),
+			);
+			sessionManager.appendCompaction(
+				"summary",
+				rootId,
+				100,
+				undefined,
+				false,
+				{
+					...createUsage(100),
+					cost: { ...createUsage(100).cost, total: 2 },
+				},
+			);
+			sessionManager.branchWithSummary(
+				null,
+				"branch summary",
+				undefined,
+				false,
+				{
+					...createUsage(100),
+					cost: { ...createUsage(100).cost, total: 3 },
+				},
+			);
 
-		expect(getUsageCostBreakdown(sessionManager.getEntries())).toEqual([
-			{ key: "Tools/summaries", cost: 6, tokens: 300 },
-			{ key: `${model.provider}/${model.id}`, cost: 0.5, tokens: 100 },
-		]);
-	});
+			expect(getUsageCostBreakdown(sessionManager.getEntries())).toEqual([
+				{ key: "Tools/summaries", cost: 6, tokens: 300 },
+				{ key: `${model.provider}/${model.id}`, cost: 0.5, tokens: 100 },
+			]);
+		},
+	);
 
 	it(
-		"ignores zero-usage messages when checking for " + "post-compaction context usage",
+		"ignores zero-usage messages when checking for " +
+			"post-compaction context usage",
 		async () => {
 			const { session, sessionManager } = await createSession();
 
 			try {
 				sessionManager.appendMessage(createUserMessage("first", 1));
-				sessionManager.appendMessage(createAssistantMessage("response1", 180_000, 2));
-				const keptUserId = sessionManager.appendMessage(createUserMessage("second", 3));
-				sessionManager.appendMessage(createAssistantMessage("response2", 195_000, 4));
+				sessionManager.appendMessage(
+					createAssistantMessage("response1", 180_000, 2),
+				);
+				const keptUserId = sessionManager.appendMessage(
+					createUserMessage("second", 3),
+				);
+				sessionManager.appendMessage(
+					createAssistantMessage("response2", 195_000, 4),
+				);
 				sessionManager.appendCompaction("summary", keptUserId, 195_000);
 				sessionManager.appendMessage(createUserMessage("third", 5));
-				sessionManager.appendMessage(createAssistantMessage("response3", 25_000, 6));
+				sessionManager.appendMessage(
+					createAssistantMessage("response3", 25_000, 6),
+				);
 				sessionManager.appendMessage(createUserMessage("continue", 7));
-				sessionManager.appendMessage(createAssistantMessage("partial", 0, 8));
+				sessionManager.appendMessage(
+					createAssistantMessage("partial", 0, 8),
+				);
 				syncAgentMessages(session, sessionManager);
 
 				const stats = session.getSessionStats();

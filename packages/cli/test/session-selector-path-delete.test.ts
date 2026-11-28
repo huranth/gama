@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+// SESSION SELECTOR ------------------------------------------------------------
+
+import {
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setKeybindings } from "@huranth/gama-tui";
@@ -8,12 +16,17 @@ import type { SessionInfo } from "../src/core/sessions.ts";
 import { SessionSelectorComponent } from "../src/term/parts/session-selector.ts";
 import { initTheme } from "../src/term/theme/theme.ts";
 import { DIRECTORY_LINK_TYPE } from "./symlink-support.ts";
+import { flushPromises } from "./test-helpers.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 type Deferred<T> = {
 	promise: Promise<T>;
 	resolve: (value: T) => void;
 	reject: (err: unknown) => void;
 };
+
+// create deferred
 
 function createDeferred<T>(): Deferred<T> {
 	let resolve: (value: T) => void = () => {};
@@ -25,17 +38,19 @@ function createDeferred<T>(): Deferred<T> {
 	return { promise, resolve, reject };
 }
 
-async function flushPromises(): Promise<void> {
-	await new Promise<void>((resolve) => {
-		setImmediate(resolve);
-	});
-}
+// flush promises
+
+// strip ansi
 
 function stripAnsi(text: string): string {
 	return text.replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, "");
 }
 
-function makeSession(overrides: Partial<SessionInfo> & { id: string }): SessionInfo {
+// make session
+
+function makeSession(
+	overrides: Partial<SessionInfo> & { id: string },
+): SessionInfo {
 	return {
 		path: overrides.path ?? `/tmp/${overrides.id}.jsonl`,
 		id: overrides.id,
@@ -49,6 +64,8 @@ function makeSession(overrides: Partial<SessionInfo> & { id: string }): SessionI
 		allMessagesText: overrides.allMessagesText ?? "hello",
 	};
 }
+
+// session paths
 
 function createSymlinkedSessionPaths(): {
 	baseDir: string;
@@ -84,6 +101,8 @@ function createSymlinkedSessionPaths(): {
 	};
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 const CTRL_D = "\x04";
 const CTRL_BACKSPACE = "\x1b[127;5u";
 
@@ -105,84 +124,99 @@ describe("session selector path/delete interactions", () => {
 		setKeybindings(new Keymap());
 	});
 
-	it("does not treat Ctrl+Backspace as delete when search query is non-empty", async () => {
-		const sessions = [makeSession({ id: "a" }), makeSession({ id: "b" })];
+	it(
+		"does not treat Ctrl+Backspace as " +
+			"delete when search query is non-empty",
+		async () => {
+			const sessions = [makeSession({ id: "a" }), makeSession({ id: "b" })];
 
-		const selector = new SessionSelectorComponent(
-			async () => sessions,
-			async () => [],
-			() => {},
-			() => {},
-			() => {},
-			() => {},
-			{ keybindings },
-		);
-		await flushPromises();
+			const selector = new SessionSelectorComponent(
+				async () => sessions,
+				async () => [],
+				() => {},
+				() => {},
+				() => {},
+				() => {},
+				{ keybindings },
+			);
+			await flushPromises();
 
-		const list = selector.getSessionList();
-		const confirmationChanges: Array<string | null> = [];
-		list.onDeleteConfirmationChange = (path) => confirmationChanges.push(path);
+			const list = selector.getSessionList();
+			const confirmationChanges: Array<string | null> = [];
+			list.onDeleteConfirmationChange = (path) =>
+				confirmationChanges.push(path);
 
-		list.handleInput("a");
-		list.handleInput(CTRL_BACKSPACE);
+			list.handleInput("a");
+			list.handleInput(CTRL_BACKSPACE);
 
-		expect(confirmationChanges).toEqual([]);
-	});
+			expect(confirmationChanges).toEqual([]);
+		},
+	);
 
-	it("enters confirmation mode on Ctrl+D even with a non-empty search query", async () => {
-		const sessions = [makeSession({ id: "a" }), makeSession({ id: "b" })];
+	it(
+		"enters confirmation mode on Ctrl+D " +
+			"even with a non-empty search query",
+		async () => {
+			const sessions = [makeSession({ id: "a" }), makeSession({ id: "b" })];
 
-		const selector = new SessionSelectorComponent(
-			async () => sessions,
-			async () => [],
-			() => {},
-			() => {},
-			() => {},
-			() => {},
-			{ keybindings },
-		);
-		await flushPromises();
+			const selector = new SessionSelectorComponent(
+				async () => sessions,
+				async () => [],
+				() => {},
+				() => {},
+				() => {},
+				() => {},
+				{ keybindings },
+			);
+			await flushPromises();
 
-		const list = selector.getSessionList();
-		const confirmationChanges: Array<string | null> = [];
-		list.onDeleteConfirmationChange = (path) => confirmationChanges.push(path);
+			const list = selector.getSessionList();
+			const confirmationChanges: Array<string | null> = [];
+			list.onDeleteConfirmationChange = (path) =>
+				confirmationChanges.push(path);
 
-		list.handleInput("a");
-		list.handleInput(CTRL_D);
+			list.handleInput("a");
+			list.handleInput(CTRL_D);
 
-		expect(confirmationChanges).toEqual([sessions[0]!.path]);
-	});
+			expect(confirmationChanges).toEqual([sessions[0]!.path]);
+		},
+	);
 
-	it("enters confirmation mode on Ctrl+Backspace when search query is empty", async () => {
-		const sessions = [makeSession({ id: "a" }), makeSession({ id: "b" })];
+	it(
+		"enters confirmation mode on " +
+			"Ctrl+Backspace when search query is empty",
+		async () => {
+			const sessions = [makeSession({ id: "a" }), makeSession({ id: "b" })];
 
-		const selector = new SessionSelectorComponent(
-			async () => sessions,
-			async () => [],
-			() => {},
-			() => {},
-			() => {},
-			() => {},
-			{ keybindings },
-		);
-		await flushPromises();
+			const selector = new SessionSelectorComponent(
+				async () => sessions,
+				async () => [],
+				() => {},
+				() => {},
+				() => {},
+				() => {},
+				{ keybindings },
+			);
+			await flushPromises();
 
-		const list = selector.getSessionList();
-		const confirmationChanges: Array<string | null> = [];
-		list.onDeleteConfirmationChange = (path) => confirmationChanges.push(path);
+			const list = selector.getSessionList();
+			const confirmationChanges: Array<string | null> = [];
+			list.onDeleteConfirmationChange = (path) =>
+				confirmationChanges.push(path);
 
-		let deletedPath: string | null = null;
-		list.onDeleteSession = async (sessionPath) => {
-			deletedPath = sessionPath;
-		};
+			let deletedPath: string | null = null;
+			list.onDeleteSession = async (sessionPath) => {
+				deletedPath = sessionPath;
+			};
 
-		list.handleInput(CTRL_BACKSPACE);
-		expect(confirmationChanges).toEqual([sessions[0]!.path]);
+			list.handleInput(CTRL_BACKSPACE);
+			expect(confirmationChanges).toEqual([sessions[0]!.path]);
 
-		list.handleInput("\r");
-		expect(confirmationChanges).toEqual([sessions[0]!.path, null]);
-		expect(deletedPath).toBe(sessions[0]!.path);
-	});
+			list.handleInput("\r");
+			expect(confirmationChanges).toEqual([sessions[0]!.path, null]);
+			expect(deletedPath).toBe(sessions[0]!.path);
+		},
+	);
 
 	it(
 		"does not switch scope back to All when All load resolves " +
@@ -218,12 +252,15 @@ describe("session selector path/delete interactions", () => {
 			expect(output).toContain("Resume session");
 			expect(output).not.toContain("Current Folder");
 			expect(output).not.toContain("Sort:");
-			expect(selector.getSessionList().getSelectedSessionPath()).toBe(currentSessions[0]!.path);
+			expect(selector.getSessionList().getSelectedSessionPath()).toBe(
+				currentSessions[0]!.path,
+			);
 		},
 	);
 
 	it(
-		"does not start redundant All loads when toggling scopes " + "while All is already loading",
+		"does not start redundant All loads when toggling scopes " +
+			"while All is already loading",
 		async () => {
 			const currentSessions = [makeSession({ id: "current" })];
 			const allSessions = [makeSession({ id: "all" })];
@@ -251,7 +288,9 @@ describe("session selector path/delete interactions", () => {
 			list.handleInput("\t");
 
 			expect(allLoadCalls).toBe(1);
-			expect(selector.getSessionList().getSelectedSessionPath()).toBe(allSessions[0]!.path);
+			expect(selector.getSessionList().getSelectedSessionPath()).toBe(
+				allSessions[0]!.path,
+			);
 
 			allDeferred.resolve(allSessions);
 			await flushPromises();
@@ -259,7 +298,8 @@ describe("session selector path/delete interactions", () => {
 	);
 
 	it(
-		"threads sessions when parent and child paths use different " + "symlink aliases",
+		"threads sessions when parent and child paths use different " +
+			"symlink aliases",
 		async () => {
 			const paths = createSymlinkedSessionPaths();
 			tempDirs.push(paths.baseDir);
@@ -297,73 +337,86 @@ describe("session selector path/delete interactions", () => {
 		},
 	);
 
-	it("sorts threaded sessions by latest activity in their subtree", async () => {
-		const parentOne = makeSession({
-			id: "parent-one",
-			name: "Parent one",
-			modified: new Date("2026-01-02T00:00:00.000Z"),
-		});
-		const parentTwo = makeSession({
-			id: "parent-two",
-			name: "Parent two",
-			modified: new Date("2026-01-01T00:00:00.000Z"),
-		});
-		const childTwo = makeSession({
-			id: "child-two",
-			name: "Child two",
-			parentSessionPath: parentTwo.path,
-			modified: new Date("2026-01-03T00:00:00.000Z"),
-		});
+	it(
+		"sorts threaded sessions by " + "latest activity in their subtree",
+		async () => {
+			const parentOne = makeSession({
+				id: "parent-one",
+				name: "Parent one",
+				modified: new Date("2026-01-02T00:00:00.000Z"),
+			});
+			const parentTwo = makeSession({
+				id: "parent-two",
+				name: "Parent two",
+				modified: new Date("2026-01-01T00:00:00.000Z"),
+			});
+			const childTwo = makeSession({
+				id: "child-two",
+				name: "Child two",
+				parentSessionPath: parentTwo.path,
+				modified: new Date("2026-01-03T00:00:00.000Z"),
+			});
 
-		const selector = new SessionSelectorComponent(
-			async () => [parentOne, parentTwo, childTwo],
-			async () => [],
-			() => {},
-			() => {},
-			() => {},
-			() => {},
-			{ keybindings },
-		);
-		await flushPromises();
+			const selector = new SessionSelectorComponent(
+				async () => [parentOne, parentTwo, childTwo],
+				async () => [],
+				() => {},
+				() => {},
+				() => {},
+				() => {},
+				{ keybindings },
+			);
+			await flushPromises();
 
-		const output = stripAnsi(selector.render(120).join("\n"));
-		const parentTwoIndex = output.indexOf("Parent two");
-		const childTwoIndex = output.indexOf("└─ Child two");
-		const parentOneIndex = output.indexOf("Parent one");
+			const output = stripAnsi(selector.render(120).join("\n"));
+			const parentTwoIndex = output.indexOf("Parent two");
+			const childTwoIndex = output.indexOf("└─ Child two");
+			const parentOneIndex = output.indexOf("Parent one");
 
-		expect(parentTwoIndex).toBeGreaterThanOrEqual(0);
-		expect(childTwoIndex).toBeGreaterThan(parentTwoIndex);
-		expect(parentOneIndex).toBeGreaterThan(childTwoIndex);
-	});
+			expect(parentTwoIndex).toBeGreaterThanOrEqual(0);
+			expect(childTwoIndex).toBeGreaterThan(parentTwoIndex);
+			expect(parentOneIndex).toBeGreaterThan(childTwoIndex);
+		},
+	);
 
-	it("treats the current session as active across symlink aliases", async () => {
-		const paths = createSymlinkedSessionPaths();
-		tempDirs.push(paths.baseDir);
+	it(
+		"treats the current session as " + "active across symlink aliases",
+		async () => {
+			const paths = createSymlinkedSessionPaths();
+			tempDirs.push(paths.baseDir);
 
-		const sessions = [makeSession({ id: "parent", path: paths.parentAliasB, name: "Parent" })];
-		const selector = new SessionSelectorComponent(
-			async () => sessions,
-			async () => [],
-			() => {},
-			() => {},
-			() => {},
-			() => {},
-			{ keybindings },
-			paths.parentAliasA,
-		);
-		await flushPromises();
+			const sessions = [
+				makeSession({
+					id: "parent",
+					path: paths.parentAliasB,
+					name: "Parent",
+				}),
+			];
+			const selector = new SessionSelectorComponent(
+				async () => sessions,
+				async () => [],
+				() => {},
+				() => {},
+				() => {},
+				() => {},
+				{ keybindings },
+				paths.parentAliasA,
+			);
+			await flushPromises();
 
-		const list = selector.getSessionList();
-		const confirmationChanges: Array<string | null> = [];
-		let errorMessage: string | undefined;
-		list.onDeleteConfirmationChange = (path) => confirmationChanges.push(path);
-		list.onError = (message) => {
-			errorMessage = message;
-		};
+			const list = selector.getSessionList();
+			const confirmationChanges: Array<string | null> = [];
+			let errorMessage: string | undefined;
+			list.onDeleteConfirmationChange = (path) =>
+				confirmationChanges.push(path);
+			list.onError = (message) => {
+				errorMessage = message;
+			};
 
-		list.handleInput(CTRL_D);
+			list.handleInput(CTRL_D);
 
-		expect(confirmationChanges).toEqual([]);
-		expect(errorMessage).toBe("Active session");
-	});
+			expect(confirmationChanges).toEqual([]);
+			expect(errorMessage).toBe("Active session");
+		},
+	);
 });

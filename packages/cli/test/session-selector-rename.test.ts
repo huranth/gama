@@ -1,17 +1,20 @@
+// SESSION SELECTOR ------------------------------------------------------------
+
 import { setKeybindings } from "@huranth/gama-tui";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Keymap } from "../src/core/hotkeys.ts";
 import type { SessionInfo } from "../src/core/sessions.ts";
 import { SessionSelectorComponent } from "../src/term/parts/session-selector.ts";
 import { initTheme } from "../src/term/theme/theme.ts";
+import { flushPromises } from "./test-helpers.ts";
 
-async function flushPromises(): Promise<void> {
-	await new Promise<void>((resolve) => {
-		setImmediate(resolve);
-	});
-}
+// flush promises
 
-function makeSession(overrides: Partial<SessionInfo> & { id: string }): SessionInfo {
+// make session
+
+function makeSession(
+	overrides: Partial<SessionInfo> & { id: string },
+): SessionInfo {
 	return {
 		path: overrides.path ?? `/tmp/${overrides.id}.jsonl`,
 		id: overrides.id,

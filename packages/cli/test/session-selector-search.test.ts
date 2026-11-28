@@ -1,9 +1,17 @@
+// SESSION SELECTOR ------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import type { SessionInfo } from "../src/core/sessions.ts";
 import { filterAndSortSessions } from "../src/term/parts/session-selector-search.ts";
 
+// make session
+
 function makeSession(
-	overrides: Partial<SessionInfo> & { id: string; modified: Date; allMessagesText: string },
+	overrides: Partial<SessionInfo> & {
+		id: string;
+		modified: Date;
+		allMessagesText: string;
+	},
 ): SessionInfo {
 	return {
 		path: `/tmp/${overrides.id}.jsonl`,
@@ -51,7 +59,11 @@ describe("session selector search", () => {
 			}),
 		];
 
-		const result = filterAndSortSessions(sessions, "re:\\bbrave\\b", "recent");
+		const result = filterAndSortSessions(
+			sessions,
+			"re:\\bbrave\\b",
+			"recent",
+		);
 		expect(result.map((s) => s.id)).toEqual(["a"]);
 	});
 
@@ -108,7 +120,11 @@ describe("session selector search", () => {
 			}),
 		];
 
-		const result2 = filterAndSortSessions(tieSessions, '"brave"', "relevance");
+		const result2 = filterAndSortSessions(
+			tieSessions,
+			'"brave"',
+			"relevance",
+		);
 		expect(result2.map((s) => s.id)).toEqual(["newer", "older"]);
 	});
 
@@ -163,12 +179,23 @@ describe("session selector search", () => {
 
 		it("returns only named sessions when nameFilter is 'named'", () => {
 			const result = filterAndSortSessions(sessions, "", "recent", "named");
-			expect(result.map((session) => session.id)).toEqual(["named1", "named2"]);
+			expect(result.map((session) => session.id)).toEqual([
+				"named1",
+				"named2",
+			]);
 		});
 
 		it("applies name filter before search query", () => {
-			const result = filterAndSortSessions(sessions, "blueberry", "recent", "named");
-			expect(result.map((session) => session.id)).toEqual(["named1", "named2"]);
+			const result = filterAndSortSessions(
+				sessions,
+				"blueberry",
+				"recent",
+				"named",
+			);
+			expect(result.map((session) => session.id)).toEqual([
+				"named1",
+				"named2",
+			]);
 		});
 
 		it("excludes whitespace-only names from named filter", () => {
@@ -193,7 +220,12 @@ describe("session selector search", () => {
 				}),
 			];
 
-			const result = filterAndSortSessions(sessionsWithWhitespace, "", "recent", "named");
+			const result = filterAndSortSessions(
+				sessionsWithWhitespace,
+				"",
+				"recent",
+				"named",
+			);
 			expect(result.map((session) => session.id)).toEqual(["named"]);
 		});
 	});

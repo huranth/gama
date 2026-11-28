@@ -1,3 +1,5 @@
+// SESSION ID ------------------------------------------------------------------
+
 import { spawn } from "node:child_process";
 import {
 	existsSync,
@@ -19,8 +21,12 @@ import { SettingsStore } from "../src/core/settings.ts";
 import { createSessionManager } from "../src/main.ts";
 import type { Args } from "../src/start/args.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const cliPath = resolve(__dirname, "../src/cli.ts");
-const sourceResolverUrl = pathToFileURL(resolve(__dirname, "../src/dev/source-resolver.ts")).href;
+const sourceResolverUrl = pathToFileURL(
+	resolve(__dirname, "../src/dev/source-resolver.ts"),
+).href;
 const tempDirs: string[] = [];
 
 afterEach(() => {
@@ -30,11 +36,17 @@ afterEach(() => {
 	}
 });
 
+// temp dir
+
 function createTempDir(): string {
-	const dir = realpathSync(mkdtempSync(join(tmpdir(), "gama-session-id-readonly-")));
+	const dir = realpathSync(
+		mkdtempSync(join(tmpdir(), "gama-session-id-readonly-")),
+	);
 	tempDirs.push(dir);
 	return dir;
 }
+
+// session id
 
 function hasSessionWithId(root: string, sessionId: string): boolean {
 	if (!existsSync(root)) return false;
@@ -47,12 +59,18 @@ function hasSessionWithId(root: string, sessionId: string): boolean {
 			const firstLine = readFileSync(path, "utf8").split("\n", 1)[0];
 			const header = JSON.parse(firstLine) as { type?: string; id?: string };
 			if (header.type === "session" && header.id === sessionId) return true;
-		} catch {}
+		} catch {
+			// probe
+		}
 	}
 	return false;
 }
 
-async function runCli(args: string[]): Promise<{ code: number | null; agentDir: string }> {
+// run cli
+
+async function runCli(
+	args: string[],
+): Promise<{ code: number | null; agentDir: string }> {
 	const tempRoot = createTempDir();
 	const agentDir = join(tempRoot, "agent");
 	const projectDir = join(tempRoot, "project");
@@ -60,21 +78,27 @@ async function runCli(args: string[]): Promise<{ code: number | null; agentDir: 
 	mkdirSync(projectDir, { recursive: true });
 
 	const code = await new Promise<number | null>((resolvePromise, reject) => {
-		const child = spawn(process.execPath, ["--import", sourceResolverUrl, cliPath, ...args], {
-			cwd: projectDir,
-			env: {
-				...process.env,
-				[ENV_AGENT_DIR]: agentDir,
-				GAMA_OFFLINE: "1",
+		const child = spawn(
+			process.execPath,
+			["--import", sourceResolverUrl, cliPath, ...args],
+			{
+				cwd: projectDir,
+				env: {
+					...process.env,
+					[ENV_AGENT_DIR]: agentDir,
+					GAMA_OFFLINE: "1",
+				},
+				stdio: ["ignore", "ignore", "ignore"],
 			},
-			stdio: ["ignore", "ignore", "ignore"],
-		});
+		);
 		child.on("error", reject);
 		child.on("close", resolvePromise);
 	});
 
 	return { code, agentDir };
 }
+
+// args
 
 function args(overrides: Partial<Args>): Args {
 	return {
@@ -86,6 +110,8 @@ function args(overrides: Partial<Args>): Args {
 		...overrides,
 	};
 }
+
+// persist session
 
 function persistSession(session: SessionStore, content: string): void {
 	session.appendMessage({ role: "user", content, timestamp: Date.now() });
@@ -116,9 +142,9 @@ describe("--session-id", () => {
 		mkdirSync(projectDir, { recursive: true });
 
 		for (const id of ["CON", "NUL", "COM1"]) {
-			expect(() => SessionStore.create(projectDir, sessionDir, { id })).toThrow(
-				/Reserved session id/,
-			);
+			expect(() =>
+				SessionStore.create(projectDir, sessionDir, { id }),
+			).toThrow(/Reserved session id/);
 		}
 	});
 
@@ -128,9 +154,9 @@ describe("--session-id", () => {
 		const sessionDir = join(tempRoot, "sessions");
 		mkdirSync(projectDir, { recursive: true });
 
-		expect(() => SessionStore.create(projectDir, sessionDir, { id: "a".repeat(201) })).toThrow(
-			/Long session id: 200/,
-		);
+		expect(() =>
+			SessionStore.create(projectDir, sessionDir, { id: "a".repeat(201) }),
+		).toThrow(/Long session id: 200/);
 		expect(() => assertValidSessionId("a".repeat(200))).not.toThrow();
 	});
 
@@ -138,7 +164,9 @@ describe("--session-id", () => {
 		const result = await runCli(["--session-id", "read-only-help", "--help"]);
 
 		expect(result.code).toBe(0);
-		expect(hasSessionWithId(join(result.agentDir, "sessions"), "read-only-help")).toBe(false);
+		expect(
+			hasSessionWithId(join(result.agentDir, "sessions"), "read-only-help"),
+		).toBe(false);
 	});
 
 	it("creates missing IDs and reopens existing IDs in process", async () => {
@@ -147,7 +175,9 @@ describe("--session-id", () => {
 		const sessionDir = join(tempRoot, "sessions");
 		mkdirSync(projectDir, { recursive: true });
 		const settingsManager = SettingsStore.inMemory();
-		const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+		const consoleError = vi
+			.spyOn(console, "error")
+			.mockImplementation(() => {});
 
 		const readOnly = await createSessionManager(
 			args({ sessionId: "read-only", help: true }),
@@ -165,7 +195,9 @@ describe("--session-id", () => {
 			settingsManager,
 		);
 		persistSession(created, "persist me");
-		expect(consoleError).toHaveBeenCalledWith(expect.stringContaining("Session missing"));
+		expect(consoleError).toHaveBeenCalledWith(
+			expect.stringContaining("Session missing"),
+		);
 
 		consoleError.mockClear();
 		const reopened = await createSessionManager(
@@ -183,7 +215,9 @@ describe("--session-id", () => {
 		const projectDir = join(tempRoot, "project");
 		const sessionDir = join(tempRoot, "sessions");
 		mkdirSync(projectDir, { recursive: true });
-		const unrelated = SessionStore.create(projectDir, sessionDir, { id: "unrelated-id" });
+		const unrelated = SessionStore.create(projectDir, sessionDir, {
+			id: "unrelated-id",
+		});
 		persistSession(unrelated, "large transcript contents must not be loaded");
 		const list = vi
 			.spyOn(SessionStore, "list")
@@ -206,7 +240,9 @@ describe("--session-id", () => {
 		const projectDir = join(tempRoot, "project");
 		const sessionDir = join(tempRoot, "sessions");
 		mkdirSync(projectDir, { recursive: true });
-		const original = SessionStore.create(projectDir, sessionDir, { id: "renamed-id" });
+		const original = SessionStore.create(projectDir, sessionDir, {
+			id: "renamed-id",
+		});
 		persistSession(original, "persist me");
 		const renamedPath = join(sessionDir, "imported-session.jsonl");
 		renameSync(original.getSessionFile()!, renamedPath);
@@ -228,10 +264,14 @@ describe("--session-id", () => {
 		const sessionDir = join(tempRoot, "sessions");
 		mkdirSync(projectA, { recursive: true });
 		mkdirSync(projectB, { recursive: true });
-		const foreign = SessionStore.create(projectB, sessionDir, { id: "foreign-id" });
+		const foreign = SessionStore.create(projectB, sessionDir, {
+			id: "foreign-id",
+		});
 		persistSession(foreign, "foreign session");
 
-		expect(SessionStore.findById(projectA, "foreign-id", sessionDir)).toBeUndefined();
+		expect(
+			SessionStore.findById(projectA, "foreign-id", sessionDir),
+		).toBeUndefined();
 		expect(SessionStore.findById(projectB, "foreign-id", sessionDir)).toBe(
 			foreign.getSessionFile(),
 		);
@@ -242,9 +282,13 @@ describe("--session-id", () => {
 		const projectDir = join(tempRoot, "project");
 		const sessionDir = join(tempRoot, "sessions");
 		mkdirSync(projectDir, { recursive: true });
-		const source = SessionStore.create(projectDir, sessionDir, { id: "source-id" });
+		const source = SessionStore.create(projectDir, sessionDir, {
+			id: "source-id",
+		});
 		persistSession(source, "source");
-		const target = SessionStore.create(projectDir, sessionDir, { id: "existing-id" });
+		const target = SessionStore.create(projectDir, sessionDir, {
+			id: "existing-id",
+		});
 		persistSession(target, "target");
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		vi.spyOn(process, "exit").mockImplementation((code) => {

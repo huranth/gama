@@ -1,3 +1,5 @@
+// SESSION SHARE ---------------------------------------------------------------
+
 import { EventEmitter } from "node:events";
 import { readFileSync, writeFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
@@ -12,14 +14,7 @@ vi.mock("node:child_process", () => childProcessMocks);
 
 import { shareSession } from "../src/term/share.ts";
 import { initTheme } from "../src/term/theme/theme.ts";
-
-function deferred(): { promise: Promise<void>; resolve: () => void } {
-	let resolve!: () => void;
-	const promise = new Promise<void>((done) => {
-		resolve = done;
-	});
-	return { promise, resolve };
-}
+import { deferred } from "./test-helpers.ts";
 
 describe("shareSession", () => {
 	beforeAll(() => initTheme("dark"));
@@ -34,7 +29,9 @@ describe("shareSession", () => {
 				kill: vi.fn(),
 			});
 			queueMicrotask(() => {
-				child.stdout.end(`https://gist.github.com/test/${uploads.length}\n`);
+				child.stdout.end(
+					`https://gist.github.com/test/${uploads.length}\n`,
+				);
 				child.stderr.end();
 				child.emit("close", 0);
 			});

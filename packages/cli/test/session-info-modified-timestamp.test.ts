@@ -1,3 +1,5 @@
+// SESSION INFO ----------------------------------------------------------------
+
 import { writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -6,6 +8,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { SessionHeader } from "../src/core/sessions.ts";
 import { SessionStore } from "../src/core/sessions.ts";
 import { initTheme } from "../src/term/theme/theme.ts";
+
+// session file
 
 function createSessionFile(path: string): void {
 	const header: SessionHeader = {
@@ -44,37 +48,49 @@ describe("SessionInfo.modified", () => {
 		vi.restoreAllMocks();
 	});
 
-	it("uses last user/assistant message timestamp instead of file mtime", async () => {
-		const filePath = join(tmpdir(), `gama-session-${Date.now()}-modified.jsonl`);
-		createSessionFile(filePath);
+	it(
+		"uses last user/assistant message " + "timestamp instead of file mtime",
+		async () => {
+			const filePath = join(
+				tmpdir(),
+				`gama-session-${Date.now()}-modified.jsonl`,
+			);
+			createSessionFile(filePath);
 
-		const before = await stat(filePath);
-		await new Promise((r) => setTimeout(r, 10));
+			const before = await stat(filePath);
+			await new Promise((r) => setTimeout(r, 10));
 
-		const mgr = SessionStore.open(filePath);
-		const msgTime = Date.now();
-		mgr.appendMessage({
-			role: "assistant",
-			content: [{ type: "text", text: "later" }],
-			api: "openai-completions",
-			provider: "openai",
-			model: "test",
-			usage: {
-				input: 1,
-				output: 1,
-				cacheRead: 0,
-				cacheWrite: 0,
-				totalTokens: 2,
-				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-			},
-			stopReason: "stop",
-			timestamp: msgTime,
-		});
+			const mgr = SessionStore.open(filePath);
+			const msgTime = Date.now();
+			mgr.appendMessage({
+				role: "assistant",
+				content: [{ type: "text", text: "later" }],
+				api: "openai-completions",
+				provider: "openai",
+				model: "test",
+				usage: {
+					input: 1,
+					output: 1,
+					cacheRead: 0,
+					cacheWrite: 0,
+					totalTokens: 2,
+					cost: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						total: 0,
+					},
+				},
+				stopReason: "stop",
+				timestamp: msgTime,
+			});
 
-		const sessions = await SessionStore.list("/tmp", dirname(filePath));
-		const s = sessions.find((x) => x.path === filePath);
-		expect(s).toBeDefined();
-		expect(s!.modified.getTime()).toBe(msgTime);
-		expect(s!.modified.getTime()).not.toBe(before.mtime.getTime());
-	});
+			const sessions = await SessionStore.list("/tmp", dirname(filePath));
+			const s = sessions.find((x) => x.path === filePath);
+			expect(s).toBeDefined();
+			expect(s!.modified.getTime()).toBe(msgTime);
+			expect(s!.modified.getTime()).not.toBe(before.mtime.getTime());
+		},
+	);
 });
