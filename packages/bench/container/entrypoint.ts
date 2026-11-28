@@ -1,3 +1,5 @@
+// ENTRYPOINT ------------------------------------------------------------------
+
 import { spawnSync } from "node:child_process";
 import {
 	chmodSync,
@@ -6,16 +8,28 @@ import {
 	existsSync,
 	lstatSync,
 	mkdirSync,
-	readFileSync,
 	readdirSync,
+	readFileSync,
 	statSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+	ENV_ARTIFACT_GID,
+	ENV_ARTIFACT_UID,
+	ENV_CONTAINER,
+	ENV_SANDBOX_GID,
+	ENV_SANDBOX_UID,
+	ENV_VARIANT,
+} from "../src/env.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const variant = process.env.GAMA_EVAL_VARIANT;
+const variant = process.env[ENV_VARIANT];
+
+// parse id
 
 function parseId(name: string): number {
 	const value = Number(process.env[name]);
@@ -25,19 +39,33 @@ function parseId(name: string): number {
 	return value;
 }
 
-const sandboxUid = parseId("GAMA_EVAL_SANDBOX_UID");
-const sandboxGid = parseId("GAMA_EVAL_SANDBOX_GID");
+const sandboxUid = parseId(ENV_SANDBOX_UID);
+const sandboxGid = parseId(ENV_SANDBOX_GID);
 
-function assertDirectoryEntries(path: string, expectedEntries: readonly string[]): void {
+// directory entries
+
+function assertDirectoryEntries(
+	path: string,
+	expectedEntries: readonly string[],
+): void {
 	const actual = readdirSync(path).sort();
 	const expected = [...expectedEntries].sort();
 	if (JSON.stringify(actual) !== JSON.stringify(expected)) {
-		throw new Error(`Unexpected eval image contents in ${path}: ${actual.join(", ")}`);
+		throw new Error(
+			`Unexpected eval image contents in ${path}: ${actual.join(", ")}`,
+		);
 	}
 }
 
+// assert workspace
+
 function assertWorkspace(): void {
-	assertDirectoryEntries("/repo", ["node_modules", "package.json", "packages", "vitest.base.ts"]);
+	assertDirectoryEntries("/repo", [
+		"node_modules",
+		"package.json",
+		"packages",
+		"vitest.base.ts",
+	]);
 	assertDirectoryEntries("/repo/packages", ["bench"]);
 	assertDirectoryEntries("/repo/packages/bench", [
 		"container",
@@ -56,13 +84,20 @@ function assertWorkspace(): void {
 	for (const packageName of readdirSync(internalScope)) {
 		if (packageName === "gama-harness") continue;
 		const packageDirectory = join(internalScope, packageName);
-		for (const entry of readdirSync(packageDirectory, { withFileTypes: true })) {
+		for (const entry of readdirSync(packageDirectory, {
+			withFileTypes: true,
+		})) {
 			if (
-				(entry.isDirectory() && ["docs", "examples", "src", "test", "tests"].includes(entry.name)) ||
-				(entry.isFile() && /^(?:readme|changelog)(?:\..+)?$/i.test(entry.name))
+				(entry.isDirectory() &&
+					["docs", "examples", "src", "test", "tests"].includes(
+						entry.name,
+					)) ||
+				(entry.isFile() &&
+					/^(?:readme|changelog)(?:\..+)?$/i.test(entry.name))
 			) {
 				throw new Error(
-					`Internal dependency documentation is model-visible: ${packageName}/${entry.name}`,
+					`Internal dependency documentation is model-visible: ` +
+						`${packageName}/${entry.name}`,
 				);
 			}
 		}
@@ -75,7 +110,8 @@ function assertWorkspace(): void {
 		}
 		return;
 	}
-	if (variant !== "with_docs") throw new Error("Eval image has no valid GAMA_EVAL_VARIANT.");
+	if (variant !== "with_docs")
+		throw new Error("Eval image has no valid GAMA_EVAL_VARIANT.");
 	for (const path of [
 		join(codingAgentDir, "README.md"),
 		join(codingAgentDir, "CHANGELOG.md"),
@@ -89,6 +125,8 @@ function assertWorkspace(): void {
 	}
 }
 
+// empty check
+
 function assertNonEmptyDirectory(path: string): void {
 	const stats = statSync(path);
 	if (!stats.isDirectory() || readdirSync(path).length === 0) {
@@ -96,20 +134,29 @@ function assertNonEmptyDirectory(path: string): void {
 	}
 }
 
+// chown tree
+
 function chownTree(path: string, uid: number, gid: number): void {
 	const stats = lstatSync(path);
 	if (stats.isDirectory() && !stats.isSymbolicLink()) {
-		for (const entry of readdirSync(path)) chownTree(join(path, entry), uid, gid);
+		for (const entry of readdirSync(path))
+			chownTree(join(path, entry), uid, gid);
 	}
 	chownSync(path, uid, gid);
 }
 
+// root only
+
 function assertRootOnly(path: string): void {
 	const stats = statSync(path);
 	if (stats.uid !== 0 || (stats.mode & 0o077) !== 0) {
-		throw new Error(`Evaluator source must be readable only by root: ${path}`);
+		throw new Error(
+			`Evaluator source must be readable only by root: ${path}`,
+		);
 	}
 }
+
+// sandbox cannot
 
 function assertSandboxCannotRead(path: string): void {
 	const method = statSync(path).isDirectory() ? "readdirSync" : "readFileSync";
@@ -120,7 +167,9 @@ function assertSandboxCannotRead(path: string): void {
 		stdio: "ignore",
 	});
 	if (probe.status === 0) {
-		throw new Error(`The model-facing user can read evaluator source: ${path}`);
+		throw new Error(
+			`The model-facing user can read evaluator source: ${path}`,
+		);
 	}
 }
 
@@ -137,9 +186,15 @@ for (const path of [
 	assertSandboxCannotRead(path);
 }
 
-const codingAgentEntry = fileURLToPath(import.meta.resolve("@huranth/gama-harness"));
-if (codingAgentEntry !== "/repo/node_modules/@huranth/gama-harness/dist/index.js") {
-	throw new Error(`Eval does not resolve gama-harness from dist: ${codingAgentEntry}`);
+const codingAgentEntry = fileURLToPath(
+	import.meta.resolve("@huranth/gama-harness"),
+);
+if (
+	codingAgentEntry !== "/repo/node_modules/@huranth/gama-harness/dist/index.js"
+) {
+	throw new Error(
+		`Eval does not resolve gama-harness from dist: ${codingAgentEntry}`,
+	);
 }
 
 const agentDir = "/tmp/gama-eval-host-agent";
@@ -153,16 +208,22 @@ chownTree("/artifacts", sandboxUid, sandboxGid);
 process.env.HOME = "/tmp/gama-eval-bootstrap";
 process.env.USERPROFILE = process.env.HOME;
 process.env.GAMA_CODING_AGENT_DIR = agentDir;
-process.env.GAMA_EVAL_CONTAINER = "1";
+process.env[ENV_CONTAINER] = "1";
 process.umask(0o022);
 
 const require = createRequire(import.meta.url);
-const vitestCli = resolve(dirname(require.resolve("vitest/package.json")), "vitest.mjs");
+const vitestCli = resolve(
+	dirname(require.resolve("vitest/package.json")),
+	"vitest.mjs",
+);
 const inputArgs = process.argv.slice(2);
 const discover = inputArgs.includes("--discover");
 const vitestArgs = inputArgs.filter((argument) => argument !== "--discover");
-const evalFiles = vitestArgs.filter((argument) => argument.endsWith(".eval.ts"));
-if (evalFiles.length === 0) throw new Error("The container runner requires an explicit eval file.");
+const evalFiles = vitestArgs.filter((argument) =>
+	argument.endsWith(".eval.ts"),
+);
+if (evalFiles.length === 0)
+	throw new Error("The container runner requires an explicit eval file.");
 
 for (const evalFile of evalFiles) {
 	assertRootOnly(evalFile);
@@ -195,9 +256,13 @@ const result = spawnSync(process.execPath, commandArgs, {
 });
 if (result.error) throw result.error;
 
-const artifactUid = process.env.GAMA_EVAL_ARTIFACT_UID;
-const artifactGid = process.env.GAMA_EVAL_ARTIFACT_GID;
+const artifactUid = process.env[ENV_ARTIFACT_UID];
+const artifactGid = process.env[ENV_ARTIFACT_GID];
 if (artifactUid !== undefined && artifactGid !== undefined) {
-	chownTree("/artifacts", parseId("GAMA_EVAL_ARTIFACT_UID"), parseId("GAMA_EVAL_ARTIFACT_GID"));
+	chownTree(
+		"/artifacts",
+		parseId(ENV_ARTIFACT_UID),
+		parseId(ENV_ARTIFACT_GID),
+	);
 }
 process.exit(result.status ?? 1);

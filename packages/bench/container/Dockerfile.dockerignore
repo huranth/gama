@@ -1,3 +1,5 @@
+# DOCKER IGNORE ----
+
 .git
 **/.eval
 **/node_modules

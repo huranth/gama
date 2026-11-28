@@ -1,3 +1,5 @@
+// VITEST CONFIG ---------------------------------------------------------------
+
 import { defineConfig, mergeConfig } from "vitest/config";
 import baseConfig, { workspaceSourcePaths } from "../../vitest.base.ts";
 

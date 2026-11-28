@@ -1,5 +1,8 @@
+// VITEST EVALS ----------------------------------------------------------------
+
 import { defineConfig, mergeConfig } from "vitest/config";
 import baseConfig, { workspaceSourcePaths } from "../../vitest.base.ts";
+import { ENV_CONTAINER } from "./src/env.ts";
 
 const evalConfig = defineConfig({
 		test: {
@@ -49,6 +52,8 @@ const localConfig = mergeConfig(
 );
 
 const config =
-	process.env.GAMA_EVAL_CONTAINER === "1" ? evalConfig : mergeConfig(localConfig, evalConfig);
+	process.env[ENV_CONTAINER] === "1"
+		? evalConfig
+		: mergeConfig(localConfig, evalConfig);
 
 export default config;

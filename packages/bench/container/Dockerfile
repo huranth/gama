@@ -1,7 +1,7 @@
+# DOCKERFILE ----
+
 FROM node:24-slim AS builder
 WORKDIR /work
-# Build against an ephemeral repository mount. Only outputs staged under
-# /opt/evaluator persist; node_modules and dist created in /repo are discarded.
 RUN --mount=type=bind,source=.,target=/repo,rw \
     --mount=type=cache,target=/root/.npm \
     cd /repo \
@@ -9,8 +9,6 @@ RUN --mount=type=bind,source=.,target=/repo,rw \
     && npm run build:offline \
     && node packages/bench/container/install-runtime.mjs /opt/evaluator
 
-# Both variants use the same installed runtime. The control removes only the
-# coding-agent documentation whose effect the experiment measures.
 FROM builder AS without-docs-install
 RUN rm -rf \
     /opt/evaluator/install/node_modules/@huranth/gama-harness/README.md \
@@ -21,9 +19,6 @@ RUN rm -rf \
 FROM node:24-slim AS evaluator
 COPY --from=builder /opt/evaluator/root /repo
 WORKDIR /repo/packages/bench
-# Vitest starts as root so it can load evaluator code. Before prompting the
-# model, the harness permanently drops to UID 65532. Keep evaluator sources
-# root-only so model tools and generated code cannot inspect judges or fixtures.
 RUN chmod -R go-rwx \
       /repo/packages/bench/src \
       /repo/packages/bench/evals \
