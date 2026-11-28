@@ -1,3 +1,5 @@
+// RESOURCE SCAN ---------------------------------------------------------------
+
 import {
 	chmodSync,
 	existsSync,
@@ -9,29 +11,57 @@ import {
 	statSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+	basename,
+	dirname,
+	isAbsolute,
+	join,
+	relative,
+	resolve,
+	sep,
+} from "node:path";
 import ignore from "ignore";
 import { minimatch } from "minimatch";
 import { valid, validRange } from "semver";
-import { toPosixPath } from "../utils/paths.ts";
-import { readGamaManifest } from "./gama-manifest.ts";
+import { BRAND } from "../config.ts";
+import { PRIVATE_DIR_MODE } from "../utils/mode.ts";
+import { isPathWithin, toPosixPath } from "../utils/paths.ts";
+import { resolveExtensionEntries } from "./gama-manifest.ts";
+import { isTruthyEnvFlag } from "./ping.ts";
 import type { PathMetadata } from "./pkg/types.ts";
 
 export { toPosixPath };
 
+// TYPES -----------------------------------------------------------------------
+
 export type ResourceType = "extensions" | "skills" | "prompts" | "themes";
+
+// ignore matcher
 
 export type IgnoreMatcher = ReturnType<typeof ignore>;
 
+// discovery mode
+
 export type SkillDiscoveryMode = "gama" | "agents";
 
-export const NETWORK_TIMEOUT_MS = 10000;
+// CONSTANTS -------------------------------------------------------------------
+
+export const NETWORK_TIMEOUT_MS = 10_000;
+
+const TEMP_DIR_MODE = PRIVATE_DIR_MODE;
+
+export const SKILL_FILE = "SKILL.md";
 
 export const UPDATE_CHECK_CONCURRENCY = 4;
 
 export const GIT_UPDATE_CONCURRENCY = 4;
 
-export const RESOURCE_TYPES: ResourceType[] = ["extensions", "skills", "prompts", "themes"];
+export const RESOURCE_TYPES: ResourceType[] = [
+	"extensions",
+	"skills",
+	"prompts",
+	"themes",
+];
 
 export const FILE_PATTERNS: Record<ResourceType, RegExp> = {
 	extensions: /\.(ts|js)$/,
@@ -42,10 +72,6 @@ export const FILE_PATTERNS: Record<ResourceType, RegExp> = {
 
 export const IGNORE_FILE_NAMES = [".gitignore", ".ignore", ".fdignore"];
 
-// Entry files
-const ENTRY_FILES = ["index.ts", "index.js"];
-
-// Precedence
 const RANK_BUILTIN = 5;
 
 const RANK_PACKAGE = 4;
@@ -58,24 +84,38 @@ const RANK_LOCAL = 0;
 
 const RANK_OTHER = 1;
 
+// pattern kind
+
 type PatternKind = "include" | "exclude" | "forceInclude" | "forceExclude";
+
+// pattern
 
 interface Pattern {
 	kind: PatternKind;
 	target: string;
 }
 
+// read pattern
+
 function readPattern(raw: string): Pattern {
 	if (raw.startsWith("!")) return { kind: "exclude", target: raw.slice(1) };
-	if (raw.startsWith("+")) return { kind: "forceInclude", target: raw.slice(1) };
-	if (raw.startsWith("-")) return { kind: "forceExclude", target: raw.slice(1) };
+	if (raw.startsWith("+"))
+		return { kind: "forceInclude", target: raw.slice(1) };
+	if (raw.startsWith("-"))
+		return { kind: "forceExclude", target: raw.slice(1) };
 
 	return { kind: "include", target: raw };
 }
 
+// targets of
+
 function targetsOf(patterns: Pattern[], kind: PatternKind): string[] {
-	return patterns.filter((item) => item.kind === kind).map((item) => item.target);
+	return patterns
+		.filter((item) => item.kind === kind)
+		.map((item) => item.target);
 }
+
+// compare text
 
 function compareText(a: string, b: string): number {
 	if (a < b) return -1;
@@ -83,12 +123,16 @@ function compareText(a: string, b: string): number {
 	return 0;
 }
 
+// temp folder
+
 export function getExtensionTempFolder(agentDir: string): string {
 	const tempFolder = join(agentDir, "tmp", "extensions");
-	mkdirSync(tempFolder, { recursive: true, mode: 0o700 });
-	chmodSync(tempFolder, 0o700);
+	mkdirSync(tempFolder, { recursive: true, mode: TEMP_DIR_MODE });
+	chmodSync(tempFolder, TEMP_DIR_MODE);
 	return tempFolder;
 }
+
+// SCANNING --------------------------------------------------------------------
 
 export function collectFiles(
 	dir: string,
@@ -107,41 +151,71 @@ export function collectFiles(
 	);
 }
 
+// skill entries
+
 export function collectSkillEntries(
 	dir: string,
 	mode: SkillDiscoveryMode,
 	ignoreMatcher?: IgnoreMatcher,
 	rootDir?: string,
 ): string[] {
-	return collectSkillEntriesInternal(dir, mode, ignoreMatcher, rootDir, new Set());
+	return collectSkillEntriesInternal(
+		dir,
+		mode,
+		ignoreMatcher,
+		rootDir,
+		new Set(),
+	);
 }
 
-export function collectAutoSkillEntries(dir: string, mode: SkillDiscoveryMode): string[] {
+// skill entries
+
+export function collectAutoSkillEntries(
+	dir: string,
+	mode: SkillDiscoveryMode,
+): string[] {
 	return collectSkillEntries(dir, mode);
 }
+
+// npm version
 
 export function isExactNpmVersion(version: string | undefined): boolean {
 	return valid(version ?? "") !== null;
 }
 
-export function getNpmVersionRange(version: string | undefined): string | undefined {
+// version range
+
+export function getNpmVersionRange(
+	version: string | undefined,
+): string | undefined {
 	return version ? (validRange(version) ?? undefined) : undefined;
 }
+
+// home dir
 
 export function getHomeDir(): string {
 	return getEnv().HOME || homedir();
 }
 
+// glob pattern
+
 export function hasGlobPattern(s: string): boolean {
 	return s.includes("*") || s.includes("?");
 }
 
+// inside root
+
 function isInsideRoot(root: string, path: string): boolean {
 	const rel = relative(root, path);
-	if (isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`)) return false;
+	if (isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`))
+		return false;
 
-	return rel.split(sep).every((segment) => segment !== ".." && !segment.startsWith("."));
+	return rel
+		.split(sep)
+		.every((segment) => segment !== ".." && !segment.startsWith("."));
 }
+
+// package glob
 
 export function expandPackageGlob(pattern: string, root: string): string[] {
 	return globSync(pattern, { cwd: root })
@@ -150,24 +224,34 @@ export function expandPackageGlob(pattern: string, root: string): string[] {
 		.sort(compareText);
 }
 
+// exact pattern
+
 export function normalizeExactPattern(pattern: string): string {
 	const normalized =
-		pattern.startsWith("./") || pattern.startsWith(".\\") ? pattern.slice(2) : pattern;
+		pattern.startsWith("./") || pattern.startsWith(".\\")
+			? pattern.slice(2)
+			: pattern;
 	return toPosixPath(normalized);
 }
+
+// override pattern
 
 export function isOverridePattern(s: string): boolean {
 	return s.startsWith("!") || s.startsWith("+") || s.startsWith("-");
 }
 
-// Loop guard
-export function markDirectoryVisited(path: string, visited: Set<string>): boolean {
+// directory visited
+
+export function markDirectoryVisited(
+	path: string,
+	visited: Set<string>,
+): boolean {
 	let key = path;
 
 	try {
 		key = realpathSync(path);
 	} catch {
-		// Raw fallback
+		// best effort
 	}
 
 	if (visited.has(key)) return false;
@@ -177,18 +261,19 @@ export function markDirectoryVisited(path: string, visited: Set<string>): boolea
 	return true;
 }
 
+// READER ----------------------------------------------------------------------
+
 export function getOverridePatterns(entries: string[]): string[] {
 	return entries.filter(isOverridePattern);
 }
 
+// mode enabled
+
 export function isOfflineModeEnabled(): boolean {
-	const value = process.env.GAMA_OFFLINE;
-	if (!value) return false;
-
-	const normalized = value.toLowerCase();
-
-	return normalized === "1" || normalized === "true" || normalized === "yes";
+	return isTruthyEnvFlag(process.env[BRAND.env.offline]);
 }
+
+// precedence rank
 
 export function resourcePrecedenceRank(m: PathMetadata): number {
 	if (m.source === "builtin") return RANK_BUILTIN;
@@ -200,6 +285,8 @@ export function resourcePrecedenceRank(m: PathMetadata): number {
 	return scopeBase + sourceRank;
 }
 
+// PATTERNS --------------------------------------------------------------------
+
 export function isPattern(s: string): boolean {
 	return (
 		s.startsWith("!") ||
@@ -210,7 +297,12 @@ export function isPattern(s: string): boolean {
 	);
 }
 
-export function splitPatterns(entries: string[]): { plain: string[]; patterns: string[] } {
+// split patterns
+
+export function splitPatterns(entries: string[]): {
+	plain: string[];
+	patterns: string[];
+} {
 	const plain: string[] = [];
 	const patterns: string[] = [];
 	for (const entry of entries) {
@@ -223,7 +315,12 @@ export function splitPatterns(entries: string[]): { plain: string[]; patterns: s
 	return { plain, patterns };
 }
 
-export function collectResourceFiles(dir: string, resourceType: ResourceType): string[] {
+// resource files
+
+export function collectResourceFiles(
+	dir: string,
+	resourceType: ResourceType,
+): string[] {
 	if (resourceType === "skills") {
 		return collectSkillEntries(dir, "gama");
 	}
@@ -233,7 +330,13 @@ export function collectResourceFiles(dir: string, resourceType: ResourceType): s
 	return collectFiles(dir, FILE_PATTERNS[resourceType]);
 }
 
-export function addIgnoreRules(ig: IgnoreMatcher, dir: string, rootDir: string): void {
+// ignore rules
+
+export function addIgnoreRules(
+	ig: IgnoreMatcher,
+	dir: string,
+	rootDir: string,
+): void {
 	const relativeDir = relative(rootDir, dir);
 	const prefix = relativeDir ? `${toPosixPath(relativeDir)}/` : "";
 
@@ -249,10 +352,12 @@ export function addIgnoreRules(ig: IgnoreMatcher, dir: string, rootDir: string):
 
 			if (patterns.length > 0) ig.add(patterns);
 		} catch {
-			// Unreadable ignore
+			// best effort
 		}
 	}
 }
+
+// READER ----------------------------------------------------------------------
 
 export function findGitRepoRoot(startDir: string): string | null {
 	let dir = resolve(startDir);
@@ -266,6 +371,8 @@ export function findGitRepoRoot(startDir: string): string | null {
 		dir = parent;
 	}
 }
+
+// get env
 
 export function getEnv(): NodeJS.ProcessEnv {
 	if (process.platform !== "linux" || Object.keys(process.env).length > 0) {
@@ -286,9 +393,12 @@ export function getEnv(): NodeJS.ProcessEnv {
 
 		return env;
 	} catch {
+		// no environ
 		return process.env;
 	}
 }
+
+// MATH ------------------------------------------------------------------------
 
 export function collectAncestorAgentsSkillDirs(startDir: string): string[] {
 	const skillDirs: string[] = [];
@@ -310,7 +420,13 @@ export function collectAncestorAgentsSkillDirs(startDir: string): string[] {
 	return skillDirs;
 }
 
-export function matchesAnyPattern(filePath: string, patterns: string[], baseDir: string): boolean {
+// HELPERS ---------------------------------------------------------------------
+
+export function matchesAnyPattern(
+	filePath: string,
+	patterns: string[],
+	baseDir: string,
+): boolean {
 	const rel = toPosixPath(relative(baseDir, filePath));
 	const name = basename(filePath);
 	const filePathPosix = toPosixPath(filePath);
@@ -334,6 +450,8 @@ export function matchesAnyPattern(filePath: string, patterns: string[], baseDir:
 	});
 }
 
+// exact pattern
+
 export function matchesAnyExactPattern(
 	filePath: string,
 	patterns: string[],
@@ -354,6 +472,8 @@ export function matchesAnyExactPattern(
 	});
 }
 
+// GUARDS ----------------------------------------------------------------------
+
 export function isEnabledByOverrides(
 	filePath: string,
 	patterns: string[],
@@ -366,16 +486,25 @@ export function isEnabledByOverrides(
 
 	let enabled = true;
 
-	if (excludes.length > 0 && matchesAnyPattern(filePath, excludes, baseDir)) enabled = false;
-	if (forceIncludes.length > 0 && matchesAnyExactPattern(filePath, forceIncludes, baseDir)) {
+	if (excludes.length > 0 && matchesAnyPattern(filePath, excludes, baseDir))
+		enabled = false;
+	if (
+		forceIncludes.length > 0 &&
+		matchesAnyExactPattern(filePath, forceIncludes, baseDir)
+	) {
 		enabled = true;
 	}
-	if (forceExcludes.length > 0 && matchesAnyExactPattern(filePath, forceExcludes, baseDir)) {
+	if (
+		forceExcludes.length > 0 &&
+		matchesAnyExactPattern(filePath, forceExcludes, baseDir)
+	) {
 		enabled = false;
 	}
 
 	return enabled;
 }
+
+// disabled patterns
 
 export function applyAutoloadDisabledPatterns(
 	allPaths: string[],
@@ -401,7 +530,12 @@ export function applyAutoloadDisabledPatterns(
 	return result;
 }
 
-export function prefixIgnorePattern(line: string, prefix: string): string | null {
+// ignore pattern
+
+export function prefixIgnorePattern(
+	line: string,
+	prefix: string,
+): string | null {
 	const trimmed = line.trim();
 	if (!trimmed) return null;
 	if (trimmed.startsWith("#") && !trimmed.startsWith("\\#")) return null;
@@ -424,40 +558,9 @@ export function prefixIgnorePattern(line: string, prefix: string): string | null
 	return negated ? `!${prefixed}` : prefixed;
 }
 
-function isInsideDirectory(root: string, candidate: string): boolean {
-	try {
-		const rel = relative(realpathSync(root), realpathSync(candidate));
-		return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
-	} catch {
-		return false;
-	}
-}
+// MATH ------------------------------------------------------------------------
 
-export function resolveExtensionEntries(dir: string): string[] | null {
-	const packageJsonPath = join(dir, "package.json");
-	if (existsSync(packageJsonPath)) {
-		const manifest = readGamaManifest(packageJsonPath);
-		if (manifest?.extensions?.length) {
-			const entries: string[] = [];
-			for (const extPath of manifest.extensions) {
-				const resolvedExtPath = resolve(dir, extPath);
-				if (isInsideDirectory(dir, resolvedExtPath) && existsSync(resolvedExtPath)) {
-					entries.push(resolvedExtPath);
-				}
-			}
-			if (entries.length > 0) {
-				return entries;
-			}
-		}
-	}
-
-	for (const name of ENTRY_FILES) {
-		const entryPath = join(dir, name);
-		if (isInsideDirectory(dir, entryPath) && existsSync(entryPath)) return [entryPath];
-	}
-
-	return null;
-}
+// auto entries
 
 function collectAutoEntries(dir: string, extension: string): string[] {
 	const entries: string[] = [];
@@ -480,6 +583,7 @@ function collectAutoEntries(dir: string, extension: string): string[] {
 				try {
 					isFile = statSync(fullPath).isFile();
 				} catch {
+					// bad link
 					continue;
 				}
 			}
@@ -490,19 +594,25 @@ function collectAutoEntries(dir: string, extension: string): string[] {
 			if (isFile && entry.name.endsWith(extension)) entries.push(fullPath);
 		}
 	} catch {
-		// Unreadable dir
+		// best effort
 	}
 
 	return entries;
 }
 
+// prompt entries
+
 export function collectAutoPromptEntries(dir: string): string[] {
 	return collectAutoEntries(dir, ".md");
 }
 
+// theme entries
+
 export function collectAutoThemeEntries(dir: string): string[] {
 	return collectAutoEntries(dir, ".json");
 }
+
+// apply patterns
 
 export function applyPatterns(
 	allPaths: string[],
@@ -518,22 +628,31 @@ export function applyPatterns(
 	const result =
 		includes.length === 0
 			? new Set(allPaths)
-			: new Set(allPaths.filter((filePath) => matchesAnyPattern(filePath, includes, baseDir)));
+			: new Set(
+					allPaths.filter((filePath) =>
+						matchesAnyPattern(filePath, includes, baseDir),
+					),
+				);
 
 	for (const filePath of allPaths) {
-		if (matchesAnyPattern(filePath, excludes, baseDir)) result.delete(filePath);
+		if (matchesAnyPattern(filePath, excludes, baseDir))
+			result.delete(filePath);
 	}
 
 	for (const filePath of allPaths) {
-		if (matchesAnyExactPattern(filePath, forceIncludes, baseDir)) result.add(filePath);
+		if (matchesAnyExactPattern(filePath, forceIncludes, baseDir))
+			result.add(filePath);
 	}
 
 	for (const filePath of allPaths) {
-		if (matchesAnyExactPattern(filePath, forceExcludes, baseDir)) result.delete(filePath);
+		if (matchesAnyExactPattern(filePath, forceExcludes, baseDir))
+			result.delete(filePath);
 	}
 
 	return result;
 }
+
+// extension entries
 
 export function collectAutoExtensionEntries(dir: string): string[] {
 	const entries: string[] = [];
@@ -558,12 +677,13 @@ export function collectAutoExtensionEntries(dir: string): string[] {
 			let isFile = entry.isFile();
 
 			if (entry.isSymbolicLink()) {
-				if (!isInsideDirectory(dir, fullPath)) continue;
+				if (!isPathWithin(fullPath, dir, { realpath: true })) continue;
 				try {
 					const stats = statSync(fullPath);
 					isDir = stats.isDirectory();
 					isFile = stats.isFile();
 				} catch {
+					// bad link
 					continue;
 				}
 			}
@@ -572,7 +692,10 @@ export function collectAutoExtensionEntries(dir: string): string[] {
 			const ignorePath = isDir ? `${relPath}/` : relPath;
 			if (ig.ignores(ignorePath)) continue;
 
-			if (isFile && (entry.name.endsWith(".ts") || entry.name.endsWith(".js"))) {
+			if (
+				isFile &&
+				(entry.name.endsWith(".ts") || entry.name.endsWith(".js"))
+			) {
 				entries.push(fullPath);
 			} else if (isDir) {
 				const resolvedEntries = resolveExtensionEntries(fullPath);
@@ -582,11 +705,13 @@ export function collectAutoExtensionEntries(dir: string): string[] {
 			}
 		}
 	} catch {
-		// Unreadable dir
+		// best effort
 	}
 
 	return entries;
 }
+
+// files internal
 
 function collectFilesInternal(
 	dir: string,
@@ -614,12 +739,13 @@ function collectFilesInternal(
 			let isFile = entry.isFile();
 
 			if (entry.isSymbolicLink()) {
-				if (!isInsideDirectory(root, fullPath)) continue;
+				if (!isPathWithin(fullPath, root, { realpath: true })) continue;
 				try {
 					const stats = statSync(fullPath);
 					isDir = stats.isDirectory();
 					isFile = stats.isFile();
 				} catch {
+					// bad link
 					continue;
 				}
 				if (isDir && !markDirectoryVisited(fullPath, visited)) continue;
@@ -631,18 +757,27 @@ function collectFilesInternal(
 
 			if (isDir) {
 				files.push(
-					...collectFilesInternal(fullPath, filePattern, skipNodeModules, ig, root, visited),
+					...collectFilesInternal(
+						fullPath,
+						filePattern,
+						skipNodeModules,
+						ig,
+						root,
+						visited,
+					),
 				);
 			} else if (isFile && filePattern.test(entry.name)) {
 				files.push(fullPath);
 			}
 		}
 	} catch {
-		// Unreadable dir
+		// best effort
 	}
 
 	return files;
 }
+
+// entries internal
 
 function collectSkillEntriesInternal(
 	dir: string,
@@ -662,17 +797,18 @@ function collectSkillEntriesInternal(
 		const dirEntries = readdirSync(dir, { withFileTypes: true });
 
 		for (const entry of dirEntries) {
-			if (entry.name !== "SKILL.md") {
+			if (entry.name !== SKILL_FILE) {
 				continue;
 			}
 
 			const fullPath = join(dir, entry.name);
 			let isFile = entry.isFile();
 			if (entry.isSymbolicLink()) {
-				if (!isInsideDirectory(root, fullPath)) continue;
+				if (!isPathWithin(fullPath, root, { realpath: true })) continue;
 				try {
 					isFile = statSync(fullPath).isFile();
 				} catch {
+					// bad link
 					continue;
 				}
 			}
@@ -693,12 +829,13 @@ function collectSkillEntriesInternal(
 			let isFile = entry.isFile();
 
 			if (entry.isSymbolicLink()) {
-				if (!isInsideDirectory(root, fullPath)) continue;
+				if (!isPathWithin(fullPath, root, { realpath: true })) continue;
 				try {
 					const stats = statSync(fullPath);
 					isDir = stats.isDirectory();
 					isFile = stats.isFile();
 				} catch {
+					// bad link
 					continue;
 				}
 				if (isDir && !markDirectoryVisited(fullPath, visited)) continue;
@@ -709,7 +846,8 @@ function collectSkillEntriesInternal(
 				isFile &&
 				entry.name.endsWith(".md") &&
 				!ig.ignores(relPath) &&
-				((mode === "gama" && dir === root) || (mode === "agents" && dir !== root));
+				((mode === "gama" && dir === root) ||
+					(mode === "agents" && dir !== root));
 			if (shouldIncludeMarkdownFile) {
 				entries.push(fullPath);
 				continue;
@@ -718,20 +856,24 @@ function collectSkillEntriesInternal(
 			if (!isDir) continue;
 			if (ig.ignores(`${relPath}/`)) continue;
 
-			entries.push(...collectSkillEntriesInternal(fullPath, mode, ig, root, visited));
+			entries.push(
+				...collectSkillEntriesInternal(fullPath, mode, ig, root, visited),
+			);
 		}
 	} catch {
-		// Unreadable dir
+		// best effort
 	}
 
 	return entries;
 }
 
+// parent paths
+
 function getSkillParentPaths(
 	filePath: string,
 	baseDir: string,
 ): { rel: string; name: string; posix: string } | undefined {
-	if (basename(filePath) !== "SKILL.md") return undefined;
+	if (basename(filePath) !== SKILL_FILE) return undefined;
 
 	const parentDir = dirname(filePath);
 

@@ -1,3 +1,5 @@
+// ROSTER ----------------------------------------------------------------------
+
 import type {
 	Api,
 	AssistantImages,
@@ -25,11 +27,14 @@ import type {
 	ProviderHeaders,
 	ReplyStream,
 } from "@huranth/gama-ai";
+import { AUTH_HEADER_REQUIRES_KEY } from "./auth-guidance.ts";
 import type { VirtualModelDefinition } from "./fake-models.ts";
 import type { ModelHub } from "./model-run.ts";
 import type { AuthStatus, ProviderConfigInput } from "./provider-composer.ts";
 
 export type { ProviderConfigInput } from "./provider-composer.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 export type ResolvedRequestAuth =
 	| {
@@ -41,7 +46,11 @@ export type ResolvedRequestAuth =
 	  }
 	| { ok: false; error: string };
 
+// API -------------------------------------------------------------------------
+
 export { clearApiKeyCache } from "./provider-composer.ts";
+
+// REGISTRY --------------------------------------------------------------------
 
 export class ModelRegistry {
 	private readonly runtime: ModelHub;
@@ -165,13 +174,17 @@ export class ModelRegistry {
 		try {
 			return (await this.runtime.getAuth(provider))?.auth.apiKey;
 		} catch {
+			// no key
 			return undefined;
 		}
 	}
 
 	registerProvider(provider: Provider): void;
 	registerProvider(providerName: string, config: ProviderConfigInput): void;
-	registerProvider(providerOrName: Provider | string, config?: ProviderConfigInput): void {
+	registerProvider(
+		providerOrName: Provider | string,
+		config?: ProviderConfigInput,
+	): void {
 		if (typeof providerOrName === "string") {
 			if (!config) {
 				throw new Error("Provider config required");
@@ -196,7 +209,9 @@ export class ModelRegistry {
 		this.runtime.unregisterVirtualModel(providerName, id);
 	}
 
-	getRegisteredProviderConfig(providerName: string): ProviderConfigInput | undefined {
+	getRegisteredProviderConfig(
+		providerName: string,
+	): ProviderConfigInput | undefined {
 		return this.runtime.getRegisteredProviderConfig(providerName);
 	}
 
@@ -213,10 +228,14 @@ export class ModelRegistry {
 			const resolution = await this.runtime.getAuth(model);
 
 			if (!resolution) {
-				const compatibility = this.runtime.getCompatibilityRequestConfig(model);
+				const compatibility =
+					this.runtime.getCompatibilityRequestConfig(model);
 
 				if (compatibility.authHeader) {
-					return { ok: false, error: `No API key found for "${model.provider}"` };
+					return {
+						ok: false,
+						error: `No API key for "${model.provider}"`,
+					};
 				}
 
 				return { ok: true, headers: compatibility.headers };
@@ -226,20 +245,24 @@ export class ModelRegistry {
 				ok: true,
 				apiKey: resolution.auth.apiKey,
 				headers: resolution.auth.headers,
-				...(resolution.auth.baseUrl ? { baseUrl: resolution.auth.baseUrl } : {}),
+				...(resolution.auth.baseUrl
+					? { baseUrl: resolution.auth.baseUrl }
+					: {}),
 				env: resolution.env,
 			};
 		} catch (error) {
 			const message = readErrorMessage(error);
-			const missingKey = message === "authHeader requires a resolved API key";
+			const missingKey = message === AUTH_HEADER_REQUIRES_KEY;
 
 			return {
 				ok: false,
-				error: missingKey ? `No API key found for "${model.provider}"` : message,
+				error: missingKey ? `No API key for "${model.provider}"` : message,
 			};
 		}
 	}
 }
+
+// READER ----------------------------------------------------------------------
 
 function readErrorMessage(error: unknown): string {
 	const cause = error instanceof Error ? error.cause : undefined;

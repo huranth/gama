@@ -1,10 +1,15 @@
+// PROMPT TEMPLATES ------------------------------------------------------------
+
 import { existsSync, readdirSync, readFileSync, statSync } from "fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "path";
+import { basename, dirname, join, resolve } from "path";
 import { CONFIG_DIR_NAME } from "../config.ts";
+import { errorMessage } from "../utils/errors.ts";
 import { parseFrontmatter } from "../utils/frontmatter.ts";
-import { resolvePath } from "../utils/paths.ts";
+import { isPathWithin, resolvePath } from "../utils/paths.ts";
 import type { ResourceDiagnostic } from "./diagnostics.ts";
 import { createSyntheticSourceInfo, type SourceInfo } from "./origin.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const MIB_BYTES = 1024 * 1024;
 
@@ -15,6 +20,8 @@ const MAX_HINT_CHARS = 60;
 const ARG_PATTERN =
 	/\$\{(\d+|ARGUMENTS|@):-([^}]*)\}|\$\{@:(\d+)(?::(\d+))?\}|\$(ARGUMENTS|@|\d+)/g;
 
+// TEMPLATES -------------------------------------------------------------------
+
 export interface PromptTemplate {
 	name: string;
 	description: string;
@@ -24,6 +31,8 @@ export interface PromptTemplate {
 	filePath: string;
 }
 
+// templates options
+
 export interface LoadPromptTemplatesOptions {
 	cwd: string;
 	agentDir: string;
@@ -31,19 +40,14 @@ export interface LoadPromptTemplatesOptions {
 	includeDefaults: boolean;
 }
 
+// templates result
+
 export interface LoadPromptTemplatesResult {
 	templates: PromptTemplate[];
 	diagnostics: ResourceDiagnostic[];
 }
 
-function isUnderPath(target: string, root: string): boolean {
-	const relativePath = relative(resolve(root), resolve(target));
-
-	if (relativePath === "") return true;
-	if (relativePath === ".." || isAbsolute(relativePath)) return false;
-
-	return !relativePath.startsWith(`..${sep}`);
-}
+// EXPANSION -------------------------------------------------------------------
 
 export function parseCommandArgs(argsString: string): string[] {
 	const args: string[] = [];
@@ -81,17 +85,32 @@ export function parseCommandArgs(argsString: string): string[] {
 	return args;
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function isAllArgs(name: string): boolean {
 	return name === "@" || name === "ARGUMENTS";
 }
 
-function replaceDefault(target: string, fallback: string, args: string[], allArgs: string): string {
+// replace default
+
+function replaceDefault(
+	target: string,
+	fallback: string,
+	args: string[],
+	allArgs: string,
+): string {
 	const value = isAllArgs(target) ? allArgs : args[Number(target) - 1];
 
 	return value ? value : fallback;
 }
 
-function replaceSlice(startText: string, lengthText: string | undefined, args: string[]): string {
+// replace slice
+
+function replaceSlice(
+	startText: string,
+	lengthText: string | undefined,
+	args: string[],
+): string {
 	const start = Math.max(0, Number(startText) - 1);
 	if (!lengthText) return args.slice(start).join(" ");
 
@@ -99,18 +118,29 @@ function replaceSlice(startText: string, lengthText: string | undefined, args: s
 	return args.slice(start, start + length).join(" ");
 }
 
+// replace simple
+
 function replaceSimple(name: string, args: string[], allArgs: string): string {
 	if (isAllArgs(name)) return allArgs;
 
 	return args[Number(name) - 1] ?? "";
 }
 
+// substitute args
+
 export function substituteArgs(content: string, args: string[]): string {
 	const allArgs = args.join(" ");
 
 	return content.replace(
 		ARG_PATTERN,
-		(_match, target: string, fallback: string, start: string, length: string, simple: string) => {
+		(
+			_match,
+			target: string,
+			fallback: string,
+			start: string,
+			length: string,
+			simple: string,
+		) => {
 			if (target) return replaceDefault(target, fallback, args, allArgs);
 			if (start) return replaceSlice(start, length, args);
 
@@ -119,7 +149,12 @@ export function substituteArgs(content: string, args: string[]): string {
 	);
 }
 
-export function expandPromptTemplate(text: string, templates: PromptTemplate[]): string {
+// prompt template
+
+export function expandPromptTemplate(
+	text: string,
+	templates: PromptTemplate[],
+): string {
 	if (!text.startsWith("/")) return text;
 
 	const match = text.match(/^\/([^\s]+)(?:\s+([\s\S]*))?$/);
@@ -134,9 +169,9 @@ export function expandPromptTemplate(text: string, templates: PromptTemplate[]):
 	return substituteArgs(template.content, parseCommandArgs(argsString));
 }
 
-function describeError(error: unknown, fallback: string): string {
-	return error instanceof Error ? error.message : fallback;
-}
+// READER ----------------------------------------------------------------------
+
+// template file
 
 function loadTemplateFromFile(
 	filePath: string,
@@ -161,7 +196,7 @@ function loadTemplateFromFile(
 	} catch (error) {
 		diagnostics.push({
 			type: "warning",
-			message: describeError(error, "failed to read prompt template file"),
+			message: errorMessage(error, "failed to read prompt template file"),
 			path: filePath,
 		});
 
@@ -176,7 +211,7 @@ function loadTemplateFromFile(
 	} catch (error) {
 		diagnostics.push({
 			type: "warning",
-			message: describeError(error, "failed to parse prompt template file"),
+			message: errorMessage(error, "failed to parse prompt template file"),
 			path: filePath,
 		});
 
@@ -200,9 +235,15 @@ function loadTemplateFromFile(
 	};
 }
 
-function readDescription(frontmatter: Record<string, unknown>, body: string): string {
+// read description
+
+function readDescription(
+	frontmatter: Record<string, unknown>,
+	body: string,
+): string {
 	const rawDescription = frontmatter.description;
-	if (typeof rawDescription === "string" && rawDescription) return rawDescription;
+	if (typeof rawDescription === "string" && rawDescription)
+		return rawDescription;
 
 	const firstLine = body.split("\n").find((line) => line.trim());
 	if (!firstLine) return "";
@@ -211,6 +252,8 @@ function readDescription(frontmatter: Record<string, unknown>, body: string): st
 
 	return `${firstLine.slice(0, MAX_HINT_CHARS)}...`;
 }
+
+// templates dir
 
 function loadTemplatesFromDir(
 	dir: string,
@@ -227,30 +270,41 @@ function loadTemplatesFromDir(
 		for (const entry of entries) {
 			const fullPath = join(dir, entry.name);
 			if (!entry.name.endsWith(".md")) continue;
-			if (!isFileEntry(fullPath, entry.isFile(), entry.isSymbolicLink())) continue;
+			if (!isFileEntry(fullPath, entry.isFile(), entry.isSymbolicLink()))
+				continue;
 
-			const result = loadTemplateFromFile(fullPath, getSourceInfo(fullPath, dir));
+			const result = loadTemplateFromFile(
+				fullPath,
+				getSourceInfo(fullPath, dir),
+			);
 			if (result.template) templates.push(result.template);
 
 			diagnostics.push(...result.diagnostics);
 		}
 	} catch {
-		// Unreadable dir
+		// best effort
 	}
 
 	return { templates, diagnostics };
 }
 
-function isFileEntry(fullPath: string, isFile: boolean, isSymbolicLink: boolean): boolean {
+// GUARDS ----------------------------------------------------------------------
+
+function isFileEntry(
+	fullPath: string,
+	isFile: boolean,
+	isSymbolicLink: boolean,
+): boolean {
 	if (!isSymbolicLink) return isFile;
 
 	try {
 		return statSync(fullPath).isFile();
 	} catch {
-		// Broken link
 		return false;
 	}
 }
+
+// LOADING ---------------------------------------------------------------------
 
 export function loadPromptTemplates(
 	options: LoadPromptTemplatesOptions,
@@ -269,8 +323,11 @@ export function loadPromptTemplates(
 	const globalPromptsDir = join(resolvedAgentDir, "prompts");
 	const projectPromptsDir = resolve(resolvedCwd, CONFIG_DIR_NAME, "prompts");
 
-	const getSourceInfo = (resolvedPath: string, baseDir: string): SourceInfo => {
-		if (isUnderPath(resolvedPath, globalPromptsDir)) {
+	const getSourceInfo = (
+		resolvedPath: string,
+		baseDir: string,
+	): SourceInfo => {
+		if (isPathWithin(resolvedPath, globalPromptsDir)) {
 			return createSyntheticSourceInfo(resolvedPath, {
 				source: "local",
 				scope: "user",
@@ -278,7 +335,7 @@ export function loadPromptTemplates(
 			});
 		}
 
-		if (isUnderPath(resolvedPath, projectPromptsDir)) {
+		if (isPathWithin(resolvedPath, projectPromptsDir)) {
 			return createSyntheticSourceInfo(resolvedPath, {
 				source: "local",
 				scope: "project",
@@ -286,7 +343,10 @@ export function loadPromptTemplates(
 			});
 		}
 
-		return createSyntheticSourceInfo(resolvedPath, { source: "local", baseDir });
+		return createSyntheticSourceInfo(resolvedPath, {
+			source: "local",
+			baseDir,
+		});
 	};
 
 	if (includeDefaults) {
@@ -314,7 +374,10 @@ export function loadPromptTemplates(
 			if (!stats.isFile() || !resolvedPath.endsWith(".md")) continue;
 
 			const baseDir = dirname(resolvedPath);
-			const result = loadTemplateFromFile(resolvedPath, getSourceInfo(resolvedPath, baseDir));
+			const result = loadTemplateFromFile(
+				resolvedPath,
+				getSourceInfo(resolvedPath, baseDir),
+			);
 			addResult({
 				templates: result.template ? [result.template] : [],
 				diagnostics: result.diagnostics,
@@ -322,7 +385,7 @@ export function loadPromptTemplates(
 		} catch (error) {
 			diagnostics.push({
 				type: "warning",
-				message: describeError(error, "failed to read prompt template path"),
+				message: errorMessage(error, "failed to read prompt template path"),
 				path: resolvedPath,
 			});
 		}

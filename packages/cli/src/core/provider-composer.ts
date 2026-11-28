@@ -1,3 +1,5 @@
+// PROVIDER COMPOSER -----------------------------------------------------------
+
 import {
 	type AnyModel,
 	type Api,
@@ -23,7 +25,11 @@ import {
 	type TranscriptContext,
 } from "@huranth/gama-ai";
 import { getApiProvider } from "@huranth/gama-ai/compat";
-import { classifierErrorResult, imageErrorResult } from "@huranth/gama-ai/utils/model-operations";
+import {
+	classifierErrorResult,
+	imageErrorResult,
+} from "@huranth/gama-ai/utils/model-operations";
+import { errorMessage as toErrorMessage } from "../utils/errors.ts";
 import {
 	DEFAULT_CONTEXT_WINDOW,
 	DEFAULT_MAX_TOKENS,
@@ -47,6 +53,8 @@ import {
 	resolveHeadersOrThrow,
 } from "./resolve-config-value.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 interface ProviderModelConfigBase {
 	id: string;
 	name: string;
@@ -57,6 +65,8 @@ interface ProviderModelConfigBase {
 	cost: AnyModel["cost"];
 	headers?: Record<string, string>;
 }
+
+// CONFIG ----------------------------------------------------------------------
 
 export interface ProviderChatModelConfig extends ProviderModelConfigBase {
 	type?: "chat";
@@ -70,11 +80,15 @@ export interface ProviderChatModelConfig extends ProviderModelConfigBase {
 	compat?: Model<Api>["compat"];
 }
 
+// model config
+
 export interface ProviderImageModelConfig extends ProviderModelConfigBase {
 	type: "image";
 	api?: ImageApi;
 	output: ("text" | "image")[];
 }
+
+// model config
 
 export interface ProviderClassifierModelConfig extends ProviderModelConfigBase {
 	type: "classifier";
@@ -82,10 +96,14 @@ export interface ProviderClassifierModelConfig extends ProviderModelConfigBase {
 	contextWindow: number;
 }
 
+// model config
+
 export type ProviderModelConfig =
 	| ProviderChatModelConfig
 	| ProviderImageModelConfig
 	| ProviderClassifierModelConfig;
+
+// config input
 
 export interface ProviderConfigInput {
 	name?: string;
@@ -102,8 +120,12 @@ export interface ProviderConfigInput {
 	headers?: Record<string, string>;
 	authHeader?: boolean;
 	models?: ProviderModelConfig[];
-	refreshModels?(context: RefreshModelsContext): Promise<ProviderModelConfig[]>;
+	refreshModels?(
+		context: RefreshModelsContext,
+	): Promise<ProviderModelConfig[]>;
 }
+
+// auth status
 
 export type AuthStatus = {
 	configured: boolean;
@@ -117,18 +139,28 @@ export type AuthStatus = {
 	label?: string;
 };
 
+// request config
+
 export interface CompatibilityRequestConfig {
 	headers?: ProviderHeaders;
 	authHeader: boolean;
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 const DEFAULT_CHAT_API = "openai-completions";
 
 export const clearApiKeyCache = clearConfigValueCache;
 
-function getAllProviderModels(provider: Provider | undefined): readonly AnyModel[] {
+// provider models
+
+function getAllProviderModels(
+	provider: Provider | undefined,
+): readonly AnyModel[] {
 	return provider ? (provider.getAllModels?.() ?? provider.getModels()) : [];
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 function mergeCompat(
 	base: Model<Api>["compat"],
@@ -160,6 +192,8 @@ function mergeCompat(
 	return merged;
 }
 
+// input limits
+
 function mergeInputLimits(
 	base: Model<Api>["inputLimits"],
 	override: ModelsJsonModelOverride["inputLimits"],
@@ -180,7 +214,12 @@ function mergeInputLimits(
 	};
 }
 
-function applyModelOverride(model: Model<Api>, override: ModelsJsonModelOverride): Model<Api> {
+// model override
+
+function applyModelOverride(
+	model: Model<Api>,
+	override: ModelsJsonModelOverride,
+): Model<Api> {
 	return {
 		...model,
 		name: override.name ?? model.name,
@@ -188,7 +227,8 @@ function applyModelOverride(model: Model<Api>, override: ModelsJsonModelOverride
 		thinkingLevelMap: override.thinkingLevelMap
 			? { ...model.thinkingLevelMap, ...override.thinkingLevelMap }
 			: model.thinkingLevelMap,
-		input: (override.input as ("text" | "image")[] | undefined) ?? model.input,
+		input:
+			(override.input as ("text" | "image")[] | undefined) ?? model.input,
 		inputLimits: mergeInputLimits(model.inputLimits, override.inputLimits),
 		cost: override.cost
 			? {
@@ -211,6 +251,8 @@ function applyModelOverride(model: Model<Api>, override: ModelsJsonModelOverride
 	};
 }
 
+// model json
+
 function modelFromJson(
 	providerId: string,
 	definition: ModelsJsonModel,
@@ -221,7 +263,8 @@ function modelFromJson(
 	if (!api) {
 		throw new Error(`Missing API: ${providerId}/${definition.id}`);
 	}
-	const baseUrl = definition.baseUrl ?? providerConfig.baseUrl ?? defaults?.baseUrl;
+	const baseUrl =
+		definition.baseUrl ?? providerConfig.baseUrl ?? defaults?.baseUrl;
 	if (!baseUrl) {
 		throw new Error(`Missing baseUrl: ${providerId}`);
 	}
@@ -246,7 +289,6 @@ function modelFromJson(
 		inputLimits: definition.inputLimits,
 		cost: definition.cost ?? NO_PRICE,
 		promptCache: definition.promptCache,
-		// Defaults
 		contextWindow: definition.contextWindow || DEFAULT_CONTEXT_WINDOW,
 		maxTokens: definition.maxTokens || DEFAULT_MAX_TOKENS,
 		samplingParams: definition.samplingParams,
@@ -254,6 +296,8 @@ function modelFromJson(
 		compat: mergeCompat(providerConfig.compat, definition.compat),
 	};
 }
+
+// model defaults
 
 function pickModelDefaults<TModel extends AnyModel>(
 	candidates: readonly TModel[],
@@ -263,22 +307,32 @@ function pickModelDefaults<TModel extends AnyModel>(
 	const byId = candidates.find((model) => model.id === modelId);
 	if (byId) return byId;
 
-	const byApi = api ? candidates.find((model) => model.api === api) : undefined;
+	const byApi = api
+		? candidates.find((model) => model.api === api)
+		: undefined;
 	if (byApi) return byApi;
 
-	const byDefaultApi = candidates.find((model) => model.api === DEFAULT_CHAT_API);
+	const byDefaultApi = candidates.find(
+		(model) => model.api === DEFAULT_CHAT_API,
+	);
 	return byDefaultApi ?? candidates[0];
 }
+
+// READER ----------------------------------------------------------------------
 
 function findModelDefaults(
 	models: readonly AnyModel[],
 	modelId: string,
 	api?: Api,
 ): Model<Api> | undefined {
-	const chatModels = models.filter((model): model is Model<Api> => isModelType(model, "chat"));
+	const chatModels = models.filter((model): model is Model<Api> =>
+		isModelType(model, "chat"),
+	);
 
 	return pickModelDefaults(chatModels, modelId, api);
 }
+
+// model defaults
 
 function findExtensionModelDefaults(
 	models: readonly AnyModel[],
@@ -290,6 +344,8 @@ function findExtensionModelDefaults(
 	return pickModelDefaults(candidates, definition.id, definition.api);
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function extensionModelFromDefinition(
 	providerId: string,
 	models: readonly AnyModel[],
@@ -298,7 +354,10 @@ function extensionModelFromDefinition(
 ): AnyModel {
 	const type = definition.type ?? "chat";
 	const defaults = findExtensionModelDefaults(models, definition);
-	const api = definition.api ?? (type === "chat" ? config.api : undefined) ?? defaults?.api;
+	const api =
+		definition.api ??
+		(type === "chat" ? config.api : undefined) ??
+		defaults?.api;
 	if (!api) {
 		throw new Error(`Missing API: ${providerId}/${definition.id}`);
 	}
@@ -325,8 +384,16 @@ function extensionModelFromDefinition(
 			headers: undefined,
 		};
 	}
-	return { ...definition, api: api as Api, provider: providerId, baseUrl, headers: undefined };
+	return {
+		...definition,
+		api: api as Api,
+		provider: providerId,
+		baseUrl,
+		headers: undefined,
+	};
 }
+
+// models json
 
 function applyModelsJson(
 	providerId: string,
@@ -339,14 +406,21 @@ function applyModelsJson(
 	}
 
 	const modelOverrides = config.modelOverrides;
-	const hasOverrides = modelOverrides !== undefined && Object.keys(modelOverrides).length > 0;
+	const hasOverrides =
+		modelOverrides !== undefined && Object.keys(modelOverrides).length > 0;
 	const hasModels = Boolean(config.models?.length);
 	const hasBaseUrl = Boolean(config.baseUrl);
 	const hasHeaders = Boolean(config.headers);
 	const hasCompat = Boolean(config.compat);
 	const hasApiKey = Boolean(config.apiKey);
 
-	if (!hasModels && !hasBaseUrl && !hasHeaders && !hasCompat && !hasOverrides) {
+	if (
+		!hasModels &&
+		!hasBaseUrl &&
+		!hasHeaders &&
+		!hasCompat &&
+		!hasOverrides
+	) {
 		if (!hasApiKey && config.authHeader === undefined) {
 			throw new Error(`Empty provider: ${providerId}`);
 		}
@@ -355,21 +429,28 @@ function applyModelsJson(
 	const models: AnyModel[] = baseModels.map((model) => {
 		const baseUrl = config.baseUrl ?? model.baseUrl;
 		return isModelType(model, "chat")
-			? { ...model, baseUrl, compat: mergeCompat(model.compat, config.compat) }
+			? {
+					...model,
+					baseUrl,
+					compat: mergeCompat(model.compat, config.compat),
+				}
 			: { ...model, baseUrl };
 	});
 	for (const definition of config.models ?? []) {
 		const existingIndex = models.findIndex(
 			(model) => isModelType(model, "chat") && model.id === definition.id,
 		);
-		const defaults = findModelDefaults(models, definition.id, definition.api ?? config.api);
+		const defaults = findModelDefaults(
+			models,
+			definition.id,
+			definition.api ?? config.api,
+		);
 		let model: Model<Api>;
 
 		try {
 			model = modelFromJson(providerId, definition, config, defaults);
 		} catch (error) {
-			// Skip broken
-			const reason = error instanceof Error ? error.message : String(error);
+			const reason = toErrorMessage(error);
 			onWarning?.(`skipping model ${definition.id}: ${reason}`);
 			continue;
 		}
@@ -382,6 +463,8 @@ function applyModelsJson(
 	}
 	return models;
 }
+
+// apply extension
 
 function applyExtension(
 	providerId: string,
@@ -407,6 +490,8 @@ function applyExtension(
 	);
 }
 
+// configured auth
+
 function withConfiguredAuth(
 	auth: ModelAuth,
 	headers: Record<string, string> | undefined,
@@ -422,11 +507,16 @@ function withConfiguredAuth(
 			throw new Error("Missing API key");
 		}
 
-		mergedHeaders = { ...mergedHeaders, Authorization: `Bearer ${auth.apiKey}` };
+		mergedHeaders = {
+			...mergedHeaders,
+			Authorization: `Bearer ${auth.apiKey}`,
+		};
 	}
 
 	return { ...auth, headers: mergedHeaders };
 }
+
+// api key
 
 function configuredApiKey(
 	config: ModelsJsonProvider | undefined,
@@ -434,6 +524,8 @@ function configuredApiKey(
 ): string | undefined {
 	return extension?.apiKey ?? config?.apiKey;
 }
+
+// configured headers
 
 function configuredHeaders(
 	config: ModelsJsonProvider | undefined,
@@ -445,6 +537,8 @@ function configuredHeaders(
 
 	return { ...config?.headers, ...extension?.headers };
 }
+
+// context env
 
 async function configContextEnv(
 	values: readonly string[],
@@ -467,6 +561,8 @@ async function configContextEnv(
 	return Object.keys(env).length > 0 ? env : undefined;
 }
 
+// key auth
+
 function composeApiKeyAuth(
 	providerId: string,
 	base: Provider | undefined,
@@ -483,14 +579,20 @@ function composeApiKeyAuth(
 			inherited?.login ??
 			(async (interaction: AuthInteraction) => ({
 				type: "api_key",
-				key: await interaction.prompt({ type: "secret", message: "Enter API key" }),
+				key: await interaction.prompt({
+					type: "secret",
+					message: "Enter API key",
+				}),
 			})),
 		check: async (input) => {
 			if (input.credential) {
 				if (inherited?.check) return inherited.check(input);
-				if (input.credential.key) return { type: "api_key", source: "stored credential" };
+				if (input.credential.key)
+					return { type: "api_key", source: "stored credential" };
 				const resolved = await inherited?.resolve(input);
-				return resolved ? { type: "api_key", source: resolved.source } : undefined;
+				return resolved
+					? { type: "api_key", source: resolved.source }
+					: undefined;
 			}
 			if (rawKey !== undefined) {
 				if (isCommandConfigValue(rawKey)) {
@@ -506,7 +608,9 @@ function composeApiKeyAuth(
 			}
 			if (inherited?.check) return inherited.check(input);
 			const resolved = await inherited?.resolve(input);
-			return resolved ? { type: "api_key", source: resolved.source } : undefined;
+			return resolved
+				? { type: "api_key", source: resolved.source }
+				: undefined;
 		},
 		resolve: async (input) => {
 			let result: AuthResult | undefined;
@@ -528,23 +632,51 @@ function composeApiKeyAuth(
 					env,
 				);
 				result = inherited
-					? await inherited.resolve({ ...input, credential: { type: "api_key", key } })
+					? await inherited.resolve({
+							...input,
+							credential: { type: "api_key", key },
+						})
 					: { auth: { apiKey: key }, source: "configured API key" };
 			} else {
 				result = await inherited?.resolve(input);
 			}
 			if (!result) return undefined;
-			const explicitEnv = { ...(input.credential?.env ?? {}), ...(result.env ?? {}) };
+			const explicitEnv = {
+				...(input.credential?.env ?? {}),
+				...(result.env ?? {}),
+			};
 			const headerEnv = await configContextEnv(
 				Object.values(rawHeaders ?? {}),
 				input.ctx,
 				explicitEnv,
 			);
-			const headers = resolveHeadersOrThrow(rawHeaders, `provider "${providerId}"`, headerEnv);
-			return { ...result, auth: withConfiguredAuth(result.auth, headers, authHeader) };
+			const headers = resolveHeadersOrThrow(
+				rawHeaders,
+				`provider "${providerId}"`,
+				headerEnv,
+			);
+			return {
+				...result,
+				auth: withConfiguredAuth(result.auth, headers, authHeader),
+			};
 		},
 	};
 }
+
+// merge models
+
+function keepUnlisted<T extends { id: string }>(
+	current: readonly T[] | undefined,
+	fresh: readonly T[],
+): T[] {
+	const listed = new Set(fresh.map((model) => model.id));
+	return [
+		...(current ?? []).filter((model) => !listed.has(model.id)),
+		...fresh,
+	];
+}
+
+// model headers
 
 function rawModelHeaders(
 	model: AnyModel,
@@ -555,15 +687,21 @@ function rawModelHeaders(
 		? config?.models?.find((entry) => entry.id === model.id)
 		: undefined;
 	const extensionModel = extension?.models?.find(
-		(entry) => (entry.type ?? "chat") === (model.type ?? "chat") && entry.id === model.id,
+		(entry) =>
+			(entry.type ?? "chat") === (model.type ?? "chat") &&
+			entry.id === model.id,
 	);
 	const headers = {
-		...(isModelType(model, "chat") ? config?.modelOverrides?.[model.id]?.headers : undefined),
+		...(isModelType(model, "chat")
+			? config?.modelOverrides?.[model.id]?.headers
+			: undefined),
 		...chatDefinition?.headers,
 		...extensionModel?.headers,
 	};
 	return Object.keys(headers).length > 0 ? headers : undefined;
 }
+
+// COMPOSITION -----------------------------------------------------------------
 
 export function validateExtensionProvider(
 	providerId: string,
@@ -581,6 +719,8 @@ export function validateExtensionProvider(
 	);
 }
 
+// model provider
+
 export function composeModelProvider(
 	providerId: string,
 	base: Provider | undefined,
@@ -591,14 +731,14 @@ export function composeModelProvider(
 	const config = modelConfig.getProvider(providerId);
 	let refreshedExtensionModels: ProviderConfigInput["models"];
 
-	// Endpoint models
 	let discoveredEndpointModels: AnyModel[] | undefined;
-	let liveEndpointModelIds: Set<string> | undefined;
+	let liveEndpointModels: Map<string, ProviderChatModelConfig> | undefined;
 
 	const currentExtension = (): ProviderConfigInput | undefined =>
-		refreshedExtensionModels ? { ...extension, models: refreshedExtensionModels } : extension;
+		refreshedExtensionModels
+			? { ...extension, models: refreshedExtensionModels }
+			: extension;
 
-	// De-dupe
 	const emittedWarnings = new Set<string>();
 	const emitWarning = (warning: string): void => {
 		if (emittedWarnings.has(warning)) return;
@@ -606,16 +746,30 @@ export function composeModelProvider(
 		onWarning?.(warning);
 	};
 
-	const configuredModelIds = new Set((config?.models ?? []).map((model) => model.id));
 	const getAllModels = (): AnyModel[] => {
-		const curated = applyModelsJson(providerId, getAllProviderModels(base), config, emitWarning);
-		// Drop stale
-		const visible = liveEndpointModelIds
-			? curated.filter(
-					(model) => !configuredModelIds.has(model.id) || liveEndpointModelIds!.has(model.id),
-				)
+		const curated = applyModelsJson(
+			providerId,
+			getAllProviderModels(base),
+			config,
+			emitWarning,
+		);
+		const refreshed = liveEndpointModels
+			? curated.map((model) => {
+					const fresh = liveEndpointModels!.get(model.id);
+					return fresh && isModelType(model, "chat")
+						? {
+								...model,
+								reasoning: fresh.reasoning,
+								thinkingLevelMap: fresh.thinkingLevelMap,
+							}
+						: model;
+				})
 			: curated;
-		const composed = applyExtension(providerId, visible, currentExtension());
+		const composed = applyExtension(
+			providerId,
+			refreshed,
+			currentExtension(),
+		);
 		const models = discoveredEndpointModels
 			? [...composed, ...discoveredEndpointModels]
 			: composed;
@@ -664,17 +818,25 @@ export function composeModelProvider(
 			return api.stream(model, context, options);
 		});
 
-	const refreshFromExtension = async (context: RefreshModelsContext): Promise<void> => {
+	const refreshFromExtension = async (
+		context: RefreshModelsContext,
+	): Promise<void> => {
 		await base?.refreshModels?.(context);
 		let refreshed: NonNullable<ProviderConfigInput["models"]> | undefined;
-		if (extension?.refreshModels) refreshed = await extension.refreshModels(context);
+		if (extension?.refreshModels)
+			refreshed = await extension.refreshModels(context);
 		if (context.signal.aborted) return;
 		await context.publish({
 			update: () => {
 				if (!refreshed) return;
 				applyExtension(
 					providerId,
-					applyModelsJson(providerId, getAllProviderModels(base), config, emitWarning),
+					applyModelsJson(
+						providerId,
+						getAllProviderModels(base),
+						config,
+						emitWarning,
+					),
 					{ ...extension, models: refreshed },
 				);
 				refreshedExtensionModels = refreshed;
@@ -682,18 +844,27 @@ export function composeModelProvider(
 		});
 	};
 
-	const refreshFromEndpoint = async (context: RefreshModelsContext): Promise<void> => {
-		// Network refresh
+	const refreshFromEndpoint = async (
+		context: RefreshModelsContext,
+	): Promise<void> => {
 		if (!context.allowNetwork || context.signal.aborted) return;
-		const key = context.credential?.type === "api_key" ? (context.credential.key ?? "") : "";
+		const key =
+			context.credential?.type === "api_key"
+				? (context.credential.key ?? "")
+				: "";
 		const endpoint = (extension?.baseUrl ?? config?.baseUrl ?? "").trim();
 		if (!key || !endpoint) return;
+		const headers = resolveHeadersOrThrow(
+			configuredHeaders(config, extension),
+			`provider "${providerId}"`,
+		);
 		const live = await fetchEndpointModels(endpoint, key, {
 			signal: context.signal,
+			headers,
 		});
 		if (context.signal.aborted) return;
-		const builtinModels = getAllProviderModels(base).filter((model): model is Model<Api> =>
-			isModelType(model, "chat"),
+		const builtinModels = getAllProviderModels(base).filter(
+			(model): model is Model<Api> => isModelType(model, "chat"),
 		);
 		const catalog = await getModelsDevCatalog({
 			signal: context.signal,
@@ -702,12 +873,13 @@ export function composeModelProvider(
 		if (context.signal.aborted) return;
 		const resolved = resolveModels(live, builtinModels, catalog, providerId);
 		if (context.signal.aborted) return;
-		const definitions: ProviderConfigInput["models"] = resolved.map((model) => ({
+		const definitions: ProviderChatModelConfig[] = resolved.map((model) => ({
 			id: model.id,
 			name: model.name,
 			input: model.input,
 			cost: model.cost ?? NO_PRICE,
 			reasoning: model.reasoning,
+			thinkingLevelMap: model.thinkingLevelMap,
 			contextWindow: model.contextWindow,
 			maxTokens: model.maxTokens,
 		}));
@@ -715,7 +887,6 @@ export function composeModelProvider(
 		await context.publish({
 			update: () => {
 				if (!extension) {
-					// Config models
 					const curated = applyModelsJson(
 						providerId,
 						getAllProviderModels(base),
@@ -723,7 +894,9 @@ export function composeModelProvider(
 						onWarning,
 					);
 					const known = new Set(curated.map((model) => model.id));
-					liveEndpointModelIds = new Set(definitions.map((definition) => definition.id));
+					liveEndpointModels = new Map(
+						definitions.map((definition) => [definition.id, definition]),
+					);
 					discoveredEndpointModels = definitions
 						.filter((definition) => !known.has(definition.id))
 						.map((definition) =>
@@ -736,17 +909,26 @@ export function composeModelProvider(
 						);
 					return;
 				}
+				const models = keepUnlisted(
+					currentExtension()?.models,
+					definitions,
+				);
 				applyExtension(
 					providerId,
-					applyModelsJson(providerId, getAllProviderModels(base), config, onWarning),
+					applyModelsJson(
+						providerId,
+						getAllProviderModels(base),
+						config,
+						onWarning,
+					),
 					{
 						...extension,
 						api: extension?.api ?? config?.api,
 						baseUrl: endpoint,
-						models: definitions,
+						models,
 					},
 				);
-				refreshedExtensionModels = definitions;
+				refreshedExtensionModels = models;
 			},
 		});
 	};
@@ -764,35 +946,45 @@ export function composeModelProvider(
 		baseUrl: extension?.baseUrl ?? config?.baseUrl ?? base?.baseUrl,
 		headers: base?.headers,
 		auth: { apiKey },
-		getModels: () => getAllModels().filter((model) => isModelType(model, "chat")),
+		getModels: () =>
+			getAllModels().filter((model) => isModelType(model, "chat")),
 		getAllModels,
 		refreshModels,
 		filterModels: base?.filterModels
-			? (models, credential: Credential | undefined) => base.filterModels!(models, credential)
+			? (models, credential: Credential | undefined) =>
+					base.filterModels!(models, credential)
 			: undefined,
 		filterAllModels: base?.filterAllModels
-			? (models, credential: Credential | undefined) => base.filterAllModels!(models, credential)
+			? (models, credential: Credential | undefined) =>
+					base.filterAllModels!(models, credential)
 			: undefined,
-		stream: (model, context, options) => streamWith(model, context, options, false),
-		streamSimple: (model, context, options) => streamWith(model, context, options, true),
+		stream: (model, context, options) =>
+			streamWith(model, context, options, false),
+		streamSimple: (model, context, options) =>
+			streamWith(model, context, options, true),
 	};
 
 	const fetchDeferred = base?.fetchDeferred;
 	if (fetchDeferred) {
-		provider.fetchDeferred = (model, handle, options) => fetchDeferred(model, handle, options);
+		provider.fetchDeferred = (model, handle, options) =>
+			fetchDeferred(model, handle, options);
 	}
 	const cancelDeferred = base?.cancelDeferred;
 	if (cancelDeferred) {
-		provider.cancelDeferred = (model, handle, options) => cancelDeferred(model, handle, options);
+		provider.cancelDeferred = (model, handle, options) =>
+			cancelDeferred(model, handle, options);
 	}
 	const extensionImages = extension?.images;
 	const generateImages = base?.generateImages;
 	if (generateImages || Object.keys(extensionImages ?? {}).length > 0) {
 		provider.generateImages = (model, context, options) => {
 			const implementation = extensionImages?.[model.api];
-			if (implementation) return implementation.generateImages(model, context, options);
+			if (implementation)
+				return implementation.generateImages(model, context, options);
 			if (generateImages) return generateImages(model, context, options);
-			return Promise.resolve(imageErrorResult(model, new Error(`No image API: ${model.api}`)));
+			return Promise.resolve(
+				imageErrorResult(model, new Error(`No image API: ${model.api}`)),
+			);
 		};
 	}
 	const extensionClassifiers = extension?.classifiers;
@@ -800,16 +992,22 @@ export function composeModelProvider(
 	if (classify || Object.keys(extensionClassifiers ?? {}).length > 0) {
 		provider.classify = (model, context, options) => {
 			const implementation = extensionClassifiers?.[model.api];
-			if (implementation) return implementation.classify(model, context, options);
+			if (implementation)
+				return implementation.classify(model, context, options);
 			if (classify) return classify(model, context, options);
 			return Promise.resolve(
-				classifierErrorResult(model, new Error(`No classifier API: ${model.api}`)),
+				classifierErrorResult(
+					model,
+					new Error(`No classifier API: ${model.api}`),
+				),
 			);
 		};
 	}
 
 	return provider;
 }
+
+// MATH ------------------------------------------------------------------------
 
 export function resolveConfiguredModelHeaders(
 	model: AnyModel,
@@ -824,20 +1022,30 @@ export function resolveConfiguredModelHeaders(
 	);
 }
 
+// request config
+
 export function resolveCompatibilityRequestConfig(
 	model: AnyModel,
 	config: ModelsJsonProvider | undefined,
 	extension: ProviderConfigInput | undefined,
 ): CompatibilityRequestConfig {
 	const configured = resolveHeadersOrThrow(
-		{ ...configuredHeaders(config, extension), ...rawModelHeaders(model, config, extension) },
+		{
+			...configuredHeaders(config, extension),
+			...rawModelHeaders(model, config, extension),
+		},
 		`model "${model.provider}/${model.id}"`,
 	);
 	return {
-		headers: model.headers || configured ? { ...model.headers, ...configured } : undefined,
+		headers:
+			model.headers || configured
+				? { ...model.headers, ...configured }
+				: undefined,
 		authHeader: extension?.authHeader ?? config?.authHeader ?? false,
 	};
 }
+
+// auth status
 
 export function configuredRequestAuthStatus(
 	config: ModelsJsonProvider | undefined,
@@ -845,7 +1053,8 @@ export function configuredRequestAuthStatus(
 ): AuthStatus | undefined {
 	const value = configuredApiKey(config, extension);
 	if (value === undefined) return undefined;
-	if (isCommandConfigValue(value)) return { configured: true, source: "models_json_command" };
+	if (isCommandConfigValue(value))
+		return { configured: true, source: "models_json_command" };
 	const names = getConfigValueEnvVarNames(value);
 	if (names.length > 0) {
 		return isConfigValueConfigured(value)

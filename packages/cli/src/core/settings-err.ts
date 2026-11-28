@@ -1,13 +1,19 @@
+// SETTINGS ERR ----------------------------------------------------------------
+
 import type { AgentSessionRuntimeDiagnostic } from "./session/services.ts";
 import type { SettingsError, SettingsStore } from "./settings.ts";
 
 const KEY_SEPARATOR = "\u0000";
+
+// describe error
 
 function describeError({ scope, path, error }: SettingsError): string {
 	if (path) return `Invalid settings file ${path}: ${error.message}`;
 
 	return `Invalid ${scope} settings: ${error.message}`;
 }
+
+// deduplicate diagnostics
 
 export function deduplicateDiagnostics(
 	diagnostics: readonly AgentSessionRuntimeDiagnostic[],
@@ -22,6 +28,8 @@ export function deduplicateDiagnostics(
 		return true;
 	});
 }
+
+// settings diagnostics
 
 export function collectSettingsDiagnostics(
 	settingsManager: SettingsStore,

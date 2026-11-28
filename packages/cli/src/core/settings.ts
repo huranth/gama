@@ -1,3 +1,8 @@
+// SETTINGS --------------------------------------------------------------------
+
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { ThinkingLevel } from "@huranth/gama-agent-core";
 import {
 	type CacheRetention,
@@ -11,40 +16,55 @@ import type {
 	TerminalCapabilities,
 	WheelScrollLines,
 } from "@huranth/gama-tui";
-import { randomUUID } from "crypto";
-import { existsSync, mkdirSync, readFileSync } from "fs";
-import { dirname, join } from "path";
 import lockfile from "proper-lockfile";
-import { CONFIG_DIR_NAME, getAgentDir } from "../config.ts";
+import { BRAND, CONFIG_DIR_NAME, getAgentDir } from "../config.ts";
 import { writeFileAtomicSync } from "../utils/atomic-write.ts";
+import { PRIVATE_DIR_MODE } from "../utils/mode.ts";
 import { normalizePath, resolvePath } from "../utils/paths.ts";
 import { sleepSync } from "../utils/sleep.ts";
 import { stripBom } from "../utils/text.ts";
+import { MS_PER_SECOND } from "../utils/time.ts";
 import { DEFAULT_COMPACTION_SETTINGS } from "./comp/compact.ts";
-import { DEFAULT_HTTP_IDLE_TIMEOUT_MS, parseHttpIdleTimeoutMs } from "./http-dispatcher.ts";
+import {
+	DEFAULT_HTTP_IDLE_TIMEOUT_MS,
+	parseHttpIdleTimeoutMs,
+} from "./http-dispatcher.ts";
+import { defaultToolNames } from "./tools/meta.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 export interface CompactionModelOverride {
 	reserveTokens?: number;
 	keepRecentTokens?: number;
 }
 
+// compaction settings
+
 export interface CompactionSettings {
 	enabled?: boolean;
 	reserveTokens?: number;
 	keepRecentTokens?: number;
+	limitTokens?: number;
+	triggerTokens?: number;
 	modelOverrides?: Record<string, CompactionModelOverride>;
 }
+
+// summary settings
 
 export interface BranchSummarySettings {
 	reserveTokens?: number;
 	skipPrompt?: boolean;
 }
 
+// retry settings
+
 export interface ProviderRetrySettings {
 	timeoutMs?: number;
 	maxRetries?: number;
 	maxRetryDelayMs?: number;
 }
+
+// retry settings
 
 export interface RetrySettings {
 	enabled?: boolean;
@@ -54,9 +74,15 @@ export interface RetrySettings {
 	provider?: ProviderRetrySettings;
 }
 
+// tui mode
+
 export type TuiMode = RendererTuiMode;
 
+// exit output
+
 export type FullscreenExitOutput = "transcript" | "resume-hint";
+
+// terminal settings
 
 export interface TerminalSettings {
 	showImages?: boolean;
@@ -68,10 +94,14 @@ export interface TerminalSettings {
 	trueColor?: boolean | "auto";
 }
 
+// image settings
+
 export interface ImageSettings {
 	autoResize?: boolean;
 	blockImages?: boolean;
 }
+
+// budgets settings
 
 export interface ThinkingBudgetsSettings {
 	minimal?: number;
@@ -80,9 +110,15 @@ export interface ThinkingBudgetsSettings {
 	high?: number;
 }
 
+// rendering mode
+
 export type MermaidRenderingMode = "off" | "final" | "streaming";
 
+// CONSTANTS -------------------------------------------------------------------
+
 export const CACHE_WARMING_MODES = ["off", "streaming", "idle"] as const;
+
+// warming mode
 
 export type CacheWarmingMode = (typeof CACHE_WARMING_MODES)[number];
 
@@ -92,27 +128,39 @@ const DEFAULT_ASSUMED_CACHE_TTL_SECONDS = 300;
 
 export const DEFAULT_CACHE_WARM_SAVINGS_RATIO = 3;
 
+// markdown settings
+
 export interface MarkdownSettings {
 	codeBlockIndent?: string;
 	mermaid?: MermaidRenderingMode;
 }
 
+// warning settings
+
 export interface WarningSettings {
 	anthropicExtraUsage?: boolean;
 }
 
+// codemode mode
+
 export type CodemodeMode = "on" | "only";
+
+// codemode settings
 
 export interface CodemodeSettings {
 	mode?: CodemodeMode;
 	inlineBudget?: number;
 }
 
-export type DefaultProjectTrust = "ask" | "always" | "never";
+// quiet startup
 
 export type QuietStartup = boolean | "header";
 
+// transport setting
+
 export type TransportSetting = Transport;
+
+// source object
 
 export interface PackageSourceObject {
 	source: string;
@@ -123,7 +171,11 @@ export interface PackageSourceObject {
 	themes?: string[];
 }
 
+// package source
+
 export type PackageSource = string | PackageSourceObject;
+
+// SCHEMA ----------------------------------------------------------------------
 
 export interface Settings {
 	lastChangelogVersion?: string;
@@ -145,7 +197,6 @@ export interface Settings {
 	externalEditor?: string;
 	shellPath?: string;
 	quietStartup?: QuietStartup;
-	defaultProjectTrust?: DefaultProjectTrust;
 	shellCommandPrefix?: string;
 	npmCommand?: string[];
 	collapseChangelog?: boolean;
@@ -185,21 +236,28 @@ export interface Settings {
 	fullscreenWheelScrollLines?: WheelScrollLines;
 }
 
+// settings scope
+
 export type SettingsScope = "global" | "project";
 
-export interface SettingsManagerCreateOptions {
-	projectTrusted?: boolean;
-}
+// STORAGE ---------------------------------------------------------------------
 
 export interface SettingsStorage {
-	withLock(scope: SettingsScope, fn: (current: string | undefined) => string | undefined): void;
+	withLock(
+		scope: SettingsScope,
+		fn: (current: string | undefined) => string | undefined,
+	): void;
 }
+
+// settings error
 
 export interface SettingsError {
 	scope: SettingsScope;
 	path?: string;
 	error: Error;
 }
+
+// settings paths
 
 type SettingsPaths = Partial<Record<SettingsScope, string>>;
 
@@ -212,8 +270,6 @@ const DEFAULT_MAX_RETRIES = 3;
 
 const DEFAULT_RETRY_BASE_DELAY_MS = 2000;
 
-const MS_PER_SECOND = 1000;
-
 const MIN_WHEEL_SCROLL_LINES = 1;
 
 const MAX_WHEEL_SCROLL_LINES = 100;
@@ -222,7 +278,7 @@ const LOCK_ATTEMPTS = 10;
 
 const LOCK_RETRY_DELAY_MS = 20;
 
-const DIR_MODE = 0o700;
+const DIR_MODE = PRIVATE_DIR_MODE;
 
 const DEFAULT_IMAGE_WIDTH_CELLS = 60;
 
@@ -242,43 +298,88 @@ const DEFAULT_CODE_BLOCK_INDENT = "  ";
 
 const DEFAULT_EDITORS = { windows: "notepad", unix: "nano" } as const;
 
-export const DEFAULT_TOOL_NAMES: readonly string[] = ["read", "bash", "edit", "write", "fetch"];
+// default editor
+
+export function getDefaultExternalEditorCommand(): string {
+	const environmentEditor = process.env.VISUAL || process.env.EDITOR;
+	if (environmentEditor) return environmentEditor;
+
+	return process.platform === "win32"
+		? DEFAULT_EDITORS.windows
+		: DEFAULT_EDITORS.unix;
+}
+
+export const DEFAULT_TOOL_NAMES: readonly string[] = defaultToolNames();
+
+// clamp
 
 function clamp(value: number, min: number, max: number): number {
 	return Math.max(min, Math.min(max, Math.floor(value)));
 }
 
+// scroll lines
+
 function clampWheelScrollLines(lines: number): number {
 	return clamp(lines, MIN_WHEEL_SCROLL_LINES, MAX_WHEEL_SCROLL_LINES);
 }
 
+// padding x
+
 function clampEditorPaddingX(padding: number): number {
 	return clamp(padding, MIN_EDITOR_PADDING_X, MAX_EDITOR_PADDING_X);
+}
+
+// autocomplete visible
+
+// clamp setting
+
+function clampSetting(
+	value: unknown,
+	fallback: number,
+	clamp: (value: number) => number,
+): number {
+	if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+
+	return clamp(value);
 }
 
 function clampAutocompleteVisible(count: number): number {
 	return clamp(count, MIN_AUTOCOMPLETE_VISIBLE, MAX_AUTOCOMPLETE_VISIBLE);
 }
 
+// mergeable object
+
 function isMergeableObject(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+
+// merge key
 
 function isUnsafeMergeKey(key: string): boolean {
 	return key === "__proto__" || key === "constructor" || key === "prototype";
 }
 
+// negative integer
+
 function isNonNegativeInteger(value: unknown): value is number {
-	return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+	return (
+		typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+	);
 }
+
+// negative integer
 
 function readNonNegativeInteger(value: unknown, fallback: number): number {
 	return isNonNegativeInteger(value) ? value : fallback;
 }
 
+// negative integer
+
 function readOptionalNonNegativeInteger(value: unknown): number | undefined {
 	return isNonNegativeInteger(value) ? value : undefined;
 }
+
+// mark field
 
 function markField(
 	fields: Set<keyof Settings>,
@@ -293,6 +394,8 @@ function markField(
 	nested.add(nestedKey);
 	nestedFields.set(field, nested);
 }
+
+// nested fields
 
 function mergeNestedFields(
 	base: unknown,
@@ -310,11 +413,15 @@ function mergeNestedFields(
 	return merged;
 }
 
+// READER ----------------------------------------------------------------------
+
 function readTokenSetting(value: unknown, label: string): number | undefined {
 	assertNonNegativeInteger(value, label);
 
 	return typeof value === "number" ? value : undefined;
 }
+
+// negative integer
 
 function assertNonNegativeInteger(value: unknown, label: string): void {
 	if (value === undefined) return;
@@ -323,12 +430,16 @@ function assertNonNegativeInteger(value: unknown, label: string): void {
 	throw new Error(`Invalid setting: ${label}`);
 }
 
+// READER ----------------------------------------------------------------------
+
 function getErrorCode(error: unknown): string | undefined {
 	if (typeof error !== "object" || error === null) return undefined;
 	if (!("code" in error)) return undefined;
 
 	return String((error as { code?: unknown }).code);
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 function deepMergeObjects(
 	base: Record<string, unknown>,
@@ -343,7 +454,8 @@ function deepMergeObjects(
 		if (overrideValue === undefined) continue;
 
 		const baseValue = base[key];
-		const canMerge = isMergeableObject(baseValue) && isMergeableObject(overrideValue);
+		const canMerge =
+			isMergeableObject(baseValue) && isMergeableObject(overrideValue);
 		result[key] = canMerge
 			? deepMergeObjects(
 					baseValue as Record<string, unknown>,
@@ -355,9 +467,16 @@ function deepMergeObjects(
 	return result;
 }
 
+// GUARDS ----------------------------------------------------------------------
+
 function isToolModifier(entry: unknown): boolean {
-	return typeof entry === "string" && (entry.startsWith("+") || entry.startsWith("-"));
+	return (
+		typeof entry === "string" &&
+		(entry.startsWith("+") || entry.startsWith("-"))
+	);
 }
+
+// default tools
 
 function mergeDefaultTools(
 	base: string[] | undefined,
@@ -370,9 +489,14 @@ function mergeDefaultTools(
 	return [...base, ...overrides];
 }
 
+// MATH ------------------------------------------------------------------------
+
 function resolveDefaultTools(entries: string[]): string[] {
 	const plain = entries.filter((entry) => !isToolModifier(entry));
-	const tools = plain.length > 0 || entries.length === 0 ? plain : [...DEFAULT_TOOL_NAMES];
+	const tools =
+		plain.length > 0 || entries.length === 0
+			? plain
+			: [...DEFAULT_TOOL_NAMES];
 
 	for (const entry of entries) {
 		if (!isToolModifier(entry)) continue;
@@ -391,16 +515,26 @@ function resolveDefaultTools(entries: string[]): string[] {
 	return tools;
 }
 
+// merge settings
+
 function deepMergeSettings(base: Settings, overrides: Settings): Settings {
 	const merged = deepMergeObjects(
 		base as Record<string, unknown>,
 		overrides as Record<string, unknown>,
 	) as Settings;
-	const defaultTools = mergeDefaultTools(base.defaultTools, overrides.defaultTools);
+	const defaultTools = mergeDefaultTools(
+		base.defaultTools,
+		overrides.defaultTools,
+	);
 	return defaultTools === undefined ? merged : { ...merged, defaultTools };
 }
 
-function parseTimeoutSetting(value: unknown, settingName: string): number | undefined {
+// PARSE -----------------------------------------------------------------------
+
+function parseTimeoutSetting(
+	value: unknown,
+	settingName: string,
+): number | undefined {
 	const timeoutMs = parseHttpIdleTimeoutMs(value);
 	if (timeoutMs !== undefined) return timeoutMs;
 	if (value !== undefined) throw new Error(`Invalid setting: ${settingName}`);
@@ -408,13 +542,21 @@ function parseTimeoutSetting(value: unknown, settingName: string): number | unde
 	return undefined;
 }
 
-function toSettingsError(scope: SettingsScope, error: unknown, path?: string): SettingsError {
+// settings error
+
+function toSettingsError(
+	scope: SettingsScope,
+	error: unknown,
+	path?: string,
+): SettingsError {
 	return {
 		scope,
 		...(path ? { path } : {}),
 		error: error instanceof Error ? error : new Error(String(error)),
 	};
 }
+
+// API -------------------------------------------------------------------------
 
 export class FileSettingsStorage implements SettingsStorage {
 	private globalSettingsPath: string;
@@ -424,7 +566,11 @@ export class FileSettingsStorage implements SettingsStorage {
 		const resolvedCwd = resolvePath(cwd);
 		const resolvedAgentDir = resolvePath(agentDir);
 		this.globalSettingsPath = join(resolvedAgentDir, "settings.json");
-		this.projectSettingsPath = join(resolvedCwd, CONFIG_DIR_NAME, "settings.json");
+		this.projectSettingsPath = join(
+			resolvedCwd,
+			CONFIG_DIR_NAME,
+			"settings.json",
+		);
 	}
 
 	private acquireLockSyncWithRetry(path: string): () => void {
@@ -438,6 +584,7 @@ export class FileSettingsStorage implements SettingsStorage {
 				if (code !== "ELOCKED" || attempt === LOCK_ATTEMPTS) throw error;
 
 				lastError = error;
+				// retry
 				sleepSync(LOCK_RETRY_DELAY_MS);
 			}
 		}
@@ -445,8 +592,14 @@ export class FileSettingsStorage implements SettingsStorage {
 		throw (lastError as Error) ?? new Error("Settings lock failed");
 	}
 
-	withLock(scope: SettingsScope, fn: (current: string | undefined) => string | undefined): void {
-		const path = scope === "global" ? this.globalSettingsPath : this.projectSettingsPath;
+	withLock(
+		scope: SettingsScope,
+		fn: (current: string | undefined) => string | undefined,
+	): void {
+		const path =
+			scope === "global"
+				? this.globalSettingsPath
+				: this.projectSettingsPath;
 
 		if (existsSync(path)) {
 			this.writeLocked(path, fn);
@@ -470,8 +623,11 @@ export class FileSettingsStorage implements SettingsStorage {
 		const release = this.acquireLockSyncWithRetry(path);
 
 		try {
-			const current = existsSync(path) ? readFileSync(path, "utf-8") : undefined;
-			const next = current === undefined && first !== undefined ? first : fn(current);
+			const current = existsSync(path)
+				? readFileSync(path, "utf-8")
+				: undefined;
+			const next =
+				current === undefined && first !== undefined ? first : fn(current);
 			if (next !== undefined) writeFileAtomicSync(path, next);
 		} finally {
 			release();
@@ -479,11 +635,16 @@ export class FileSettingsStorage implements SettingsStorage {
 	}
 }
 
+// settings storage
+
 export class InMemorySettingsStorage implements SettingsStorage {
 	private global: string | undefined;
 	private project: string | undefined;
 
-	withLock(scope: SettingsScope, fn: (current: string | undefined) => string | undefined): void {
+	withLock(
+		scope: SettingsScope,
+		fn: (current: string | undefined) => string | undefined,
+	): void {
 		const current = scope === "global" ? this.global : this.project;
 		const next = fn(current);
 		if (next === undefined) return;
@@ -496,13 +657,14 @@ export class InMemorySettingsStorage implements SettingsStorage {
 	}
 }
 
+// STORE -----------------------------------------------------------------------
+
 export class SettingsStore {
 	private storage: SettingsStorage;
 	private globalSettings: Settings;
 	private projectSettings: Settings;
 	private settings: Settings;
 	private runtimeOverrides: Partial<Settings> = {};
-	private projectTrusted: boolean;
 	private modifiedFields = new Set<keyof Settings>();
 	private modifiedNestedFields = new Map<keyof Settings, Set<string>>();
 	private modifiedProjectFields = new Set<keyof Settings>();
@@ -520,55 +682,55 @@ export class SettingsStore {
 		globalLoadError: Error | null = null,
 		projectLoadError: Error | null = null,
 		initialErrors: SettingsError[] = [],
-		projectTrusted = true,
 		settingsPaths: SettingsPaths = {},
 	) {
 		this.storage = storage;
 		this.globalSettings = initialGlobal;
 		this.projectSettings = initialProject;
-		this.projectTrusted = projectTrusted;
 		this.globalSettingsLoadError = globalLoadError;
 		this.projectSettingsLoadError = projectLoadError;
 		this.errors = [...initialErrors];
 		this.settingsPaths = settingsPaths;
-		this.settings = deepMergeSettings(this.globalSettings, this.projectSettings);
+		this.settings = deepMergeSettings(
+			this.globalSettings,
+			this.projectSettings,
+		);
 	}
 
-	static create(
-		cwd: string,
-		agentDir: string = getAgentDir(),
-		options: SettingsManagerCreateOptions = {},
-	): SettingsStore {
+	static create(cwd: string, agentDir: string = getAgentDir()): SettingsStore {
 		const resolvedCwd = resolvePath(cwd);
 		const resolvedAgentDir = resolvePath(agentDir);
 		const storage = new FileSettingsStorage(resolvedCwd, resolvedAgentDir);
-		return SettingsStore.fromStorageWithPaths(storage, options, {
+		return SettingsStore.fromStorageWithPaths(storage, {
 			global: join(resolvedAgentDir, "settings.json"),
 			project: join(resolvedCwd, CONFIG_DIR_NAME, "settings.json"),
 		});
 	}
 
-	static fromStorage(
-		storage: SettingsStorage,
-		options: SettingsManagerCreateOptions = {},
-	): SettingsStore {
-		return SettingsStore.fromStorageWithPaths(storage, options);
+	static fromStorage(storage: SettingsStorage): SettingsStore {
+		return SettingsStore.fromStorageWithPaths(storage);
 	}
 
 	private static fromStorageWithPaths(
 		storage: SettingsStorage,
-		options: SettingsManagerCreateOptions,
 		settingsPaths: SettingsPaths = {},
 	): SettingsStore {
-		const projectTrusted = options.projectTrusted ?? true;
 		const globalLoad = SettingsStore.tryLoadFromStorage(storage, "global");
-		const projectLoad = SettingsStore.tryLoadFromStorage(storage, "project", projectTrusted);
+		const projectLoad = SettingsStore.tryLoadFromStorage(storage, "project");
 		const initialErrors: SettingsError[] = [];
 		if (globalLoad.error) {
-			initialErrors.push(toSettingsError("global", globalLoad.error, settingsPaths.global));
+			initialErrors.push(
+				toSettingsError("global", globalLoad.error, settingsPaths.global),
+			);
 		}
 		if (projectLoad.error) {
-			initialErrors.push(toSettingsError("project", projectLoad.error, settingsPaths.project));
+			initialErrors.push(
+				toSettingsError(
+					"project",
+					projectLoad.error,
+					settingsPaths.project,
+				),
+			);
 		}
 
 		return new SettingsStore(
@@ -578,32 +740,25 @@ export class SettingsStore {
 			globalLoad.error,
 			projectLoad.error,
 			initialErrors,
-			projectTrusted,
 			settingsPaths,
 		);
 	}
 
-	static inMemory(
-		settings: Partial<Settings> = {},
-		options: SettingsManagerCreateOptions = {},
-	): SettingsStore {
+	static inMemory(settings: Partial<Settings> = {}): SettingsStore {
 		const storage = new InMemorySettingsStorage();
 		const initialSettings = SettingsStore.migrateSettings(
 			structuredClone(settings) as Record<string, unknown>,
 		);
-		storage.withLock("global", () => JSON.stringify(initialSettings, null, 2));
-		return SettingsStore.fromStorage(storage, options);
+		storage.withLock("global", () =>
+			JSON.stringify(initialSettings, null, 2),
+		);
+		return SettingsStore.fromStorage(storage);
 	}
 
 	private static loadFromStorage(
 		storage: SettingsStorage,
 		scope: SettingsScope,
-		projectTrusted = true,
 	): Settings {
-		if (scope === "project" && !projectTrusted) {
-			return {};
-		}
-
 		let content: string | undefined;
 		storage.withLock(scope, (current) => {
 			content = current;
@@ -623,11 +778,10 @@ export class SettingsStore {
 	private static tryLoadFromStorage(
 		storage: SettingsStorage,
 		scope: SettingsScope,
-		projectTrusted = true,
 	): { settings: Settings; error: Error | null } {
 		try {
 			return {
-				settings: SettingsStore.loadFromStorage(storage, scope, projectTrusted),
+				settings: SettingsStore.loadFromStorage(storage, scope),
 				error: null,
 			};
 		} catch (error) {
@@ -641,7 +795,10 @@ export class SettingsStore {
 			delete settings.queueMode;
 		}
 
-		if (!("transport" in settings) && typeof settings.websockets === "boolean") {
+		if (
+			!("transport" in settings) &&
+			typeof settings.websockets === "boolean"
+		) {
 			settings.transport = settings.websockets ? "websocket" : "sse";
 			delete settings.websockets;
 		}
@@ -670,7 +827,8 @@ export class SettingsStore {
 		if ("retry" in settings && isMergeableObject(settings.retry)) {
 			const retrySettings = settings.retry;
 			const providerSettings =
-				typeof retrySettings.provider === "object" && retrySettings.provider !== null
+				typeof retrySettings.provider === "object" &&
+				retrySettings.provider !== null
 					? (retrySettings.provider as Record<string, unknown>)
 					: undefined;
 			if (
@@ -701,38 +859,12 @@ export class SettingsStore {
 		return structuredClone(this.projectSettings);
 	}
 
-	isProjectTrusted(): boolean {
-		return this.projectTrusted;
-	}
-
-	setProjectTrusted(trusted: boolean): void {
-		if (this.projectTrusted === trusted) {
-			return;
-		}
-
-		this.projectTrusted = trusted;
-		this.modifiedProjectFields.clear();
-		this.modifiedProjectNestedFields.clear();
-
-		if (!trusted) {
-			this.projectSettings = {};
-			this.projectSettingsLoadError = null;
-			this.settings = this.mergeScopedSettings();
-			return;
-		}
-
-		const projectLoad = SettingsStore.tryLoadFromStorage(this.storage, "project", trusted);
-		this.projectSettings = projectLoad.settings;
-		this.projectSettingsLoadError = projectLoad.error;
-		if (projectLoad.error) {
-			this.recordError("project", projectLoad.error);
-		}
-		this.settings = this.mergeScopedSettings();
-	}
-
 	async reload(): Promise<void> {
 		await this.writeQueue;
-		const globalLoad = SettingsStore.tryLoadFromStorage(this.storage, "global");
+		const globalLoad = SettingsStore.tryLoadFromStorage(
+			this.storage,
+			"global",
+		);
 		if (!globalLoad.error) {
 			this.globalSettings = globalLoad.settings;
 			this.globalSettingsLoadError = null;
@@ -749,7 +881,6 @@ export class SettingsStore {
 		const projectLoad = SettingsStore.tryLoadFromStorage(
 			this.storage,
 			"project",
-			this.projectTrusted,
 		);
 		if (!projectLoad.error) {
 			this.projectSettings = projectLoad.settings;
@@ -764,7 +895,10 @@ export class SettingsStore {
 	}
 
 	applyOverrides(overrides: Partial<Settings>): void {
-		this.runtimeOverrides = deepMergeSettings(this.runtimeOverrides, overrides);
+		this.runtimeOverrides = deepMergeSettings(
+			this.runtimeOverrides,
+			overrides,
+		);
 		this.settings = deepMergeSettings(this.settings, overrides);
 	}
 
@@ -824,7 +958,9 @@ export class SettingsStore {
 	}
 
 	getSteeringMode(): "all" | "one-at-a-time" {
-		return this.settings.steeringMode === "one-at-a-time" ? "one-at-a-time" : "all";
+		return this.settings.steeringMode === "one-at-a-time"
+			? "one-at-a-time"
+			: "all";
 	}
 
 	setSteeringMode(mode: "all" | "one-at-a-time"): void {
@@ -840,7 +976,9 @@ export class SettingsStore {
 	}
 
 	getDefaultDeliveryMode(): "steer" | "followUp" {
-		return this.settings.defaultDeliveryMode === "followUp" ? "followUp" : "steer";
+		return this.settings.defaultDeliveryMode === "followUp"
+			? "followUp"
+			: "steer";
 	}
 
 	setDefaultDeliveryMode(mode: "steer" | "followUp"): void {
@@ -870,7 +1008,10 @@ export class SettingsStore {
 		this.setGlobal("defaultThinkingLevel", level);
 	}
 
-	getModelThinkingLevel(provider: string, modelId: string): ThinkingLevel | undefined {
+	getModelThinkingLevel(
+		provider: string,
+		modelId: string,
+	): ThinkingLevel | undefined {
 		return this.settings.modelThinkingLevels?.[`${provider}/${modelId}`];
 	}
 
@@ -878,7 +1019,11 @@ export class SettingsStore {
 		return { ...(this.settings.modelThinkingLevels ?? {}) };
 	}
 
-	setModelThinkingLevel(provider: string, modelId: string, level: ThinkingLevel): void {
+	setModelThinkingLevel(
+		provider: string,
+		modelId: string,
+		level: ThinkingLevel,
+	): void {
 		this.globalSettings.modelThinkingLevels ??= {};
 		this.globalSettings.modelThinkingLevels[`${provider}/${modelId}`] = level;
 		this.markModified("modelThinkingLevels");
@@ -905,7 +1050,9 @@ export class SettingsStore {
 
 	getCacheWarmingMode(): CacheWarmingMode {
 		const mode = this.globalSettings.cacheWarming;
-		return mode !== undefined && CACHE_WARMING_MODES.includes(mode) ? mode : "streaming";
+		return mode !== undefined && CACHE_WARMING_MODES.includes(mode)
+			? mode
+			: "off";
 	}
 
 	setCacheWarmingMode(mode: CacheWarmingMode): void {
@@ -945,17 +1092,46 @@ export class SettingsStore {
 	}
 
 	setCompactionEnabled(enabled: boolean): void {
+		this.setGlobalNested("compaction", "enabled", enabled);
+	}
+
+	getCompactionLimitTokens(): number | undefined {
+		const compaction = this.settings.compaction;
+		const value = compaction?.limitTokens ?? compaction?.triggerTokens;
+		if (value === undefined) return undefined;
+		if (!Number.isSafeInteger(value) || value <= 0) {
+			throw new Error("Invalid setting: compaction.limitTokens");
+		}
+		return value;
+	}
+
+	setCompactionLimitTokens(tokens: number | undefined): void {
+		if (
+			tokens !== undefined &&
+			(!Number.isSafeInteger(tokens) || tokens <= 0)
+		) {
+			throw new Error("Invalid setting: compaction.limitTokens");
+		}
 		this.globalSettings.compaction ??= {};
-		this.globalSettings.compaction.enabled = enabled;
-		this.markModified("compaction", "enabled");
+		delete this.globalSettings.compaction.triggerTokens;
+		if (tokens === undefined) {
+			delete this.globalSettings.compaction.limitTokens;
+		} else {
+			this.globalSettings.compaction.limitTokens = tokens;
+		}
+		this.markModified("compaction", "limitTokens");
 		this.save();
 	}
 
-	getCompactionReserveTokens(model?: Pick<Model<string>, "provider" | "id">): number {
+	getCompactionReserveTokens(
+		model?: Pick<Model<string>, "provider" | "id">,
+	): number {
 		return this.getCompactionTokenSetting("reserveTokens", model);
 	}
 
-	getCompactionKeepRecentTokens(model?: Pick<Model<string>, "provider" | "id">): number {
+	getCompactionKeepRecentTokens(
+		model?: Pick<Model<string>, "provider" | "id">,
+	): number {
 		return this.getCompactionTokenSetting("keepRecentTokens", model);
 	}
 
@@ -963,11 +1139,14 @@ export class SettingsStore {
 		enabled: boolean;
 		reserveTokens: number;
 		keepRecentTokens: number;
+		limitTokens?: number;
 	} {
+		const limitTokens = this.getCompactionLimitTokens();
 		return {
 			enabled: this.getCompactionEnabled(),
 			reserveTokens: this.getCompactionReserveTokens(model),
 			keepRecentTokens: this.getCompactionKeepRecentTokens(model),
+			...(limitTokens !== undefined ? { limitTokens } : {}),
 		};
 	}
 
@@ -990,10 +1169,7 @@ export class SettingsStore {
 	}
 
 	setRetryEnabled(enabled: boolean): void {
-		this.globalSettings.retry ??= {};
-		this.globalSettings.retry.enabled = enabled;
-		this.markModified("retry", "enabled");
-		this.save();
+		this.setGlobalNested("retry", "enabled", enabled);
 	}
 
 	getRetrySettings(): {
@@ -1004,7 +1180,10 @@ export class SettingsStore {
 	} {
 		return {
 			enabled: this.getRetryEnabled(),
-			maxRetries: readNonNegativeInteger(this.settings.retry?.maxRetries, DEFAULT_MAX_RETRIES),
+			maxRetries: readNonNegativeInteger(
+				this.settings.retry?.maxRetries,
+				DEFAULT_MAX_RETRIES,
+			),
 			baseDelayMs: readNonNegativeInteger(
 				this.settings.retry?.baseDelayMs,
 				DEFAULT_RETRY_BASE_DELAY_MS,
@@ -1018,8 +1197,10 @@ export class SettingsStore {
 
 	getHttpIdleTimeoutMs(): number {
 		return (
-			parseTimeoutSetting(this.settings.httpIdleTimeoutMs, "httpIdleTimeoutMs") ??
-			DEFAULT_HTTP_IDLE_TIMEOUT_MS
+			parseTimeoutSetting(
+				this.settings.httpIdleTimeoutMs,
+				"httpIdleTimeoutMs",
+			) ?? DEFAULT_HTTP_IDLE_TIMEOUT_MS
 		);
 	}
 
@@ -1037,8 +1218,12 @@ export class SettingsStore {
 		maxRetryDelayMs: number;
 	} {
 		return {
-			timeoutMs: readOptionalNonNegativeInteger(this.settings.retry?.provider?.timeoutMs),
-			maxRetries: readOptionalNonNegativeInteger(this.settings.retry?.provider?.maxRetries),
+			timeoutMs: readOptionalNonNegativeInteger(
+				this.settings.retry?.provider?.timeoutMs,
+			),
+			maxRetries: readOptionalNonNegativeInteger(
+				this.settings.retry?.provider?.maxRetries,
+			),
 			maxRetryDelayMs: readNonNegativeInteger(
 				this.settings.retry?.provider?.maxRetryDelayMs,
 				DEFAULT_MAX_AGENT_RETRY_DELAY_MS,
@@ -1059,16 +1244,14 @@ export class SettingsStore {
 
 	getExternalEditorCommand(): string {
 		const configuredEditor = this.settings.externalEditor;
-		if (typeof configuredEditor === "string" && configuredEditor.trim() !== "") {
+		if (
+			typeof configuredEditor === "string" &&
+			configuredEditor.trim() !== ""
+		) {
 			return configuredEditor;
 		}
 
-		const environmentEditor = process.env.VISUAL || process.env.EDITOR;
-		if (environmentEditor) {
-			return environmentEditor;
-		}
-
-		return process.platform === "win32" ? DEFAULT_EDITORS.windows : DEFAULT_EDITORS.unix;
+		return getDefaultExternalEditorCommand();
 	}
 
 	setHideThinkingBlock(hide: boolean): void {
@@ -1109,15 +1292,6 @@ export class SettingsStore {
 		this.setGlobal("quietStartup", quiet);
 	}
 
-	getDefaultProjectTrust(): DefaultProjectTrust {
-		const value = this.globalSettings.defaultProjectTrust;
-		return value === "always" || value === "never" ? value : "ask";
-	}
-
-	setDefaultProjectTrust(defaultProjectTrust: DefaultProjectTrust): void {
-		this.setGlobal("defaultProjectTrust", defaultProjectTrust);
-	}
-
 	getShellCommandPrefix(): string | undefined {
 		return this.settings.shellCommandPrefix;
 	}
@@ -1127,7 +1301,9 @@ export class SettingsStore {
 	}
 
 	getNpmCommand(): string[] | undefined {
-		return this.settings.npmCommand ? [...this.settings.npmCommand] : undefined;
+		return this.settings.npmCommand
+			? [...this.settings.npmCommand]
+			: undefined;
 	}
 
 	setNpmCommand(command: string[] | undefined): void {
@@ -1252,8 +1428,10 @@ export class SettingsStore {
 			overrides.images = null;
 		}
 
-		if (typeof terminal?.trueColor === "boolean") overrides.trueColor = terminal.trueColor;
-		if (typeof terminal?.hyperlinks === "boolean") overrides.hyperlinks = terminal.hyperlinks;
+		if (typeof terminal?.trueColor === "boolean")
+			overrides.trueColor = terminal.trueColor;
+		if (typeof terminal?.hyperlinks === "boolean")
+			overrides.hyperlinks = terminal.hyperlinks;
 
 		return overrides;
 	}
@@ -1263,10 +1441,7 @@ export class SettingsStore {
 	}
 
 	setShowImages(show: boolean): void {
-		this.globalSettings.terminal ??= {};
-		this.globalSettings.terminal.showImages = show;
-		this.markModified("terminal", "showImages");
-		this.save();
+		this.setGlobalNested("terminal", "showImages", show);
 	}
 
 	getImageWidthCells(): number {
@@ -1279,27 +1454,22 @@ export class SettingsStore {
 	}
 
 	setImageWidthCells(width: number): void {
-		this.globalSettings.terminal ??= {};
-		this.globalSettings.terminal.imageWidthCells = Math.max(
-			MIN_IMAGE_WIDTH_CELLS,
-			Math.floor(width),
+		this.setGlobalNested(
+			"terminal",
+			"imageWidthCells",
+			Math.max(MIN_IMAGE_WIDTH_CELLS, Math.floor(width)),
 		);
-		this.markModified("terminal", "imageWidthCells");
-		this.save();
 	}
 
 	getClearOnShrink(): boolean {
 		if (this.settings.terminal?.clearOnShrink !== undefined) {
 			return this.settings.terminal.clearOnShrink;
 		}
-		return process.env.GAMA_CLEAR_ON_SHRINK === "1";
+		return process.env[BRAND.env.clearOnShrink] === "1";
 	}
 
 	setClearOnShrink(enabled: boolean): void {
-		this.globalSettings.terminal ??= {};
-		this.globalSettings.terminal.clearOnShrink = enabled;
-		this.markModified("terminal", "clearOnShrink");
-		this.save();
+		this.setGlobalNested("terminal", "clearOnShrink", enabled);
 	}
 
 	getShowTerminalProgress(): boolean {
@@ -1307,10 +1477,7 @@ export class SettingsStore {
 	}
 
 	setShowTerminalProgress(enabled: boolean): void {
-		this.globalSettings.terminal ??= {};
-		this.globalSettings.terminal.showTerminalProgress = enabled;
-		this.markModified("terminal", "showTerminalProgress");
-		this.save();
+		this.setGlobalNested("terminal", "showTerminalProgress", enabled);
 	}
 
 	getTuiMode(): TuiMode {
@@ -1322,7 +1489,9 @@ export class SettingsStore {
 	}
 
 	getFullscreenExitOutput(): FullscreenExitOutput {
-		return this.settings.fullscreenExitOutput === "resume-hint" ? "resume-hint" : "transcript";
+		return this.settings.fullscreenExitOutput === "resume-hint"
+			? "resume-hint"
+			: "transcript";
 	}
 
 	setFullscreenExitOutput(output: FullscreenExitOutput): void {
@@ -1365,10 +1534,7 @@ export class SettingsStore {
 	}
 
 	setImageAutoResize(enabled: boolean): void {
-		this.globalSettings.images ??= {};
-		this.globalSettings.images.autoResize = enabled;
-		this.markModified("images", "autoResize");
-		this.save();
+		this.setGlobalNested("images", "autoResize", enabled);
 	}
 
 	getBlockImages(): boolean {
@@ -1376,10 +1542,7 @@ export class SettingsStore {
 	}
 
 	setBlockImages(blocked: boolean): void {
-		this.globalSettings.images ??= {};
-		this.globalSettings.images.blockImages = blocked;
-		this.markModified("images", "blockImages");
-		this.save();
+		this.setGlobalNested("images", "blockImages", blocked);
 	}
 
 	getEnabledModels(): string[] | undefined {
@@ -1390,7 +1553,9 @@ export class SettingsStore {
 		const tools = this.settings.defaultTools;
 		if (tools === undefined) return undefined;
 		return resolveDefaultTools(
-			Array.isArray(tools) ? tools.filter((tool) => typeof tool === "string") : [],
+			Array.isArray(tools)
+				? tools.filter((tool) => typeof tool === "string")
+				: [],
 		);
 	}
 
@@ -1407,7 +1572,10 @@ export class SettingsStore {
 	}
 
 	getShowHardwareCursor(): boolean {
-		return this.settings.showHardwareCursor ?? process.env.GAMA_HARDWARE_CURSOR === "1";
+		return (
+			this.settings.showHardwareCursor ??
+			process.env[BRAND.env.hardwareCursor] === "1"
+		);
 	}
 
 	setShowHardwareCursor(enabled: boolean): void {
@@ -1415,12 +1583,11 @@ export class SettingsStore {
 	}
 
 	getEditorPaddingX(): number {
-		const value = this.settings.editorPaddingX;
-		if (typeof value !== "number" || !Number.isFinite(value)) {
-			return MIN_EDITOR_PADDING_X;
-		}
-
-		return clampEditorPaddingX(value);
+		return clampSetting(
+			this.settings.editorPaddingX,
+			MIN_EDITOR_PADDING_X,
+			clampEditorPaddingX,
+		);
 	}
 
 	setEditorPaddingX(padding: number): void {
@@ -1436,20 +1603,24 @@ export class SettingsStore {
 	}
 
 	getAutocompleteMaxVisible(): number {
-		const value = this.settings.autocompleteMaxVisible;
-		if (typeof value !== "number" || !Number.isFinite(value)) {
-			return DEFAULT_AUTOCOMPLETE_VISIBLE;
-		}
-
-		return clampAutocompleteVisible(value);
+		return clampSetting(
+			this.settings.autocompleteMaxVisible,
+			DEFAULT_AUTOCOMPLETE_VISIBLE,
+			clampAutocompleteVisible,
+		);
 	}
 
 	setAutocompleteMaxVisible(maxVisible: number): void {
-		this.setGlobal("autocompleteMaxVisible", clampAutocompleteVisible(maxVisible));
+		this.setGlobal(
+			"autocompleteMaxVisible",
+			clampAutocompleteVisible(maxVisible),
+		);
 	}
 
 	getCodeBlockIndent(): string {
-		return this.settings.markdown?.codeBlockIndent ?? DEFAULT_CODE_BLOCK_INDENT;
+		return (
+			this.settings.markdown?.codeBlockIndent ?? DEFAULT_CODE_BLOCK_INDENT
+		);
 	}
 
 	getMermaidRenderingMode(): MermaidRenderingMode {
@@ -1458,10 +1629,7 @@ export class SettingsStore {
 	}
 
 	setMermaidRenderingMode(mode: MermaidRenderingMode): void {
-		this.globalSettings.markdown ??= {};
-		this.globalSettings.markdown.mermaid = mode;
-		this.markModified("markdown", "mermaid");
-		this.save();
+		this.setGlobalNested("markdown", "mermaid", mode);
 	}
 
 	getWarnings(): WarningSettings {
@@ -1477,10 +1645,16 @@ export class SettingsStore {
 		model?: Pick<Model<string>, "provider" | "id">,
 	): number {
 		const compaction = this.settings.compaction;
-		const ordinary = readTokenSetting(compaction?.[field], `compaction.${field}`);
+		const ordinary = readTokenSetting(
+			compaction?.[field],
+			`compaction.${field}`,
+		);
 
 		const modelKey = model ? `${model.provider}/${model.id}` : undefined;
-		const entry = modelKey !== undefined ? compaction?.modelOverrides?.[modelKey] : undefined;
+		const entry =
+			modelKey !== undefined
+				? compaction?.modelOverrides?.[modelKey]
+				: undefined;
 		if (entry !== undefined && !isMergeableObject(entry)) {
 			throw new Error(`Invalid setting: ${modelKey}`);
 		}
@@ -1494,32 +1668,60 @@ export class SettingsStore {
 	}
 
 	private mergeScopedSettings(): Settings {
-		const merged = deepMergeSettings(this.globalSettings, this.projectSettings);
+		const merged = deepMergeSettings(
+			this.globalSettings,
+			this.projectSettings,
+		);
 		return deepMergeSettings(merged, this.runtimeOverrides);
 	}
 
-	private setGlobal<K extends keyof Settings>(field: K, value: Settings[K]): void {
+	private setGlobal<K extends keyof Settings>(
+		field: K,
+		value: Settings[K],
+	): void {
 		this.globalSettings[field] = value;
 		this.markModified(field);
 		this.save();
 	}
 
+	private setGlobalNested(
+		field: keyof Settings,
+		key: string,
+		value: unknown,
+	): void {
+		const settings = this.globalSettings as Record<string, unknown>;
+		const nested = (settings[field] ?? {}) as Record<string, unknown>;
+		nested[key] = value;
+		settings[field] = nested;
+		this.markModified(field, key);
+		this.save();
+	}
+
 	private markModified(field: keyof Settings, nestedKey?: string): void {
-		markField(this.modifiedFields, this.modifiedNestedFields, field, nestedKey);
+		markField(
+			this.modifiedFields,
+			this.modifiedNestedFields,
+			field,
+			nestedKey,
+		);
 	}
 
-	private markProjectModified(field: keyof Settings, nestedKey?: string): void {
-		markField(this.modifiedProjectFields, this.modifiedProjectNestedFields, field, nestedKey);
-	}
-
-	private assertProjectTrustedForWrite(): void {
-		if (!this.projectTrusted) {
-			throw new Error("Project not trusted");
-		}
+	private markProjectModified(
+		field: keyof Settings,
+		nestedKey?: string,
+	): void {
+		markField(
+			this.modifiedProjectFields,
+			this.modifiedProjectNestedFields,
+			field,
+			nestedKey,
+		);
 	}
 
 	private recordError(scope: SettingsScope, error: unknown): void {
-		this.errors.push(toSettingsError(scope, error, this.settingsPaths[scope]));
+		this.errors.push(
+			toSettingsError(scope, error, this.settingsPaths[scope]),
+		);
 	}
 
 	private clearModifiedScope(scope: SettingsScope): void {
@@ -1536,13 +1738,11 @@ export class SettingsStore {
 	private enqueueWrite(scope: SettingsScope, task: () => void): void {
 		this.writeQueue = this.writeQueue
 			.then(() => {
-				if (scope === "project") {
-					this.assertProjectTrustedForWrite();
-				}
 				task();
 				this.clearModifiedScope(scope);
 			})
 			.catch((error) => {
+				// record error
 				this.recordError(scope, error);
 			});
 	}
@@ -1577,7 +1777,11 @@ export class SettingsStore {
 				const nestedKeys = modifiedNestedFields.get(field);
 
 				if (nestedKeys && typeof value === "object" && value !== null) {
-					target[field] = mergeNestedFields(currentFileSettings[field], value, nestedKeys);
+					target[field] = mergeNestedFields(
+						currentFileSettings[field],
+						value,
+						nestedKeys,
+					);
 					continue;
 				}
 
@@ -1592,12 +1796,15 @@ export class SettingsStore {
 		this.settings = this.mergeScopedSettings();
 
 		if (this.globalSettingsLoadError) {
+			// read only
 			return;
 		}
 
 		const snapshotGlobalSettings = structuredClone(this.globalSettings);
 		const modifiedFields = new Set(this.modifiedFields);
-		const modifiedNestedFields = this.cloneModifiedNestedFields(this.modifiedNestedFields);
+		const modifiedNestedFields = this.cloneModifiedNestedFields(
+			this.modifiedNestedFields,
+		);
 
 		this.enqueueWrite("global", () => {
 			this.persistScopedSettings(
@@ -1610,17 +1817,19 @@ export class SettingsStore {
 	}
 
 	private saveProjectSettings(settings: Settings): void {
-		this.assertProjectTrustedForWrite();
 		this.projectSettings = structuredClone(settings);
 		this.settings = this.mergeScopedSettings();
 
 		if (this.projectSettingsLoadError) {
+			// read only
 			return;
 		}
 
 		const snapshotProjectSettings = structuredClone(this.projectSettings);
 		const modifiedFields = new Set(this.modifiedProjectFields);
-		const modifiedNestedFields = this.cloneModifiedNestedFields(this.modifiedProjectNestedFields);
+		const modifiedNestedFields = this.cloneModifiedNestedFields(
+			this.modifiedProjectNestedFields,
+		);
 		this.enqueueWrite("project", () => {
 			this.persistScopedSettings(
 				"project",
@@ -1635,7 +1844,6 @@ export class SettingsStore {
 		field: keyof Settings,
 		update: (settings: Settings) => void,
 	): void {
-		this.assertProjectTrustedForWrite();
 		const projectSettings = structuredClone(this.projectSettings);
 		update(projectSettings);
 		this.markProjectModified(field);

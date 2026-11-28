@@ -1,11 +1,22 @@
+// RESOLVE CONFIG --------------------------------------------------------------
+
 import { execSync, spawnSync } from "node:child_process";
 import { getShellConfig } from "../utils/shell.ts";
 
-type TemplatePart = { type: "literal"; value: string } | { type: "env"; name: string };
+// template part
+// TYPES -----------------------------------------------------------------------
+
+type TemplatePart =
+	| { type: "literal"; value: string }
+	| { type: "env"; name: string };
+
+// value reference
 
 type ConfigValueReference =
 	| { type: "command"; config: string }
 	| { type: "template"; parts: TemplatePart[] };
+
+// CONSTANTS -------------------------------------------------------------------
 
 const COMMAND_TIMEOUT_MS = 10_000;
 
@@ -15,23 +26,38 @@ const ENV_VAR_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 const ENV_VAR_NAME_PREFIX_RE = /^[A-Za-z_][A-Za-z0-9_]*/;
 
+// value cache
+
 export function clearConfigValueCache(): void {
 	commandResultCache.clear();
 }
+
+// QUERY -----------------------------------------------------------------------
 
 export function isCommandConfigValue(config: string): boolean {
 	return parseConfigValueReference(config).type === "command";
 }
 
-export function isConfigValueConfigured(config: string, env?: Record<string, string>): boolean {
+// value configured
+
+export function isConfigValueConfigured(
+	config: string,
+	env?: Record<string, string>,
+): boolean {
 	return getMissingConfigValueEnvVarNames(config, env).length === 0;
 }
+
+// var names
 
 export function getConfigValueEnvVarNames(config: string): string[] {
 	const reference = parseConfigValueReference(config);
 
-	return reference.type === "template" ? getTemplateEnvVarNames(reference.parts) : [];
+	return reference.type === "template"
+		? getTemplateEnvVarNames(reference.parts)
+		: [];
 }
+
+// var names
 
 export function getMissingConfigValueEnvVarNames(
 	config: string,
@@ -42,6 +68,8 @@ export function getMissingConfigValueEnvVarNames(
 	);
 }
 
+// RESOLVE ---------------------------------------------------------------------
+
 export function resolveConfigValue(
 	config: string,
 	env?: Record<string, string>,
@@ -49,12 +77,16 @@ export function resolveConfigValue(
 	return resolveConfigValueWith(config, env, executeCommand);
 }
 
+// value uncached
+
 export function resolveConfigValueUncached(
 	config: string,
 	env?: Record<string, string>,
 ): string | undefined {
 	return resolveConfigValueWith(config, env, executeCommandUncached);
 }
+
+// or throw
 
 export function resolveConfigValueOrThrow(
 	config: string,
@@ -85,6 +117,8 @@ export function resolveConfigValueOrThrow(
 	throw new Error(`Resolve failed: ${description}`);
 }
 
+// or throw
+
 export function resolveHeadersOrThrow(
 	headers: Record<string, string> | undefined,
 	description: string,
@@ -94,6 +128,8 @@ export function resolveHeadersOrThrow(
 		resolveConfigValueOrThrow(value, `${description} header "${key}"`, env),
 	);
 }
+
+// header map
 
 function resolveHeaderMap(
 	headers: Record<string, string> | undefined,
@@ -112,6 +148,8 @@ function resolveHeaderMap(
 	return Object.keys(resolved).length > 0 ? resolved : undefined;
 }
 
+// config value
+
 function resolveConfigValueWith(
 	config: string,
 	env: Record<string, string> | undefined,
@@ -124,9 +162,16 @@ function resolveConfigValueWith(
 	return resolveTemplate(reference.parts, env);
 }
 
-function resolveEnvConfigValue(name: string, env?: Record<string, string>): string | undefined {
+// config value
+
+function resolveEnvConfigValue(
+	name: string,
+	env?: Record<string, string>,
+): string | undefined {
 	return env?.[name] || process.env[name] || undefined;
 }
+
+// append literal
 
 function appendLiteral(parts: TemplatePart[], value: string): void {
 	if (!value) return;
@@ -140,6 +185,8 @@ function appendLiteral(parts: TemplatePart[], value: string): void {
 	parts.push({ type: "literal", value });
 }
 
+// var names
+
 function getTemplateEnvVarNames(parts: TemplatePart[]): string[] {
 	const names: string[] = [];
 
@@ -152,7 +199,12 @@ function getTemplateEnvVarNames(parts: TemplatePart[]): string[] {
 	return names;
 }
 
-function resolveTemplate(parts: TemplatePart[], env?: Record<string, string>): string | undefined {
+// MATH ------------------------------------------------------------------------
+
+function resolveTemplate(
+	parts: TemplatePart[],
+	env?: Record<string, string>,
+): string | undefined {
 	let resolved = "";
 
 	for (const part of parts) {
@@ -170,6 +222,8 @@ function resolveTemplate(parts: TemplatePart[], env?: Record<string, string>): s
 	return resolved;
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function parseConfigValueReference(config: string): ConfigValueReference {
 	if (config.startsWith("!")) {
 		return { type: "command", config };
@@ -177,6 +231,8 @@ function parseConfigValueReference(config: string): ConfigValueReference {
 
 	return { type: "template", parts: parseConfigValueTemplate(config) };
 }
+
+// execute command
 
 function executeCommand(commandConfig: string): string | undefined {
 	if (commandResultCache.has(commandConfig)) {
@@ -189,6 +245,8 @@ function executeCommand(commandConfig: string): string | undefined {
 	return result;
 }
 
+// command uncached
+
 function executeCommandUncached(commandConfig: string): string | undefined {
 	const command = commandConfig.slice(1);
 	if (process.platform !== "win32") return executeWithDefaultShell(command);
@@ -198,6 +256,8 @@ function executeCommandUncached(commandConfig: string): string | undefined {
 
 	return executeWithDefaultShell(command);
 }
+
+// default shell
 
 function executeWithDefaultShell(command: string): string | undefined {
 	try {
@@ -209,9 +269,12 @@ function executeWithDefaultShell(command: string): string | undefined {
 
 		return output.trim() || undefined;
 	} catch {
+		// command failed
 		return undefined;
 	}
 }
+
+// configured shell
 
 function executeWithConfiguredShell(command: string): {
 	executed: boolean;
@@ -220,14 +283,18 @@ function executeWithConfiguredShell(command: string): {
 	try {
 		const { shell, args, commandTransport } = getShellConfig();
 		const commandFromStdin = commandTransport === "stdin";
-		const result = spawnSync(shell, commandFromStdin ? args : [...args, command], {
-			encoding: "utf-8",
-			input: commandFromStdin ? command : undefined,
-			timeout: COMMAND_TIMEOUT_MS,
-			stdio: [commandFromStdin ? "pipe" : "ignore", "pipe", "ignore"],
-			shell: false,
-			windowsHide: true,
-		});
+		const result = spawnSync(
+			shell,
+			commandFromStdin ? args : [...args, command],
+			{
+				encoding: "utf-8",
+				input: commandFromStdin ? command : undefined,
+				timeout: COMMAND_TIMEOUT_MS,
+				stdio: [commandFromStdin ? "pipe" : "ignore", "pipe", "ignore"],
+				shell: false,
+				windowsHide: true,
+			},
+		);
 
 		if (result.error) {
 			const error = result.error as NodeJS.ErrnoException;
@@ -246,9 +313,12 @@ function executeWithConfiguredShell(command: string): {
 
 		return { executed: true, value: value || undefined };
 	} catch {
+		// shell failed
 		return { executed: false, value: undefined };
 	}
 }
+
+// PARSE -----------------------------------------------------------------------
 
 function parseConfigValueTemplate(config: string): TemplatePart[] {
 	const parts: TemplatePart[] = [];

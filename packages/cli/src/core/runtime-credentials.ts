@@ -1,9 +1,13 @@
+// RUNTIME CREDENTIALS ---------------------------------------------------------
+
 import type {
 	AuthOperationOptions,
 	Credential,
 	CredentialInfo,
 	CredentialStore,
 } from "@huranth/gama-ai";
+
+// runtime credentials
 
 export class RuntimeCredentials implements CredentialStore {
 	private readonly store: CredentialStore;
@@ -33,7 +37,10 @@ export class RuntimeCredentials implements CredentialStore {
 		return this.store.modify(providerId, fn, options);
 	}
 
-	async read(providerId: string, options?: AuthOperationOptions): Promise<Credential | undefined> {
+	async read(
+		providerId: string,
+		options?: AuthOperationOptions,
+	): Promise<Credential | undefined> {
 		options?.signal?.throwIfAborted();
 
 		const override = this.overrides.get(providerId);
@@ -42,7 +49,9 @@ export class RuntimeCredentials implements CredentialStore {
 		return this.store.read(providerId, options);
 	}
 
-	async list(options?: AuthOperationOptions): Promise<readonly CredentialInfo[]> {
+	async list(
+		options?: AuthOperationOptions,
+	): Promise<readonly CredentialInfo[]> {
 		const stored = await this.store.list(options);
 		const entries = new Map(stored.map((entry) => [entry.providerId, entry]));
 
@@ -55,7 +64,10 @@ export class RuntimeCredentials implements CredentialStore {
 		return [...entries.values()];
 	}
 
-	async delete(providerId: string, options?: AuthOperationOptions): Promise<void> {
+	async delete(
+		providerId: string,
+		options?: AuthOperationOptions,
+	): Promise<void> {
 		options?.signal?.throwIfAborted();
 
 		await this.store.delete(providerId, options);
