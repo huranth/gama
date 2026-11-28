@@ -1,6 +1,5 @@
 language js
 
-// Missing type.
 or {
 	`$model.type === "chat"`,
 	`$model.type !== "chat"`,
@@ -11,6 +10,6 @@ or {
 } as $comparison where {
 	register_diagnostic(
 		span = $comparison,
-		message = "Chat models may omit type. Use isModelType(model, 'chat') or getModelType(model) instead of comparing type to 'chat'."
+		message = "Use isModelType or getModelType, not a type comparison."
 	)
 }
