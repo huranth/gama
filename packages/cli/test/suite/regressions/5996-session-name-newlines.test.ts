@@ -1,3 +1,5 @@
+// 5996 SESSION ----------------------------------------------------------------
+
 import { afterEach, describe, expect, it } from "vitest";
 import type { ExtensionAPI } from "../../../src/index.ts";
 import { createHarness, type Harness } from "../harness.ts";
@@ -18,27 +20,34 @@ describe("regression #5996: session names do not contain newlines", () => {
 		harness.session.setSessionName("hello\nworld\r\nagain");
 
 		expect(harness.sessionManager.getSessionName()).toBe("hello world again");
-		expect(harness.eventsOfType("session_info_changed").map((event) => event.name)).toEqual([
-			"hello world again",
-		]);
+		expect(
+			harness
+				.eventsOfType("session_info_changed")
+				.map((event) => event.name),
+		).toEqual(["hello world again"]);
 	});
 
-	it("filters newlines when an extension calls gama.setSessionName", async () => {
-		let api: ExtensionAPI | undefined;
-		const harness = await createHarness({
-			extensionFactories: [
-				(gama) => {
-					api = gama;
-				},
-			],
-		});
-		harnesses.push(harness);
+	it(
+		"filters newlines when an extension " + "calls gama.setSessionName",
+		async () => {
+			let api: ExtensionAPI | undefined;
+			const harness = await createHarness({
+				extensionFactories: [
+					(gama) => {
+						api = gama;
+					},
+				],
+			});
+			harnesses.push(harness);
 
-		api?.setSessionName("from\nextension");
+			api?.setSessionName("from\nextension");
 
-		expect(harness.sessionManager.getSessionName()).toBe("from extension");
-		expect(harness.eventsOfType("session_info_changed").map((event) => event.name)).toEqual([
-			"from extension",
-		]);
-	});
+			expect(harness.sessionManager.getSessionName()).toBe("from extension");
+			expect(
+				harness
+					.eventsOfType("session_info_changed")
+					.map((event) => event.name),
+			).toEqual(["from extension"]);
+		},
+	);
 });

@@ -1,12 +1,19 @@
+// 5943 SESSION ----------------------------------------------------------------
+
 import { fauxAssistantMessage } from "@huranth/gama-ai";
 import { Container, Text } from "@huranth/gama-tui";
 import { describe, expect, it, vi } from "vitest";
 import type { SessionEvent } from "../../../src/core/session/session.ts";
 import { TermApp } from "../../../src/term/app.ts";
+import { runReloadCommand } from "../../../src/term/handlers/reload.ts";
 import { initTheme } from "../../../src/term/theme/theme.ts";
 import { createHarness, createTestUiContext } from "../harness.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 type LoadedResourcesResult<T> = { [K in keyof T]: T[K] } & { diagnostics: [] };
+
+// resources context
 
 type LoadedResourcesContext = {
 	loadedResourcesContainer: Container;
@@ -17,7 +24,9 @@ type LoadedResourcesContext = {
 	session: {
 		promptTemplates: [];
 		resourceLoader: {
-			getAgentsFiles: () => LoadedResourcesResult<{ agentsFiles: Array<{ path: string }> }>;
+			getAgentsFiles: () => LoadedResourcesResult<{
+				agentsFiles: Array<{ path: string }>;
+			}>;
 			getSystemPromptSource: () => { path: string } | undefined;
 			getAppendSystemPromptSources: () => Array<{ path: string }>;
 			getSkills: () => LoadedResourcesResult<{ skills: [] }>;
@@ -35,6 +44,8 @@ type LoadedResourcesContext = {
 	shouldShowStartupDetails: () => boolean;
 };
 
+// rebind context
+
 type RebindContext = {
 	unsubscribe?: () => void;
 	applyRuntimeSettings: () => void;
@@ -46,15 +57,19 @@ type RebindContext = {
 	updateTerminalTitle: () => void;
 };
 
+// command context
+
 type ReloadCommandContext = {
 	hideThinkingBlock: boolean;
 	session: {
 		isStreaming: boolean;
 		isCompacting: boolean;
-		reload: (options?: { beforeSessionStart?: () => void | Promise<void> }) => Promise<void>;
+		reload: (options?: {
+			beforeSessionStart?: () => void | Promise<void>;
+		}) => Promise<void>;
 		resourceLoader: { getThemes: () => { themes: [] } };
 		extensionRunner: unknown;
-		modelRegistry: { getError: () => string | undefined };
+		modelRuntime: { getError: () => string | undefined };
 	};
 	settingsManager: {
 		getHttpIdleTimeoutMs: () => number;
@@ -68,7 +83,10 @@ type ReloadCommandContext = {
 	keybindings: { reload: () => void };
 	customHeader?: unknown;
 	builtInHeader?: unknown;
-	editorContainer: { clear: () => void; addChild: (component: unknown) => void };
+	editorContainer: {
+		clear: () => void;
+		addChild: (component: unknown) => void;
+	};
 	ui: {
 		setFocus: (component: unknown) => void;
 		requestRender: (force?: boolean) => void;
@@ -81,16 +99,18 @@ type ReloadCommandContext = {
 		setAutocompleteMaxVisible: (maxVisible: number) => void;
 	};
 	themeController: { applyFromSettings: () => Promise<void> };
+	applyRuntimeSettings: () => void;
 	resetExtensionUI: () => void;
 	rebuildChatFromMessages: () => void;
 	setupAutocompleteProvider: () => void;
 	setupExtensionShortcuts: (runner: unknown) => void;
 	showLoadedResources: (options: unknown) => void;
-	maybeSaveImplicitProjectTrustAfterReload: () => boolean;
 	showStatus: (message: string) => void;
 	showWarning: (message: string) => void;
 	showError: (message: string) => void;
 };
+
+// mode prototype
 
 type InteractiveModePrototype = {
 	showLoadedResources(
@@ -105,10 +125,14 @@ type InteractiveModePrototype = {
 		this: RebindContext,
 		options?: { renderBeforeBind?: boolean },
 	): Promise<void>;
-	handleReloadCommand(this: ReloadCommandContext): Promise<void>;
 };
 
-const interactiveModePrototype = TermApp.prototype as unknown as InteractiveModePrototype;
+// CONSTANTS -------------------------------------------------------------------
+
+const interactiveModePrototype =
+	TermApp.prototype as unknown as InteractiveModePrototype;
+
+// context overrides
 
 type ReloadCommandContextOverrides = Omit<
 	Partial<ReloadCommandContext>,
@@ -129,6 +153,8 @@ type ReloadCommandContextOverrides = Omit<
 	themeController?: Partial<ReloadCommandContext["themeController"]>;
 };
 
+// command context
+
 function createReloadCommandContext(
 	overrides: ReloadCommandContextOverrides = {},
 ): ReloadCommandContext {
@@ -143,7 +169,7 @@ function createReloadCommandContext(
 			},
 			resourceLoader: { getThemes: () => ({ themes: [] }) },
 			extensionRunner: {},
-			modelRegistry: { getError: () => undefined },
+			modelRuntime: { getError: () => undefined },
 			...overrides.session,
 		},
 		settingsManager: {
@@ -157,7 +183,11 @@ function createReloadCommandContext(
 			...overrides.settingsManager,
 		},
 		keybindings: { reload: () => {}, ...overrides.keybindings },
-		editorContainer: { clear: () => {}, addChild: () => {}, ...overrides.editorContainer },
+		editorContainer: {
+			clear: () => {},
+			addChild: () => {},
+			...overrides.editorContainer,
+		},
 		ui: {
 			setFocus: () => {},
 			requestRender: () => {},
@@ -171,23 +201,33 @@ function createReloadCommandContext(
 			setAutocompleteMaxVisible: () => {},
 			...overrides.defaultEditor,
 		},
-		themeController: { applyFromSettings: async () => {}, ...overrides.themeController },
+		themeController: {
+			applyFromSettings: async () => {},
+			...overrides.themeController,
+		},
 		customHeader: overrides.customHeader,
 		builtInHeader: overrides.builtInHeader,
 		resetExtensionUI: overrides.resetExtensionUI ?? (() => {}),
 		rebuildChatFromMessages: overrides.rebuildChatFromMessages ?? (() => {}),
-		setupAutocompleteProvider: overrides.setupAutocompleteProvider ?? (() => {}),
+		applyRuntimeSettings: overrides.applyRuntimeSettings ?? (() => {}),
+		setupAutocompleteProvider:
+			overrides.setupAutocompleteProvider ?? (() => {}),
 		setupExtensionShortcuts: overrides.setupExtensionShortcuts ?? (() => {}),
 		showLoadedResources: overrides.showLoadedResources ?? (() => {}),
-		maybeSaveImplicitProjectTrustAfterReload:
-			overrides.maybeSaveImplicitProjectTrustAfterReload ?? (() => false),
 		showStatus: overrides.showStatus ?? (() => {}),
 		showWarning: overrides.showWarning ?? (() => {}),
 		showError: overrides.showError ?? (() => {}),
 	};
 }
 
-type MessageEvent = Extract<SessionEvent, { type: "message_start" | "message_end" }>;
+// message event
+
+type MessageEvent = Extract<
+	SessionEvent,
+	{ type: "message_start" | "message_end" }
+>;
+
+// message text
 
 function getMessageText(event: MessageEvent): string {
 	const message = event.message;
@@ -199,10 +239,14 @@ function getMessageText(event: MessageEvent): string {
 		return content;
 	}
 	return content
-		.filter((part): part is { type: "text"; text: string } => part.type === "text")
+		.filter(
+			(part): part is { type: "text"; text: string } => part.type === "text",
+		)
 		.map((part) => part.text)
 		.join("");
 }
+
+// resources context
 
 function createLoadedResourcesContext(): LoadedResourcesContext {
 	return {
@@ -214,7 +258,10 @@ function createLoadedResourcesContext(): LoadedResourcesContext {
 		session: {
 			promptTemplates: [],
 			resourceLoader: {
-				getAgentsFiles: () => ({ agentsFiles: [{ path: "/repo/AGENTS.md" }], diagnostics: [] }),
+				getAgentsFiles: () => ({
+					agentsFiles: [{ path: "/repo/AGENTS.md" }],
+					diagnostics: [],
+				}),
 				getSystemPromptSource: () => undefined,
 				getAppendSystemPromptSources: () => [],
 				getSkills: () => ({ skills: [], diagnostics: [] }),
@@ -234,275 +281,324 @@ function createLoadedResourcesContext(): LoadedResourcesContext {
 }
 
 describe("regression #5943: session_start transient UI", () => {
-	it("renders loaded resources before restored messages without stale entries", () => {
-		initTheme("dark", false);
-		const context = createLoadedResourcesContext();
-		const root = new Container();
-		root.addChild(context.loadedResourcesContainer);
-		root.addChild(context.chatContainer);
-		context.loadedResourcesContainer.addChild(new Text("stale resources", 0, 0));
-		context.chatContainer.addChild(new Text("restored message", 0, 0));
+	it(
+		"renders loaded resources before restored messages without stale " +
+			"entries",
+		() => {
+			initTheme("dark", false);
+			const context = createLoadedResourcesContext();
+			const root = new Container();
+			root.addChild(context.loadedResourcesContainer);
+			root.addChild(context.chatContainer);
+			context.loadedResourcesContainer.addChild(
+				new Text("stale resources", 0, 0),
+			);
+			context.chatContainer.addChild(new Text("restored message", 0, 0));
 
-		interactiveModePrototype.showLoadedResources.call(context);
+			interactiveModePrototype.showLoadedResources.call(context);
 
-		const chatRendered = context.chatContainer.render(80).join("\n");
-		expect(chatRendered).toContain("restored message");
-		expect(chatRendered).not.toContain("[Context]");
+			const chatRendered = context.chatContainer.render(80).join("\n");
+			expect(chatRendered).toContain("restored message");
+			expect(chatRendered).not.toContain("[Context]");
 
-		const rendered = root.render(80).join("\n");
-		expect(rendered).not.toContain("stale resources");
-		expect(rendered.indexOf("[Context]")).toBeLessThan(rendered.indexOf("restored message"));
-	});
+			const rendered = root.render(80).join("\n");
+			expect(rendered).not.toContain("stale resources");
+			expect(rendered.indexOf("[Context]")).toBeLessThan(
+				rendered.indexOf("restored message"),
+			);
+		},
+	);
 
-	it("renders replacement session state before session_start handlers can notify", async () => {
-		const events: string[] = [];
-		const harness = await createHarness({
-			extensionFactories: [
-				(gama) => {
-					gama.on("session_start", (_event, ctx) => {
-						ctx.ui.notify("Hello Error", "error");
-					});
-				},
-			],
-		});
-
-		try {
-			const context: RebindContext = {
-				applyRuntimeSettings: () => events.push("apply"),
-				renderCurrentSessionState: () => events.push("render"),
-				bindCurrentSessionExtensions: async () => {
-					events.push("bind");
-					await harness.session.bindExtensions({
-						uiContext: createTestUiContext({
-							notify: (message) => events.push(`notify:${message}`),
-						}),
-						mode: "tui",
-					});
-				},
-				subscribeToAgent: () => events.push("subscribe"),
-				updateAvailableProviderCount: async () => {},
-				updateEditorBorderColor: () => {},
-				updateTerminalTitle: () => {},
-			};
-
-			await interactiveModePrototype.rebindCurrentSession.call(context, {
-				renderBeforeBind: true,
-			});
-
-			expect(events).toEqual(["apply", "render", "subscribe", "bind", "notify:Hello Error"]);
-		} finally {
-			harness.cleanup();
-		}
-	});
-
-	it("subscribes before replacement session_start handlers send messages", async () => {
-		const events: string[] = [];
-		const harness = await createHarness({
-			extensionFactories: [
-				(gama) => {
-					gama.on("session_start", () => {
-						gama.sendMessage({
-							customType: "session-start",
-							content: "custom from start",
-							display: true,
+	it(
+		"renders replacement session state before session_start handlers can " +
+			"notify",
+		async () => {
+			const events: string[] = [];
+			const harness = await createHarness({
+				extensionFactories: [
+					(gama) => {
+						gama.on("session_start", (_event, ctx) => {
+							ctx.ui.notify("Hello Error", "error");
 						});
-					});
-				},
-			],
-		});
-
-		try {
-			const context: RebindContext = {
-				applyRuntimeSettings: () => {},
-				renderCurrentSessionState: () => events.push("render"),
-				bindCurrentSessionExtensions: async () => {
-					events.push("bind");
-					await harness.session.bindExtensions({
-						uiContext: createTestUiContext(),
-						mode: "tui",
-					});
-				},
-				subscribeToAgent: () => {
-					events.push("subscribe");
-					harness.session.subscribe((event) => {
-						if (event.type !== "message_start" && event.type !== "message_end") {
-							return;
-						}
-						events.push(`${event.type}:${event.message.role}:${getMessageText(event)}`);
-					});
-				},
-				updateAvailableProviderCount: async () => {},
-				updateEditorBorderColor: () => {},
-				updateTerminalTitle: () => {},
-			};
-
-			await interactiveModePrototype.rebindCurrentSession.call(context, {
-				renderBeforeBind: true,
+					},
+				],
 			});
 
-			expect(events).toEqual([
-				"render",
-				"subscribe",
-				"bind",
-				"message_start:custom:custom from start",
-				"message_end:custom:custom from start",
-			]);
-		} finally {
-			harness.cleanup();
-		}
-	});
+			try {
+				const context: RebindContext = {
+					applyRuntimeSettings: () => events.push("apply"),
+					renderCurrentSessionState: () => events.push("render"),
+					bindCurrentSessionExtensions: async () => {
+						events.push("bind");
+						await harness.session.bindExtensions({
+							uiContext: createTestUiContext({
+								notify: (message) => events.push(`notify:${message}`),
+							}),
+							mode: "tui",
+						});
+					},
+					subscribeToAgent: () => events.push("subscribe"),
+					updateAvailableProviderCount: async () => {},
+					updateEditorBorderColor: () => {},
+					updateTerminalTitle: () => {},
+				};
 
-	it("subscribes before replacement session_start handlers send user messages", async () => {
-		const events: string[] = [];
-		const harness = await createHarness({
-			extensionFactories: [
-				(gama) => {
-					gama.on("session_start", () => {
-						gama.sendUserMessage("user from start");
-					});
-				},
-			],
-		});
-		harness.setResponses([fauxAssistantMessage("assistant from start")]);
+				await interactiveModePrototype.rebindCurrentSession.call(context, {
+					renderBeforeBind: true,
+				});
 
-		try {
-			const context: RebindContext = {
-				applyRuntimeSettings: () => {},
-				renderCurrentSessionState: () => events.push("render"),
-				bindCurrentSessionExtensions: async () => {
-					events.push("bind");
-					await harness.session.bindExtensions({
-						uiContext: createTestUiContext(),
-						mode: "tui",
-					});
-				},
-				subscribeToAgent: () => {
-					events.push("subscribe");
-					harness.session.subscribe((event) => {
-						if (event.type !== "message_start" && event.type !== "message_end") {
-							return;
-						}
-						events.push(`${event.type}:${event.message.role}:${getMessageText(event)}`);
-					});
-				},
-				updateAvailableProviderCount: async () => {},
-				updateEditorBorderColor: () => {},
-				updateTerminalTitle: () => {},
-			};
+				expect(events).toEqual([
+					"apply",
+					"render",
+					"subscribe",
+					"bind",
+					"notify:Hello Error",
+				]);
+			} finally {
+				harness.cleanup();
+			}
+		},
+	);
 
-			await interactiveModePrototype.rebindCurrentSession.call(context, {
-				renderBeforeBind: true,
+	it(
+		"subscribes before replacement " + "session_start handlers send messages",
+		async () => {
+			const events: string[] = [];
+			const harness = await createHarness({
+				extensionFactories: [
+					(gama) => {
+						gama.on("session_start", () => {
+							gama.sendMessage({
+								customType: "session-start",
+								content: "custom from start",
+								display: true,
+							});
+						});
+					},
+				],
 			});
-			await harness.session.agent.waitForIdle();
 
-			expect(events.slice(0, 3)).toEqual(["render", "subscribe", "bind"]);
-			expect(events).toContain("message_start:user:user from start");
-			expect(events).toContain("message_end:user:user from start");
-			expect(events).toContain("message_end:assistant:assistant from start");
-		} finally {
-			harness.cleanup();
-		}
-	});
+			try {
+				const context: RebindContext = {
+					applyRuntimeSettings: () => {},
+					renderCurrentSessionState: () => events.push("render"),
+					bindCurrentSessionExtensions: async () => {
+						events.push("bind");
+						await harness.session.bindExtensions({
+							uiContext: createTestUiContext(),
+							mode: "tui",
+						});
+					},
+					subscribeToAgent: () => {
+						events.push("subscribe");
+						harness.session.subscribe((event) => {
+							if (
+								event.type !== "message_start" &&
+								event.type !== "message_end"
+							) {
+								return;
+							}
+							events.push(
+								`${event.type}:${event.message.role}:${getMessageText(event)}`,
+							);
+						});
+					},
+					updateAvailableProviderCount: async () => {},
+					updateEditorBorderColor: () => {},
+					updateTerminalTitle: () => {},
+				};
 
-	it("runs the reload render hook before reload session_start handlers can notify", async () => {
-		const events: string[] = [];
-		const beforeSessionStart = vi.fn(() => {
-			events.push("render");
-		});
-		const harness = await createHarness({
-			extensionFactories: [
-				(gama) => {
-					gama.on("session_start", (event, ctx) => {
-						events.push(`start:${event.reason}`);
-						ctx.ui.notify(`notify:${event.reason}`, "error");
-					});
-				},
-			],
-		});
+				await interactiveModePrototype.rebindCurrentSession.call(context, {
+					renderBeforeBind: true,
+				});
 
-		try {
-			await harness.session.bindExtensions({
-				uiContext: createTestUiContext({ notify: (message) => events.push(message) }),
-				mode: "tui",
+				expect(events).toEqual([
+					"render",
+					"subscribe",
+					"bind",
+					"message_start:custom:custom from start",
+					"message_end:custom:custom from start",
+				]);
+			} finally {
+				harness.cleanup();
+			}
+		},
+	);
+
+	it(
+		"subscribes before replacement session_start handlers send user " +
+			"messages",
+		async () => {
+			const events: string[] = [];
+			const harness = await createHarness({
+				extensionFactories: [
+					(gama) => {
+						gama.on("session_start", () => {
+							gama.sendUserMessage("user from start");
+						});
+					},
+				],
 			});
-			expect(events).toEqual(["start:startup", "notify:startup"]);
+			harness.setResponses([fauxAssistantMessage("assistant from start")]);
 
-			events.length = 0;
-			await harness.session.reload({ beforeSessionStart });
+			try {
+				const context: RebindContext = {
+					applyRuntimeSettings: () => {},
+					renderCurrentSessionState: () => events.push("render"),
+					bindCurrentSessionExtensions: async () => {
+						events.push("bind");
+						await harness.session.bindExtensions({
+							uiContext: createTestUiContext(),
+							mode: "tui",
+						});
+					},
+					subscribeToAgent: () => {
+						events.push("subscribe");
+						harness.session.subscribe((event) => {
+							if (
+								event.type !== "message_start" &&
+								event.type !== "message_end"
+							) {
+								return;
+							}
+							events.push(
+								`${event.type}:${event.message.role}:${getMessageText(event)}`,
+							);
+						});
+					},
+					updateAvailableProviderCount: async () => {},
+					updateEditorBorderColor: () => {},
+					updateTerminalTitle: () => {},
+				};
 
-			expect(beforeSessionStart).toHaveBeenCalledTimes(1);
-			expect(events).toEqual(["render", "start:reload", "notify:reload"]);
-		} finally {
-			harness.cleanup();
-		}
-	});
+				await interactiveModePrototype.rebindCurrentSession.call(context, {
+					renderBeforeBind: true,
+				});
+				await harness.session.agent.waitForIdle();
 
-	it("refreshes hideThinkingBlock before rebuilding chat during reload", async () => {
-		initTheme("dark", false);
-		const events: string[] = [];
-		let context: ReloadCommandContext;
-		context = createReloadCommandContext({
-			settingsManager: { getHideThinkingBlock: () => true },
-			session: {
-				reload: async (options) => {
-					events.push("reload");
-					await options?.beforeSessionStart?.();
-					events.push(`start:${context.hideThinkingBlock}`);
+				expect(events.slice(0, 3)).toEqual(["render", "subscribe", "bind"]);
+				expect(events).toContain("message_start:user:user from start");
+				expect(events).toContain("message_end:user:user from start");
+				expect(events).toContain(
+					"message_end:assistant:assistant from start",
+				);
+			} finally {
+				harness.cleanup();
+			}
+		},
+	);
+
+	it(
+		"runs the reload render hook before reload session_start handlers can " +
+			"notify",
+		async () => {
+			const events: string[] = [];
+			const beforeSessionStart = vi.fn(() => {
+				events.push("render");
+			});
+			const harness = await createHarness({
+				extensionFactories: [
+					(gama) => {
+						gama.on("session_start", (event, ctx) => {
+							events.push(`start:${event.reason}`);
+							ctx.ui.notify(`notify:${event.reason}`, "error");
+						});
+					},
+				],
+			});
+
+			try {
+				await harness.session.bindExtensions({
+					uiContext: createTestUiContext({
+						notify: (message) => events.push(message),
+					}),
+					mode: "tui",
+				});
+				expect(events).toEqual(["start:startup", "notify:startup"]);
+
+				events.length = 0;
+				await harness.session.reload({ beforeSessionStart });
+
+				expect(beforeSessionStart).toHaveBeenCalledTimes(1);
+				expect(events).toEqual(["render", "start:reload", "notify:reload"]);
+			} finally {
+				harness.cleanup();
+			}
+		},
+	);
+
+	it(
+		"refreshes hideThinkingBlock before " + "rebuilding chat during reload",
+		async () => {
+			initTheme("dark", false);
+			const events: string[] = [];
+			let context: ReloadCommandContext;
+			context = createReloadCommandContext({
+				settingsManager: { getHideThinkingBlock: () => true },
+				session: {
+					reload: async (options) => {
+						events.push("reload");
+						await options?.beforeSessionStart?.();
+						events.push(`start:${context.hideThinkingBlock}`);
+					},
 				},
-			},
-			rebuildChatFromMessages: () => {
-				events.push(`rebuild:${context.hideThinkingBlock}`);
-			},
-		});
-
-		await interactiveModePrototype.handleReloadCommand.call(context);
-
-		expect(context.hideThinkingBlock).toBe(true);
-		expect(events).toEqual(["reload", "rebuild:true", "start:true"]);
-	});
-
-	it("keeps the reload blocker focused until async reload completes", async () => {
-		initTheme("dark", false);
-		const editor = {};
-		let focused: unknown;
-		let chatRestored = false;
-		let markReloadWaiting!: () => void;
-		let finishReload!: () => void;
-		const reloadWaiting = new Promise<void>((resolve) => {
-			markReloadWaiting = resolve;
-		});
-		const reloadFinished = new Promise<void>((resolve) => {
-			finishReload = resolve;
-		});
-
-		const context = createReloadCommandContext({
-			editor,
-			session: {
-				reload: async (options) => {
-					await options?.beforeSessionStart?.();
-					markReloadWaiting();
-					await reloadFinished;
+				rebuildChatFromMessages: () => {
+					events.push(`rebuild:${context.hideThinkingBlock}`);
 				},
-			},
-			ui: {
-				setFocus: (component) => {
-					focused = component;
+			});
+
+			await runReloadCommand(context as unknown as TermApp);
+
+			expect(context.hideThinkingBlock).toBe(true);
+			expect(events).toEqual(["reload", "rebuild:true", "start:true"]);
+		},
+	);
+
+	it(
+		"keeps the reload blocker focused " + "until async reload completes",
+		async () => {
+			initTheme("dark", false);
+			const editor = {};
+			let focused: unknown;
+			let chatRestored = false;
+			let markReloadWaiting!: () => void;
+			let finishReload!: () => void;
+			const reloadWaiting = new Promise<void>((resolve) => {
+				markReloadWaiting = resolve;
+			});
+			const reloadFinished = new Promise<void>((resolve) => {
+				finishReload = resolve;
+			});
+
+			const context = createReloadCommandContext({
+				editor,
+				session: {
+					reload: async (options) => {
+						await options?.beforeSessionStart?.();
+						markReloadWaiting();
+						await reloadFinished;
+					},
 				},
-			},
-			rebuildChatFromMessages: () => {
-				chatRestored = true;
-			},
-		});
+				ui: {
+					setFocus: (component) => {
+						focused = component;
+					},
+				},
+				rebuildChatFromMessages: () => {
+					chatRestored = true;
+				},
+			});
 
-		const reloadPromise = interactiveModePrototype.handleReloadCommand.call(context);
-		await reloadWaiting;
+			const reloadPromise = runReloadCommand(context as unknown as TermApp);
+			await reloadWaiting;
 
-		expect(chatRestored).toBe(true);
-		expect(focused).not.toBe(editor);
+			expect(chatRestored).toBe(true);
+			expect(focused).not.toBe(editor);
 
-		finishReload();
-		await reloadPromise;
+			finishReload();
+			await reloadPromise;
 
-		expect(focused).toBe(editor);
-	});
+			expect(focused).toBe(editor);
+		},
+	);
 });

@@ -1,14 +1,13 @@
-import { describe, expect, it } from "vitest";
-import { type BashOperations, createBashTool } from "../../../src/core/tools/bash.ts";
+// 5208 LATE -------------------------------------------------------------------
 
-function getTextOutput(result: { content?: Array<{ type: string; text?: string }> }): string {
-	return (
-		result.content
-			?.filter((block) => block.type === "text")
-			.map((block) => block.text ?? "")
-			.join("\n") ?? ""
-	);
-}
+import { describe, expect, it } from "vitest";
+import {
+	type BashOperations,
+	createBashTool,
+} from "../../../src/core/tools/bash.ts";
+import { getTextOutput } from "../../test-helpers.ts";
+
+// text output
 
 describe("regression #5208: late bash output callbacks", () => {
 	it("ignores output callbacks after bash operations resolve", async () => {
@@ -24,7 +23,7 @@ describe("regression #5208: late bash output callbacks", () => {
 		const result = await bash.execute("test-call-late-output", {
 			command: "late-output",
 			timeout: 30,
-		}); // Shell exits
+		});
 		await new Promise((resolve) => setTimeout(resolve, 20));
 
 		expect(getTextOutput(result).trim()).toBe("before");

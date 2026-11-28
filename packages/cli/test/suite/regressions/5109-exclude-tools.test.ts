@@ -1,7 +1,11 @@
+// 5109 EXCLUDE ----------------------------------------------------------------
+
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
 import type { ExtensionFactory } from "../../../src/index.ts";
 import { createHarness } from "../harness.ts";
+
+// tool names
 
 function toolNames(tools: Array<{ name: string }>): string[] {
 	return tools.map((tool) => tool.name).sort();
@@ -37,35 +41,43 @@ describe("regression #5109: exclude tools", () => {
 		},
 	];
 
-	it("filters built-in and extension tools from available and active tools", async () => {
-		const harness = await createHarness({
-			excludedToolNames: ["read", "ask_question"],
-			extensionFactories,
-		});
-		try {
-			await harness.session.bindExtensions({});
+	it(
+		"filters built-in and extension tools " +
+			"from available and active tools",
+		async () => {
+			const harness = await createHarness({
+				excludedToolNames: ["read", "ask_question"],
+				extensionFactories,
+			});
+			try {
+				await harness.session.bindExtensions({});
 
-			const allToolNames = toolNames(harness.session.getAllTools());
-			expect(allToolNames).not.toContain("read");
-			expect(allToolNames).not.toContain("ask_question");
-			expect(allToolNames).toContain("bash");
-			expect(allToolNames).toContain("dynamic_tool");
-			expect(harness.session.getActiveToolNames().sort()).toEqual([
-				"bash",
-				"dynamic_tool",
-				"edit",
-				"fetch",
-				"write",
-			]);
-			expect(harness.session.systemPrompt).not.toContain("- read:");
-			expect(harness.session.systemPrompt).not.toContain("ask_question");
-			expect(harness.session.systemPrompt).toContain(
-				"- dynamic_tool: Run dynamic test behavior",
-			);
-		} finally {
-			harness.cleanup();
-		}
-	});
+				const allToolNames = toolNames(harness.session.getAllTools());
+				expect(allToolNames).not.toContain("read");
+				expect(allToolNames).not.toContain("ask_question");
+				expect(allToolNames).toContain("bash");
+				expect(allToolNames).toContain("dynamic_tool");
+				expect(harness.session.getActiveToolNames().sort()).toEqual([
+					"bash",
+					"dynamic_tool",
+					"edit",
+					"fetch",
+					"find",
+					"grep",
+					"ls",
+					"outline",
+					"write",
+				]);
+				expect(harness.session.systemPrompt).not.toContain("- read:");
+				expect(harness.session.systemPrompt).not.toContain("ask_question");
+				expect(harness.session.systemPrompt).toContain(
+					"- dynamic_tool: Run dynamic test behavior",
+				);
+			} finally {
+				harness.cleanup();
+			}
+		},
+	);
 
 	it("lets excluded tools override the allowlist", async () => {
 		const harness = await createHarness({

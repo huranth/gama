@@ -1,11 +1,14 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+// 5080 SIGNAL -----------------------------------------------------------------
+
+import { rmSync } from "node:fs";
 import chalk from "chalk";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { APP_NAME } from "../../../src/config.ts";
 import type { SessionStore } from "../../../src/core/sessions.ts";
 import { TermApp } from "../../../src/term/app.ts";
+import { createTempFile, setStdoutIsTTY } from "../../test-helpers.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 type ShutdownThis = {
 	isShuttingDown: boolean;
@@ -17,17 +20,33 @@ type ShutdownThis = {
 	sessionManager: SessionStore;
 };
 
+// prototype shutdown
+
 type InteractiveModePrototypeWithShutdown = {
-	shutdown(this: ShutdownThis, options?: { fromSignal?: boolean }): Promise<void>;
+	shutdown(
+		this: ShutdownThis,
+		options?: { fromSignal?: boolean },
+	): Promise<void>;
 };
+
+// CONSTANTS -------------------------------------------------------------------
 
 const interactiveModePrototype = TermApp.prototype as unknown;
 const tempDirs: string[] = [];
-const originalStdoutIsTTY = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
+const originalStdoutIsTTY = Object.getOwnPropertyDescriptor(
+	process.stdout,
+	"isTTY",
+);
+
+// exit error
 
 class ProcessExitError extends Error {}
 
-function createSessionManager(options: { sessionFile?: string } = {}): SessionStore {
+// session manager
+
+function createSessionManager(
+	options: { sessionFile?: string } = {},
+): SessionStore {
 	return {
 		isPersisted: () => options.sessionFile !== undefined,
 		getSessionFile: () => options.sessionFile,
@@ -37,17 +56,17 @@ function createSessionManager(options: { sessionFile?: string } = {}): SessionSt
 	} as unknown as SessionStore;
 }
 
-function createTempFile(): string {
-	const dir = mkdtempSync(join(tmpdir(), "gama-shutdown-resume-hint-"));
+// temp file
+
+function createSessionFile(): string {
+	const { file, dir } = createTempFile("gama-shutdown-resume-hint-");
 	tempDirs.push(dir);
-	const file = join(dir, "session.jsonl");
-	writeFileSync(file, "\n");
 	return file;
 }
 
-function setStdoutIsTTY(value: boolean): void {
-	Object.defineProperty(process.stdout, "isTTY", { configurable: true, value });
-}
+// stdout tty
+
+// stdout tty
 
 function restoreStdoutIsTTY(): void {
 	if (originalStdoutIsTTY) {
@@ -57,7 +76,12 @@ function restoreStdoutIsTTY(): void {
 	}
 }
 
-function createContext(order: string[], sessionManager = createSessionManager()): ShutdownThis {
+// create context
+
+function createContext(
+	order: string[],
+	sessionManager = createSessionManager(),
+): ShutdownThis {
 	return {
 		isShuttingDown: false,
 		unregisterSignalHandlers: vi.fn(),
@@ -81,15 +105,16 @@ function createContext(order: string[], sessionManager = createSessionManager())
 	};
 }
 
+// call shutdown
+
 async function callShutdown(
 	context: ShutdownThis,
 	options?: { fromSignal?: boolean },
 ): Promise<void> {
 	try {
-		await (interactiveModePrototype as InteractiveModePrototypeWithShutdown).shutdown.call(
-			context,
-			options,
-		);
+		await (
+			interactiveModePrototype as InteractiveModePrototypeWithShutdown
+		).shutdown.call(context, options);
 	} catch (error) {
 		if (!(error instanceof ProcessExitError)) throw error;
 	}
@@ -104,49 +129,63 @@ describe("TermApp.shutdown ordering (#5080)", () => {
 		}
 	});
 
-	test("signal-triggered shutdown emits session_shutdown before terminal writes", async () => {
-		vi.spyOn(process, "exit").mockImplementation((() => {
-			throw new ProcessExitError();
-		}) as typeof process.exit);
-		const order: string[] = [];
-		const context = createContext(order);
+	test(
+		"signal-triggered shutdown emits session_shutdown before terminal " +
+			"writes",
+		async () => {
+			vi.spyOn(process, "exit").mockImplementation((() => {
+				throw new ProcessExitError();
+			}) as typeof process.exit);
+			const order: string[] = [];
+			const context = createContext(order);
 
-		await callShutdown(context, { fromSignal: true });
+			await callShutdown(context, { fromSignal: true });
 
-		expect(order).toEqual(["dispose", "drainInput", "stop"]);
-		expect(context.isShuttingDown).toBe(true);
-	});
+			expect(order).toEqual(["dispose", "drainInput", "stop"]);
+			expect(context.isShuttingDown).toBe(true);
+		},
+	);
 
-	test("interactive quit stops the TUI before emitting session_shutdown", async () => {
-		vi.spyOn(process, "exit").mockImplementation((() => {
-			throw new ProcessExitError();
-		}) as typeof process.exit);
-		const order: string[] = [];
-		const context = createContext(order);
+	test(
+		"interactive quit stops the TUI " + "before emitting session_shutdown",
+		async () => {
+			vi.spyOn(process, "exit").mockImplementation((() => {
+				throw new ProcessExitError();
+			}) as typeof process.exit);
+			const order: string[] = [];
+			const context = createContext(order);
 
-		await callShutdown(context);
+			await callShutdown(context);
 
-		expect(order).toEqual(["drainInput", "stop", "dispose"]);
-	});
+			expect(order).toEqual(["drainInput", "stop", "dispose"]);
+		},
+	);
 
-	test("interactive quit prints a resume hint for persisted sessions", async () => {
-		vi.spyOn(process, "exit").mockImplementation((() => {
-			throw new ProcessExitError();
-		}) as typeof process.exit);
-		const stdoutWrite = vi
-			.spyOn(process.stdout, "write")
-			.mockImplementation((() => true) as typeof process.stdout.write);
-		setStdoutIsTTY(true);
-		const order: string[] = [];
-		const context = createContext(order, createSessionManager({ sessionFile: createTempFile() }));
+	test(
+		"interactive quit prints a resume " + "hint for persisted sessions",
+		async () => {
+			vi.spyOn(process, "exit").mockImplementation((() => {
+				throw new ProcessExitError();
+			}) as typeof process.exit);
+			const stdoutWrite = vi
+				.spyOn(process.stdout, "write")
+				.mockImplementation((() => true) as typeof process.stdout.write);
+			setStdoutIsTTY(true);
+			const order: string[] = [];
+			const context = createContext(
+				order,
+				createSessionManager({ sessionFile: createSessionFile() }),
+			);
 
-		await callShutdown(context);
+			await callShutdown(context);
 
-		expect(order).toEqual(["drainInput", "stop", "dispose"]);
-		expect(stdoutWrite).toHaveBeenCalledWith(
-			`${chalk.dim("To resume this session:")} ${APP_NAME} --session test-session\n`,
-		);
-	});
+			expect(order).toEqual(["drainInput", "stop", "dispose"]);
+			expect(stdoutWrite).toHaveBeenCalledWith(
+				`${chalk.dim("To resume this session:")} ${APP_NAME} --session ` +
+					`test-session\n`,
+			);
+		},
+	);
 
 	test("signal-triggered shutdown does not print a resume hint", async () => {
 		vi.spyOn(process, "exit").mockImplementation((() => {
@@ -157,7 +196,10 @@ describe("TermApp.shutdown ordering (#5080)", () => {
 			.mockImplementation((() => true) as typeof process.stdout.write);
 		setStdoutIsTTY(true);
 		const order: string[] = [];
-		const context = createContext(order, createSessionManager({ sessionFile: createTempFile() }));
+		const context = createContext(
+			order,
+			createSessionManager({ sessionFile: createSessionFile() }),
+		);
 
 		await callShutdown(context, { fromSignal: true });
 
