@@ -1,5 +1,5 @@
 # @huranth/gama-agent-core
 
-The agent loop behind gama: model calls, tool execution, transport and state.
+the agent loop behind gama: model calls, tool execution, transport, state
 
-Internal to the gama monorepo and bundled into the CLI at build time.
+internal to the gama monorepo, bundled into the CLI at build time
