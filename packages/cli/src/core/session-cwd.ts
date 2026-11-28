@@ -1,4 +1,8 @@
+// SESSION CWD -----------------------------------------------------------------
+
 import { statSync } from "node:fs";
+
+// ISSUE -----------------------------------------------------------------------
 
 export interface SessionCwdIssue {
 	sessionFile?: string;
@@ -6,10 +10,14 @@ export interface SessionCwdIssue {
 	fallbackCwd: string;
 }
 
+// cwd source
+
 interface SessionCwdSource {
 	getCwd(): string;
 	getSessionFile(): string | undefined;
 }
+
+// cwd prompt
 
 export function formatMissingSessionCwdPrompt(issue: SessionCwdIssue): string {
 	return (
@@ -18,14 +26,21 @@ export function formatMissingSessionCwdPrompt(issue: SessionCwdIssue): string {
 	);
 }
 
+// cwd error
+
 export function formatMissingSessionCwdError(issue: SessionCwdIssue): string {
-	const sessionFile = issue.sessionFile ? `\nSession file: ${issue.sessionFile}` : "";
+	const sessionFile = issue.sessionFile
+		? `\nSession file: ${issue.sessionFile}`
+		: "";
 
 	return (
-		`Stored session working directory does not exist: ${issue.sessionCwd}${sessionFile}\n` +
+		`Stored session working directory does not exist: ` +
+		`${issue.sessionCwd}${sessionFile}\n` +
 		`Current working directory: ${issue.fallbackCwd}`
 	);
 }
+
+// cwd issue
 
 export function getMissingSessionCwdIssue(
 	sessionManager: SessionCwdSource,
@@ -48,6 +63,8 @@ export function getMissingSessionCwdIssue(
 	};
 }
 
+// cwd exists
+
 export function assertSessionCwdExists(
 	sessionManager: SessionCwdSource,
 	fallbackCwd: string,
@@ -57,6 +74,8 @@ export function assertSessionCwdExists(
 
 	throw new MissingSessionCwdError(issue);
 }
+
+// cwd error
 
 export class MissingSessionCwdError extends Error {
 	readonly issue: SessionCwdIssue;
@@ -69,6 +88,8 @@ export class MissingSessionCwdError extends Error {
 }
 
 const MISSING_PATH_CODES = new Set(["ENOENT", "ENOTDIR"]);
+
+// is directory
 
 function isDirectory(path: string): boolean {
 	try {

@@ -1,8 +1,13 @@
+// SESSION FILE ----------------------------------------------------------------
+
 import { closeSync, existsSync, openSync, readSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
+import { isRecord } from "../utils/json.ts";
 import { normalizePath, resolvePath } from "../utils/paths.ts";
 import type { FileEntry, SessionHeader } from "./session/entries.ts";
 import { CURRENT_SESSION_VERSION } from "./session/entries.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const SESSION_READ_BYTES = 1024 * 1024;
 
@@ -10,12 +15,19 @@ const HEADER_READ_BYTES = 4 * 1024;
 
 const MAX_HEADER_SCAN_BYTES = 1024 * 1024;
 
+// limit error
+
 export class SessionHeaderScanLimitError extends Error {
 	constructor(filePath: string) {
-		super(`Session header exceeds ${MAX_HEADER_SCAN_BYTES}-byte scan limit: ${filePath}`);
+		super(
+			`Session header exceeds ${MAX_HEADER_SCAN_BYTES}-byte scan limit: ` +
+				`${filePath}`,
+		);
 		this.name = "SessionHeaderScanLimitError";
 	}
 }
+
+// first string
 
 function firstString(...values: unknown[]): string | undefined {
 	for (const value of values) {
@@ -25,6 +37,8 @@ function firstString(...values: unknown[]): string | undefined {
 	return undefined;
 }
 
+// first number
+
 function firstNumber(...values: unknown[]): number | undefined {
 	for (const value of values) {
 		if (typeof value === "number") return value;
@@ -33,24 +47,27 @@ function firstNumber(...values: unknown[]): number | undefined {
 	return undefined;
 }
 
+// PARSING ---------------------------------------------------------------------
+
 export function parseSessionEntryLine(line: string): FileEntry | null {
 	if (!line.trim()) return null;
 
 	try {
 		const parsed: unknown = JSON.parse(line.trim());
-		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-			return null;
-		}
+		if (!isRecord(parsed)) return null;
 
 		const value = parsed as Record<string, unknown>;
 		if (value.$gama === "session" && typeof value.id === "string") {
 			const rawVersion = firstNumber(value.version, value.format);
 			const version =
-				rawVersion !== undefined && Number.isSafeInteger(rawVersion) && rawVersion > 0
+				rawVersion !== undefined &&
+				Number.isSafeInteger(rawVersion) &&
+				rawVersion > 0
 					? rawVersion
 					: CURRENT_SESSION_VERSION;
 			const timestamp =
-				firstString(value.timestamp, value.createdAt) ?? new Date(0).toISOString();
+				firstString(value.timestamp, value.createdAt) ??
+				new Date(0).toISOString();
 			const parentSession = firstString(value.parentSession, value.parent);
 
 			return {
@@ -71,6 +88,8 @@ export function parseSessionEntryLine(line: string): FileEntry | null {
 	}
 }
 
+// session entries
+
 export function parseSessionEntries(content: string): FileEntry[] {
 	const entries: FileEntry[] = [];
 
@@ -83,10 +102,14 @@ export function parseSessionEntries(content: string): FileEntry[] {
 	return entries;
 }
 
+// READER ----------------------------------------------------------------------
+
 export interface SessionFileLoad {
 	entries: FileEntry[];
 	skipped: number;
 }
+
+// session file
 
 export function loadSessionFile(filePath: string): SessionFileLoad {
 	const resolvedFilePath = normalizePath(filePath);
@@ -137,18 +160,27 @@ export function loadSessionFile(filePath: string): SessionFileLoad {
 	if (entries.length === 0) return state;
 
 	const header = entries[0];
-	if (header.type !== "session" || typeof (header as { id?: unknown }).id !== "string") {
+	if (
+		header.type !== "session" ||
+		typeof (header as { id?: unknown }).id !== "string"
+	) {
 		return { entries: [], skipped: state.skipped };
 	}
 
 	return state;
 }
 
+// entries file
+
 export function loadEntriesFromFile(filePath: string): FileEntry[] {
 	return loadSessionFile(filePath).entries;
 }
 
-function parseSessionHeaderCandidate(line: string): SessionHeader | null | undefined {
+// header candidate
+
+function parseSessionHeaderCandidate(
+	line: string,
+): SessionHeader | null | undefined {
 	if (!line.trim()) return undefined;
 
 	const entry = parseSessionEntryLine(line);
@@ -159,6 +191,8 @@ function parseSessionHeaderCandidate(line: string): SessionHeader | null | undef
 	return entry;
 }
 
+// HEADER ----------------------------------------------------------------------
+
 export function readSessionHeader(filePath: string): SessionHeader | null {
 	const fd = openSync(filePath, "r");
 	try {
@@ -168,7 +202,10 @@ export function readSessionHeader(filePath: string): SessionHeader | null {
 		let scannedBytes = 0;
 
 		while (scannedBytes < MAX_HEADER_SCAN_BYTES) {
-			const readLength = Math.min(buffer.length, MAX_HEADER_SCAN_BYTES - scannedBytes);
+			const readLength = Math.min(
+				buffer.length,
+				MAX_HEADER_SCAN_BYTES - scannedBytes,
+			);
 			const bytesRead = readSync(fd, buffer, 0, readLength, null);
 			if (bytesRead === 0) {
 				lineChunks.push(decoder.end());
@@ -206,7 +243,11 @@ export function readSessionHeader(filePath: string): SessionHeader | null {
 	}
 }
 
-export function readSessionHeaderForDiscovery(filePath: string): SessionHeader | null {
+// for discovery
+
+export function readSessionHeaderForDiscovery(
+	filePath: string,
+): SessionHeader | null {
 	try {
 		return readSessionHeader(filePath);
 	} catch {
@@ -214,19 +255,29 @@ export function readSessionHeaderForDiscovery(filePath: string): SessionHeader |
 	}
 }
 
+// header cwd
+
 export function getSessionHeaderCwd(header: SessionHeader): string | undefined {
 	const cwd = (header as { cwd?: unknown }).cwd;
 
 	return typeof cwd === "string" ? cwd : undefined;
 }
 
+// same path
+
 function samePath(left: string, right: string): boolean {
-	if (process.platform === "win32") return left.toLowerCase() === right.toLowerCase();
+	if (process.platform === "win32")
+		return left.toLowerCase() === right.toLowerCase();
 
 	return left === right;
 }
 
-export function sessionCwdMatches(cwd: string | undefined, resolvedCwd: string): boolean {
+// cwd matches
+
+export function sessionCwdMatches(
+	cwd: string | undefined,
+	resolvedCwd: string,
+): boolean {
 	if (cwd === undefined || cwd === "") return false;
 
 	return samePath(resolvePath(cwd), resolvedCwd);

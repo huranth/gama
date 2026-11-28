@@ -1,8 +1,15 @@
+// SESSION BOUNDARY ------------------------------------------------------------
+
 import { estimateProjectedContextTokens } from "./comp/index.ts";
 import type { SessionBoundaryDraft } from "./ext/index.ts";
 import { type SessionEntry, SessionStore } from "./sessions.ts";
 
-function appendDraft(manager: SessionStore, draft: SessionBoundaryDraft): string {
+// append draft
+
+function appendDraft(
+	manager: SessionStore,
+	draft: SessionBoundaryDraft,
+): string {
 	switch (draft.type) {
 		case "custom":
 			return manager.appendCustomEntry(draft.customType, draft.data);
@@ -33,6 +40,8 @@ function appendDraft(manager: SessionStore, draft: SessionBoundaryDraft): string
 	}
 }
 
+// boundary drafts
+
 export function applyBoundaryDrafts(
 	manager: SessionStore,
 	drafts: SessionBoundaryDraft[],
@@ -44,6 +53,8 @@ export function applyBoundaryDrafts(
 	}
 	return appended;
 }
+
+// preview manager
 
 export function createBoundaryPreviewManager(
 	sessionManager: SessionStore,

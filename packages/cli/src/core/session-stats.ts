@@ -1,9 +1,26 @@
+// SESSION STATS ---------------------------------------------------------------
+
 import type { AssistantMessage } from "@huranth/gama-ai/compat";
 import type { CacheSnapshot } from "./cache/index.ts";
-import { calculateContextTokens, estimateProjectedContextTokens } from "./comp/index.ts";
+import {
+	calculateContextTokens,
+	estimateProjectedContextTokens,
+} from "./comp/index.ts";
+import { type TokenProfile, tokenProfileOf } from "./comp/tokens.ts";
 import type { ContextUsage } from "./ext/index.ts";
-import { getLatestCompactionEntry, type SessionEntry, type SessionProjection } from "./sessions.ts";
-import { addUsageToTotals, createUsageTotals, type UsageTotals } from "./usage.ts";
+import {
+	getLatestCompactionEntry,
+	type SessionEntry,
+	type SessionProjection,
+} from "./sessions.ts";
+import {
+	addUsageToTotals,
+	countUsageTokens,
+	createUsageTotals,
+	type UsageTotals,
+} from "./usage.ts";
+
+// STATS -----------------------------------------------------------------------
 
 export interface SessionStats {
 	sessionFile: string | undefined;
@@ -25,12 +42,16 @@ export interface SessionStats {
 	contextUsage?: ContextUsage;
 }
 
+// stats input
+
 export interface SessionStatsInput {
 	sessionFile: string | undefined;
 	sessionId: string;
 	cache: CacheSnapshot;
 	contextUsage?: ContextUsage;
 }
+
+// message counts
 
 interface MessageCounts {
 	userMessages: number;
@@ -39,6 +60,8 @@ interface MessageCounts {
 	toolResults: number;
 	totalMessages: number;
 }
+
+// session stats
 
 export function computeSessionStats(
 	entries: readonly SessionEntry[],
@@ -56,7 +79,7 @@ export function computeSessionStats(
 			output: totals.output,
 			cacheRead: totals.cacheRead,
 			cacheWrite: totals.cacheWrite,
-			total: totals.input + totals.output + totals.cacheRead + totals.cacheWrite,
+			total: countUsageTokens(totals),
 		},
 		cost: totals.cost,
 		cache: input.cache,
@@ -64,24 +87,32 @@ export function computeSessionStats(
 	};
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function countToolCalls(message: AssistantMessage): number {
 	if (!Array.isArray(message.content)) return 0;
 	return message.content.filter((block) => block.type === "toolCall").length;
 }
 
+// CONTEXT ---------------------------------------------------------------------
+
 export function computeContextUsage(
 	contextWindow: number,
 	projection: SessionProjection,
 	branch: SessionEntry[],
+	profile: TokenProfile = tokenProfileOf(undefined),
 ): ContextUsage | undefined {
 	if (contextWindow <= 0) return undefined;
 
 	const latestCompaction = getLatestCompactionEntry(branch);
-	if (latestCompaction && !hasUsageAfterCompaction(branch, projection, latestCompaction.id)) {
+	if (
+		latestCompaction &&
+		!hasUsageAfterCompaction(branch, projection, latestCompaction.id)
+	) {
 		return { tokens: null, contextWindow, percent: null };
 	}
 
-	const estimate = estimateProjectedContextTokens(projection, branch);
+	const estimate = estimateProjectedContextTokens(projection, branch, profile);
 	return {
 		tokens: estimate.tokens,
 		contextWindow,
@@ -89,14 +120,19 @@ export function computeContextUsage(
 	};
 }
 
+// WRITER ----------------------------------------------------------------------
+
 function addEntryUsage(entry: SessionEntry, totals: UsageTotals): void {
 	if (entry.type === "usage") {
 		addUsageToTotals(totals, entry.usage);
 		return;
 	}
-	const isSummary = entry.type === "branch_summary" || entry.type === "compaction";
+	const isSummary =
+		entry.type === "branch_summary" || entry.type === "compaction";
 	if (isSummary && entry.usage) addUsageToTotals(totals, entry.usage);
 }
+
+// after compaction
 
 function hasUsageAfterCompaction(
 	branch: SessionEntry[],
@@ -107,17 +143,27 @@ function hasUsageAfterCompaction(
 	for (const entry of projection.entries) {
 		const measured = entry.messages.some((message) => {
 			if (message.role !== "assistant") return false;
-			if (message.stopReason === "aborted" || message.stopReason === "error") return false;
+			if (message.stopReason === "aborted" || message.stopReason === "error")
+				return false;
 			return calculateContextTokens(message.usage) > 0;
 		});
 		if (measured) measuredEntries.add(entry.sourceEntry.id);
 	}
 
-	const compactionIndex = branch.findIndex((entry) => entry.id === compactionId);
-	return branch.slice(compactionIndex + 1).some((entry) => measuredEntries.has(entry.id));
+	const compactionIndex = branch.findIndex(
+		(entry) => entry.id === compactionId,
+	);
+	return branch
+		.slice(compactionIndex + 1)
+		.some((entry) => measuredEntries.has(entry.id));
 }
 
-function countMessages(entries: readonly SessionEntry[], totals: UsageTotals): MessageCounts {
+// count messages
+
+function countMessages(
+	entries: readonly SessionEntry[],
+	totals: UsageTotals,
+): MessageCounts {
 	const counts: MessageCounts = {
 		userMessages: 0,
 		assistantMessages: 0,

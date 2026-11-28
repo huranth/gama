@@ -1,3 +1,5 @@
+// SESSIONS --------------------------------------------------------------------
+
 import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
@@ -24,6 +26,7 @@ import {
 	type FileEntry,
 	generateId,
 	getLatestCompactionEntry,
+	getLatestPendingCompactionEntry,
 	type LabelEntry,
 	type ModelChangeEntry,
 	migrateSessionEntries,
@@ -91,16 +94,32 @@ import {
 	sessionCwdMatches,
 } from "./session-file.ts";
 
-export type { SessionFileLoad } from "./session-file.ts";
-export { loadEntriesFromFile, loadSessionFile, parseSessionEntries } from "./session-file.ts";
+// HELPERS ---------------------------------------------------------------------
 
-// Entry types
+function entryNotFound(id: string): Error {
+	return new Error(`Entry not found: ${id}`);
+}
+
+// API -------------------------------------------------------------------------
+
+export type { SessionFileLoad } from "./session-file.ts";
+
+export {
+	loadEntriesFromFile,
+	loadSessionFile,
+	parseSessionEntries,
+} from "./session-file.ts";
+
+// ENTRY TYPES -----------------------------------------------------------------
 export {
 	CURRENT_SESSION_VERSION,
 	getLatestCompactionEntry,
+	getLatestPendingCompactionEntry,
 	migrateSessionEntries,
 	serializeSessionFileEntry,
 };
+
+// EXPORTED SHAPES -------------------------------------------------------------
 
 export type {
 	BranchSummaryEntry,
@@ -122,7 +141,7 @@ export type {
 	UsageEntry,
 };
 
-// File helpers
+// FILE HELPERS ----------------------------------------------------------------
 export {
 	SESSION_DIR_MODE,
 	SESSION_FILE_EXTENSION,
@@ -133,17 +152,22 @@ export {
 	isSessionFileName,
 };
 
+// EXPORTED INFO ---------------------------------------------------------------
+
 export type { SessionInfo, SessionListProgress };
 
-// Projection helpers
+// PROJECTION HELPERS ----------------------------------------------------------
 export { buildContextEntries, buildSessionContext, buildSessionProjection };
 
 export { sessionEntryToContextMessages };
 
 export type { ProjectedSessionEntry, SessionContext, SessionProjection };
 
-// Tree types
+// TREE TYPES ------------------------------------------------------------------
 export type { SessionTreeNode };
+
+// session manager
+// TYPES -----------------------------------------------------------------------
 
 export type ReadonlySessionManager = Pick<
 	SessionStore,
@@ -164,6 +188,8 @@ export type ReadonlySessionManager = Pick<
 	| "getSessionName"
 >;
 
+// STORE -----------------------------------------------------------------------
+
 export class SessionStore {
 	private sessionId: string = "";
 	private sessionFile: string | undefined;
@@ -179,6 +205,7 @@ export class SessionStore {
 	private appendRecoveryNeeded = false;
 	private persistFailure = false;
 	private skippedLines = 0;
+	private expectedFileBytes = 0;
 
 	private constructor(
 		cwd: string,
@@ -193,7 +220,10 @@ export class SessionStore {
 		this.persist = persist;
 
 		if (persist && this.sessionDir && !existsSync(this.sessionDir)) {
-			mkdirSync(this.sessionDir, { recursive: true, mode: SESSION_DIR_MODE });
+			mkdirSync(this.sessionDir, {
+				recursive: true,
+				mode: SESSION_DIR_MODE,
+			});
 		}
 
 		if (sessionFile) {
@@ -209,7 +239,10 @@ export class SessionStore {
 		this._setSessionFile(sessionFile);
 	}
 
-	private _setSessionFile(sessionFile: string, preloadedFileEntries?: FileEntry[]): void {
+	private _setSessionFile(
+		sessionFile: string,
+		preloadedFileEntries?: FileEntry[],
+	): void {
 		this.sessionFile = resolvePath(sessionFile);
 		this.skippedLines = 0;
 
@@ -221,6 +254,7 @@ export class SessionStore {
 				: loadSessionFile(this.sessionFile);
 			const entries = loaded.entries;
 			this.skippedLines = loaded.skipped;
+			this.expectedFileBytes = statSync(this.sessionFile).size;
 
 			if (entries.length === 0) {
 				const explicitPath = this.sessionFile;
@@ -233,6 +267,7 @@ export class SessionStore {
 				this.sessionFile = explicitPath;
 				this._rewriteFile();
 				this.flushed = true;
+				this.expectedFileBytes = statSync(explicitPath).size;
 				return;
 			}
 
@@ -243,6 +278,10 @@ export class SessionStore {
 			this.newSession();
 			this.sessionFile = explicitPath;
 		}
+
+		this.expectedFileBytes = existsSync(this.sessionFile)
+			? statSync(this.sessionFile).size
+			: 0;
 	}
 
 	newSession(options?: NewSessionOptions): string | undefined {
@@ -251,7 +290,10 @@ export class SessionStore {
 
 			if (this.persist) {
 				assertSessionFileFree(
-					join(this.getSessionDir(), `${options.id}${SESSION_FILE_EXTENSION}`),
+					join(
+						this.getSessionDir(),
+						`${options.id}${SESSION_FILE_EXTENSION}`,
+					),
 					options.id,
 				);
 			}
@@ -276,6 +318,7 @@ export class SessionStore {
 		this.leafId = null;
 		this.flushed = false;
 		this.persistFailure = false;
+		this.expectedFileBytes = 0;
 
 		if (this.persist) {
 			this.sessionFile = join(
@@ -287,8 +330,13 @@ export class SessionStore {
 		return this.sessionFile;
 	}
 
-	private _loadEntries(entries: FileEntry[], options?: NewSessionOptions): void {
-		const header = entries.find((e) => e.type === "session") as SessionHeader | undefined;
+	private _loadEntries(
+		entries: FileEntry[],
+		options?: NewSessionOptions,
+	): void {
+		const header = entries.find((e) => e.type === "session") as
+			| SessionHeader
+			| undefined;
 
 		if (header) {
 			this.fileEntries = entries;
@@ -336,30 +384,39 @@ export class SessionStore {
 	private _rewriteFile(): void {
 		if (!this.persist || !this.sessionFile) return;
 
-		this._writeFile(this.sessionFile, this.fileEntries);
+		this.expectedFileBytes = this._writeFile(
+			this.sessionFile,
+			this.fileEntries,
+			this.expectedFileBytes,
+		);
 	}
 
-	private _writeFile(path: string, entries: FileEntry[]): void {
-		const lines = entries.map((entry) => `${serializeSessionFileEntry(entry)}\n`);
+	private _writeFile(
+		path: string,
+		entries: FileEntry[],
+		expectedBytes?: number,
+	): number {
+		const lines = entries.map(
+			(entry) => `${serializeSessionFileEntry(entry)}\n`,
+		);
 
 		for (let attempt = 0; attempt < RENAME_ATTEMPTS; attempt++) {
 			try {
-				writeSessionFileAtomically(path, lines);
-				return;
+				return writeSessionFileAtomically(path, lines, expectedBytes);
 			} catch (error) {
-				// Retry rename
 				if (attempt === RENAME_ATTEMPTS - 1) throw error;
-
+				// retry
 				sleepSync(RETRY_RENAME_DELAY_MS);
 			}
 		}
+
+		throw new Error("Session write failed");
 	}
 
 	isPersisted(): boolean {
 		return this.persist && !this.persistFailure;
 	}
 
-	// Write header
 	persistHeader(): void {
 		if (!this.persist || !this.sessionFile || this.flushed) return;
 
@@ -383,7 +440,6 @@ export class SessionStore {
 		const configured = resolvePath(this.sessionDir);
 		const defaultDir = resolvePath(getDefaultSessionDirPath(this.cwd));
 
-		// Case-insensitive
 		return process.platform === "win32"
 			? configured.toLowerCase() === defaultDir.toLowerCase()
 			: configured === defaultDir;
@@ -404,7 +460,8 @@ export class SessionStore {
 	private _hasConversation(entries: FileEntry[] = this.fileEntries): boolean {
 		return entries.some(
 			(e) =>
-				e.type === "message" && (e.message.role === "user" || e.message.role === "assistant"),
+				e.type === "message" &&
+				(e.message.role === "user" || e.message.role === "assistant"),
 		);
 	}
 
@@ -421,9 +478,15 @@ export class SessionStore {
 		if (!this.appendRecoveryNeeded) {
 			if (existsSync(this.sessionFile)) {
 				try {
-					appendSessionLine(this.sessionFile, `${serializeSessionFileEntry(entry)}\n`);
+					const appended = appendSessionLine(
+						this.sessionFile,
+						`${serializeSessionFileEntry(entry)}\n`,
+						this.expectedFileBytes,
+					);
+					if (!appended.changed) this.expectedFileBytes = appended.size;
 					return;
 				} catch {
+					// force rewrite
 					this.appendRecoveryNeeded = true;
 				}
 			} else {
@@ -454,44 +517,41 @@ export class SessionStore {
 		this._persist(entry);
 	}
 
-	appendMessage(message: Message | CustomMessage | BashExecutionMessage): string {
-		const entry: SessionMessageEntry = {
-			type: "message",
+	private appendEntry<T extends SessionEntry>(
+		entry: Omit<T, "id" | "parentId" | "timestamp">,
+	): T {
+		const value = {
+			...entry,
 			id: generateId(this.byId),
 			parentId: this.leafId,
 			timestamp: new Date().toISOString(),
-			message,
-		};
+		} as T;
+		this._appendEntry(value);
+		return value;
+	}
 
-		this._appendEntry(entry);
-		return entry.id;
+	appendMessage(
+		message: Message | CustomMessage | BashExecutionMessage,
+	): string {
+		return this.appendEntry<SessionMessageEntry>({
+			type: "message",
+			message,
+		}).id;
 	}
 
 	appendThinkingLevelChange(thinkingLevel: string): string {
-		const entry: ThinkingLevelChangeEntry = {
+		return this.appendEntry<ThinkingLevelChangeEntry>({
 			type: "thinking_level_change",
-			id: generateId(this.byId),
-			parentId: this.leafId,
-			timestamp: new Date().toISOString(),
 			thinkingLevel,
-		};
-
-		this._appendEntry(entry);
-		return entry.id;
+		}).id;
 	}
 
 	appendModelChange(provider: string, modelId: string): string {
-		const entry: ModelChangeEntry = {
+		return this.appendEntry<ModelChangeEntry>({
 			type: "model_change",
-			id: generateId(this.byId),
-			parentId: this.leafId,
-			timestamp: new Date().toISOString(),
 			provider,
 			modelId,
-		};
-
-		this._appendEntry(entry);
-		return entry.id;
+		}).id;
 	}
 
 	appendUsage(
@@ -500,21 +560,18 @@ export class SessionStore {
 		model: string,
 		usage: Usage,
 		note?: string,
+		meta?: { handId?: string; handKind?: string },
 	): UsageEntry {
-		const entry: UsageEntry = {
+		return this.appendEntry<UsageEntry>({
 			type: "usage",
-			id: generateId(this.byId),
-			parentId: this.leafId,
-			timestamp: new Date().toISOString(),
 			kind,
 			provider,
 			model,
 			usage,
 			...(note ? { note } : {}),
-		};
-
-		this._appendEntry(entry);
-		return entry;
+			...(meta?.handId ? { handId: meta.handId } : {}),
+			...(meta?.handKind ? { handKind: meta.handKind } : {}),
+		});
 	}
 
 	appendCompaction<T = unknown>(
@@ -524,9 +581,15 @@ export class SessionStore {
 		details?: T,
 		fromHook?: boolean,
 		usage?: Usage,
+		meta?: Pick<
+			CompactionEntry,
+			"pending" | "anchorEntryId" | "contextTokens"
+		>,
 	): string {
 		const timestamp = new Date().toISOString();
-		const systemMessage = getCurrentSystemMessage(this.buildSessionProjection().messages);
+		const systemMessage = getCurrentSystemMessage(
+			this.buildSessionProjection().messages,
+		);
 		const id = generateId(this.byId);
 
 		const entry: CompactionEntry<T> = {
@@ -540,8 +603,18 @@ export class SessionStore {
 			details,
 			usage,
 			fromHook,
+			...(meta?.pending ? { pending: true } : {}),
+			...(meta?.anchorEntryId ? { anchorEntryId: meta.anchorEntryId } : {}),
+			...(meta?.contextTokens !== undefined
+				? { contextTokens: meta.contextTokens }
+				: {}),
 			...(systemMessage
-				? { systemMessage: { ...systemMessage, timestamp: new Date(timestamp).getTime() } }
+				? {
+						systemMessage: {
+							...systemMessage,
+							timestamp: new Date(timestamp).getTime(),
+						},
+					}
 				: {}),
 		};
 
@@ -550,32 +623,20 @@ export class SessionStore {
 	}
 
 	appendCustomEntry(customType: string, data?: unknown): string {
-		const entry: CustomEntry = {
+		return this.appendEntry<CustomEntry>({
 			type: "custom",
 			customType,
 			data,
-			id: generateId(this.byId),
-			parentId: this.leafId,
-			timestamp: new Date().toISOString(),
-		};
-
-		this._appendEntry(entry);
-		return entry.id;
+		}).id;
 	}
 
 	appendSessionInfo(name: string): string {
 		const sanitizedName = name.replace(/[\r\n]+/g, " ").trim();
 
-		const entry: SessionInfoEntry = {
+		return this.appendEntry<SessionInfoEntry>({
 			type: "session_info",
-			id: generateId(this.byId),
-			parentId: this.leafId,
-			timestamp: new Date().toISOString(),
 			name: sanitizedName,
-		};
-
-		this._appendEntry(entry);
-		return entry.id;
+		}).id;
 	}
 
 	getSessionName(): string | undefined {
@@ -598,29 +659,26 @@ export class SessionStore {
 		display: boolean,
 		details?: T,
 	): string {
-		const entry: CustomMessageEntry<T> = {
+		return this.appendEntry<CustomMessageEntry<T>>({
 			type: "custom_message",
 			customType,
 			content,
 			display,
 			details,
-			id: generateId(this.byId),
-			parentId: this.leafId,
-			timestamp: new Date().toISOString(),
-		};
-
-		this._appendEntry(entry);
-		return entry.id;
+		}).id;
 	}
 
-	appendContextEdit(targetId: string, replacement: ContextEditEntry["replacement"]): string {
+	appendContextEdit(
+		targetId: string,
+		replacement: ContextEditEntry["replacement"],
+	): string {
 		if (!isValidReplacement(replacement)) {
 			throw new Error("Invalid replacement");
 		}
 
 		const target = this.byId.get(targetId);
 
-		if (!target) throw new Error(`Entry not found: ${targetId}`);
+		if (!target) throw entryNotFound(targetId);
 
 		if (!this.getBranch().some((entry) => entry.id === targetId)) {
 			throw new Error(`Entry off branch: ${targetId}`);
@@ -630,27 +688,29 @@ export class SessionStore {
 			throw new Error(`Entry not editable: ${targetId}`);
 		}
 
-		const targetRole = target.type === "message" ? target.message.role : "custom";
+		const targetRole =
+			target.type === "message" ? target.message.role : "custom";
 		const needsBlocks =
 			replacement !== null &&
 			(targetRole === "assistant" || targetRole === "toolResult") &&
 			typeof replacement.content === "string";
 
 		const normalizedReplacement = needsBlocks
-			? { content: [{ type: "text" as const, text: replacement.content as string }] }
+			? {
+					content: [
+						{
+							type: "text" as const,
+							text: replacement.content as string,
+						},
+					],
+				}
 			: replacement;
 
-		const entry: ContextEditEntry = {
+		return this.appendEntry<ContextEditEntry>({
 			type: "context_edit",
-			id: generateId(this.byId),
-			parentId: this.leafId,
-			timestamp: new Date().toISOString(),
 			targetId,
 			replacement: normalizedReplacement,
-		};
-
-		this._appendEntry(entry);
-		return entry.id;
+		}).id;
 	}
 
 	getLeafId(): string | null {
@@ -666,7 +726,9 @@ export class SessionStore {
 	}
 
 	getChildren(parentId: string): SessionEntry[] {
-		return [...this.byId.values()].filter((entry) => entry.parentId === parentId);
+		return [...this.byId.values()].filter(
+			(entry) => entry.parentId === parentId,
+		);
 	}
 
 	getLabel(id: string): string | undefined {
@@ -675,19 +737,14 @@ export class SessionStore {
 
 	appendLabelChange(targetId: string, label: string | undefined): string {
 		if (!this.byId.has(targetId)) {
-			throw new Error(`Entry not found: ${targetId}`);
+			throw entryNotFound(targetId);
 		}
 
-		const entry: LabelEntry = {
+		const entry = this.appendEntry<LabelEntry>({
 			type: "label",
-			id: generateId(this.byId),
-			parentId: this.leafId,
-			timestamp: new Date().toISOString(),
 			targetId,
 			label,
-		};
-
-		this._appendEntry(entry);
+		});
 
 		if (label) {
 			this.labelsById.set(targetId, label);
@@ -729,16 +786,22 @@ export class SessionStore {
 	}
 
 	getEntries(): SessionEntry[] {
-		return this.fileEntries.filter((e): e is SessionEntry => e.type !== "session");
+		return this.fileEntries.filter(
+			(e): e is SessionEntry => e.type !== "session",
+		);
 	}
 
 	getTree(): SessionTreeNode[] {
-		return buildSessionTree(this.getEntries(), this.labelsById, this.labelTimestampsById);
+		return buildSessionTree(
+			this.getEntries(),
+			this.labelsById,
+			this.labelTimestampsById,
+		);
 	}
 
 	branch(branchFromId: string): void {
 		if (!this.byId.has(branchFromId)) {
-			throw new Error(`Entry not found: ${branchFromId}`);
+			throw entryNotFound(branchFromId);
 		}
 
 		this.leafId = branchFromId;
@@ -756,7 +819,7 @@ export class SessionStore {
 		usage?: Usage,
 	): string {
 		if (branchFromId !== null && !this.byId.has(branchFromId)) {
-			throw new Error(`Entry not found: ${branchFromId}`);
+			throw entryNotFound(branchFromId);
 		}
 
 		const fromId = this.leafId ?? "root";
@@ -778,13 +841,12 @@ export class SessionStore {
 		return entry.id;
 	}
 
-	// Label remap
 	createBranchedSession(leafId: string): string | undefined {
 		const previousSessionFile = this.sessionFile;
 		const path = this.getBranch(leafId);
 
 		if (path.length === 0) {
-			throw new Error(`Entry not found: ${leafId}`);
+			throw entryNotFound(leafId);
 		}
 
 		const pathWithoutLabels: SessionEntry[] = [];
@@ -803,13 +865,18 @@ export class SessionStore {
 			}
 
 			pendingLabelIds.length = 0;
-			pathWithoutLabels.push(retargetEntry(entry, pathParentId, replacementByLabelId));
+			pathWithoutLabels.push(
+				retargetEntry(entry, pathParentId, replacementByLabelId),
+			);
 			pathParentId = entry.id;
 		}
 
 		const newSessionId = createSessionId();
 		const timestamp = new Date().toISOString();
-		const newSessionFile = join(this.getSessionDir(), `${newSessionId}${SESSION_FILE_EXTENSION}`);
+		const newSessionFile = join(
+			this.getSessionDir(),
+			`${newSessionId}${SESSION_FILE_EXTENSION}`,
+		);
 
 		const header: SessionHeader = {
 			type: "session",
@@ -821,7 +888,11 @@ export class SessionStore {
 		};
 
 		const pathEntryIds = new Set(pathWithoutLabels.map((e) => e.id));
-		const labelsToWrite: Array<{ targetId: string; label: string; timestamp: string }> = [];
+		const labelsToWrite: Array<{
+			targetId: string;
+			label: string;
+			timestamp: string;
+		}> = [];
 
 		for (const [targetId, label] of this.labelsById) {
 			if (pathEntryIds.has(targetId)) {
@@ -833,34 +904,51 @@ export class SessionStore {
 			}
 		}
 
-		const lastPathId = pathWithoutLabels[pathWithoutLabels.length - 1]?.id ?? null;
-		const labelEntries = createLabelEntries(labelsToWrite, lastPathId, pathEntryIds);
+		const lastPathId =
+			pathWithoutLabels[pathWithoutLabels.length - 1]?.id ?? null;
+		const labelEntries = createLabelEntries(
+			labelsToWrite,
+			lastPathId,
+			pathEntryIds,
+		);
 		const entries = [header, ...pathWithoutLabels, ...labelEntries];
 		const hasConversation = this._hasConversation(entries);
 
 		if (this.persist && hasConversation) {
-			// Write first
 			this._writeFile(newSessionFile, entries);
 		}
 
-		// Commit identity
 		this.fileEntries = entries;
 		this.sessionId = newSessionId;
 		if (this.persist) this.sessionFile = newSessionFile;
 
 		this._buildIndex();
 		this.flushed = this.persist && hasConversation;
+		this.expectedFileBytes =
+			this.persist && hasConversation && existsSync(newSessionFile)
+				? statSync(newSessionFile).size
+				: 0;
 
 		return this.persist ? newSessionFile : undefined;
 	}
 
-	static create(cwd: string, sessionDir?: string, options?: NewSessionOptions): SessionStore {
-		const dir = sessionDir ? normalizePath(sessionDir) : getDefaultSessionDir(cwd);
+	static create(
+		cwd: string,
+		sessionDir?: string,
+		options?: NewSessionOptions,
+	): SessionStore {
+		const dir = sessionDir
+			? normalizePath(sessionDir)
+			: getDefaultSessionDir(cwd);
 
 		return new SessionStore(cwd, dir, undefined, true, options);
 	}
 
-	static open(path: string, sessionDir?: string, cwdOverride?: string): SessionStore {
+	static open(
+		path: string,
+		sessionDir?: string,
+		cwdOverride?: string,
+	): SessionStore {
 		const resolvedPath = resolvePath(path);
 		let header: SessionHeader | null = null;
 		let preloadedFileEntries: FileEntry[] | undefined;
@@ -879,16 +967,28 @@ export class SessionStore {
 		}
 
 		const cwd =
-			cwdOverride ?? (header ? getSessionHeaderCwd(header) : undefined) ?? process.cwd();
-		const dir = sessionDir ? normalizePath(sessionDir) : resolve(resolvedPath, "..");
+			cwdOverride ??
+			(header ? getSessionHeaderCwd(header) : undefined) ??
+			process.cwd();
+		const dir = sessionDir
+			? normalizePath(sessionDir)
+			: resolve(resolvedPath, "..");
 
-		return new SessionStore(cwd, dir, resolvedPath, true, undefined, preloadedFileEntries);
+		return new SessionStore(
+			cwd,
+			dir,
+			resolvedPath,
+			true,
+			undefined,
+			preloadedFileEntries,
+		);
 	}
 
 	static continueRecent(cwd: string, sessionDir?: string): SessionStore {
-		const dir = sessionDir ? normalizePath(sessionDir) : getDefaultSessionDir(cwd);
+		const dir = sessionDir
+			? normalizePath(sessionDir)
+			: getDefaultSessionDir(cwd);
 
-		// Filter cwd
 		const mostRecent = findMostRecentSession(dir, cwd);
 
 		if (mostRecent) {
@@ -928,7 +1028,9 @@ export class SessionStore {
 			throw new Error(`Missing source header: ${resolvedSourcePath}`);
 		}
 
-		const dir = sessionDir ? normalizePath(sessionDir) : getDefaultSessionDir(resolvedTargetCwd);
+		const dir = sessionDir
+			? normalizePath(sessionDir)
+			: getDefaultSessionDir(resolvedTargetCwd);
 
 		if (!existsSync(dir)) {
 			mkdirSync(dir, { recursive: true, mode: SESSION_DIR_MODE });
@@ -940,9 +1042,13 @@ export class SessionStore {
 
 		const newSessionId = options?.id ?? createSessionId();
 		const timestamp = new Date().toISOString();
-		const newSessionFile = join(dir, `${newSessionId}${SESSION_FILE_EXTENSION}`);
+		const newSessionFile = join(
+			dir,
+			`${newSessionId}${SESSION_FILE_EXTENSION}`,
+		);
 
-		if (options?.id !== undefined) assertSessionFileFree(newSessionFile, newSessionId);
+		if (options?.id !== undefined)
+			assertSessionFileFree(newSessionFile, newSessionId);
 
 		const newHeader: SessionHeader = {
 			type: "session",
@@ -967,8 +1073,14 @@ export class SessionStore {
 		return new SessionStore(resolvedTargetCwd, dir, newSessionFile, true);
 	}
 
-	static findById(cwd: string, id: string, sessionDir?: string): string | undefined {
-		const dir = sessionDir ? normalizePath(sessionDir) : getDefaultSessionDir(cwd);
+	static findById(
+		cwd: string,
+		id: string,
+		sessionDir?: string,
+	): string | undefined {
+		const dir = sessionDir
+			? normalizePath(sessionDir)
+			: getDefaultSessionDir(cwd);
 		const resolvedCwd = resolvePath(cwd);
 
 		try {
@@ -979,11 +1091,14 @@ export class SessionStore {
 				const header = readSessionHeaderForDiscovery(path);
 
 				if (header?.id !== id) continue;
-				if (!sessionCwdMatches(getSessionHeaderCwd(header), resolvedCwd)) continue;
+				if (!sessionCwdMatches(getSessionHeaderCwd(header), resolvedCwd))
+					continue;
 
 				return path;
 			}
-		} catch {}
+		} catch {
+			// best effort
+		}
 
 		return undefined;
 	}
@@ -994,15 +1109,24 @@ export class SessionStore {
 		onProgress?: SessionListProgress,
 		signal?: AbortSignal,
 	): Promise<SessionInfo[]> {
-		const dir = sessionDir ? normalizePath(sessionDir) : getDefaultSessionDir(cwd);
+		const dir = sessionDir
+			? normalizePath(sessionDir)
+			: getDefaultSessionDir(cwd);
 		const resolvedCwd = resolvePath(cwd);
-		const includeSession = (session: SessionInfo) => sessionCwdMatches(session.cwd, resolvedCwd);
+		const includeSession = (session: SessionInfo) =>
+			sessionCwdMatches(session.cwd, resolvedCwd);
 
 		const progress: SessionListProgress | undefined = onProgress
 			? (loaded, total, partialSessions) =>
-					onProgress(loaded, total, partialSessions?.filter(includeSession))
+					onProgress(
+						loaded,
+						total,
+						partialSessions?.filter(includeSession),
+					)
 			: undefined;
-		const sessions = (await listSessionsFromDir(dir, progress, signal)).filter(includeSession);
+		const sessions = (
+			await listSessionsFromDir(dir, progress, signal)
+		).filter(includeSession);
 
 		return sortSessionInfos(sessions);
 	}
@@ -1036,7 +1160,8 @@ export class SessionStore {
 					: undefined;
 
 		const abortSignal =
-			typeof sessionDirOrOnProgress === "string" || typeof onProgressOrSignal === "function"
+			typeof sessionDirOrOnProgress === "string" ||
+			typeof onProgressOrSignal === "function"
 				? signal
 				: (onProgressOrSignal ?? signal);
 
@@ -1055,7 +1180,9 @@ export class SessionStore {
 
 			const entries = await readdir(sessionsDir, { withFileTypes: true });
 			const flatFiles = entries
-				.filter((entry) => !entry.isDirectory() && isSessionFileName(entry.name))
+				.filter(
+					(entry) => !entry.isDirectory() && isSessionFileName(entry.name),
+				)
 				.map((entry) => join(sessionsDir, entry.name));
 			const dirs = entries
 				.filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
@@ -1120,13 +1247,17 @@ export class SessionStore {
 					progress?.(
 						loaded,
 						totalFiles,
-						publishPartial ? sortSessionInfos([...partialSessions]) : undefined,
+						publishPartial
+							? sortSessionInfos([...partialSessions])
+							: undefined,
 					);
 				},
 				abortSignal,
 			);
 
-			return sortSessionInfos(results.filter((info): info is SessionInfo => info !== null));
+			return sortSessionInfos(
+				results.filter((info): info is SessionInfo => info !== null),
+			);
 		} catch {
 			abortSignal?.throwIfAborted();
 			return [];
