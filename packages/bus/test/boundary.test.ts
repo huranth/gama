@@ -1,17 +1,15 @@
+// BOUNDARY --------------------------------------------------------------------
+
 import { readdir, readFile } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
+import { isOutside } from "../src/node/value.ts";
 
 const packageDirectory = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const sourceDirectory = resolve(packageDirectory, "src");
 const IMPORT_SPECIFIER =
 	/(?:import|export)\s+(?:type\s+)?(?:[^;]*?\sfrom\s*)?["']([^"']+)["']|(?:import|require)\s*\(\s*["']([^"']+)["']\s*\)/gu;
-
-function isOutside(target: string): boolean {
-	const path = relative(sourceDirectory, target);
-	return path === "" || path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path);
-}
 
 describe("package boundary", () => {
 	test("does not depend on Gama packages or files outside Chord", async () => {
@@ -36,8 +34,12 @@ describe("package boundary", () => {
 			for (const match of source.matchAll(IMPORT_SPECIFIER)) {
 				const specifier = match[1] ?? match[2];
 				if (specifier === undefined) continue;
-				if (specifier.startsWith("@huranth/gama-")) violations.push(`${path}: ${specifier}`);
-				if (specifier.startsWith(".") && isOutside(resolve(dirname(file), specifier))) {
+				if (specifier.startsWith("@huranth/gama-"))
+					violations.push(`${path}: ${specifier}`);
+				if (
+					specifier.startsWith(".") &&
+					isOutside(sourceDirectory, resolve(dirname(file), specifier))
+				) {
 					violations.push(`${path.replaceAll("\\", "/")}: ${specifier}`);
 				}
 			}

@@ -1,7 +1,9 @@
+// CONVERSATION WORKER ---------------------------------------------------------
+
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { performance } from "node:perf_hooks";
-import { setImmediate } from "node:timers/promises";
+
 import type { Draft } from "../../src/patch/draft.ts";
 import {
 	applyImmutable,
@@ -11,13 +13,27 @@ import {
 	type Path,
 	track,
 } from "../../src/patch/index.ts";
+import { collectGarbage } from "./gc.ts";
+import { cloneTrusted, MiB } from "./shared.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const PROVISIONAL_SCHEMA = "pico5.conversation-view.provisional.v0";
-const MiB = 1024 * 1024;
-const MOUNTED_KEYS = ["config", "inbox", "turn", "preferences", "live"] as const;
+const MOUNTED_KEYS = [
+	"config",
+	"inbox",
+	"turn",
+	"preferences",
+	"live",
+] as const;
 const DOCUMENT_WATCH_KEYS = ["config", "inbox", "preferences", "live"] as const;
 
+// TYPES -----------------------------------------------------------------------
+
 type Mode = "tracker";
+
+// scenario
+
 type Scenario =
 	| "projection-control"
 	| "normal"
@@ -26,9 +42,21 @@ type Scenario =
 	| "churn-reconnect"
 	| "overflow-reset"
 	| "branch-head-replacement";
+
+// mounted key
+
 type MountedKey = (typeof MOUNTED_KEYS)[number];
+
+// document key
+
 type DocumentKey = MountedKey | "audit";
+
+// json object
+
 type JsonObject = Record<string, JsonValue>;
+
+// config doc
+
 type ConfigDoc = {
 	schema: string;
 	model: { provider: string; modelId: string };
@@ -39,15 +67,32 @@ type ConfigDoc = {
 	temperature: number;
 	revision: number;
 };
+
+// inbox item
+
 type InboxItem = { id: number; mode: string; text: string };
+
+// inbox doc
+
 type InboxDoc = { schema: string; items: InboxItem[]; revision: number };
+
+// turn doc
+
 type TurnDoc = {
 	schema: string;
 	stage: string;
 	message: string;
-	toolSlots: Array<{ callId: string; name: string; status: string; preview: string }>;
+	toolSlots: Array<{
+		callId: string;
+		name: string;
+		status: string;
+		preview: string;
+	}>;
 	revision: number;
 };
+
+// preferences doc
+
 type PreferencesDoc = {
 	schema: string;
 	theme: string;
@@ -58,50 +103,91 @@ type PreferencesDoc = {
 	shortcuts: Record<string, string>;
 	revision: number;
 };
+
+// live doc
+
 type LiveDoc = {
 	schema: string;
 	status: string;
 	tokens: number;
 	cost: number;
 	heartbeat: number;
-	generation: { stage: string; attempt: number; partial: string; retryAt?: number };
-	tools: Array<{ callId: string; name: string; status: string; progress: number; output: string }>;
+	generation: {
+		stage: string;
+		attempt: number;
+		partial: string;
+		retryAt?: number;
+	};
+	tools: Array<{
+		callId: string;
+		name: string;
+		status: string;
+		progress: number;
+		output: string;
+	}>;
 };
+
+// audit doc
+
 type AuditDoc = { schema: string; commits: number; note: string };
+
+// transcript entry
+
 type TranscriptEntry = {
 	id: number;
 	parent: number | null;
 	kind: "user" | "assistant" | "tool-result" | "application";
 	data: JsonObject;
 };
+
+// conversation view
+
 type ConversationView = {
 	schema: string;
 	conversation: { id: string; head: number | null };
 	docs: Record<MountedKey, JsonObject>;
 	entries: TranscriptEntry[];
 };
+
+// prepared like
+
 type PreparedLike<T extends object> = {
 	readonly base: T;
 	readonly value: T;
 	readonly ops: readonly Op[];
 	abort(): void;
 };
+
+// change like
+
 type ChangeLike<T extends object> = {
 	readonly state: Draft<T>;
 	prepare(): PreparedLike<T>;
 	abort(): void;
 };
+
+// tracker like
+
 type TrackerLike<T extends object> = {
 	readonly value: T;
 	beginChange(): ChangeLike<T>;
 	adopt(prepared: PreparedLike<T>): void;
 };
+
+// delta frame
+
 type DeltaFrame = {
 	readonly kind: "delta";
 	readonly sequence: number;
 	readonly ops: readonly Op[];
 };
+
+// watch type
+
 type WatchType = "conversation" | "document";
+
+// watch
+
 type Watch<T extends object> = {
 	readonly snapshot: T;
 	readonly baseSequence: number;
@@ -112,7 +198,13 @@ type Watch<T extends object> = {
 	readonly started: boolean;
 	readonly watchType: WatchType;
 };
+
+// document watch
+
 type DocumentWatch = Watch<JsonObject> & { readonly key: DocumentKey };
+
+// distribution
+
 type Distribution = {
 	count: number;
 	totalMs: number;
@@ -122,6 +214,9 @@ type Distribution = {
 	minMs: number;
 	maxMs: number;
 };
+
+// phase name
+
 type PhaseName =
 	| "mutation"
 	| "prepare"
@@ -139,17 +234,29 @@ type PhaseName =
 	| "conversationSerialize"
 	| "documentSerialize"
 	| "resetClone";
+
+// phase samples
+
 type PhaseSamples = Record<PhaseName, number[]>;
+
+// scenario config
+
 type ScenarioConfig = {
 	conversationWatchCount: 0 | 1 | 8;
 	documentWatchCount: 0 | 4 | 16;
 	started: boolean;
 	queueCapacity: number | undefined;
 };
+
+// doc mutation
+
 type DocMutation = {
 	readonly key: DocumentKey;
 	readonly mutate: (draft: Draft<JsonObject>) => void;
 };
+
+// commit plan
+
 type CommitPlan = {
 	readonly docs: readonly DocMutation[];
 	readonly entryKind?: TranscriptEntry["kind"];
@@ -180,7 +287,10 @@ if (!Number.isSafeInteger(headlineEntries) || headlineEntries < 1)
 	throw new RangeError("Invalid entry count");
 if (!Number.isSafeInteger(commitTarget) || commitTarget < 1)
 	throw new RangeError("Invalid commit count");
-if (!Number.isSafeInteger(overflowQueueOperationCapacity) || overflowQueueOperationCapacity < 1) {
+if (
+	!Number.isSafeInteger(overflowQueueOperationCapacity) ||
+	overflowQueueOperationCapacity < 1
+) {
 	throw new RangeError("Invalid queue operation capacity");
 }
 
@@ -239,24 +349,13 @@ const scenarioConfig = (name: Scenario): ScenarioConfig => {
 };
 const config = scenarioConfig(scenario);
 
-function cloneTrusted<T>(value: T): T {
-	if (value === null || typeof value !== "object") return value;
-	if (Array.isArray(value)) return value.map((child) => cloneTrusted(child)) as T;
-	const result = Object.create(Object.getPrototypeOf(value)) as Record<string, unknown>;
-	for (const key of Object.keys(value)) {
-		Object.defineProperty(result, key, {
-			value: cloneTrusted((value as Record<string, unknown>)[key]),
-			writable: true,
-			enumerable: true,
-			configurable: true,
-		});
-	}
-	return result as T;
-}
+// hash json
 
 function hashJson(value: unknown): string {
 	return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
+
+// payload text
 
 function payloadText(length: number, seed: number): string {
 	const bytes = Buffer.allocUnsafe(length);
@@ -269,6 +368,8 @@ function payloadText(length: number, seed: number): string {
 	}
 	return bytes.toString("ascii");
 }
+
+// make entry
 
 function makeEntry(
 	id: number,
@@ -294,9 +395,15 @@ function makeEntry(
 				kind,
 				data: {
 					role: "assistant",
-					content: [{ type: "text", text: payloadText(5_500 + (id % 2_000), id) }],
+					content: [
+						{ type: "text", text: payloadText(5_500 + (id % 2_000), id) },
+					],
 					model: "claude-sonnet-provisional",
-					usage: { input: 2_048 + id, output: 512 + (id % 256), cached: id % 1_024 },
+					usage: {
+						input: 2_048 + id,
+						output: 512 + (id % 256),
+						cached: id % 1_024,
+					},
 				},
 			};
 		case "tool-result":
@@ -325,6 +432,8 @@ function makeEntry(
 	}
 }
 
+// kind at
+
 function entryKindAt(index: number): TranscriptEntry["kind"] {
 	const cycle: readonly TranscriptEntry["kind"][] = [
 		"user",
@@ -338,6 +447,8 @@ function entryKindAt(index: number): TranscriptEntry["kind"] {
 	return cycle[index % cycle.length]!;
 }
 
+// active lineage
+
 function resolveActiveLineage(
 	records: ReadonlyMap<number, TranscriptEntry>,
 	head: number | null,
@@ -349,7 +460,8 @@ function resolveActiveLineage(
 		if (seen.has(current)) throw new Error(`Transcript cycle at ${current}`);
 		seen.add(current);
 		const entry = records.get(current);
-		if (entry === undefined) throw new Error(`Missing transcript entry ${current}`);
+		if (entry === undefined)
+			throw new Error(`Missing transcript entry ${current}`);
 		reversed.push(entry);
 		current = entry.parent;
 	}
@@ -357,14 +469,22 @@ function resolveActiveLineage(
 	return reversed;
 }
 
+// create tracker
+
 function createTracker<T extends object>(value: T): TrackerLike<T> {
 	return track(value) as unknown as TrackerLike<T>;
 }
 
-function prefixDocumentOperations(key: MountedKey, operations: readonly Op[]): Op[] {
+// document operations
+
+function prefixDocumentOperations(
+	key: MountedKey,
+	operations: readonly Op[],
+): Op[] {
 	const prefix: Path = ["docs", key];
 	return operations.map((operation): Op => {
-		if (operation[0] === "r") return ["s", prefix as NonEmptyPath, operation[1]];
+		if (operation[0] === "r")
+			return ["s", prefix as NonEmptyPath, operation[1]];
 		const path = [...prefix, ...operation[1]];
 		switch (operation[0]) {
 			case "s":
@@ -380,20 +500,30 @@ function prefixDocumentOperations(key: MountedKey, operations: readonly Op[]): O
 			case "m":
 				return ["m", path, operation[2]];
 			default:
-				throw new TypeError(`Unknown operation ${(operation as readonly [unknown])[0]}`);
+				throw new TypeError(
+					`Unknown operation ${(operation as readonly [unknown])[0]}`,
+				);
 		}
 	});
 }
+
+// entry prefix
 
 function commonEntryPrefix(
 	left: readonly TranscriptEntry[],
 	right: readonly TranscriptEntry[],
 ): number {
 	let index = 0;
-	while (index < left.length && index < right.length && left[index]!.id === right[index]!.id)
+	while (
+		index < left.length &&
+		index < right.length &&
+		left[index]!.id === right[index]!.id
+	)
 		index += 1;
 	return index;
 }
+
+// initial documents
 
 function initialDocuments(): Record<DocumentKey, JsonObject> {
 	const sections = Array.from({ length: 32 }, (_, index) => ({
@@ -407,8 +537,14 @@ function initialDocuments(): Record<DocumentKey, JsonObject> {
 		inputSchema: {
 			type: "object",
 			properties: {
-				path: { type: "string", description: payloadText(120, 30_000 + index) },
-				query: { type: "string", description: payloadText(120, 31_000 + index) },
+				path: {
+					type: "string",
+					description: payloadText(120, 30_000 + index),
+				},
+				query: {
+					type: "string",
+					description: payloadText(120, 31_000 + index),
+				},
 			},
 			required: ["path"],
 		},
@@ -449,7 +585,12 @@ function initialDocuments(): Record<DocumentKey, JsonObject> {
 			stage: "streaming",
 			message: payloadText(640, 60_000),
 			toolSlots: [
-				{ callId: "initial-call-0", name: "read", status: "running", preview: "reading" },
+				{
+					callId: "initial-call-0",
+					name: "read",
+					status: "running",
+					preview: "reading",
+				},
 			],
 			revision: 0,
 		} as unknown as JsonObject,
@@ -474,7 +615,11 @@ function initialDocuments(): Record<DocumentKey, JsonObject> {
 			tokens: 8_192,
 			cost: 0.024,
 			heartbeat: 0,
-			generation: { stage: "streaming", attempt: 1, partial: payloadText(8_192, 80_000) },
+			generation: {
+				stage: "streaming",
+				attempt: 1,
+				partial: payloadText(8_192, 80_000),
+			},
 			tools: liveTools,
 		} as unknown as JsonObject,
 		audit: {
@@ -485,7 +630,7 @@ function initialDocuments(): Record<DocumentKey, JsonObject> {
 	};
 }
 
-await collect();
+await collectGarbage();
 const processBaselineHeap = process.memoryUsage().heapUsed;
 
 const phaseSamples: PhaseSamples = {
@@ -516,9 +661,13 @@ for (let index = 0; index < headlineEntries; index++) {
 }
 
 const documentTrackers = {} as Record<DocumentKey, TrackerLike<JsonObject>>;
-for (const [key, value] of Object.entries(initialDocuments()) as Array<[DocumentKey, JsonObject]>) {
+for (const [key, value] of Object.entries(initialDocuments()) as Array<
+	[DocumentKey, JsonObject]
+>) {
 	documentTrackers[key] = createTracker(value);
 }
+
+// expected view
 
 function rebuildExpectedView(): ConversationView {
 	const docs = {} as Record<MountedKey, JsonObject>;
@@ -569,39 +718,48 @@ let sessionCommitCount = 0;
 let peakHeap = process.memoryUsage().heapUsed;
 const deferredResetFrames: DeltaFrame[] = [];
 
+// sample peak
+
 function samplePeak(): void {
 	peakHeap = Math.max(peakHeap, process.memoryUsage().heapUsed);
 }
 
-async function collect(): Promise<void> {
-	assert.ok(global.gc, "benchmark worker requires --expose-gc");
-	for (let attempt = 0; attempt < 3; attempt++) {
-		await setImmediate();
-		global.gc();
-	}
-}
+// distribution
 
 function distribution(values: readonly number[]): Distribution {
 	if (values.length === 0)
-		return { count: 0, totalMs: 0, medianMs: 0, p95Ms: 0, p99Ms: 0, minMs: 0, maxMs: 0 };
+		return {
+			count: 0,
+			totalMs: 0,
+			medianMs: 0,
+			p95Ms: 0,
+			p99Ms: 0,
+			minMs: 0,
+			maxMs: 0,
+		};
 	const ordered = [...values].sort((left, right) => left - right);
 	return {
 		count: ordered.length,
 		totalMs: ordered.reduce((total, value) => total + value, 0),
 		medianMs: ordered[Math.floor(ordered.length / 2)]!,
-		p95Ms: ordered[Math.min(ordered.length - 1, Math.floor(ordered.length * 0.95))]!,
-		p99Ms: ordered[Math.min(ordered.length - 1, Math.floor(ordered.length * 0.99))]!,
+		p95Ms: ordered[
+			Math.min(ordered.length - 1, Math.floor(ordered.length * 0.95))
+		]!,
+		p99Ms: ordered[
+			Math.min(ordered.length - 1, Math.floor(ordered.length * 0.99))
+		]!,
 		minMs: ordered[0]!,
 		maxMs: ordered.at(-1)!,
 	};
 }
 
-function snapshotHash(value: object): string {
-	return hashJson(value);
-}
+// base snapshot
 
 function serializeBaseSnapshot(watchType: WatchType, snapshot: object): string {
-	const phase = watchType === "conversation" ? "conversationSerialize" : "documentSerialize";
+	const phase =
+		watchType === "conversation"
+			? "conversationSerialize"
+			: "documentSerialize";
 	const start = performance.now();
 	const encoded = JSON.stringify(snapshot);
 	phaseSamples[phase].push(performance.now() - start);
@@ -610,6 +768,8 @@ function serializeBaseSnapshot(watchType: WatchType, snapshot: object): string {
 	else documentBaseBytes += bytes;
 	return createHash("sha256").update(encoded).digest("hex");
 }
+
+// capture snapshot
 
 function captureSnapshot<T extends object>(
 	value: T,
@@ -622,13 +782,16 @@ function captureSnapshot<T extends object>(
 	return snapshot;
 }
 
+// create watch
+
 function createWatch<T extends object>(
 	value: T,
 	sequence: number,
 	started: boolean,
 	watchType: WatchType,
 ): Watch<T> {
-	const acquirePhase = watchType === "conversation" ? "conversationAcquire" : "documentAcquire";
+	const acquirePhase =
+		watchType === "conversation" ? "conversationAcquire" : "documentAcquire";
 	const snapshot = captureSnapshot(value, acquirePhase);
 	if (watchType === "conversation") conversationRegistrations += 1;
 	else documentRegistrations += 1;
@@ -644,9 +807,13 @@ function createWatch<T extends object>(
 	};
 }
 
+// snapshot unchanged
+
 function verifySnapshotUnchanged(watch: Watch<object>): void {
-	assert.equal(snapshotHash(watch.snapshot), watch.baseHash);
+	assert.equal(hashJson(watch.snapshot), watch.baseHash);
 }
+
+// watch queue
 
 function clearWatchQueue(watch: Watch<object>): void {
 	queuedFrameReferences -= watch.queue.length;
@@ -660,6 +827,8 @@ function clearWatchQueue(watch: Watch<object>): void {
 	watch.pendingOperationCount = 0;
 }
 
+// queued frame
+
 function retainQueuedFrame(watch: Watch<object>, frame: DeltaFrame): void {
 	watch.queue.push(frame);
 	watch.pendingOperationCount += frame.ops.length;
@@ -668,7 +837,13 @@ function retainQueuedFrame(watch: Watch<object>, frame: DeltaFrame): void {
 	queuedFrameRefCounts.set(frame, (queuedFrameRefCounts.get(frame) ?? 0) + 1);
 }
 
-function resetWatch<T extends object>(watch: Watch<T>, value: T, sequence: number): void {
+// reset watch
+
+function resetWatch<T extends object>(
+	watch: Watch<T>,
+	value: T,
+	sequence: number,
+): void {
 	clearWatchQueue(watch as unknown as Watch<object>);
 	const cloneStart = performance.now();
 	const resetValue = value;
@@ -683,7 +858,13 @@ function resetWatch<T extends object>(watch: Watch<T>, value: T, sequence: numbe
 	resetCount += 1;
 }
 
-function enqueueWatch<T extends object>(watch: Watch<T>, frame: DeltaFrame, current: T): void {
+// enqueue watch
+
+function enqueueWatch<T extends object>(
+	watch: Watch<T>,
+	frame: DeltaFrame,
+	current: T,
+): void {
 	const previous = watch.queue.at(-1)?.sequence ?? watch.deliveredSequence;
 	assert.equal(frame.sequence, previous + 1);
 	if (
@@ -696,13 +877,18 @@ function enqueueWatch<T extends object>(watch: Watch<T>, frame: DeltaFrame, curr
 	retainQueuedFrame(watch as unknown as Watch<object>, frame);
 }
 
+// queue metrics
+
 function sampleQueueMetrics(): void {
 	peakQueueReferences = Math.max(peakQueueReferences, queuedFrameReferences);
 	peakQueuedOperationReferences = Math.max(
 		peakQueuedOperationReferences,
 		queuedOperationReferences,
 	);
-	peakUniqueQueuedBatches = Math.max(peakUniqueQueuedBatches, queuedFrameRefCounts.size);
+	peakUniqueQueuedBatches = Math.max(
+		peakUniqueQueuedBatches,
+		queuedFrameRefCounts.size,
+	);
 	for (const watch of conversationWatches) {
 		peakPendingOperationsPerWatch = Math.max(
 			peakPendingOperationsPerWatch,
@@ -717,10 +903,17 @@ function sampleQueueMetrics(): void {
 	}
 }
 
+// initial watches
+
 function acquireInitialWatches(): void {
 	for (let index = 0; index < config.conversationWatchCount; index++) {
 		conversationWatches.push(
-			createWatch(aggregate, conversationSequence, config.started, "conversation"),
+			createWatch(
+				aggregate,
+				conversationSequence,
+				config.started,
+				"conversation",
+			),
 		);
 	}
 	for (let index = 0; index < config.documentWatchCount; index++) {
@@ -737,6 +930,8 @@ function acquireInitialWatches(): void {
 	}
 }
 
+// plan commit
+
 function planCommit(index: number): CommitPlan {
 	const docs: DocMutation[] = [];
 	const cycle = index % 100;
@@ -747,7 +942,8 @@ function planCommit(index: number): CommitPlan {
 				const live = draft as unknown as Draft<LiveDoc>;
 				const limit = 4_096 + (index % 8) * 4_096;
 				const chunk = payloadText(384 + (index % 5) * 64, 100_000 + index);
-				live.generation.partial = `${live.generation.partial}${chunk}`.slice(-limit);
+				live.generation.partial =
+					`${live.generation.partial}${chunk}`.slice(-limit);
 				live.generation.stage = "streaming";
 				live.status = "streaming";
 				live.tokens += 24 + (index % 17);
@@ -788,7 +984,8 @@ function planCommit(index: number): CommitPlan {
 				mutate: (draft) => {
 					const live = draft as unknown as Draft<LiveDoc>;
 					live.status = cycle === 94 ? "admitting" : "ready";
-					live.generation.stage = cycle === 94 ? "requesting" : "completed";
+					live.generation.stage =
+						cycle === 94 ? "requesting" : "completed";
 					live.heartbeat = index;
 				},
 			},
@@ -797,7 +994,8 @@ function planCommit(index: number): CommitPlan {
 				mutate: (draft) => {
 					const turn = draft as unknown as Draft<TurnDoc>;
 					turn.stage = cycle === 94 ? "requesting" : "idle";
-					turn.message = cycle === 94 ? payloadText(720, 130_000 + index) : "";
+					turn.message =
+						cycle === 94 ? payloadText(720, 130_000 + index) : "";
 					turn.revision += 1;
 				},
 			},
@@ -810,8 +1008,13 @@ function planCommit(index: number): CommitPlan {
 				configDoc.thinkingLevel = index % 200 === 96 ? "high" : "medium";
 				configDoc.temperature = 0.15 + (Math.floor(index / 100) % 4) * 0.05;
 				const section =
-					configDoc.sections[Math.floor(index / 100) % configDoc.sections.length]!;
-				section.instructions = payloadText(section.instructions.length, 140_000 + index);
+					configDoc.sections[
+						Math.floor(index / 100) % configDoc.sections.length
+					]!;
+				section.instructions = payloadText(
+					section.instructions.length,
+					140_000 + index,
+				);
 				configDoc.revision += 1;
 			},
 		});
@@ -823,7 +1026,10 @@ function planCommit(index: number): CommitPlan {
 					const preferences = draft as unknown as Draft<PreferencesDoc>;
 					preferences.theme = index % 200 === 97 ? "dim" : "dark";
 					preferences.compactTools = !preferences.compactTools;
-					preferences.editorProfile = payloadText(2_400 + (index % 4) * 256, 150_000 + index);
+					preferences.editorProfile = payloadText(
+						2_400 + (index % 4) * 256,
+						150_000 + index,
+					);
 					preferences.revision += 1;
 				},
 			},
@@ -886,7 +1092,8 @@ function planCommit(index: number): CommitPlan {
 		};
 	}
 	const settlement = cycle === 94 || cycle === 95;
-	const branch = scenario === "branch-head-replacement" && cycle === 95 && index >= 100;
+	const branch =
+		scenario === "branch-head-replacement" && cycle === 95 && index >= 100;
 	return {
 		docs,
 		entryKind: settlement ? (cycle === 94 ? "user" : "assistant") : undefined,
@@ -896,9 +1103,13 @@ function planCommit(index: number): CommitPlan {
 	};
 }
 
+// projected batch
+
 function applyProjectedBatch(publicBatch: readonly Op[]): void {
 	aggregate = applyImmutable(aggregate, publicBatch);
 }
+
+// enqueue batches
 
 function enqueuePublishedBatches(
 	aggregateFrame: DeltaFrame | undefined,
@@ -913,14 +1124,25 @@ function enqueuePublishedBatches(
 	for (const documentFrame of documentFrames) {
 		for (const watch of documentWatches) {
 			if (watch.key === documentFrame.key)
-				enqueueWatch(watch, documentFrame.frame, documentTrackers[watch.key].value);
+				enqueueWatch(
+					watch,
+					documentFrame.frame,
+					documentTrackers[watch.key].value,
+				);
 		}
 	}
 	sampleQueueMetrics();
 	phaseSamples.enqueue.push(performance.now() - start);
 }
 
-type DocumentWatchFrame = { readonly key: DocumentKey; readonly frame: DeltaFrame };
+// watch frame
+
+type DocumentWatchFrame = {
+	readonly key: DocumentKey;
+	readonly frame: DeltaFrame;
+};
+
+// serialize batches
 
 function serializePublishedBatches(
 	aggregateFrame: DeltaFrame | undefined,
@@ -928,12 +1150,16 @@ function serializePublishedBatches(
 ): void {
 	const start = performance.now();
 	if (aggregateFrame !== undefined) {
-		aggregateOperationBytes += Buffer.byteLength(JSON.stringify(aggregateFrame.ops));
+		aggregateOperationBytes += Buffer.byteLength(
+			JSON.stringify(aggregateFrame.ops),
+		);
 	}
 	for (const { frame } of documentFrames)
 		documentOperationBytes += Buffer.byteLength(JSON.stringify(frame.ops));
 	phaseSamples.opSerialize.push(performance.now() - start);
 }
+
+// reset serialization
 
 function finishResetSerialization(): void {
 	if (deferredResetFrames.length === 0) return;
@@ -944,17 +1170,25 @@ function finishResetSerialization(): void {
 	deferredResetFrames.length = 0;
 }
 
+// reset jump
+
 function isResetJump(frame: DeltaFrame, previousSequence: number): boolean {
 	return (
-		frame.sequence > previousSequence + 1 && frame.ops.length === 1 && frame.ops[0]![0] === "r"
+		frame.sequence > previousSequence + 1 &&
+		frame.ops.length === 1 &&
+		frame.ops[0]![0] === "r"
 	);
 }
+
+// ops only
 
 async function forwardOpsOnly(frame: DeltaFrame): Promise<void> {
 	await Promise.resolve();
 	deliveryFrameReferences += 1;
 	deliveryOperationReferences += frame.ops.length;
 }
+
+// started watches
 
 async function drainStartedWatches(): Promise<void> {
 	const start = performance.now();
@@ -987,13 +1221,19 @@ async function drainStartedWatches(): Promise<void> {
 	phaseSamples.delivery.push(performance.now() - start);
 }
 
+// commit
+
 async function commit(index: number): Promise<void> {
 	const plan = planCommit(index);
 	const conversationBefore = conversationSequence;
-	const queuedBefore = conversationWatches.reduce((total, watch) => total + watch.queue.length, 0);
+	const queuedBefore = conversationWatches.reduce(
+		(total, watch) => total + watch.queue.length,
+		0,
+	);
 	const sessionStart = performance.now();
 	const mutationStart = performance.now();
-	const pending: Array<{ key: DocumentKey; change: ChangeLike<JsonObject> }> = [];
+	const pending: Array<{ key: DocumentKey; change: ChangeLike<JsonObject> }> =
+		[];
 	for (const mutation of plan.docs) {
 		const change = documentTrackers[mutation.key].beginChange();
 		mutation.mutate(change.state);
@@ -1012,7 +1252,11 @@ async function commit(index: number): Promise<void> {
 	phaseSamples.mutation.push(performance.now() - mutationStart);
 
 	const prepareStart = performance.now();
-	const prepared = pending.map(({ key, change }) => ({ key, change, prepared: change.prepare() }));
+	const prepared = pending.map(({ key, change }) => ({
+		key,
+		change,
+		prepared: change.prepare(),
+	}));
 	phaseSamples.prepare.push(performance.now() - prepareStart);
 
 	const adoptStart = performance.now();
@@ -1033,10 +1277,16 @@ async function commit(index: number): Promise<void> {
 		publishedDocumentBatches += 1;
 		documentFrames.push({
 			key: item.key,
-			frame: { kind: "delta", sequence: documentSequences[item.key], ops: documentOps },
+			frame: {
+				kind: "delta",
+				sequence: documentSequences[item.key],
+				ops: documentOps,
+			},
 		});
 		if (item.key !== "audit")
-			rawAggregateOperations.push(...prefixDocumentOperations(item.key, documentOps));
+			rawAggregateOperations.push(
+				...prefixDocumentOperations(item.key, documentOps),
+			);
 	}
 	if (plan.entryKind !== undefined) {
 		const previousEntries = aggregate.entries;
@@ -1092,38 +1342,60 @@ async function commit(index: number): Promise<void> {
 			(total, watch) => total + watch.queue.length,
 			0,
 		);
-		if (conversationSequence !== conversationBefore || queuedAfter !== queuedBefore)
+		if (
+			conversationSequence !== conversationBefore ||
+			queuedAfter !== queuedBefore
+		)
 			unmountedPublicationViolations += 1;
 	}
 }
 
+// register watch
+
 function registerConversationWatch(started: boolean): void {
-	conversationWatches.push(createWatch(aggregate, conversationSequence, started, "conversation"));
+	conversationWatches.push(
+		createWatch(aggregate, conversationSequence, started, "conversation"),
+	);
 }
+
+// register document
 
 function registerDocumentWatch(key: DocumentKey, started: boolean): void {
 	documentWatches.push({
-		...createWatch(documentTrackers[key].value, documentSequences[key], started, "document"),
+		...createWatch(
+			documentTrackers[key].value,
+			documentSequences[key],
+			started,
+			"document",
+		),
 		key,
 	});
 }
 
+// drop conversation
+
 function verifyAndDropConversationWatch(watch: Watch<ConversationView>): void {
 	verifySnapshotUnchanged(watch);
-	if (watch.started) assert.equal(watch.deliveredSequence, conversationSequence);
-	conversationWatches = conversationWatches.filter((candidate) => candidate !== watch);
+	if (watch.started)
+		assert.equal(watch.deliveredSequence, conversationSequence);
+	conversationWatches = conversationWatches.filter(
+		(candidate) => candidate !== watch,
+	);
 }
+
+// drop document
 
 function verifyAndDropDocumentWatch(watch: DocumentWatch): void {
 	verifySnapshotUnchanged(watch);
-	if (watch.started) assert.equal(watch.deliveredSequence, documentSequences[watch.key]);
+	if (watch.started)
+		assert.equal(watch.deliveredSequence, documentSequences[watch.key]);
 	documentWatches = documentWatches.filter((candidate) => candidate !== watch);
 }
 
-await collect();
+await collectGarbage();
 const baselineHeap = process.memoryUsage().heapUsed;
 acquireInitialWatches();
-await collect();
+await collectGarbage();
 const readyHeap = process.memoryUsage().heapUsed;
 const postAcquireRetainedMiB = (readyHeap - baselineHeap) / MiB;
 samplePeak();
@@ -1136,17 +1408,24 @@ for (let index = 0; index < commitTarget; index++) {
 		if (current !== undefined) verifyAndDropConversationWatch(current);
 		registerConversationWatch(true);
 		const key =
-			DOCUMENT_WATCH_KEYS[Math.floor((index + 1) / churnInterval) % DOCUMENT_WATCH_KEYS.length]!;
-		const currentDocument = documentWatches.find((watch) => watch.key === key);
-		if (currentDocument !== undefined) verifyAndDropDocumentWatch(currentDocument);
+			DOCUMENT_WATCH_KEYS[
+				Math.floor((index + 1) / churnInterval) % DOCUMENT_WATCH_KEYS.length
+			]!;
+		const currentDocument = documentWatches.find(
+			(watch) => watch.key === key,
+		);
+		if (currentDocument !== undefined)
+			verifyAndDropDocumentWatch(currentDocument);
 		registerDocumentWatch(key, true);
 	}
 }
 
-await collect();
+await collectGarbage();
 const queuedHeap = process.memoryUsage().heapUsed;
 const postWorkRetainedMiB = (queuedHeap - baselineHeap) / MiB;
 samplePeak();
+
+// replay watch
 
 function replayWatch<T extends object>(
 	watch: Watch<T>,
@@ -1161,7 +1440,9 @@ function replayWatch<T extends object>(
 	let value = cloneTrusted(watch.snapshot);
 	let sequence = watch.baseSequence;
 	for (const frame of watch.queue) {
-		assert.ok(frame.sequence === sequence + 1 || isResetJump(frame, sequence));
+		assert.ok(
+			frame.sequence === sequence + 1 || isResetJump(frame, sequence),
+		);
 		value = applyImmutable(value, frame.ops);
 		sequence = frame.sequence;
 	}
@@ -1176,22 +1457,32 @@ for (const watch of conversationWatches) {
 	replayWatch(watch, aggregate, conversationSequence);
 }
 for (const watch of documentWatches) {
-	replayWatch(watch, documentTrackers[watch.key].value, documentSequences[watch.key]);
+	replayWatch(
+		watch,
+		documentTrackers[watch.key].value,
+		documentSequences[watch.key],
+	);
 }
 assert.equal(unmountedPublicationViolations, 0);
 assert.equal(noOpCommitCount, Math.floor(commitTarget / 100));
 assert.equal(unmountedCommitCount, Math.floor(commitTarget / 100));
 assert.equal(sessionCommitCount, commitTarget);
 
-await collect();
+await collectGarbage();
 const verifiedHeap = process.memoryUsage().heapUsed;
 const postVerificationRetainedMiB = (verifiedHeap - baselineHeap) / MiB;
 const finalQueueReferences =
 	conversationWatches.reduce((total, watch) => total + watch.queue.length, 0) +
 	documentWatches.reduce((total, watch) => total + watch.queue.length, 0);
 const finalQueuedOperationReferences =
-	conversationWatches.reduce((total, watch) => total + watch.pendingOperationCount, 0) +
-	documentWatches.reduce((total, watch) => total + watch.pendingOperationCount, 0);
+	conversationWatches.reduce(
+		(total, watch) => total + watch.pendingOperationCount,
+		0,
+	) +
+	documentWatches.reduce(
+		(total, watch) => total + watch.pendingOperationCount,
+		0,
+	);
 const finalUniqueQueuedBatches = new Set([
 	...conversationWatches.flatMap((watch) => watch.queue),
 	...documentWatches.flatMap((watch) => watch.queue),
@@ -1211,7 +1502,7 @@ documentWatches = [];
 assert.equal(queuedFrameReferences, 0);
 assert.equal(queuedOperationReferences, 0);
 assert.equal(queuedFrameRefCounts.size, 0);
-await collect();
+await collectGarbage();
 const releasedHeap = process.memoryUsage().heapUsed;
 const releaseHeapMiB = (releasedHeap - baselineHeap) / MiB;
 
@@ -1225,7 +1516,10 @@ const checksum =
 	aggregate.entries.length +
 	Number(aggregate.conversation.head ?? 0) +
 	conversationSequence +
-	MOUNTED_KEYS.reduce((total, key) => total + JSON.stringify(aggregate.docs[key]).length, 0);
+	MOUNTED_KEYS.reduce(
+		(total, key) => total + JSON.stringify(aggregate.docs[key]).length,
+		0,
+	);
 
 console.log(
 	JSON.stringify({

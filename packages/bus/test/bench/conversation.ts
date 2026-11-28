@@ -1,12 +1,22 @@
-import { spawnSync } from "node:child_process";
+// CONVERSATION ----------------------------------------------------------------
+
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runWorker } from "./child.ts";
+import { median, range } from "./stats.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const PROVISIONAL_SCHEMA = "pico5.conversation-view.provisional.v0";
 
+// TYPES -----------------------------------------------------------------------
+
 type Mode = "tracker";
+
+// scenario
+
 type Scenario =
 	| "projection-control"
 	| "normal"
@@ -15,6 +25,9 @@ type Scenario =
 	| "churn-reconnect"
 	| "overflow-reset"
 	| "branch-head-replacement";
+
+// distribution
+
 type Distribution = {
 	count: number;
 	totalMs: number;
@@ -24,6 +37,9 @@ type Distribution = {
 	minMs: number;
 	maxMs: number;
 };
+
+// phase name
+
 type PhaseName =
 	| "mutation"
 	| "prepare"
@@ -41,6 +57,9 @@ type PhaseName =
 	| "conversationSerialize"
 	| "documentSerialize"
 	| "resetClone";
+
+// result
+
 type Result = {
 	mode: Mode;
 	scenario: Scenario;
@@ -91,7 +110,18 @@ type Result = {
 	maxRssMiB: number;
 	checksum: number;
 };
-type Failure = { mode: Mode; scenario: Scenario; trial: number; stderr: string };
+
+// failure
+
+type Failure = {
+	mode: Mode;
+	scenario: Scenario;
+	trial: number;
+	stderr: string;
+};
+
+// result key
+
 type NumericResultKey =
 	| "initialAggregateBytes"
 	| "conversationSequence"
@@ -128,7 +158,12 @@ type NumericResultKey =
 	| "peakTotalHeapMiB"
 	| "maxRssMiB";
 
-type SummaryValue = { median: number | null; range: readonly [number, number] | null };
+// summary value
+
+type SummaryValue = {
+	median: number | null;
+	range: readonly [number, number] | null;
+};
 
 const modes: readonly Mode[] = ["tracker"];
 const scenarios: readonly Scenario[] = [
@@ -195,24 +230,21 @@ const numericMetrics: readonly NumericResultKey[] = [
 	"maxRssMiB",
 ];
 
+// option number
+
 function optionNumber(name: string, fallback: number): number {
 	const prefix = `--${name}=`;
-	const raw = process.argv.find((argument) => argument.startsWith(prefix))?.slice(prefix.length);
+	const raw = process.argv
+		.find((argument) => argument.startsWith(prefix))
+		?.slice(prefix.length);
 	if (raw === undefined) return fallback;
 	const value = Number(raw);
-	if (!Number.isSafeInteger(value) || value < 1) throw new RangeError(`Invalid --${name}`);
+	if (!Number.isSafeInteger(value) || value < 1)
+		throw new RangeError(`Invalid --${name}`);
 	return value;
 }
 
-function median(values: readonly number[]): number | null {
-	if (values.length === 0) return null;
-	const ordered = [...values].sort((left, right) => left - right);
-	return ordered[Math.floor(ordered.length / 2)]!;
-}
-
-function range(values: readonly number[]): readonly [number, number] | null {
-	return values.length === 0 ? null : [Math.min(...values), Math.max(...values)];
-}
+// summarize
 
 function summarize(values: readonly number[]): SummaryValue {
 	return { median: median(values), range: range(values) };
@@ -236,7 +268,10 @@ const commits = optionNumber("commits", quick ? 120 : 1_000);
 const trials = optionNumber("trials", quick ? 1 : 3);
 const queueOperationCapacity = quick ? 64 : 256;
 const root = fileURLToPath(new URL("../../../..", import.meta.url));
-const worker = fileURLToPath(new URL("./conversation.worker.ts", import.meta.url));
+const worker = fileURLToPath(
+	new URL("./conversation.worker.ts", import.meta.url),
+);
+const nodeFlags = ["--expose-gc", "--max-old-space-size=4096"];
 const results: Result[] = [];
 const failures: Failure[] = [];
 
@@ -245,12 +280,11 @@ for (let trial = 0; trial < trials; trial++) {
 		const offset = trial % modes.length;
 		const trialModes = [...modes.slice(offset), ...modes.slice(0, offset)];
 		for (const mode of trialModes) {
-			const child = spawnSync(
-				process.execPath,
+			const outcome = runWorker<Result>(
+				worker,
+				root,
+				nodeFlags,
 				[
-					"--expose-gc",
-					"--max-old-space-size=4096",
-					worker,
 					mode,
 					scenario,
 					String(headlineEntries),
@@ -258,30 +292,21 @@ for (let trial = 0; trial < trials; trial++) {
 					String(trial),
 					String(queueOperationCapacity),
 				],
-				{ cwd: root, encoding: "utf8", timeout: 300_000, maxBuffer: 20 * 1024 * 1024 },
+				{ maxBuffer: 20 * 1024 * 1024 },
 			);
-			if (child.status !== 0) {
-				const failure = { mode, scenario, trial, stderr: child.stderr } satisfies Failure;
-				failures.push(failure);
-				console.log(JSON.stringify(failure));
-				continue;
-			}
-			let result: Result;
-			try {
-				result = JSON.parse(child.stdout) as Result;
-			} catch (error) {
+			if (!outcome.ok) {
 				const failure = {
 					mode,
 					scenario,
 					trial,
-					stderr: `${child.stderr}\n${(error as Error).message}\n${child.stdout}`,
+					stderr: outcome.stderr,
 				} satisfies Failure;
 				failures.push(failure);
 				console.log(JSON.stringify(failure));
 				continue;
 			}
-			results.push(result);
-			console.log(JSON.stringify(result));
+			results.push(outcome.result);
+			console.log(JSON.stringify(outcome.result));
 		}
 	}
 }
@@ -296,16 +321,31 @@ const summary = selectedScenarios.flatMap((scenario) =>
 			metrics[metric] = summarize(selected.map((result) => result[metric]));
 		const phases: Record<
 			string,
-			{ medianMs: SummaryValue; p95Ms: SummaryValue; p99Ms: SummaryValue; totalMs: SummaryValue }
+			{
+				medianMs: SummaryValue;
+				p95Ms: SummaryValue;
+				p99Ms: SummaryValue;
+				totalMs: SummaryValue;
+			}
 		> = {};
 		for (const phase of phaseNames) {
 			phases[phase] = {
 				medianMs: summarize(
-					selected.map((result) => result.phaseDistributions[phase].medianMs),
+					selected.map(
+						(result) => result.phaseDistributions[phase].medianMs,
+					),
 				),
-				p95Ms: summarize(selected.map((result) => result.phaseDistributions[phase].p95Ms)),
-				p99Ms: summarize(selected.map((result) => result.phaseDistributions[phase].p99Ms)),
-				totalMs: summarize(selected.map((result) => result.phaseDistributions[phase].totalMs)),
+				p95Ms: summarize(
+					selected.map((result) => result.phaseDistributions[phase].p95Ms),
+				),
+				p99Ms: summarize(
+					selected.map((result) => result.phaseDistributions[phase].p99Ms),
+				),
+				totalMs: summarize(
+					selected.map(
+						(result) => result.phaseDistributions[phase].totalMs,
+					),
+				),
 			};
 		}
 		return {

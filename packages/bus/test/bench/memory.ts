@@ -1,11 +1,26 @@
-import { spawnSync } from "node:child_process";
+// MEMORY ----------------------------------------------------------------------
+
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runWorker } from "./child.ts";
+import { median, range } from "./stats.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 type Mode = "tracker";
-type Scenario = "idle-control" | "sparse-burst" | "staggered-revisions" | "lagging-watches";
+
+// scenario
+
+type Scenario =
+	| "idle-control"
+	| "sparse-burst"
+	| "staggered-revisions"
+	| "lagging-watches";
+
+// result
+
 type Result = {
 	mode: Mode;
 	scenario: Scenario;
@@ -33,7 +48,17 @@ type Result = {
 	maxRssMiB: number;
 	checksum: number;
 };
-type Failure = { mode: Mode; scenario: Scenario; trial: number; stderr: string };
+
+// failure
+
+type Failure = {
+	mode: Mode;
+	scenario: Scenario;
+	trial: number;
+	stderr: string;
+};
+
+// CONSTANTS -------------------------------------------------------------------
 
 const modes: readonly Mode[] = ["tracker"];
 const scenarios: readonly Scenario[] = [
@@ -63,16 +88,6 @@ const metrics = [
 	"maxRssMiB",
 ] as const satisfies readonly (keyof Result)[];
 
-function median(values: readonly number[]): number | null {
-	if (values.length === 0) return null;
-	const ordered = [...values].sort((left, right) => left - right);
-	return ordered[Math.floor(ordered.length / 2)]!;
-}
-
-function range(values: readonly number[]): readonly [number, number] | null {
-	return values.length === 0 ? null : [Math.min(...values), Math.max(...values)];
-}
-
 const quick = process.argv.includes("--quick");
 const size = quick ? 10_000 : 100_000;
 const updates = quick ? 20 : 100;
@@ -80,6 +95,11 @@ const watchCount = quick ? 4 : 8;
 const trials = quick ? 1 : 3;
 const root = fileURLToPath(new URL("../../../..", import.meta.url));
 const worker = fileURLToPath(new URL("./memory.worker.ts", import.meta.url));
+const nodeFlags = [
+	"--expose-gc",
+	"--no-flush-bytecode",
+	"--max-old-space-size=4096",
+];
 const results: Result[] = [];
 const failures: Failure[] = [];
 
@@ -88,44 +108,27 @@ for (let trial = 0; trial < trials; trial++) {
 		const offset = trial % modes.length;
 		const trialModes = [...modes.slice(offset), ...modes.slice(0, offset)];
 		for (const mode of trialModes) {
-			const child = spawnSync(
-				process.execPath,
-				[
-					"--expose-gc",
-					"--no-flush-bytecode",
-					"--max-old-space-size=4096",
-					worker,
-					mode,
-					scenario,
-					String(size),
-					String(updates),
-					String(watchCount),
-					String(trial),
-				],
-				{ cwd: root, encoding: "utf8", timeout: 300_000, maxBuffer: 10 * 1024 * 1024 },
-			);
-			if (child.status !== 0) {
-				const failure = { mode, scenario, trial, stderr: child.stderr } satisfies Failure;
-				failures.push(failure);
-				console.log(JSON.stringify(failure));
-				continue;
-			}
-			let result: Result;
-			try {
-				result = JSON.parse(child.stdout) as Result;
-			} catch (error) {
+			const outcome = runWorker<Result>(worker, root, nodeFlags, [
+				mode,
+				scenario,
+				String(size),
+				String(updates),
+				String(watchCount),
+				String(trial),
+			]);
+			if (!outcome.ok) {
 				const failure = {
 					mode,
 					scenario,
 					trial,
-					stderr: `${child.stderr}\n${(error as Error).message}\n${child.stdout}`,
+					stderr: outcome.stderr,
 				} satisfies Failure;
 				failures.push(failure);
 				console.log(JSON.stringify(failure));
 				continue;
 			}
-			results.push(result);
-			console.log(JSON.stringify(result));
+			results.push(outcome.result);
+			console.log(JSON.stringify(outcome.result));
 		}
 	}
 }
@@ -150,7 +153,16 @@ const output = join(tmpdir(), "chord-delta-memory-benchmark.json");
 writeFileSync(
 	output,
 	JSON.stringify(
-		{ node: process.version, size, updates, watchCount, trials, results, failures, summary },
+		{
+			node: process.version,
+			size,
+			updates,
+			watchCount,
+			trials,
+			results,
+			failures,
+			summary,
+		},
 		null,
 		2,
 	),

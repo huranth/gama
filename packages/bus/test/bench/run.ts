@@ -1,10 +1,18 @@
-import { spawnSync } from "node:child_process";
+// RUN -------------------------------------------------------------------------
+
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runWorker } from "./child.ts";
+import { average, median, range } from "./stats.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 type Mode = "tracker";
+
+// scenario
+
 type Scenario =
 	| "import"
 	| "committed-read"
@@ -23,6 +31,9 @@ type Scenario =
 	| "watch-catch-up"
 	| "watch-catch-up-coalesced"
 	| "watch-live-immutable";
+
+// result
+
 type Result = {
 	mode: Mode;
 	scenario: Scenario;
@@ -57,7 +68,16 @@ type Result = {
 	maxRssMiB: number;
 };
 
-type Failure = { mode: Mode; scenario: Scenario; trial: number; stderr: string };
+// failure
+
+type Failure = {
+	mode: Mode;
+	scenario: Scenario;
+	trial: number;
+	stderr: string;
+};
+
+// CONSTANTS -------------------------------------------------------------------
 
 const ordinaryScenarios: readonly Scenario[] = [
 	"import",
@@ -84,7 +104,8 @@ const modes: readonly Mode[] = ["tracker"];
 const quick = process.argv.includes("--quick");
 const watchOnly = process.argv.includes("--watch-only");
 const ordinaryOnly = process.argv.includes("--ordinary-only");
-if (watchOnly && ordinaryOnly) throw new Error("Choose at most one scenario filter");
+if (watchOnly && ordinaryOnly)
+	throw new Error("Choose at most one scenario filter");
 const scenarios = watchOnly
 	? watchScenarios
 	: ordinaryOnly
@@ -96,62 +117,38 @@ const watchCount = quick ? 4 : 8;
 const watchUpdates = quick ? 20 : 100;
 const root = fileURLToPath(new URL("../../../..", import.meta.url));
 const worker = fileURLToPath(new URL("./run.worker.ts", import.meta.url));
+const nodeFlags = ["--expose-gc", "--max-old-space-size=4096"];
 const results: Result[] = [];
 const failures: Failure[] = [];
 
 for (let trial = 0; trial < trials; trial++) {
 	for (const scenario of scenarios) {
 		for (const mode of modes) {
-			const child = spawnSync(
-				process.execPath,
-				[
-					"--expose-gc",
-					"--max-old-space-size=4096",
-					worker,
+			const outcome = runWorker<Result>(worker, root, nodeFlags, [
+				mode,
+				scenario,
+				String(size),
+				String(trial),
+				String(watchCount),
+				String(watchUpdates),
+			]);
+			if (!outcome.ok) {
+				const failure = {
 					mode,
 					scenario,
-					String(size),
-					String(trial),
-					String(watchCount),
-					String(watchUpdates),
-				],
-				{ cwd: root, encoding: "utf8", timeout: 300_000, maxBuffer: 10 * 1024 * 1024 },
-			);
-			if (child.status !== 0) {
-				const failure = { mode, scenario, trial, stderr: child.stderr } satisfies Failure;
+					trial,
+					stderr: outcome.stderr,
+				} satisfies Failure;
 				failures.push(failure);
 				console.log(JSON.stringify(failure));
-			} else {
-				let result: Result;
-				try {
-					result = JSON.parse(child.stdout) as Result;
-				} catch (error) {
-					const failure = {
-						mode,
-						scenario,
-						trial,
-						stderr: `${child.stderr}\n${(error as Error).message}\n${child.stdout}`,
-					} satisfies Failure;
-					failures.push(failure);
-					console.log(JSON.stringify(failure));
-					continue;
-				}
-				results.push(result);
-				console.log(JSON.stringify(result));
+				continue;
 			}
+			results.push(outcome.result);
+			console.log(JSON.stringify(outcome.result));
 		}
 	}
 }
 
-const average = (values: readonly number[]): number | null =>
-	values.length === 0 ? null : values.reduce((total, value) => total + value, 0) / values.length;
-const median = (values: readonly number[]): number | null => {
-	if (values.length === 0) return null;
-	const ordered = [...values].sort((left, right) => left - right);
-	return ordered[Math.floor(ordered.length / 2)]!;
-};
-const range = (values: readonly number[]): readonly [number, number] | null =>
-	values.length === 0 ? null : [Math.min(...values), Math.max(...values)];
 const metricNames = [
 	"importMs",
 	"mutateMs",
@@ -206,7 +203,16 @@ const output = join(tmpdir(), "chord-delta-benchmark.json");
 writeFileSync(
 	output,
 	JSON.stringify(
-		{ node: process.version, size, trials, watchCount, watchUpdates, results, failures, summary },
+		{
+			node: process.version,
+			size,
+			trials,
+			watchCount,
+			watchUpdates,
+			results,
+			failures,
+			summary,
+		},
 		null,
 		2,
 	),

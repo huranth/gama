@@ -1,10 +1,19 @@
+// RUN WORKER ------------------------------------------------------------------
+
 import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
-import { setImmediate } from "node:timers/promises";
+
 import type { Draft } from "../../src/patch/draft.ts";
 import { applyImmutable, type Op, track } from "../../src/patch/index.ts";
+import { collectGarbage } from "./gc.ts";
+import { cloneTrusted, type Document, fixture, MiB } from "./shared.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 type Mode = "tracker";
+
+// scenario
+
 type Scenario =
 	| "import"
 	| "committed-read"
@@ -23,16 +32,32 @@ type Scenario =
 	| "watch-catch-up"
 	| "watch-catch-up-coalesced"
 	| "watch-live-immutable";
-type Row = { id: number; value: number; payload: string };
-type Document = { rows: Row[] };
-type PreparedLike = { readonly value: Readonly<Document>; readonly ops: readonly Op[] };
+
+// prepared like
+
+type PreparedLike = {
+	readonly value: Readonly<Document>;
+	readonly ops: readonly Op[];
+};
+
+// change like
+
 type ChangeLike = { readonly state: Draft<Document>; prepare(): PreparedLike };
+
+// tracker like
+
 type TrackerLike = {
 	readonly value: Document;
 	beginChange(): ChangeLike;
 	adopt(prepared: PreparedLike): void;
 };
+
+// frame
+
 type Frame = { readonly sequence: number; readonly ops: readonly Op[] };
+
+// watch replica
+
 type WatchReplica = {
 	value: Document;
 	readonly baseSequence: number;
@@ -40,7 +65,8 @@ type WatchReplica = {
 	readonly queue: Frame[];
 };
 
-const MiB = 1024 * 1024;
+// CONSTANTS -------------------------------------------------------------------
+
 const MODES = new Set<Mode>(["tracker"]);
 const SCENARIOS = new Set<Scenario>([
 	"import",
@@ -75,37 +101,20 @@ const WATCH_SCENARIOS = new Set<Scenario>([
 const mode = process.argv[2] as Mode;
 const scenario = process.argv[3] as Scenario;
 if (!MODES.has(mode)) throw new Error(`Unknown benchmark mode ${mode}`);
-if (!SCENARIOS.has(scenario)) throw new Error(`Unknown benchmark scenario ${scenario}`);
+if (!SCENARIOS.has(scenario))
+	throw new Error(`Unknown benchmark scenario ${scenario}`);
 const size = Number(process.argv[4] ?? 100_000);
 const trial = Number(process.argv[5] ?? 0);
 const requestedWatchCount = Number(process.argv[6] ?? 8);
 const requestedWatchUpdates = Number(process.argv[7] ?? 100);
-if (!Number.isSafeInteger(size) || size < 1) throw new RangeError("Invalid size");
+if (!Number.isSafeInteger(size) || size < 1)
+	throw new RangeError("Invalid size");
 if (!Number.isSafeInteger(requestedWatchCount) || requestedWatchCount < 1)
 	throw new RangeError("Invalid watch count");
 if (!Number.isSafeInteger(requestedWatchUpdates) || requestedWatchUpdates < 0)
 	throw new RangeError("Invalid watch update count");
 
-function fixture(count: number): Document {
-	return {
-		rows: Array.from({ length: count }, (_, id) => ({ id, value: id, payload: `row-${id}` })),
-	};
-}
-
-function cloneTrusted<T>(value: T): T {
-	if (value === null || typeof value !== "object") return value;
-	if (Array.isArray(value)) return value.map((child) => cloneTrusted(child)) as T;
-	const result = Object.create(Object.getPrototypeOf(value)) as Record<string, unknown>;
-	for (const key of Object.keys(value)) {
-		Object.defineProperty(result, key, {
-			value: cloneTrusted((value as Record<string, unknown>)[key]),
-			writable: true,
-			enumerable: true,
-			configurable: true,
-		});
-	}
-	return result as T;
-}
+// sum
 
 function sum(document: Document | Draft<Document>): number {
 	let checksum = 0;
@@ -114,15 +123,7 @@ function sum(document: Document | Draft<Document>): number {
 	return checksum;
 }
 
-async function gc(): Promise<void> {
-	assert.ok(global.gc, "benchmark worker requires --expose-gc");
-	for (let index = 0; index < 3; index++) {
-		await setImmediate();
-		global.gc();
-	}
-}
-
-await gc();
+await collectGarbage();
 const baselineHeap = process.memoryUsage().heapUsed;
 let input: Document | undefined = fixture(size);
 if (scenario === "sort") input.rows.reverse();
@@ -130,7 +131,7 @@ const importStart = performance.now();
 const tracker = track(input) as TrackerLike;
 const importMs = performance.now() - importStart;
 input = undefined;
-await gc();
+await collectGarbage();
 const readyHeap = process.memoryUsage().heapUsed;
 let peakHeap = readyHeap;
 let mutateMs = 0;
@@ -150,17 +151,20 @@ let postDeliveryRetainedMiB = 0;
 let sampledAcquireMiB = 0;
 let queuedBatchReferences = 0;
 let watchers: WatchReplica[] = [];
-let borrowedListeners: Array<(value: Document, sequence: number) => number> = [];
+let borrowedListeners: Array<(value: Document, sequence: number) => number> =
+	[];
 const queueOperations = Math.min(size, 1_000);
 const watchCount = WATCH_SCENARIOS.has(scenario) ? requestedWatchCount : 0;
-const watchUpdateTarget = WATCH_SCENARIOS.has(scenario) ? requestedWatchUpdates : 0;
+const watchUpdateTarget = WATCH_SCENARIOS.has(scenario)
+	? requestedWatchUpdates
+	: 0;
 
 const samplePeak = (): void => {
 	peakHeap = Math.max(peakHeap, process.memoryUsage().heapUsed);
 };
 
 const retainedFromBaseline = async (): Promise<number> => {
-	await gc();
+	await collectGarbage();
 	return (process.memoryUsage().heapUsed - baselineHeap) / MiB;
 };
 
@@ -171,50 +175,48 @@ const createWatch = (value: Document): WatchReplica => ({
 	queue: [],
 });
 
-const acquireSharedWatches = (): void => {
+const measureAcquire = (fill: () => void): void => {
 	const beforeHeap = process.memoryUsage().heapUsed;
 	const start = performance.now();
-	const base = tracker.value;
-	watchers = Array.from({ length: watchCount }, () => createWatch(base));
+
+	fill();
 	acquireMs += performance.now() - start;
 	sampledAcquireMiB = Math.max(
 		sampledAcquireMiB,
 		(process.memoryUsage().heapUsed - beforeHeap) / MiB,
 	);
-	for (const watcher of watchers) {
-		assert.equal(watcher.value, tracker.value);
-	}
 	samplePeak();
 };
 
+const acquireSharedWatches = (): void => {
+	const base = tracker.value;
+
+	measureAcquire(() => {
+		watchers = Array.from({ length: watchCount }, () => createWatch(base));
+	});
+	for (const watcher of watchers) {
+		assert.equal(watcher.value, tracker.value);
+	}
+};
+
 const acquireDetachedWatches = (): void => {
-	const beforeHeap = process.memoryUsage().heapUsed;
-	const start = performance.now();
-	watchers = Array.from({ length: watchCount }, () => createWatch(cloneTrusted(tracker.value)));
-	acquireMs += performance.now() - start;
-	sampledAcquireMiB = Math.max(
-		sampledAcquireMiB,
-		(process.memoryUsage().heapUsed - beforeHeap) / MiB,
-	);
+	measureAcquire(() => {
+		watchers = Array.from({ length: watchCount }, () =>
+			createWatch(cloneTrusted(tracker.value)),
+		);
+	});
 	for (let left = 0; left < watchers.length; left++) {
 		assert.notEqual(watchers[left]!.value, tracker.value);
 		for (let right = left + 1; right < watchers.length; right++) {
 			assert.notEqual(watchers[left]!.value, watchers[right]!.value);
 		}
 	}
-	samplePeak();
 };
 
 const acquireOneWatch = (): void => {
-	const beforeHeap = process.memoryUsage().heapUsed;
-	const start = performance.now();
-	watchers.push(createWatch(tracker.value));
-	acquireMs += performance.now() - start;
-	sampledAcquireMiB = Math.max(
-		sampledAcquireMiB,
-		(process.memoryUsage().heapUsed - beforeHeap) / MiB,
-	);
-	samplePeak();
+	measureAcquire(() => {
+		watchers.push(createWatch(tracker.value));
+	});
 };
 
 const commitWatchUpdate = (update: number): Frame => {
@@ -319,7 +321,10 @@ if (scenario === "committed-read") {
 		samplePeak();
 	}
 	postDeliveryRetainedMiB = await retainedFromBaseline();
-} else if (scenario === "watch-acquire-shared" || scenario === "watch-acquire-detached") {
+} else if (
+	scenario === "watch-acquire-shared" ||
+	scenario === "watch-acquire-detached"
+) {
 	if (scenario === "watch-acquire-shared") acquireSharedWatches();
 	else acquireDetachedWatches();
 	postAcquireRetainedMiB = await retainedFromBaseline();
@@ -361,7 +366,8 @@ if (scenario === "committed-read") {
 	}
 	postLagRetainedMiB = await retainedFromBaseline();
 	if (scenario === "watch-catch-up-coalesced") drainWatchQueuesCoalesced();
-	else if (scenario !== "watch-live-immutable") drainWatchQueues(scenario === "watch-catch-up");
+	else if (scenario !== "watch-live-immutable")
+		drainWatchQueues(scenario === "watch-catch-up");
 	assertWatchConvergence();
 	postDeliveryRetainedMiB = await retainedFromBaseline();
 	checksum = sum(watchers[0]!.value) + sum(tracker.value);
@@ -381,7 +387,11 @@ if (scenario === "committed-read") {
 		case "queue":
 			for (let index = 0; index < queueOperations; index++) {
 				change.state.rows.shift();
-				change.state.rows.push({ id: size + index, value: index, payload: "queue" });
+				change.state.rows.push({
+					id: size + index,
+					value: index,
+					payload: "queue",
+				});
 			}
 			checksum = change.state.rows.length;
 			break;
@@ -428,9 +438,15 @@ if (scenario === "committed-read") {
 }
 
 const scenarioWorkMs =
-	mutateMs + prepareMs + serializeMs + adoptMs + acquireMs + enqueueMs + deliveryMs;
+	mutateMs +
+	prepareMs +
+	serializeMs +
+	adoptMs +
+	acquireMs +
+	enqueueMs +
+	deliveryMs;
 samplePeak();
-await gc();
+await collectGarbage();
 const retainedHeap = process.memoryUsage().heapUsed;
 const retainedMiB = (retainedHeap - baselineHeap) / MiB;
 const retainedOverReadyMiB = (retainedHeap - readyHeap) / MiB;
@@ -438,8 +454,9 @@ const watcherRoots = watchers.length;
 const listenerCount = borrowedListeners.length;
 watchers = [];
 borrowedListeners = [];
-await gc();
-const releasedRetainedMiB = (process.memoryUsage().heapUsed - baselineHeap) / MiB;
+await collectGarbage();
+const releasedRetainedMiB =
+	(process.memoryUsage().heapUsed - baselineHeap) / MiB;
 console.log(
 	JSON.stringify({
 		mode,
@@ -447,7 +464,9 @@ console.log(
 		size,
 		trial,
 		queueOperations,
-		watchProfile: WATCH_SCENARIOS.has(scenario) ? "local-sparse-array-leaf" : null,
+		watchProfile: WATCH_SCENARIOS.has(scenario)
+			? "local-sparse-array-leaf"
+			: null,
 		watchCount: watcherRoots + listenerCount,
 		watchUpdates: authoritySequence,
 		queuedBatchReferences,

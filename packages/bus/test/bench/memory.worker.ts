@@ -1,17 +1,35 @@
-import assert from "node:assert/strict";
+// MEMORY WORKER ---------------------------------------------------------------
+
 import { PerformanceObserver, performance } from "node:perf_hooks";
 import { setImmediate } from "node:timers/promises";
+
 import type { Draft } from "../../src/patch/draft.ts";
 import { type Op, track } from "../../src/patch/index.ts";
+import { collectGarbage } from "./gc.ts";
+import { type Document, fixture, MiB } from "./shared.ts";
 
-const MiB = 1024 * 1024;
+// TYPES -----------------------------------------------------------------------
 
 type Mode = "tracker";
-type Scenario = "idle-control" | "sparse-burst" | "staggered-revisions" | "lagging-watches";
-type Row = { id: number; value: number; payload: string };
-type Document = { rows: Row[] };
+
+// scenario
+
+type Scenario =
+	| "idle-control"
+	| "sparse-burst"
+	| "staggered-revisions"
+	| "lagging-watches";
+
+// prepared like
+
 type PreparedLike = { readonly value: Document; readonly ops: readonly Op[] };
+
+// change like
+
 type ChangeLike = { readonly state: Draft<Document>; prepare(): PreparedLike };
+
+// tracker like
+
 type TrackerLike = {
 	readonly value: Document;
 	beginChange(): ChangeLike;
@@ -33,28 +51,20 @@ const watchCount = Number(process.argv[6] ?? 8);
 const trial = Number(process.argv[7] ?? 0);
 if (!MODES.has(mode)) throw new Error(`Unknown mode ${mode}`);
 if (!SCENARIOS.has(scenario)) throw new Error(`Unknown scenario ${scenario}`);
-if (!Number.isSafeInteger(size) || size < 1) throw new RangeError("Invalid size");
-if (!Number.isSafeInteger(updates) || updates < 1) throw new RangeError("Invalid update count");
+if (!Number.isSafeInteger(size) || size < 1)
+	throw new RangeError("Invalid size");
+if (!Number.isSafeInteger(updates) || updates < 1)
+	throw new RangeError("Invalid update count");
 if (!Number.isSafeInteger(watchCount) || watchCount < 1)
 	throw new RangeError("Invalid watch count");
 
-function fixture(count: number): Document {
-	return {
-		rows: Array.from({ length: count }, (_, id) => ({ id, value: id, payload: `row-${id}` })),
-	};
-}
-
-async function collect(): Promise<void> {
-	assert.ok(global.gc, "memory benchmark requires --expose-gc");
-	for (let attempt = 0; attempt < 3; attempt++) {
-		await setImmediate();
-		global.gc();
-	}
-}
+// create tracker
 
 function createTracker(value: Document): TrackerLike {
 	return track(value) as TrackerLike;
 }
+
+// commit update
 
 function commitUpdate(tracker: TrackerLike, update: number): void {
 	const change = tracker.beginChange();
@@ -64,22 +74,18 @@ function commitUpdate(tracker: TrackerLike, update: number): void {
 	tracker.adopt(prepared);
 }
 
-function acquireSnapshot(tracker: TrackerLike): Document {
-	return tracker.value;
-}
-
 let warmup: TrackerLike | undefined = createTracker(fixture(16));
 const warmupChange = warmup.beginChange();
 warmupChange.state.rows[0]!.value = -1;
 const warmupPrepared = warmupChange.prepare();
 warmup.adopt(warmupPrepared);
 warmup = undefined;
-await collect();
+await collectGarbage();
 const processBaseline = process.memoryUsage();
 let input: Document | undefined = fixture(size);
 let tracker: TrackerLike | undefined = createTracker(input);
 input = undefined;
-await collect();
+await collectGarbage();
 const ready = process.memoryUsage();
 let peakHeap = ready.heapUsed;
 let peakRss = ready.rss;
@@ -103,7 +109,7 @@ const samplePeak = (): void => {
 
 const acquire = (): void => {
 	const start = performance.now();
-	snapshots.push(acquireSnapshot(tracker!));
+	snapshots.push(tracker!.value);
 	acquisitionMs += performance.now() - start;
 	samplePeak();
 };
@@ -140,15 +146,18 @@ for (let attempt = 0; attempt < 3; attempt++) {
 }
 observer.disconnect();
 samplePeak();
-await collect();
+await collectGarbage();
 const retained = process.memoryUsage();
-const checksum = tracker.value.rows[0]!.value + tracker.value.rows.at(-1)!.value + snapshots.length;
+const checksum =
+	tracker.value.rows[0]!.value +
+	tracker.value.rows.at(-1)!.value +
+	snapshots.length;
 
 snapshots = [];
-await collect();
+await collectGarbage();
 const afterSnapshotRelease = process.memoryUsage();
 tracker = undefined;
-await collect();
+await collectGarbage();
 const released = process.memoryUsage();
 
 console.log(
@@ -164,7 +173,9 @@ console.log(
 					? 0
 					: updates,
 		watchCount:
-			scenario === "staggered-revisions" || scenario === "lagging-watches" ? watchCount : 0,
+			scenario === "staggered-revisions" || scenario === "lagging-watches"
+				? watchCount
+				: 0,
 		workMs,
 		acquisitionMs,
 		gcCount,
@@ -172,17 +183,23 @@ console.log(
 		readyHeapMiB: (ready.heapUsed - processBaseline.heapUsed) / MiB,
 		readyRssMiB: (ready.rss - processBaseline.rss) / MiB,
 		peakOverReadyHeapMiB: (peakHeap - ready.heapUsed) / MiB,
-		peakOverProcessBaselineHeapMiB: (peakHeap - processBaseline.heapUsed) / MiB,
+		peakOverProcessBaselineHeapMiB:
+			(peakHeap - processBaseline.heapUsed) / MiB,
 		peakOverReadyRssMiB: (peakRss - ready.rss) / MiB,
 		retainedOverReadyHeapMiB: (retained.heapUsed - ready.heapUsed) / MiB,
-		retainedOverProcessBaselineHeapMiB: (retained.heapUsed - processBaseline.heapUsed) / MiB,
+		retainedOverProcessBaselineHeapMiB:
+			(retained.heapUsed - processBaseline.heapUsed) / MiB,
 		retainedOverReadyRssMiB: (retained.rss - ready.rss) / MiB,
-		snapshotRetainedHeapMiB: (retained.heapUsed - afterSnapshotRelease.heapUsed) / MiB,
-		afterSnapshotReleaseOverReadyHeapMiB: (afterSnapshotRelease.heapUsed - ready.heapUsed) / MiB,
+		snapshotRetainedHeapMiB:
+			(retained.heapUsed - afterSnapshotRelease.heapUsed) / MiB,
+		afterSnapshotReleaseOverReadyHeapMiB:
+			(afterSnapshotRelease.heapUsed - ready.heapUsed) / MiB,
 		afterSnapshotReleaseOverProcessBaselineHeapMiB:
 			(afterSnapshotRelease.heapUsed - processBaseline.heapUsed) / MiB,
-		releasedOverProcessBaselineHeapMiB: (released.heapUsed - processBaseline.heapUsed) / MiB,
-		releasedOverProcessBaselineRssMiB: (released.rss - processBaseline.rss) / MiB,
+		releasedOverProcessBaselineHeapMiB:
+			(released.heapUsed - processBaseline.heapUsed) / MiB,
+		releasedOverProcessBaselineRssMiB:
+			(released.rss - processBaseline.rss) / MiB,
 		maxRssMiB: process.resourceUsage().maxRSS / 1024,
 		checksum,
 	}),
