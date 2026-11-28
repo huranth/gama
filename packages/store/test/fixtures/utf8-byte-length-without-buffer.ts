@@ -1,3 +1,5 @@
+// UTF8 BYTE -------------------------------------------------------------------
+
 import { truncateHead, utf8ByteLength } from "../../src/truncate.ts";
 
 const inputs: string[] = JSON.parse(process.argv[2] ?? "[]");
