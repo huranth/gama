@@ -1,10 +1,16 @@
+// LATEX -----------------------------------------------------------------------
+
 import { visibleWidth } from "./utils.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 interface FractionNode {
 	type: "fraction";
 	numerator: string;
 	denominator: string;
 }
+
+// operator node
 
 interface OperatorNode {
 	type: "operator";
@@ -13,11 +19,15 @@ interface OperatorNode {
 	upper?: string;
 }
 
+// script node
+
 interface ScriptNode {
 	type: "script";
 	lower?: string;
 	upper?: string;
 }
+
+// matrix node
 
 interface MatrixNode {
 	type: "matrix";
@@ -25,7 +35,11 @@ interface MatrixNode {
 	baseline: number;
 }
 
+// layout node
+
 type LayoutNode = FractionNode | OperatorNode | ScriptNode | MatrixNode;
+
+// layout
 
 interface Layout {
 	lines: string[];
@@ -33,9 +47,13 @@ interface Layout {
 	baseline: number;
 }
 
+// RENDERING -------------------------------------------------------------------
+
 export interface RenderLatexOptions {
 	display?: boolean;
 }
+
+// SYMBOLS ---------------------------------------------------------------------
 
 const SYMBOLS: Readonly<Record<string, string>> = {
 	alpha: "α",
@@ -264,6 +282,8 @@ const SYMBOLS: Readonly<Record<string, string>> = {
 	colon: ":",
 };
 
+// OPERATORS -------------------------------------------------------------------
+
 const NAMED_OPERATORS = new Set([
 	"arccos",
 	"arcsin",
@@ -423,6 +443,8 @@ const RELATION_COMMANDS = new Set([
 	"vdash",
 ]);
 
+// SYMBOL TABLES ---------------------------------------------------------------
+
 const NEGATED_SYMBOLS: Readonly<Record<string, string>> = {
 	"<": "≮",
 	">": "≯",
@@ -559,11 +581,24 @@ const SPACING_COMMANDS = new Set([
 	"thinspace",
 ]);
 
-const NEGATIVE_SPACING_COMMANDS = new Set(["!", "negmedspace", "negthickspace", "negthinspace"]);
+const NEGATIVE_SPACING_COMMANDS = new Set([
+	"!",
+	"negmedspace",
+	"negthickspace",
+	"negthinspace",
+]);
 
 const NEGATIVE_SPACE = "\u0000";
 
-const FONT_SWITCH_COMMANDS = new Set(["bf", "cal", "it", "rm", "sf", "sl", "tt"]);
+const FONT_SWITCH_COMMANDS = new Set([
+	"bf",
+	"cal",
+	"it",
+	"rm",
+	"sf",
+	"sl",
+	"tt",
+]);
 
 const IGNORED_COMMANDS = new Set([
 	"displaystyle",
@@ -643,6 +678,8 @@ const ACCENTS: Readonly<Record<string, string>> = {
 	widetilde: "\u0303",
 };
 
+// HELPERS ---------------------------------------------------------------------
+
 function replaceCharacters(
 	value: string,
 	replacements: Readonly<Record<string, string>>,
@@ -658,16 +695,25 @@ function replaceCharacters(
 	return result;
 }
 
+// script value
+
 function normalizeScriptValue(value: string): string {
 	return value.trim().replace(/\s*([=+-])\s*/g, "$1");
 }
 
-function formatUnicodeScript(value: string, kind: "sub" | "sup"): string | undefined {
+// unicode script
+
+function formatUnicodeScript(
+	value: string,
+	kind: "sub" | "sup",
+): string | undefined {
 	return replaceCharacters(
 		normalizeScriptValue(value),
 		kind === "sub" ? SUBSCRIPTS : SUPERSCRIPTS,
 	);
 }
+
+// format script
 
 function formatScript(value: string, kind: "sub" | "sup"): string {
 	value = normalizeScriptValue(value);
@@ -677,11 +723,16 @@ function formatScript(value: string, kind: "sub" | "sup"): string {
 	}
 
 	const prefix = kind === "sub" ? "_" : "^";
-	if (Array.from(value).length === 1 || (kind === "sub" && /^[A-Za-z]+$/.test(value))) {
+	if (
+		Array.from(value).length === 1 ||
+		(kind === "sub" && /^[A-Za-z]+$/.test(value))
+	) {
 		return `${prefix}${value}`;
 	}
 	return `${prefix}(${value})`;
 }
+
+// format fraction
 
 function formatFraction(numerator: string, denominator: string): string {
 	numerator = numerator.trim();
@@ -694,18 +745,26 @@ function formatFraction(numerator: string, denominator: string): string {
 	return `${numeratorText}/${denominatorText}`;
 }
 
+// format root
+
 function formatRoot(value: string, symbol = "√"): string {
 	value = value.trim();
-	return /^[\p{L}\p{N}.]+$/u.test(value) ? `${symbol}${value}` : `${symbol}(${value})`;
+	return /^[\p{L}\p{N}.]+$/u.test(value)
+		? `${symbol}${value}`
+		: `${symbol}(${value})`;
 }
 
 const NAMED_OPERATOR_START = "\u{f0004}";
 
 const NAMED_OPERATOR_END = "\u{f0005}";
 
-const NAMED_OPERATOR_LEFT_SPACING_PATTERN = /(?<=[\p{L}\p{N})\]}\u{f0001}])\u{f0004}/gu;
+const NAMED_OPERATOR_LEFT_SPACING_PATTERN =
+	/(?<=[\p{L}\p{N})\]}\u{f0001}])\u{f0004}/gu;
 
-const NAMED_OPERATOR_RIGHT_SPACING_PATTERN = /\u{f0005}(?=[\p{L}\p{N}√\u{f0000}])/gu;
+const NAMED_OPERATOR_RIGHT_SPACING_PATTERN =
+	/\u{f0005}(?=[\p{L}\p{N}√\u{f0000}])/gu;
+
+// normalize output
 
 function normalizeOutput(value: string): string {
 	return value
@@ -715,10 +774,15 @@ function normalizeOutput(value: string): string {
 		.replaceAll(NAMED_OPERATOR_END, "")
 		.split("\n")
 		.map((line) => line.replace(/[ \t]+/g, " ").trim())
-		.filter((line, index, lines) => line.length > 0 || (index > 0 && index < lines.length - 1))
+		.filter(
+			(line, index, lines) =>
+				line.length > 0 || (index > 0 && index < lines.length - 1),
+		)
 		.join("\n")
 		.trim();
 }
+
+// LAYOUT ----------------------------------------------------------------------
 
 const LAYOUT_MARKER_START = "\u{f0000}";
 
@@ -730,7 +794,16 @@ const TRAILING_LAYOUT_MARKER_PATTERN = /\u{f0000}(\d+)\u{f0001}$/u;
 
 const PROTECTED_SPACE = "\u{f0002}";
 
-type MatrixDelimiter = readonly [string, string, string, string, string, string];
+// matrix delimiter
+
+type MatrixDelimiter = readonly [
+	string,
+	string,
+	string,
+	string,
+	string,
+	string,
+];
 
 const MATRIX_DELIMITERS: Readonly<Record<string, MatrixDelimiter>> = {
 	pmatrix: ["⎛", "⎞", "⎜", "⎟", "⎝", "⎠"],
@@ -740,18 +813,24 @@ const MATRIX_DELIMITERS: Readonly<Record<string, MatrixDelimiter>> = {
 	Vmatrix: ["║", "║", "║", "║", "║", "║"],
 };
 
+// layout line
+
 function padLayoutLine(line: string, width: number, centered = false): string {
 	const padding = Math.max(0, width - visibleWidth(line));
 	const left = centered ? Math.floor(padding / 2) : 0;
 	return `${" ".repeat(left)}${line}${" ".repeat(padding - left)}`;
 }
 
+// join layouts
+
 function joinLayouts(layouts: readonly Layout[]): Layout {
 	if (layouts.length === 0) {
 		return { lines: [""], width: 0, baseline: 0 };
 	}
 	const baseline = Math.max(...layouts.map((layout) => layout.baseline));
-	const below = Math.max(...layouts.map((layout) => layout.lines.length - layout.baseline - 1));
+	const below = Math.max(
+		...layouts.map((layout) => layout.lines.length - layout.baseline - 1),
+	);
 	const lines: string[] = [];
 	for (let row = 0; row <= baseline + below; row++) {
 		let line = "";
@@ -771,6 +850,8 @@ function joinLayouts(layouts: readonly Layout[]): Layout {
 	};
 }
 
+// RENDER ----------------------------------------------------------------------
+
 function renderLayout(source: string, nodes: readonly LayoutNode[]): Layout {
 	const renderedLines: string[] = [];
 	let firstBaseline = 0;
@@ -786,26 +867,42 @@ function renderLayout(source: string, nodes: readonly LayoutNode[]): Layout {
 			}
 			if (index > position) {
 				const sliced = sourceLine.slice(position, index);
-				const trimmed = (previousNode ? sliced.trimStart() : sliced).trimEnd();
-				const preserveLeadingSpace = previousNode?.type === "matrix" && /^\s/.test(sliced);
-				const preserveTrailingSpace = node.type === "matrix" && /\s$/.test(sliced);
+				const trimmed = (
+					previousNode ? sliced.trimStart() : sliced
+				).trimEnd();
+				const preserveLeadingSpace =
+					previousNode?.type === "matrix" && /^\s/.test(sliced);
+				const preserveTrailingSpace =
+					node.type === "matrix" && /\s$/.test(sliced);
 				const text = trimmed
 					? `${preserveLeadingSpace ? " " : ""}${trimmed}${preserveTrailingSpace ? " " : ""}`
 					: preserveLeadingSpace || preserveTrailingSpace
 						? " "
 						: "";
-				layouts.push({ lines: [text], width: visibleWidth(text), baseline: 0 });
+				layouts.push({
+					lines: [text],
+					width: visibleWidth(text),
+					baseline: 0,
+				});
 			}
 			if (node.type === "fraction") {
 				const numerator = renderLayout(node.numerator, nodes);
 				const denominator = renderLayout(node.denominator, nodes);
-				const contentWidth = Math.max(numerator.width, denominator.width, 1);
+				const contentWidth = Math.max(
+					numerator.width,
+					denominator.width,
+					1,
+				);
 				const width = contentWidth + 2;
 				layouts.push({
 					lines: [
-						...numerator.lines.map((line) => padLayoutLine(line, width, true)),
+						...numerator.lines.map((line) =>
+							padLayoutLine(line, width, true),
+						),
 						` ${"─".repeat(contentWidth)} `,
-						...denominator.lines.map((line) => padLayoutLine(line, width, true)),
+						...denominator.lines.map((line) =>
+							padLayoutLine(line, width, true),
+						),
 					],
 					width,
 					baseline: numerator.lines.length,
@@ -830,20 +927,31 @@ function renderLayout(source: string, nodes: readonly LayoutNode[]): Layout {
 					baseline: node.upper === undefined ? 0 : 1,
 				});
 			} else if (node.type === "script") {
-				const upper = node.upper === undefined ? undefined : renderLayout(node.upper, nodes);
-				const lower = node.lower === undefined ? undefined : renderLayout(node.lower, nodes);
+				const upper =
+					node.upper === undefined
+						? undefined
+						: renderLayout(node.upper, nodes);
+				const lower =
+					node.lower === undefined
+						? undefined
+						: renderLayout(node.lower, nodes);
 				const width = Math.max(upper?.width ?? 0, lower?.width ?? 0);
 				layouts.push({
 					lines: [
-						...(upper?.lines.map((line) => padLayoutLine(line, width)) ?? []),
+						...(upper?.lines.map((line) => padLayoutLine(line, width)) ??
+							[]),
 						" ".repeat(width),
-						...(lower?.lines.map((line) => padLayoutLine(line, width)) ?? []),
+						...(lower?.lines.map((line) => padLayoutLine(line, width)) ??
+							[]),
 					],
 					width,
 					baseline: upper?.lines.length ?? 0,
 				});
 			} else {
-				const width = Math.max(0, ...node.lines.map((line) => visibleWidth(line)));
+				const width = Math.max(
+					0,
+					...node.lines.map((line) => visibleWidth(line)),
+				);
 				layouts.push({
 					lines: node.lines.map((line) => padLayoutLine(line, width)),
 					width,
@@ -857,8 +965,14 @@ function renderLayout(source: string, nodes: readonly LayoutNode[]): Layout {
 			const sliced = sourceLine.slice(position);
 			const trimmed = previousNode ? sliced.trimStart() : sliced;
 			const text =
-				previousNode?.type === "matrix" && /^\s/.test(sliced) ? ` ${trimmed}` : trimmed;
-			layouts.push({ lines: [text], width: visibleWidth(text), baseline: 0 });
+				previousNode?.type === "matrix" && /^\s/.test(sliced)
+					? ` ${trimmed}`
+					: trimmed;
+			layouts.push({
+				lines: [text],
+				width: visibleWidth(text),
+				baseline: 0,
+			});
 		}
 		const lineLayout = joinLayouts(layouts);
 		if (renderedLines.length === 0) {
@@ -873,9 +987,18 @@ function renderLayout(source: string, nodes: readonly LayoutNode[]): Layout {
 	};
 }
 
-export function renderLatex(source: string, options: RenderLatexOptions = {}): string | undefined {
+// API -------------------------------------------------------------------------
+
+export function renderLatex(
+	source: string,
+	options: RenderLatexOptions = {},
+): string | undefined {
 	const layoutNodes: LayoutNode[] = [];
-	const rendered = new LatexParser(source, layoutNodes, options.display === true).render();
+	const rendered = new LatexParser(
+		source,
+		layoutNodes,
+		options.display === true,
+	).render();
 	if (rendered === undefined) {
 		return undefined;
 	}
@@ -884,7 +1007,9 @@ export function renderLatex(source: string, options: RenderLatexOptions = {}): s
 	}
 	const lines = renderLayout(rendered, layoutNodes).lines;
 	const indentation = Math.min(
-		...lines.filter((line) => line.trim()).map((line) => line.length - line.trimStart().length),
+		...lines
+			.filter((line) => line.trim())
+			.map((line) => line.length - line.trimStart().length),
 	);
 	return lines
 		.map((line) => line.slice(indentation).trimEnd())
@@ -892,6 +1017,8 @@ export function renderLatex(source: string, options: RenderLatexOptions = {}): s
 		.trimEnd()
 		.replaceAll(PROTECTED_SPACE, " ");
 }
+
+// LATEX PARSER ----------------------------------------------------------------
 
 class LatexParser {
 	private readonly source: string;
@@ -985,10 +1112,13 @@ class LatexParser {
 
 			if (character === ".") {
 				const marker = TRAILING_LAYOUT_MARKER_PATTERN.exec(result);
-				const node = marker ? this.layoutNodes[Number(marker[1])] : undefined;
+				const node = marker
+					? this.layoutNodes[Number(marker[1])]
+					: undefined;
 				if (node?.type === "matrix") {
 					const lastLine = node.lines.length - 1;
-					node.lines[lastLine] = `${node.lines[lastLine] ?? ""}${character}`;
+					node.lines[lastLine] =
+						`${node.lines[lastLine] ?? ""}${character}`;
 					this.position++;
 					continue;
 				}
@@ -1003,6 +1133,8 @@ class LatexParser {
 		}
 		return result;
 	}
+
+	// parse ----------------------------------------------------------------------
 
 	private parseScripts(initialMarker: "^" | "_"): string {
 		const scripts: { sub?: string; sup?: string } = {};
@@ -1020,19 +1152,29 @@ class LatexParser {
 
 		parse(initialMarker);
 		let nextPosition = this.position;
-		while (nextPosition < this.source.length && /\s/.test(this.source[nextPosition] ?? "")) {
+		while (
+			nextPosition < this.source.length &&
+			/\s/.test(this.source[nextPosition] ?? "")
+		) {
 			nextPosition++;
 		}
 		const nextMarker = this.source[nextPosition];
-		if ((nextMarker === "^" || nextMarker === "_") && nextMarker !== initialMarker) {
+		if (
+			(nextMarker === "^" || nextMarker === "_") &&
+			nextMarker !== initialMarker
+		) {
 			this.position = nextPosition + 1;
 			parse(nextMarker);
 		}
 
 		const subUnicode =
-			scripts.sub === undefined ? undefined : formatUnicodeScript(scripts.sub, "sub");
+			scripts.sub === undefined
+				? undefined
+				: formatUnicodeScript(scripts.sub, "sub");
 		const supUnicode =
-			scripts.sup === undefined ? undefined : formatUnicodeScript(scripts.sup, "sup");
+			scripts.sup === undefined
+				? undefined
+				: formatUnicodeScript(scripts.sup, "sup");
 		const canUseLayout = ![scripts.sub, scripts.sup].some(
 			(value) =>
 				value !== undefined &&
@@ -1060,16 +1202,38 @@ class LatexParser {
 		const index =
 			this.layoutNodes.push({
 				type: "script",
-				lower: scripts.sub === undefined ? undefined : normalizeOutput(scripts.sub),
-				upper: scripts.sup === undefined ? undefined : normalizeOutput(scripts.sup),
+				lower:
+					scripts.sub === undefined
+						? undefined
+						: normalizeOutput(scripts.sub),
+				upper:
+					scripts.sup === undefined
+						? undefined
+						: normalizeOutput(scripts.sup),
 			}) - 1;
 		return `${LAYOUT_MARKER_START}${index}${LAYOUT_MARKER_END}`;
 	}
 
-	private parseWhitespace(): string {
-		while (this.position < this.source.length && /\s/.test(this.source[this.position] ?? "")) {
+	private skipWhitespace(): void {
+		while (
+			this.position < this.source.length &&
+			/\s/.test(this.source[this.position] ?? "")
+		) {
 			this.position++;
 		}
+	}
+
+	private skipHorizontalWhitespace(): void {
+		while (
+			this.position < this.source.length &&
+			/[ \t]/.test(this.source[this.position] ?? "")
+		) {
+			this.position++;
+		}
+	}
+
+	private parseWhitespace(): string {
+		this.skipWhitespace();
 		return " ";
 	}
 
@@ -1113,9 +1277,7 @@ class LatexParser {
 			return NEGATIVE_SPACE;
 		}
 		if (FONT_SWITCH_COMMANDS.has(command)) {
-			while (this.position < this.source.length && /\s/.test(this.source[this.position] ?? "")) {
-				this.position++;
-			}
+			this.skipWhitespace();
 			return "";
 		}
 		if (IGNORED_COMMANDS.has(command)) {
@@ -1157,7 +1319,9 @@ class LatexParser {
 			if (DISPLAY_LIMIT_SYMBOLS.has(command)) {
 				return this.parseOperator(symbol, "script", true);
 			}
-			return command === "cdot" || command === "times" || RELATION_COMMANDS.has(command)
+			return command === "cdot" ||
+				command === "times" ||
+				RELATION_COMMANDS.has(command)
 				? ` ${symbol} `
 				: symbol;
 		}
@@ -1174,7 +1338,8 @@ class LatexParser {
 			return "";
 		}
 		if (command === "frac" || command === "dfrac" || command === "tfrac") {
-			const shouldStack = this.display && this.stackFractions && command !== "tfrac";
+			const shouldStack =
+				this.display && this.stackFractions && command !== "tfrac";
 			const numerator = this.parseRequiredArgument(!shouldStack);
 			const denominator = this.parseRequiredArgument(!shouldStack);
 			if (shouldStack) {
@@ -1206,16 +1371,24 @@ class LatexParser {
 			return `[${this.parseRequiredArgument().trim()}]`;
 		}
 		if (command === "binom" || command === "dbinom" || command === "tbinom") {
-			return `(${this.parseRequiredArgument()} choose ${this.parseRequiredArgument()})`;
+			return (
+				`(${this.parseRequiredArgument()} choose ` +
+				`${this.parseRequiredArgument()})`
+			);
 		}
 		const accent = ACCENTS[command];
 		if (accent !== undefined) {
 			const value = this.parseRequiredArgument();
-			return Array.from(value).length === 1 ? `${value}${accent}` : `${command}(${value})`;
+			return Array.from(value).length === 1
+				? `${value}${accent}`
+				: `${command}(${value})`;
 		}
 		if (command === "mathbb") {
 			const value = this.parseRequiredArgument();
-			return Array.from(value, (character) => BLACKBOARD[character] ?? character).join("");
+			return Array.from(
+				value,
+				(character) => BLACKBOARD[character] ?? character,
+			).join("");
 		}
 		if (command === "operatorname") {
 			const starred = this.source[this.position] === "*";
@@ -1244,7 +1417,9 @@ class LatexParser {
 		}
 		if (PLAIN_WRAPPERS.has(command)) {
 			const value = this.parseRequiredArgument();
-			return command.startsWith("text") || command === "mbox" ? value : value.trim();
+			return command.startsWith("text") || command === "mbox"
+				? value
+				: value.trim();
 		}
 		if (command === "begin") {
 			return this.parseEnvironment();
@@ -1272,7 +1447,9 @@ class LatexParser {
 		) {
 			modifierPosition++;
 		}
-		const modifier = /^\\(limits|nolimits)(?![A-Za-z])/.exec(this.source.slice(modifierPosition));
+		const modifier = /^\\(limits|nolimits)(?![A-Za-z])/.exec(
+			this.source.slice(modifierPosition),
+		);
 		if (modifier) {
 			useDisplayLimits = modifier[1] === "limits";
 			this.position = modifierPosition + modifier[0].length;
@@ -1293,7 +1470,9 @@ class LatexParser {
 				break;
 			}
 			this.position = scriptPosition + 1;
-			const value = normalizeOutput(this.parseRequiredArgument(false)).replaceAll(" ", "");
+			const value = normalizeOutput(
+				this.parseRequiredArgument(false),
+			).replaceAll(" ", "");
 			if (kind === "_") {
 				if (lower !== undefined) {
 					this.supported = false;
@@ -1307,14 +1486,27 @@ class LatexParser {
 			}
 		}
 
-		if (this.display && useDisplayLimits && (lower !== undefined || upper !== undefined)) {
-			const index = this.layoutNodes.push({ type: "operator", operator, lower, upper }) - 1;
+		if (
+			this.display &&
+			useDisplayLimits &&
+			(lower !== undefined || upper !== undefined)
+		) {
+			const index =
+				this.layoutNodes.push({
+					type: "operator",
+					operator,
+					lower,
+					upper,
+				}) - 1;
 			return `${LAYOUT_MARKER_START}${index}${LAYOUT_MARKER_END}`;
 		}
 
 		let rendered = operator;
 		if (lower !== undefined) {
-			rendered += inlineLowerStyle === "bracket" ? `[${lower}]` : formatScript(lower, "sub");
+			rendered +=
+				inlineLowerStyle === "bracket"
+					? `[${lower}]`
+					: formatScript(lower, "sub");
 		}
 		if (upper !== undefined) {
 			rendered += formatScript(upper, "sup");
@@ -1325,15 +1517,15 @@ class LatexParser {
 	private parseRequiredArgument(stackFractions = true): string {
 		const previousStackFractions = this.stackFractions;
 		this.stackFractions = previousStackFractions && stackFractions;
-		const value = this.parseRequiredArgumentValue();
-		this.stackFractions = previousStackFractions;
-		return value;
+		try {
+			return this.parseRequiredArgumentValue();
+		} finally {
+			this.stackFractions = previousStackFractions;
+		}
 	}
 
 	private parseRequiredArgumentValue(): string {
-		while (this.position < this.source.length && /\s/.test(this.source[this.position] ?? "")) {
-			this.position++;
-		}
+		this.skipWhitespace();
 		if (this.position >= this.source.length) {
 			this.supported = false;
 			return "";
@@ -1351,9 +1543,7 @@ class LatexParser {
 	}
 
 	private parseOptionalArgument(): string | undefined {
-		while (this.position < this.source.length && /[ \t]/.test(this.source[this.position] ?? "")) {
-			this.position++;
-		}
+		this.skipHorizontalWhitespace();
 		if (this.source[this.position] !== "[") {
 			return undefined;
 		}
@@ -1368,9 +1558,7 @@ class LatexParser {
 	}
 
 	private readRawGroup(): string | undefined {
-		while (this.position < this.source.length && /[ \t]/.test(this.source[this.position] ?? "")) {
-			this.position++;
-		}
+		this.skipHorizontalWhitespace();
 		if (this.source[this.position] !== "{") {
 			this.supported = false;
 			return undefined;
@@ -1400,6 +1588,16 @@ class LatexParser {
 	private splitEnvironmentRows(body: string): string[] {
 		return body.split(/\\\\(?:\[[^\]\n]*\])?/);
 	}
+
+	private parseEnvironmentRows(body: string): string[][] {
+		return this.splitEnvironmentRows(body)
+			.map((row) =>
+				row.split("&").map((cell) => this.renderNested(cell, false).trim()),
+			)
+			.filter((row) => row.some(Boolean));
+	}
+
+	// environment ----------------------------------------------------------------
 
 	private parseEnvironment(): string {
 		const environment = this.readRawGroup();
@@ -1436,14 +1634,20 @@ class LatexParser {
 			environment === "multline*" ||
 			environment === "split"
 		) {
-			const alignedAt = ["alignedat", "alignat", "alignat*"].includes(environment);
-			const alignedBody = alignedAt ? body.replace(/^\s*\{[^}]*\}/, "") : body;
+			const alignedAt = ["alignedat", "alignat", "alignat*"].includes(
+				environment,
+			);
+			const alignedBody = alignedAt
+				? body.replace(/^\s*\{[^}]*\}/, "")
+				: body;
 			return this.splitEnvironmentRows(alignedBody)
 				.map((row) => {
 					const cells = row.split("&");
 					const source = alignedAt
-						? Array.from({ length: Math.ceil(cells.length / 2) }, (_, index) =>
-								cells.slice(index * 2, index * 2 + 2).join(""),
+						? Array.from(
+								{ length: Math.ceil(cells.length / 2) },
+								(_, index) =>
+									cells.slice(index * 2, index * 2 + 2).join(""),
 							).join(" ")
 						: cells.join("");
 					return this.renderNested(source).trim();
@@ -1468,7 +1672,8 @@ class LatexParser {
 				"Vmatrix",
 			].includes(environment)
 		) {
-			const matrixBody = environment === "array" ? body.replace(/^\s*\{[^}]*\}/, "") : body;
+			const matrixBody =
+				environment === "array" ? body.replace(/^\s*\{[^}]*\}/, "") : body;
 			return this.renderMatrix(environment, matrixBody);
 		}
 
@@ -1477,12 +1682,12 @@ class LatexParser {
 	}
 
 	private renderCases(body: string): string {
-		const rows = this.splitEnvironmentRows(body)
-			.map((row) => row.split("&").map((cell) => this.renderNested(cell, false).trim()))
-			.filter((row) => row.some(Boolean));
+		const rows = this.parseEnvironmentRows(body);
 		const valueWidth = Math.max(
 			0,
-			...rows.map((row) => visibleWidth((row[0] ?? "").replace(/,\s*$/, ""))),
+			...rows.map((row) =>
+				visibleWidth((row[0] ?? "").replace(/,\s*$/, "")),
+			),
 		);
 		const contents = rows.map((row) => {
 			const value = (row[0] ?? "").replace(/,\s*$/, "");
@@ -1490,8 +1695,12 @@ class LatexParser {
 			if (!condition) {
 				return value;
 			}
-			const conditionPrefix = /^(?:if|when|for|otherwise)\b/i.test(condition) ? " " : " if ";
-			const padding = PROTECTED_SPACE.repeat(valueWidth - visibleWidth(value));
+			const conditionPrefix = /^(?:if|when|for|otherwise)\b/i.test(condition)
+				? " "
+				: " if ";
+			const padding = PROTECTED_SPACE.repeat(
+				valueWidth - visibleWidth(value),
+			);
 			return `${value}${padding}${conditionPrefix}${condition}`;
 		});
 		if (contents.length <= 1) {
@@ -1509,14 +1718,13 @@ class LatexParser {
 			else if (index === visualRows.length - 1) delimiter = "⎩";
 			return content === undefined ? delimiter : `${delimiter} ${content}`;
 		});
-		const index = this.layoutNodes.push({ type: "matrix", lines, baseline: middle }) - 1;
+		const index =
+			this.layoutNodes.push({ type: "matrix", lines, baseline: middle }) - 1;
 		return `${LAYOUT_MARKER_START}${index}${LAYOUT_MARKER_END}`;
 	}
 
 	private renderMatrix(environment: string, body: string): string {
-		const matrix = this.splitEnvironmentRows(body)
-			.map((row) => row.split("&").map((cell) => this.renderNested(cell, false).trim()))
-			.filter((row) => row.some(Boolean));
+		const matrix = this.parseEnvironmentRows(body);
 		const columnCount = Math.max(0, ...matrix.map((row) => row.length));
 		const columnWidths = Array.from({ length: columnCount }, (_, column) =>
 			Math.max(0, ...matrix.map((row) => visibleWidth(row[column] ?? ""))),
@@ -1524,13 +1732,20 @@ class LatexParser {
 		const rows = matrix.map((row) =>
 			Array.from({ length: columnCount }, (_, column) => {
 				const cell = row[column] ?? "";
-				const padWidth = Math.max(0, (columnWidths[column] ?? 0) - visibleWidth(cell));
+				const padWidth = Math.max(
+					0,
+					(columnWidths[column] ?? 0) - visibleWidth(cell),
+				);
 				return `${cell}${PROTECTED_SPACE.repeat(padWidth)}`;
 			}).join(" │ "),
 		);
 
 		let lines: string[];
-		if (environment === "array" || environment === "matrix" || environment === "smallmatrix") {
+		if (
+			environment === "array" ||
+			environment === "matrix" ||
+			environment === "smallmatrix"
+		) {
 			lines = rows;
 		} else {
 			const delimiter = MATRIX_DELIMITERS[environment];
@@ -1557,7 +1772,8 @@ class LatexParser {
 		if (lines.length <= 1) {
 			return lines[0] ?? "";
 		}
-		const index = this.layoutNodes.push({ type: "matrix", lines, baseline: 0 }) - 1;
+		const index =
+			this.layoutNodes.push({ type: "matrix", lines, baseline: 0 }) - 1;
 		return `${LAYOUT_MARKER_START}${index}${LAYOUT_MARKER_END}`;
 	}
 

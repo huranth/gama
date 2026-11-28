@@ -1,3 +1,7 @@
+// FUZZY -----------------------------------------------------------------------
+
+// CONSTANTS -------------------------------------------------------------------
+
 const WORD_BOUNDARY_REGEX = /[\s\-_./:]/;
 
 const CONSECUTIVE_PENALTY = 5;
@@ -16,15 +20,21 @@ const LETTERS_THEN_DIGITS = /^(?<letters>[a-z]+)(?<digits>[0-9]+)$/;
 
 const DIGITS_THEN_LETTERS = /^(?<digits>[0-9]+)(?<letters>[a-z]+)$/;
 
+// MATCHING --------------------------------------------------------------------
+
 export interface FuzzyMatch {
 	matches: boolean;
 	score: number;
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function isWordBoundary(text: string, index: number): boolean {
 	if (index === 0) return true;
 	return WORD_BOUNDARY_REGEX.test(text[index - 1]!);
 }
+
+// and digits
 
 function swapLettersAndDigits(query: string): string {
 	const lettersFirst = query.match(LETTERS_THEN_DIGITS);
@@ -39,6 +49,8 @@ function swapLettersAndDigits(query: string): string {
 
 	return "";
 }
+
+// API -------------------------------------------------------------------------
 
 export function fuzzyMatch(query: string, text: string): FuzzyMatch {
 	const queryLower = query.toLowerCase();
@@ -62,7 +74,13 @@ export function fuzzyMatch(query: string, text: string): FuzzyMatch {
 	return { matches: true, score: swappedMatch.score + SWAP_BONUS };
 }
 
-export function fuzzyFilter<T>(items: T[], query: string, getText: (item: T) => string): T[] {
+// fuzzy filter
+
+export function fuzzyFilter<T>(
+	items: T[],
+	query: string,
+	getText: (item: T) => string,
+): T[] {
 	if (!query.trim()) {
 		return items;
 	}
@@ -100,6 +118,8 @@ export function fuzzyFilter<T>(items: T[], query: string, getText: (item: T) => 
 	results.sort((a, b) => a.totalScore - b.totalScore);
 	return results.map((result) => result.item);
 }
+
+// score match
 
 function scoreMatch(query: string, text: string): FuzzyMatch {
 	if (query.length === 0) {

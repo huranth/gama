@@ -1,11 +1,22 @@
+// AUTOCOMPLETE ----------------------------------------------------------------
+
 import { spawn } from "child_process";
 import { readdirSync, statSync } from "fs";
 import { homedir } from "os";
 import { basename, dirname, isAbsolute, join } from "path";
 import { fuzzyFilter } from "./fuzzy.ts";
-import { autocompleteBoundaryRegex, autocompleteSeparatorRegex } from "./utils.ts";
+import {
+	autocompleteBoundaryRegex,
+	autocompleteSeparatorRegex,
+} from "./utils.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const MAX_FILE_SUGGESTIONS = 100;
+
+const MAX_FUZZY_SUGGESTIONS = 20;
+
+// CONTRACTS -------------------------------------------------------------------
 
 export interface AutocompleteItem {
 	value: string;
@@ -13,19 +24,29 @@ export interface AutocompleteItem {
 	description?: string;
 }
 
+// awaitable
+
 type Awaitable<T> = T | Promise<T>;
+
+// slash command
 
 export interface SlashCommand {
 	name: string;
 	description?: string;
 	argumentHint?: string;
-	getArgumentCompletions?(argumentPrefix: string): Awaitable<AutocompleteItem[] | null>;
+	getArgumentCompletions?(
+		argumentPrefix: string,
+	): Awaitable<AutocompleteItem[] | null>;
 }
+
+// autocomplete suggestions
 
 export interface AutocompleteSuggestions {
 	items: AutocompleteItem[];
 	prefix: string;
 }
+
+// autocomplete provider
 
 export interface AutocompleteProvider {
 	triggerCharacters?: string[];
@@ -49,27 +70,51 @@ export interface AutocompleteProvider {
 		cursorCol: number;
 	};
 
-	shouldTriggerFileCompletion?(lines: string[], cursorLine: number, cursorCol: number): boolean;
+	shouldTriggerFileCompletion?(
+		lines: string[],
+		cursorLine: number,
+		cursorCol: number,
+	): boolean;
 }
+
+// PATTERNS --------------------------------------------------------------------
 
 const PATH_DELIMITERS = new Set([" ", "\t", '"', "'", "="]);
 
 const tokenStartRegex = new RegExp(`${autocompleteBoundaryRegex.source}$`, "u");
 
-const PATH_WRAPPERS: Record<string, string> = { "(": ")", "[": "]", "{": "}", "<": ">", "`": "`" };
+const PATH_WRAPPERS: Record<string, string> = {
+	"(": ")",
+	"[": "]",
+	"{": "}",
+	"<": ">",
+	"`": "`",
+};
+
+// HELPERS ---------------------------------------------------------------------
 
 function toDisplayPath(value: string): string {
 	return value.replace(/\\/g, "/");
 }
 
+// absolute path
+
 function isAbsolutePath(value: string): boolean {
 	const normalized = toDisplayPath(value);
-	return isAbsolute(normalized) || /^[A-Za-z]:\//.test(normalized) || normalized.startsWith("//");
+	return (
+		isAbsolute(normalized) ||
+		/^[A-Za-z]:\//.test(normalized) ||
+		normalized.startsWith("//")
+	);
 }
+
+// escape regex
 
 function escapeRegex(value: string): string {
 	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
+
+// path query
 
 function buildFdPathQuery(query: string): string {
 	const normalized = toDisplayPath(query);
@@ -99,17 +144,24 @@ function buildFdPathQuery(query: string): string {
 	return pattern;
 }
 
+// PARSE -----------------------------------------------------------------------
+
 function findLastDelimiter(text: string): number {
 	let lastDelimiter = -1;
 	let index = 0;
 	for (const character of text) {
 		index += character.length;
-		if (PATH_DELIMITERS.has(character) || autocompleteSeparatorRegex.test(character)) {
+		if (
+			PATH_DELIMITERS.has(character) ||
+			autocompleteSeparatorRegex.test(character)
+		) {
 			lastDelimiter = index - 1;
 		}
 	}
 	return lastDelimiter;
 }
+
+// leading wrappers
 
 function stripLeadingWrappers(token: string): string {
 	let result = token;
@@ -122,6 +174,8 @@ function stripLeadingWrappers(token: string): string {
 	}
 	return result;
 }
+
+// unclosed quote
 
 function findUnclosedQuoteStart(text: string): number | null {
 	let inQuotes = false;
@@ -139,13 +193,20 @@ function findUnclosedQuoteStart(text: string): number | null {
 	return inQuotes ? quoteStart : null;
 }
 
+// token
+
 function isTokenStart(text: string, index: number): boolean {
 	let start = index;
 	while (start > 0 && PATH_WRAPPERS[text[start - 1]!]) {
 		start -= 1;
 	}
-	return PATH_DELIMITERS.has(text[start - 1] ?? "") || tokenStartRegex.test(text.slice(0, start));
+	return (
+		PATH_DELIMITERS.has(text[start - 1] ?? "") ||
+		tokenStartRegex.test(text.slice(0, start))
+	);
 }
+
+// quoted prefix
 
 function extractQuotedPrefix(text: string): string | null {
 	const quoteStart = findUnclosedQuoteStart(text);
@@ -167,28 +228,49 @@ function extractQuotedPrefix(text: string): string | null {
 	return text.slice(quoteStart);
 }
 
+// path prefix
+
 function parsePathPrefix(prefix: string): {
 	rawPrefix: string;
 	isAtPrefix: boolean;
 	isQuotedPrefix: boolean;
 } {
 	if (prefix.startsWith('@"')) {
-		return { rawPrefix: prefix.slice(2), isAtPrefix: true, isQuotedPrefix: true };
+		return {
+			rawPrefix: prefix.slice(2),
+			isAtPrefix: true,
+			isQuotedPrefix: true,
+		};
 	}
 	if (prefix.startsWith('"')) {
-		return { rawPrefix: prefix.slice(1), isAtPrefix: false, isQuotedPrefix: true };
+		return {
+			rawPrefix: prefix.slice(1),
+			isAtPrefix: false,
+			isQuotedPrefix: true,
+		};
 	}
 	if (prefix.startsWith("@")) {
-		return { rawPrefix: prefix.slice(1), isAtPrefix: true, isQuotedPrefix: false };
+		return {
+			rawPrefix: prefix.slice(1),
+			isAtPrefix: true,
+			isQuotedPrefix: false,
+		};
 	}
 	return { rawPrefix: prefix, isAtPrefix: false, isQuotedPrefix: false };
 }
 
+// completion value
+
 function buildCompletionValue(
 	path: string,
-	options: { isDirectory: boolean; isAtPrefix: boolean; isQuotedPrefix: boolean },
+	options: {
+		isDirectory: boolean;
+		isAtPrefix: boolean;
+		isQuotedPrefix: boolean;
+	},
 ): string {
-	const needsQuotes = options.isQuotedPrefix || autocompleteSeparatorRegex.test(path);
+	const needsQuotes =
+		options.isQuotedPrefix || autocompleteSeparatorRegex.test(path);
 	const prefix = options.isAtPrefix ? "@" : "";
 
 	if (!needsQuotes) {
@@ -199,6 +281,8 @@ function buildCompletionValue(
 	const closeQuote = '"';
 	return `${openQuote}${path}${closeQuote}`;
 }
+
+// FILE SYSTEM READER ----------------------------------------------------------
 
 async function walkDirectoryWithFd(
 	baseDir: string,
@@ -251,7 +335,9 @@ async function walkDirectoryWithFd(
 		let stdout = "";
 		let resolved = false;
 
-		const finish = (results: Array<{ path: string; isDirectory: boolean }>) => {
+		const finish = (
+			results: Array<{ path: string; isDirectory: boolean }>,
+		) => {
 			if (resolved) return;
 			resolved = true;
 			signal.removeEventListener("abort", onAbort);
@@ -270,6 +356,7 @@ async function walkDirectoryWithFd(
 			stdout += chunk;
 		});
 		child.on("error", () => {
+			// best effort
 			finish([]);
 		});
 		child.on("close", (code) => {
@@ -284,7 +371,9 @@ async function walkDirectoryWithFd(
 			for (const line of lines) {
 				const displayLine = toDisplayPath(line);
 				const hasTrailingSeparator = displayLine.endsWith("/");
-				const normalizedPath = hasTrailingSeparator ? displayLine.slice(0, -1) : displayLine;
+				const normalizedPath = hasTrailingSeparator
+					? displayLine.slice(0, -1)
+					: displayLine;
 				if (
 					normalizedPath === ".git" ||
 					normalizedPath.startsWith(".git/") ||
@@ -303,6 +392,8 @@ async function walkDirectoryWithFd(
 		});
 	});
 }
+
+// DEFAULT PROVIDER ------------------------------------------------------------
 
 export class CombinedAutocompleteProvider implements AutocompleteProvider {
 	private commands: (SlashCommand | AutocompleteItem)[];
@@ -352,7 +443,9 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 				const commandItems = this.commands.map((cmd) => {
 					const name = "name" in cmd ? cmd.name : cmd.value;
 					const hint =
-						"argumentHint" in cmd && cmd.argumentHint ? cmd.argumentHint : undefined;
+						"argumentHint" in cmd && cmd.argumentHint
+							? cmd.argumentHint
+							: undefined;
 					const desc = cmd.description ?? "";
 					let fullDesc = desc;
 					if (hint) fullDesc = desc ? `${hint}, ${desc}` : hint;
@@ -364,21 +457,27 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 				});
 
 				const bareNameMatches = fuzzyFilter(commandItems, prefix, (item) =>
-					item.name.startsWith("skill:") ? item.name.slice("skill:".length) : item.name,
+					item.name.startsWith("skill:")
+						? item.name.slice("skill:".length)
+						: item.name,
 				);
 				const bareNameMatchSet = new Set(bareNameMatches);
 				const fullNameOnlyMatches = fuzzyFilter(
 					commandItems.filter(
-						(item) => item.name.startsWith("skill:") && !bareNameMatchSet.has(item),
+						(item) =>
+							item.name.startsWith("skill:") &&
+							!bareNameMatchSet.has(item),
 					),
 					prefix,
 					(item) => item.name,
 				);
-				const filtered = [...bareNameMatches, ...fullNameOnlyMatches].map((item) => ({
-					value: item.name,
-					label: item.label,
-					...(item.description && { description: item.description }),
-				}));
+				const filtered = [...bareNameMatches, ...fullNameOnlyMatches].map(
+					(item) => ({
+						value: item.name,
+						label: item.label,
+						...(item.description && { description: item.description }),
+					}),
+				);
 
 				if (filtered.length === 0) return null;
 
@@ -403,8 +502,12 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 				return null;
 			}
 
-			const argumentSuggestions = await command.getArgumentCompletions(argumentText);
-			if (!Array.isArray(argumentSuggestions) || argumentSuggestions.length === 0) {
+			const argumentSuggestions =
+				await command.getArgumentCompletions(argumentText);
+			if (
+				!Array.isArray(argumentSuggestions) ||
+				argumentSuggestions.length === 0
+			) {
 				return null;
 			}
 
@@ -414,7 +517,10 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 			};
 		}
 
-		const pathMatch = this.extractPathPrefix(textBeforeCursor, options.force ?? false);
+		const pathMatch = this.extractPathPrefix(
+			textBeforeCursor,
+			options.force ?? false,
+		);
 		if (pathMatch === null) {
 			return null;
 		}
@@ -447,7 +553,9 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 				: afterCursor;
 
 		const isSlashCommand =
-			prefix.startsWith("/") && beforePrefix.trim() === "" && !prefix.slice(1).includes("/");
+			prefix.startsWith("/") &&
+			beforePrefix.trim() === "" &&
+			!prefix.slice(1).includes("/");
 		if (isSlashCommand) {
 			const newLine = `${beforePrefix}/${item.value} ${adjustedAfterCursor}`;
 			const newLines = [...lines];
@@ -469,30 +577,14 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 
 			const hasTrailingQuote = item.value.endsWith('"');
 			const cursorOffset =
-				isDirectory && hasTrailingQuote ? item.value.length - 1 : item.value.length;
+				isDirectory && hasTrailingQuote
+					? item.value.length - 1
+					: item.value.length;
 
 			return {
 				lines: newLines,
 				cursorLine,
 				cursorCol: beforePrefix.length + cursorOffset + suffix.length,
-			};
-		}
-
-		const textBeforeCursor = currentLine.slice(0, cursorCol);
-		if (textBeforeCursor.includes("/") && textBeforeCursor.includes(" ")) {
-			const newLine = beforePrefix + item.value + adjustedAfterCursor;
-			const newLines = [...lines];
-			newLines[cursorLine] = newLine;
-
-			const isDirectory = item.label.endsWith("/");
-			const hasTrailingQuote = item.value.endsWith('"');
-			const cursorOffset =
-				isDirectory && hasTrailingQuote ? item.value.length - 1 : item.value.length;
-
-			return {
-				lines: newLines,
-				cursorLine,
-				cursorCol: beforePrefix.length + cursorOffset,
 			};
 		}
 
@@ -503,7 +595,9 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 		const isDirectory = item.label.endsWith("/");
 		const hasTrailingQuote = item.value.endsWith('"');
 		const cursorOffset =
-			isDirectory && hasTrailingQuote ? item.value.length - 1 : item.value.length;
+			isDirectory && hasTrailingQuote
+				? item.value.length - 1
+				: item.value.length;
 
 		return {
 			lines: newLines,
@@ -511,6 +605,8 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 			cursorCol: beforePrefix.length + cursorOffset,
 		};
 	}
+
+	// paths ----------------------------------------------------------------------
 
 	private extractAtPrefix(text: string): string | null {
 		const quotedPrefix = extractQuotedPrefix(text);
@@ -530,7 +626,10 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 		return null;
 	}
 
-	private extractPathPrefix(text: string, forceExtract: boolean = false): string | null {
+	private extractPathPrefix(
+		text: string,
+		forceExtract: boolean = false,
+	): string | null {
 		const quotedPrefix = extractQuotedPrefix(text);
 		if (quotedPrefix) {
 			return quotedPrefix;
@@ -545,7 +644,11 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 			return pathPrefix;
 		}
 
-		if (pathPrefix.includes("/") || pathPrefix.startsWith(".") || pathPrefix.startsWith("~/")) {
+		if (
+			pathPrefix.includes("/") ||
+			pathPrefix.startsWith(".") ||
+			pathPrefix.startsWith("~/")
+		) {
 			return pathPrefix;
 		}
 
@@ -594,13 +697,17 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 				return null;
 			}
 		} catch {
+			// best effort
 			return null;
 		}
 
 		return { baseDir, query, displayBase };
 	}
 
-	private scopedPathForDisplay(displayBase: string, relativePath: string): string {
+	private scopedPathForDisplay(
+		displayBase: string,
+		relativePath: string,
+	): string {
 		const normalizedRelativePath = toDisplayPath(relativePath);
 		if (displayBase === "/") {
 			return `/${normalizedRelativePath}`;
@@ -608,12 +715,15 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 		return `${toDisplayPath(displayBase)}${normalizedRelativePath}`;
 	}
 
+	// suggestions ----------------------------------------------------------------
+
 	private getFileSuggestions(prefix: string): AutocompleteItem[] {
 		try {
 			let searchDir: string;
 			let searchPrefix: string;
 
-			const { rawPrefix, isAtPrefix, isQuotedPrefix } = parsePathPrefix(prefix);
+			const { rawPrefix, isAtPrefix, isQuotedPrefix } =
+				parsePathPrefix(prefix);
 			let expandedPrefix = rawPrefix;
 
 			if (expandedPrefix.startsWith("~")) {
@@ -629,14 +739,7 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 				rawPrefix === "/" ||
 				(isAtPrefix && rawPrefix === "");
 
-			if (isRootPrefix) {
-				if (rawPrefix.startsWith("~") || isAbsolutePath(expandedPrefix)) {
-					searchDir = expandedPrefix;
-				} else {
-					searchDir = join(this.basePath, expandedPrefix);
-				}
-				searchPrefix = "";
-			} else if (rawPrefix.endsWith("/")) {
+			if (isRootPrefix || rawPrefix.endsWith("/")) {
 				if (rawPrefix.startsWith("~") || isAbsolutePath(expandedPrefix)) {
 					searchDir = expandedPrefix;
 				} else {
@@ -659,7 +762,9 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 			const suggestions: AutocompleteItem[] = [];
 
 			for (const entry of entries) {
-				if (!entry.name.toLowerCase().startsWith(searchPrefix.toLowerCase())) {
+				if (
+					!entry.name.toLowerCase().startsWith(searchPrefix.toLowerCase())
+				) {
 					continue;
 				}
 
@@ -668,7 +773,9 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 					try {
 						const fullPath = join(searchDir, entry.name);
 						isDirectory = statSync(fullPath).isDirectory();
-					} catch {}
+					} catch {
+						// best effort
+					}
 				}
 
 				const name = entry.name;
@@ -695,7 +802,8 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 			});
 
 			return suggestions;
-		} catch (_e) {
+		} catch {
+			// best effort
 			return [];
 		}
 	}
@@ -731,7 +839,13 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 		return toDisplayPath(name);
 	}
 
-	private scoreEntry(filePath: string, query: string, isDirectory: boolean): number {
+	// score ----------------------------------------------------------------------
+
+	private scoreEntry(
+		filePath: string,
+		query: string,
+		isDirectory: boolean,
+	): number {
 		const fileName = basename(filePath);
 		const lowerFileName = fileName.toLowerCase();
 		const lowerQuery = query.toLowerCase();
@@ -807,7 +921,9 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 			const scoredEntries = entries
 				.map((entry) => ({
 					...entry,
-					score: fdQuery ? this.scoreEntry(entry.path, fdQuery, entry.isDirectory) : 1,
+					score: fdQuery
+						? this.scoreEntry(entry.path, fdQuery, entry.isDirectory)
+						: 1,
 				}))
 				.filter((entry) => entry.score > 0);
 
@@ -815,8 +931,12 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 				const scoreDiff = b.score - a.score;
 				if (scoreDiff !== 0) return scoreDiff;
 
-				const aDepth = toDisplayPath(a.path).split("/").filter(Boolean).length;
-				const bDepth = toDisplayPath(b.path).split("/").filter(Boolean).length;
+				const aDepth = toDisplayPath(a.path)
+					.split("/")
+					.filter(Boolean).length;
+				const bDepth = toDisplayPath(b.path)
+					.split("/")
+					.filter(Boolean).length;
 				const depthDiff = aDepth - bDepth;
 				if (depthDiff !== 0) return depthDiff;
 
@@ -825,16 +945,23 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 
 				return a.path.localeCompare(b.path);
 			});
-			const topEntries = scoredEntries.slice(0, 20);
+			const topEntries = scoredEntries.slice(0, MAX_FUZZY_SUGGESTIONS);
 
 			const suggestions: AutocompleteItem[] = [];
 			for (const { path: entryPath, isDirectory } of topEntries) {
-				const pathWithoutSlash = isDirectory ? entryPath.slice(0, -1) : entryPath;
+				const pathWithoutSlash = isDirectory
+					? entryPath.slice(0, -1)
+					: entryPath;
 				const displayPath = scopedQuery
-					? this.scopedPathForDisplay(scopedQuery.displayBase, pathWithoutSlash)
+					? this.scopedPathForDisplay(
+							scopedQuery.displayBase,
+							pathWithoutSlash,
+						)
 					: pathWithoutSlash;
 				const entryName = basename(pathWithoutSlash);
-				const completionPath = isDirectory ? `${displayPath}/` : displayPath;
+				const completionPath = isDirectory
+					? `${displayPath}/`
+					: displayPath;
 				const value = buildCompletionValue(completionPath, {
 					isDirectory,
 					isAtPrefix: true,
@@ -850,15 +977,25 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 
 			return suggestions;
 		} catch {
+			// best effort
 			return [];
 		}
 	}
 
-	shouldTriggerFileCompletion(lines: string[], cursorLine: number, cursorCol: number): boolean {
+	// guards ---------------------------------------------------------------------
+
+	shouldTriggerFileCompletion(
+		lines: string[],
+		cursorLine: number,
+		cursorCol: number,
+	): boolean {
 		const currentLine = lines[cursorLine] || "";
 		const textBeforeCursor = currentLine.slice(0, cursorCol);
 
-		if (textBeforeCursor.trim().startsWith("/") && !textBeforeCursor.trim().includes(" ")) {
+		if (
+			textBeforeCursor.trim().startsWith("/") &&
+			!textBeforeCursor.trim().includes(" ")
+		) {
 			return false;
 		}
 

@@ -1,7 +1,16 @@
-import { linearSrgbToRgb, okhslToRgb, oklabToLinearSrgb, rgbToOkhsl, rgbToOklab } from "./oklab.ts";
+// COLORS ----------------------------------------------------------------------
+
+import {
+	linearSrgbToRgb,
+	okhslToRgb,
+	oklabToLinearSrgb,
+	rgbToOkhsl,
+	rgbToOklab,
+} from "./oklab.ts";
 import type { RgbColor } from "./terminal-colors.ts";
 
-// Basics
+// ESCAPES ---------------------------------------------------------------------
+
 export const ANSI_RESET = "\x1b[0m";
 
 export const ANSI_FOREGROUND_RESET = "\x1b[39m";
@@ -26,6 +35,8 @@ const OKHSL_PATTERN = new RegExp(
 	"i",
 );
 
+// COLOR PALETTE ---------------------------------------------------------------
+
 const BASIC_COLORS: readonly RgbColor[] = [
 	{ r: 0, g: 0, b: 0 },
 	{ r: 128, g: 0, b: 0 },
@@ -49,10 +60,14 @@ const CUBE_VALUES = [0, 95, 135, 175, 215, 255] as const;
 
 const GRAY_VALUES = Array.from({ length: 24 }, (_, index) => 8 + index * 10);
 
+// COLOR TYPES -----------------------------------------------------------------
+
 export interface IndexedColor {
 	readonly kind: "indexed";
 	readonly index: number;
 }
+
+// color value
 
 export interface RgbColorValue {
 	readonly kind: "rgb";
@@ -61,6 +76,8 @@ export interface RgbColorValue {
 	readonly b: number;
 }
 
+// color value
+
 export interface OklchColorValue {
 	readonly kind: "oklch";
 	readonly l: number;
@@ -68,11 +85,19 @@ export interface OklchColorValue {
 	readonly h: number;
 }
 
+// color
+
 export type Color = IndexedColor | RgbColorValue | OklchColorValue;
+
+// color mode
 
 export type TerminalColorMode = "256color" | "truecolor";
 
+// mix space
+
 export type ColorMixSpace = "oklch" | "srgb";
+
+// oklch channels
 
 export interface OklchChannels {
 	l: number;
@@ -80,11 +105,15 @@ export interface OklchChannels {
 	h: number;
 }
 
+// okhsl channels
+
 export interface OkhslChannels {
 	h: number;
 	s: number;
 	l: number;
 }
+
+// text attributes
 
 export interface TextAttributes {
 	bold?: boolean;
@@ -95,20 +124,29 @@ export interface TextAttributes {
 	strikethrough?: boolean;
 }
 
+// text style
+
 export interface TextStyle extends TextAttributes {
 	fg?: Color;
 	bg?: Color;
 }
 
+// CONVERSION AND STYLING ------------------------------------------------------
+
 export function colorToOkhsl(color: Color): OkhslChannels {
 	return rgbToOkhsl(colorToRgb(color));
 }
 
+// color hex
+
 export function colorToHex(color: Color): string {
 	const { r, g, b } = colorToRgb(color);
-	const channel = (value: number) => Math.round(value).toString(16).padStart(2, "0");
+	const channel = (value: number) =>
+		Math.round(value).toString(16).padStart(2, "0");
 	return `#${channel(r)}${channel(g)}${channel(b)}`;
 }
+
+// color distance
 
 function colorDistance(first: RgbColor, second: RgbColor): number {
 	const dr = first.r - second.r;
@@ -117,22 +155,35 @@ function colorDistance(first: RgbColor, second: RgbColor): number {
 	return dr * dr * 0.299 + dg * dg * 0.587 + db * db * 0.114;
 }
 
+// foreground ansi
+
 export function foregroundAnsi(color: Color, mode: TerminalColorMode): string {
 	return colorAnsi(color, mode, false);
 }
+
+// background ansi
 
 export function backgroundAnsi(color: Color, mode: TerminalColorMode): string {
 	return colorAnsi(color, mode, true);
 }
 
+// srgb gamut
+
 function isInSrgbGamut(linear: number[]): boolean {
 	const epsilon = 1e-7;
-	return linear.every((channel) => channel >= -epsilon && channel <= 1 + epsilon);
+	return linear.every(
+		(channel) => channel >= -epsilon && channel <= 1 + epsilon,
+	);
 }
 
+// require finite
+
 function requireFinite(value: number, name: string): void {
-	if (!Number.isFinite(value)) throw new Error(`Bad value for ${name}: ${value}`);
+	if (!Number.isFinite(value))
+		throw new Error(`Bad value for ${name}: ${value}`);
 }
+
+// color rgb
 
 export function colorToRgb(color: Color): RgbColor {
 	switch (color.kind) {
@@ -145,14 +196,26 @@ export function colorToRgb(color: Color): RgbColor {
 	}
 }
 
+// color oklch
+
 export function colorToOklch(color: Color): OklchChannels {
 	if (color.kind === "oklch") return { l: color.l, c: color.c, h: color.h };
 
 	const [l, a, b] = rgbToOklab(colorToRgb(color));
-	return { l, c: Math.hypot(a, b), h: ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360 };
+	return {
+		l,
+		c: Math.hypot(a, b),
+		h: ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360,
+	};
 }
 
-export function styleText(text: string, options: TextStyle, mode: TerminalColorMode): string {
+// style text
+
+export function styleText(
+	text: string,
+	options: TextStyle,
+	mode: TerminalColorMode,
+): string {
 	return styleTextWithAnsi(
 		text,
 		options.fg && foregroundAnsi(options.fg, mode),
@@ -160,6 +223,8 @@ export function styleText(text: string, options: TextStyle, mode: TerminalColorM
 		options,
 	);
 }
+
+// ANSI ------------------------------------------------------------------------
 
 function rgbToAnsi256(color: RgbColor): number {
 	const rIndex = findClosest(CUBE_VALUES, color.r);
@@ -175,7 +240,8 @@ function rgbToAnsi256(color: RgbColor): number {
 	const gray = Math.round(0.299 * color.r + 0.587 * color.g + 0.114 * color.b);
 	const grayOffset = findClosest(GRAY_VALUES, gray);
 	const grayValue = GRAY_VALUES[grayOffset];
-	const spread = Math.max(color.r, color.g, color.b) - Math.min(color.r, color.g, color.b);
+	const spread =
+		Math.max(color.r, color.g, color.b) - Math.min(color.r, color.g, color.b);
 	if (
 		spread < 10 &&
 		colorDistance(color, { r: grayValue, g: grayValue, b: grayValue }) <
@@ -186,12 +252,16 @@ function rgbToAnsi256(color: RgbColor): number {
 	return cubeIndex;
 }
 
+// indexed color
+
 export function indexedColor(index: number): IndexedColor {
 	if (!Number.isInteger(index) || index < 0 || index > 255) {
 		throw new Error(`Bad color index`);
 	}
 	return Object.freeze({ kind: "indexed", index });
 }
+
+// indexed rgb
 
 function indexedToRgb(index: number): RgbColor {
 	if (index < 16) return { ...BASIC_COLORS[index] };
@@ -209,6 +279,8 @@ function indexedToRgb(index: number): RgbColor {
 	return { r: gray, g: gray, b: gray };
 }
 
+// find closest
+
 function findClosest(values: readonly number[], target: number): number {
 	let closestIndex = 0;
 	let closestDistance = Infinity;
@@ -222,8 +294,15 @@ function findClosest(values: readonly number[], target: number): number {
 	return closestIndex;
 }
 
-function colorAnsi(color: Color, mode: TerminalColorMode, background: boolean): string {
-	if (color.kind === "indexed") return `\x1b[${background ? 48 : 38};5;${color.index}m`;
+// color ansi
+
+function colorAnsi(
+	color: Color,
+	mode: TerminalColorMode,
+	background: boolean,
+): string {
+	if (color.kind === "indexed")
+		return `\x1b[${background ? 48 : 38};5;${color.index}m`;
 
 	const rgb = colorToRgb(color);
 	if (mode === "truecolor") {
@@ -235,6 +314,8 @@ function colorAnsi(color: Color, mode: TerminalColorMode, background: boolean): 
 	}
 	return `\x1b[${background ? 48 : 38};5;${rgbToAnsi256(rgb)}m`;
 }
+
+// CONSTRUCTORS ----------------------------------------------------------------
 
 export function rgbColor(r: number, g: number, b: number): RgbColorValue {
 	for (const [name, value] of [
@@ -250,6 +331,8 @@ export function rgbColor(r: number, g: number, b: number): RgbColorValue {
 	return Object.freeze({ kind: "rgb", r, g, b });
 }
 
+// oklch color
+
 export function oklchColor(l: number, c: number, h: number): OklchColorValue {
 	requireFinite(l, "l");
 	requireFinite(c, "c");
@@ -258,6 +341,8 @@ export function oklchColor(l: number, c: number, h: number): OklchColorValue {
 	if (c < 0) throw new Error(`Bad value: ${c}`);
 	return Object.freeze({ kind: "oklch", l, c, h: ((h % 360) + 360) % 360 });
 }
+
+// mix colors
 
 export function mixColors(
 	first: Color,
@@ -290,6 +375,8 @@ export function mixColors(
 	);
 }
 
+// okhsl color
+
 export function okhslColor(h: number, s: number, l: number): RgbColorValue {
 	requireFinite(h, "h");
 	requireFinite(s, "s");
@@ -300,11 +387,14 @@ export function okhslColor(h: number, s: number, l: number): RgbColorValue {
 	return rgbColor(r, g, b);
 }
 
+// oklch rgb
+
 function oklchToRgb({ l, c, h }: OklchChannels): RgbColor {
 	const radians = (h * Math.PI) / 180;
 	const cos = Math.cos(radians);
 	const sin = Math.sin(radians);
-	const atChroma = (chroma: number) => oklabToLinearSrgb([l, chroma * cos, chroma * sin]);
+	const atChroma = (chroma: number) =>
+		oklabToLinearSrgb([l, chroma * cos, chroma * sin]);
 
 	const direct = atChroma(c);
 	if (isInSrgbGamut(direct)) return linearSrgbToRgb(direct);
@@ -325,6 +415,8 @@ function oklchToRgb({ l, c, h }: OklchChannels): RgbColor {
 	return linearSrgbToRgb(linear);
 }
 
+// PARSE -----------------------------------------------------------------------
+
 export function parseColor(value: string | number): Color {
 	if (typeof value === "number") return indexedColor(value);
 
@@ -332,7 +424,9 @@ export function parseColor(value: string | number): Color {
 
 	if (hex) {
 		const digits =
-			hex[1].length === 3 ? [...hex[1]].map((digit) => digit + digit).join("") : hex[1];
+			hex[1].length === 3
+				? [...hex[1]].map((digit) => digit + digit).join("")
+				: hex[1];
 		return rgbColor(
 			Number.parseInt(digits.slice(0, 2), 16),
 			Number.parseInt(digits.slice(2, 4), 16),
@@ -343,7 +437,11 @@ export function parseColor(value: string | number): Color {
 	const oklch = OKLCH_PATTERN.exec(value);
 	if (oklch) {
 		const lightness = Number.parseFloat(oklch[1]) / (oklch[2] ? 100 : 1);
-		return oklchColor(lightness, Number.parseFloat(oklch[3]), Number.parseFloat(oklch[4]));
+		return oklchColor(
+			lightness,
+			Number.parseFloat(oklch[3]),
+			Number.parseFloat(oklch[4]),
+		);
 	}
 
 	const okhsl = OKHSL_PATTERN.exec(value);
@@ -355,6 +453,8 @@ export function parseColor(value: string | number): Color {
 
 	throw new Error(`Bad color`);
 }
+
+// text ansi
 
 export function styleTextWithAnsi(
 	text: string,

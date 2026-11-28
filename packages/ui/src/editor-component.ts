@@ -1,5 +1,9 @@
+// EDITOR COMPONENT ------------------------------------------------------------
+
 import type { AutocompleteProvider } from "./autocomplete.ts";
 import type { Component } from "./screen.ts";
+
+// editor component
 
 export interface EditorComponent extends Component {
 	getText(): string;

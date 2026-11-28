@@ -1,7 +1,14 @@
+// KILL RING -------------------------------------------------------------------
+
+// kill ring
+
 export class KillRing {
 	private ring: string[] = [];
 
-	push(text: string, options: { prepend: boolean; accumulate?: boolean }): void {
+	push(
+		text: string,
+		options: { prepend: boolean; accumulate?: boolean },
+	): void {
 		if (!text) return;
 
 		if (!options.accumulate || this.ring.length === 0) {

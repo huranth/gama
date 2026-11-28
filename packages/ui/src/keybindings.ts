@@ -1,4 +1,8 @@
+// KEYBINDINGS -----------------------------------------------------------------
+
 import { type KeyId, matchesKey } from "./keys.ts";
+
+// DEFINITIONS -----------------------------------------------------------------
 
 export interface Keybindings {
 	"tui.editor.cursorUp": true;
@@ -50,25 +54,40 @@ export interface Keybindings {
 	"tui.altScreen.bottom": true;
 }
 
+// keybinding
+
 export type Keybinding = keyof Keybindings;
+
+// keybinding definition
 
 export interface KeybindingDefinition {
 	defaultKeys: KeyId | KeyId[];
 	description?: string;
 }
 
+// keybinding definitions
+
 export type KeybindingDefinitions = Record<string, KeybindingDefinition>;
 
+// keybindings config
+
 export type KeybindingsConfig = Record<string, KeyId | KeyId[] | undefined>;
+
+// keybinding conflict
 
 export interface KeybindingConflict {
 	key: KeyId;
 	keybindings: string[];
 }
 
+// DEFAULT BINDINGS ------------------------------------------------------------
+
 export const TUI_KEYBINDINGS = {
 	"tui.editor.cursorUp": { defaultKeys: "up", description: "Move cursor up" },
-	"tui.editor.cursorDown": { defaultKeys: "down", description: "Move cursor down" },
+	"tui.editor.cursorDown": {
+		defaultKeys: "down",
+		description: "Move cursor down",
+	},
 	"tui.editor.historyPrevious": {
 		defaultKeys: [],
 		description: "Select previous prompt history entry",
@@ -109,8 +128,14 @@ export const TUI_KEYBINDINGS = {
 		defaultKeys: "ctrl+alt+]",
 		description: "Jump backward to character",
 	},
-	"tui.editor.pageUp": { defaultKeys: ["pageUp", "ctrl+pageUp"], description: "Page up" },
-	"tui.editor.pageDown": { defaultKeys: ["pageDown", "ctrl+pageDown"], description: "Page down" },
+	"tui.editor.pageUp": {
+		defaultKeys: ["pageUp", "ctrl+pageUp"],
+		description: "Page up",
+	},
+	"tui.editor.pageDown": {
+		defaultKeys: ["pageDown", "ctrl+pageDown"],
+		description: "Page down",
+	},
 	"tui.editor.deleteCharBackward": {
 		defaultKeys: "backspace",
 		description: "Delete character backward",
@@ -138,18 +163,30 @@ export const TUI_KEYBINDINGS = {
 	"tui.editor.yank": { defaultKeys: "ctrl+y", description: "Yank" },
 	"tui.editor.yankPop": { defaultKeys: "alt+y", description: "Yank pop" },
 	"tui.editor.undo": { defaultKeys: "ctrl+-", description: "Undo" },
-	"tui.input.newLine": { defaultKeys: ["shift+enter", "ctrl+j"], description: "Insert newline" },
+	"tui.input.newLine": {
+		defaultKeys: ["shift+enter", "ctrl+j"],
+		description: "Insert newline",
+	},
 	"tui.input.submit": { defaultKeys: "enter", description: "Submit input" },
 	"tui.input.tab": { defaultKeys: "tab", description: "Tab / autocomplete" },
 	"tui.input.copy": { defaultKeys: "ctrl+c", description: "Copy selection" },
 	"tui.select.up": { defaultKeys: "up", description: "Move selection up" },
-	"tui.select.down": { defaultKeys: "down", description: "Move selection down" },
-	"tui.select.pageUp": { defaultKeys: "pageUp", description: "Selection page up" },
+	"tui.select.down": {
+		defaultKeys: "down",
+		description: "Move selection down",
+	},
+	"tui.select.pageUp": {
+		defaultKeys: "pageUp",
+		description: "Selection page up",
+	},
 	"tui.select.pageDown": {
 		defaultKeys: "pageDown",
 		description: "Selection page down",
 	},
-	"tui.select.confirm": { defaultKeys: "enter", description: "Confirm selection" },
+	"tui.select.confirm": {
+		defaultKeys: "enter",
+		description: "Confirm selection",
+	},
 	"tui.select.cancel": {
 		defaultKeys: ["escape", "ctrl+c"],
 		description: "Cancel selection",
@@ -164,11 +201,11 @@ export const TUI_KEYBINDINGS = {
 	},
 	"tui.altScreen.halfPageUp": {
 		defaultKeys: [],
-		description: "Scroll viewport up half a page",
+		description: "Scroll up half a page",
 	},
 	"tui.altScreen.halfPageDown": {
 		defaultKeys: [],
-		description: "Scroll viewport down half a page",
+		description: "Scroll down half a page",
 	},
 	"tui.altScreen.lineUp": {
 		defaultKeys: [],
@@ -202,9 +239,17 @@ export const TUI_KEYBINDINGS = {
 		defaultKeys: "escape",
 		description: "Close transcript search",
 	},
-	"tui.altScreen.top": { defaultKeys: "home", description: "Scroll viewport to top" },
-	"tui.altScreen.bottom": { defaultKeys: "end", description: "Scroll viewport to bottom" },
+	"tui.altScreen.top": {
+		defaultKeys: "home",
+		description: "Scroll viewport to top",
+	},
+	"tui.altScreen.bottom": {
+		defaultKeys: "end",
+		description: "Scroll viewport to bottom",
+	},
 } as const satisfies KeybindingDefinitions;
+
+// HELPERS ---------------------------------------------------------------------
 
 function normalizeKeys(keys: KeyId | KeyId[] | undefined): KeyId[] {
 	if (keys === undefined) return [];
@@ -219,11 +264,17 @@ function normalizeKeys(keys: KeyId | KeyId[] | undefined): KeyId[] {
 	return result;
 }
 
+// STATE -----------------------------------------------------------------------
+
 let globalKeybindings: Keymap | null = null;
+
+// KEYMAP ----------------------------------------------------------------------
 
 export function setKeybindings(keybindings: Keymap): void {
 	globalKeybindings = keybindings;
 }
+
+// get keybindings
 
 export function getKeybindings(): Keymap {
 	if (!globalKeybindings) {
@@ -232,13 +283,18 @@ export function getKeybindings(): Keymap {
 	return globalKeybindings;
 }
 
+// KEYMAP ----------------------------------------------------------------------
+
 export class Keymap {
 	private definitions: KeybindingDefinitions;
 	private userBindings: KeybindingsConfig;
 	private keysById = new Map<Keybinding, KeyId[]>();
 	private conflicts: KeybindingConflict[] = [];
 
-	constructor(definitions: KeybindingDefinitions, userBindings: KeybindingsConfig = {}) {
+	constructor(
+		definitions: KeybindingDefinitions,
+		userBindings: KeybindingsConfig = {},
+	) {
 		this.definitions = definitions;
 		this.userBindings = userBindings;
 		this.rebuild();
@@ -267,7 +323,8 @@ export class Keymap {
 		for (const [id, definition] of Object.entries(this.definitions)) {
 			const userKeys = this.userBindings[id];
 			const defaults = normalizeKeys(definition.defaultKeys);
-			const keys = userKeys === undefined ? defaults : normalizeKeys(userKeys);
+			const keys =
+				userKeys === undefined ? defaults : normalizeKeys(userKeys);
 			this.keysById.set(id as Keybinding, keys);
 		}
 	}

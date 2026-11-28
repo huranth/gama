@@ -1,3 +1,6 @@
+// ALT SCREEN ------------------------------------------------------------------
+
+import { getGlyphSet } from "./glyphs.ts";
 import { getKeybindings } from "./keybindings.ts";
 import type { Component, Focusable } from "./screen.ts";
 import {
@@ -9,6 +12,8 @@ import {
 } from "./utils.ts";
 import { Input } from "./view/input.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 interface SearchSourceSpan {
 	textStart: number;
 	textEnd: number;
@@ -18,10 +23,14 @@ interface SearchSourceSpan {
 	linearColumns: boolean;
 }
 
+// search corpus
+
 interface SearchCorpus {
 	text: string;
 	spans: SearchSourceSpan[];
 }
+
+// CORPUS AND MATCHES ----------------------------------------------------------
 
 export interface AltScreenSearchSegment {
 	row: number;
@@ -29,36 +38,60 @@ export interface AltScreenSearchSegment {
 	endCol: number;
 }
 
+// search match
+
 export interface AltScreenSearchMatch {
 	segments: AltScreenSearchSegment[];
 }
+
+// search result
 
 export interface AltScreenSearchResult {
 	matches: AltScreenSearchMatch[];
 	changed: boolean;
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 const segmenter = getGraphemeSegmenter();
 
-function measureControls(previous: string, separator: string, next: string): number {
+// measure controls
+
+function measureControls(
+	previous: string,
+	separator: string,
+	next: string,
+): number {
 	return visibleWidth(previous) + visibleWidth(separator) + visibleWidth(next);
 }
 
 const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
 
+// PARSE -----------------------------------------------------------------------
+
 function normalizeQuery(query: string): string {
 	return query.replace(/\s+/gu, " ").trim();
 }
+
+// reg exp
 
 function escapeRegExp(text: string): string {
 	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-export function getAltScreenSearchMatchKey(match: AltScreenSearchMatch): string {
+// match key
+
+export function getAltScreenSearchMatchKey(
+	match: AltScreenSearchMatch,
+): string {
 	const first = match.segments[0];
 	const last = match.segments[match.segments.length - 1];
-	return first && last ? `${first.row}:${first.startCol}:${last.row}:${last.endCol}` : "";
+	return first && last
+		? `${first.row}:${first.startCol}:${last.row}:${last.endCol}`
+		: "";
 }
+
+// SEARCH ----------------------------------------------------------------------
 
 function findSearchCorpusMatches(
 	corpus: SearchCorpus,
@@ -73,7 +106,10 @@ function findSearchCorpusMatches(
 	for (const match of corpus.text.matchAll(expression)) {
 		const start = match.index;
 		const end = start + match[0].length;
-		while (spanIndex < corpus.spans.length && corpus.spans[spanIndex]!.textEnd <= start)
+		while (
+			spanIndex < corpus.spans.length &&
+			corpus.spans[spanIndex]!.textEnd <= start
+		)
 			spanIndex += 1;
 
 		const segments: AltScreenSearchSegment[] = [];
@@ -88,13 +124,20 @@ function findSearchCorpusMatches(
 				? span.startCol + Math.min(end, span.textEnd) - span.textStart
 				: span.endCol;
 			const previous = segments[segments.length - 1];
-			if (previous && previous.row === span.row && startCol <= previous.endCol) {
+			if (
+				previous &&
+				previous.row === span.row &&
+				startCol <= previous.endCol
+			) {
 				previous.endCol = Math.max(previous.endCol, endCol);
 			} else {
 				segments.push({ row: span.row, startCol, endCol });
 			}
 		}
-		while (spanIndex < corpus.spans.length && corpus.spans[spanIndex]!.textEnd <= end)
+		while (
+			spanIndex < corpus.spans.length &&
+			corpus.spans[spanIndex]!.textEnd <= end
+		)
 			spanIndex += 1;
 
 		if (segments.length > 0) matches.push({ segments });
@@ -102,6 +145,8 @@ function findSearchCorpusMatches(
 
 	return matches;
 }
+
+// CORPUS ----------------------------------------------------------------------
 
 function buildSearchCorpus(lines: readonly string[]): SearchCorpus {
 	const chunks: string[] = [];
@@ -177,6 +222,8 @@ function buildSearchCorpus(lines: readonly string[]): SearchCorpus {
 	return { text: chunks.join(""), spans };
 }
 
+// SEARCH INDEX ----------------------------------------------------------------
+
 export class AltScreenSearchIndex {
 	private sourceLines: string[] | undefined;
 	private corpus: SearchCorpus | undefined;
@@ -209,6 +256,8 @@ export class AltScreenSearchIndex {
 	}
 }
 
+// SEARCH COMPONENT ------------------------------------------------------------
+
 export class AltScreenSearchComponent implements Component, Focusable {
 	private readonly input = new Input({
 		prompt: " ",
@@ -216,7 +265,10 @@ export class AltScreenSearchComponent implements Component, Focusable {
 		placeholderStyle: (text) => `\x1b[2m${text}\x1b[22m`,
 	});
 	private readonly onQueryChange: (query: string) => void;
-	private readonly navigationButtonStyle: (text: string, hovered: boolean) => string;
+	private readonly navigationButtonStyle: (
+		text: string,
+		hovered: boolean,
+	) => string;
 	private resultCount = 0;
 	private resultIndex = -1;
 	private previousButtonStart = -1;
@@ -229,7 +281,9 @@ export class AltScreenSearchComponent implements Component, Focusable {
 
 	constructor(
 		onQueryChange: (query: string) => void,
-		navigationButtonStyle: (text: string, hovered: boolean) => string = (text) => text,
+		navigationButtonStyle: (text: string, hovered: boolean) => string = (
+			text,
+		) => text,
 	) {
 		this.onQueryChange = onQueryChange;
 		this.navigationButtonStyle = navigationButtonStyle;
@@ -251,8 +305,10 @@ export class AltScreenSearchComponent implements Component, Focusable {
 
 	getNavigationDirectionAt(row: number, column: number): -1 | 1 | undefined {
 		if (row !== this.navigationRow) return undefined;
-		if (column >= this.previousButtonStart && column < this.previousButtonEnd) return -1;
-		if (column >= this.nextButtonStart && column < this.nextButtonEnd) return 1;
+		if (column >= this.previousButtonStart && column < this.previousButtonEnd)
+			return -1;
+		if (column >= this.nextButtonStart && column < this.nextButtonEnd)
+			return 1;
 
 		return undefined;
 	}
@@ -284,7 +340,8 @@ export class AltScreenSearchComponent implements Component, Focusable {
 	private formatKey(key: string | undefined): string {
 		if (!key) return "Unbound";
 		const parts = key.split("+").map((part) => {
-			if (process.platform === "darwin" && part.toLowerCase() === "alt") return "Option";
+			if (process.platform === "darwin" && part.toLowerCase() === "alt")
+				return "Option";
 			return part.charAt(0).toUpperCase() + part.slice(1);
 		});
 		return parts.join("+");
@@ -294,14 +351,20 @@ export class AltScreenSearchComponent implements Component, Focusable {
 		const safeWidth = Math.max(1, width);
 		const innerWidth = Math.max(0, safeWidth - 2);
 		const keybindings = getKeybindings();
-		const previousKey = this.formatKey(keybindings.getKeys("tui.altScreen.searchPrevious")[0]);
-		const nextKey = this.formatKey(keybindings.getKeys("tui.altScreen.searchNext")[0]);
+		const previousKey = this.formatKey(
+			keybindings.getKeys("tui.altScreen.searchPrevious")[0],
+		);
+		const nextKey = this.formatKey(
+			keybindings.getKeys("tui.altScreen.searchNext")[0],
+		);
 		const query = this.input.getValue();
 		const result = this.formatResult(query);
 
 		const resultSpace = Math.max(0, innerWidth - 3);
 		const visibleResult = truncateToWidth(result, resultSpace, "");
-		const resultText = visibleResult ? `\x1b[2m ${visibleResult} \x1b[22m` : "";
+		const resultText = visibleResult
+			? `\x1b[2m ${visibleResult} \x1b[22m`
+			: "";
 		const inputWidth = Math.max(0, innerWidth - visibleWidth(resultText));
 		const inputLine = truncateToWidth(
 			this.input.render(Math.max(1, inputWidth))[0] ?? "",
@@ -314,8 +377,15 @@ export class AltScreenSearchComponent implements Component, Focusable {
 		let nextButton = `Next ${nextKey}`;
 		let separator = "  ";
 		const outerGapWidth = 1;
-		const availableControlsWidth = Math.max(0, innerWidth - outerGapWidth * 2 - 1);
-		let controlsWidth = measureControls(previousButton, separator, nextButton);
+		const availableControlsWidth = Math.max(
+			0,
+			innerWidth - outerGapWidth * 2 - 1,
+		);
+		let controlsWidth = measureControls(
+			previousButton,
+			separator,
+			nextButton,
+		);
 		if (controlsWidth > availableControlsWidth) {
 			previousButton = "Prev";
 			nextButton = "Next";
@@ -325,30 +395,49 @@ export class AltScreenSearchComponent implements Component, Focusable {
 
 		const showButtons = controlsWidth <= availableControlsWidth;
 		const renderedButtons = showButtons
-			? this.navigationButtonStyle(previousButton, this.hoveredNavigationDirection === -1) +
+			? this.navigationButtonStyle(
+					previousButton,
+					this.hoveredNavigationDirection === -1,
+				) +
 				separator +
-				this.navigationButtonStyle(nextButton, this.hoveredNavigationDirection === 1)
+				this.navigationButtonStyle(
+					nextButton,
+					this.hoveredNavigationDirection === 1,
+				)
 			: "";
 		const outerGapsWidth = showButtons ? outerGapWidth * 2 : 0;
-		const rightRuleWidth = renderedButtons && innerWidth > controlsWidth + outerGapsWidth ? 1 : 0;
+		const rightRuleWidth =
+			renderedButtons && innerWidth > controlsWidth + outerGapsWidth ? 1 : 0;
 		const leftRuleWidth = Math.max(
 			0,
-			innerWidth - (showButtons ? controlsWidth : 0) - outerGapsWidth - rightRuleWidth,
+			innerWidth -
+				(showButtons ? controlsWidth : 0) -
+				outerGapsWidth -
+				rightRuleWidth,
 		);
 
 		const previousStart = 1 + leftRuleWidth + outerGapWidth;
 		this.previousButtonStart = showButtons ? previousStart : -1;
-		this.previousButtonEnd = showButtons ? previousStart + visibleWidth(previousButton) : -1;
-		this.nextButtonStart = showButtons ? this.previousButtonEnd + visibleWidth(separator) : -1;
-		this.nextButtonEnd = showButtons ? this.nextButtonStart + visibleWidth(nextButton) : -1;
+		this.previousButtonEnd = showButtons
+			? previousStart + visibleWidth(previousButton)
+			: -1;
+		this.nextButtonStart = showButtons
+			? this.previousButtonEnd + visibleWidth(separator)
+			: -1;
+		this.nextButtonEnd = showButtons
+			? this.nextButtonStart + visibleWidth(nextButton)
+			: -1;
 
-		if (safeWidth === 1) return ["┌", "│", "└"];
+		const glyphs = getGlyphSet();
+
+		if (safeWidth === 1)
+			return [glyphs.topLeft, glyphs.vertical, glyphs.bottomLeft];
 
 		const lines = [
-			`┌${"─".repeat(innerWidth)}┐`,
-			`│${content}│`,
-			`└${"─".repeat(leftRuleWidth)}${renderedButtons ? " " : ""}` +
-				`${renderedButtons}${renderedButtons ? " " : ""}${"─".repeat(rightRuleWidth)}┘`,
+			`${glyphs.topLeft}${glyphs.horizontal.repeat(innerWidth)}${glyphs.topRight}`,
+			`${glyphs.vertical}${content}${glyphs.vertical}`,
+			`${glyphs.bottomLeft}${glyphs.horizontal.repeat(leftRuleWidth)}${renderedButtons ? " " : ""}` +
+				`${renderedButtons}${renderedButtons ? " " : ""}${glyphs.horizontal.repeat(rightRuleWidth)}${glyphs.bottomRight}`,
 		];
 
 		this.navigationRow = lines.length - 1;

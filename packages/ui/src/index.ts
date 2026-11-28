@@ -1,3 +1,7 @@
+// TUI -------------------------------------------------------------------------
+
+// PUBLIC EXPORTS --------------------------------------------------------------
+
 export { Marked, type Token, type Tokens } from "marked";
 export { AltScreen, type AltScreenOptions } from "./alt-screen.ts";
 export {
@@ -33,8 +37,20 @@ export {
 	type TextAttributes,
 	type TextStyle,
 } from "./colors.ts";
+
+// TYPES -----------------------------------------------------------------------
+
 export type { EditorComponent } from "./editor-component.ts";
 export { type FuzzyMatch, fuzzyFilter, fuzzyMatch } from "./fuzzy.ts";
+export {
+	ASCII_GLYPHS,
+	detectGlyphSetName,
+	type GlyphChoice,
+	type GlyphSet,
+	type GlyphSetName,
+	getGlyphSet,
+	UNICODE_GLYPHS,
+} from "./glyphs.ts";
 export {
 	getKeybindings,
 	type Keybinding,
@@ -47,6 +63,9 @@ export {
 	setKeybindings,
 	TUI_KEYBINDINGS,
 } from "./keybindings.ts";
+
+// EDITOR ----------------------------------------------------------------------
+
 export {
 	decodeKittyPrintable,
 	isKeyRelease,
@@ -56,9 +75,14 @@ export {
 	type KeyEventType,
 	type KeyId,
 	matchesKey,
+	PASTE_END,
+	PASTE_START,
 	parseKey,
 	setKittyProtocolActive,
 } from "./keys.ts";
+
+// LATEX -----------------------------------------------------------------------
+
 export { type RenderLatexOptions, renderLatex } from "./latex.ts";
 export { MainScreen, type MainScreenRenderState } from "./main-screen.ts";
 export { getNativeClipboard, type NativeClipboard } from "./native-platform.ts";
@@ -89,8 +113,19 @@ export {
 	type TuiStopOptions,
 	type ViewportTUI,
 } from "./screen.ts";
-export { StdinBuffer, type StdinBufferEventMap, type StdinBufferOptions } from "./stdin-buffer.ts";
-export { isAppleTerminalSession, ProcessTerminal, type Terminal } from "./terminal.ts";
+export {
+	StdinBuffer,
+	type StdinBufferEventMap,
+	type StdinBufferOptions,
+} from "./stdin-buffer.ts";
+
+// TERMINAL --------------------------------------------------------------------
+
+export {
+	isAppleTerminalSession,
+	ProcessTerminal,
+	type Terminal,
+} from "./terminal.ts";
 export {
 	parseTerminalColorSchemeReport,
 	type RgbColor,
@@ -136,7 +171,10 @@ export {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "./utils.ts";
-export { Box } from "./view/box.ts";
+
+// VIEWS -----------------------------------------------------------------------
+
+export { Box, removeFrom } from "./view/box.ts";
 export { CancellableLoader } from "./view/cancellable-loader.ts";
 export { Editor, type EditorOptions, type EditorTheme } from "./view/editor.ts";
 export { HStack } from "./view/h-stack.ts";
@@ -169,10 +207,17 @@ export {
 	type SelectListTheme,
 	type SelectListTruncatePrimaryContext,
 } from "./view/select-list.ts";
-export { type SettingItem, SettingsList, type SettingsListTheme } from "./view/settings-list.ts";
+export {
+	type SettingItem,
+	SettingsList,
+	type SettingsListTheme,
+} from "./view/settings-list.ts";
 export { Spacer } from "./view/spacer.ts";
 export { Text } from "./view/text.ts";
 export { TruncatedText } from "./view/truncated-text.ts";
+
+// WHEEL -----------------------------------------------------------------------
+
 export {
 	type StackChild,
 	type StackEntry,
