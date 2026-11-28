@@ -1,3 +1,5 @@
+// 18 PRINT --------------------------------------------------------------------
+
 import type { AssistantMessage } from "@huranth/gama-ai";
 import { createProvider, envApiKeyAuth, type Model } from "@huranth/gama-ai";
 import {
@@ -54,11 +56,17 @@ if (process.env.OPENAI_API_KEY !== undefined) {
 	models.setProvider(faux.provider);
 	model = { provider: "faux", modelId: "faux-1" };
 	faux.setResponses([
-		fauxAssistantMessage([fauxToolCall("bash", { command: "ls" }, { id: "call-1" })], {
-			stopReason: "toolUse",
-		}),
+		fauxAssistantMessage(
+			[fauxToolCall("bash", { command: "ls" }, { id: "call-1" })],
+			{
+				stopReason: "toolUse",
+			},
+		),
 		fauxAssistantMessage([
-			fauxText("This directory holds the durable package sources, tests, and docs."),
+			fauxText(
+				"This directory holds the durable package sources, tests, and " +
+					"docs.",
+			),
 		]),
 	]);
 }
@@ -68,7 +76,11 @@ registry.install(
 	defineExtension({
 		name: "coding",
 		tools: [createReadTool(), createBashTool()],
-		sections: [section("preamble", () => "You are a concise coding assistant.", { tag: false })],
+		sections: [
+			section("preamble", () => "You are a concise coding assistant.", {
+				tag: false,
+			}),
+		],
 	}),
 );
 const env = new NodeExecutionEnv({ cwd: process.cwd() });
@@ -79,17 +91,26 @@ const harness = await Harness.open(
 );
 const root = await harness.root(context, { agent: { model } });
 
-const submission = await root.submit({ type: "input", content: prompt }, context);
+const submission = await root.submit(
+	{ type: "input", content: prompt },
+	context,
+);
 const settled = await submission.wait(context);
 if (settled.status === "done" && settled.type === "input") {
-	const entry = await root.commit((tx) => tx.entry(AssistantEntry, settled.answer), context);
+	const entry = await root.commit(
+		(tx) => tx.entry(AssistantEntry, settled.answer),
+		context,
+	);
 	const answer = entry?.model?.[0] as AssistantMessage;
 	console.log(
-		answer.content.flatMap((content) => (content.type === "text" ? [content.text] : [])).join(""),
+		answer.content
+			.flatMap((content) => (content.type === "text" ? [content.text] : []))
+			.join(""),
 	);
 } else {
 	console.error(
-		`unanswered: ${settled.status === "unanswered" ? settled.reason : settled.status}`,
+		`unanswered: ` +
+			`${settled.status === "unanswered" ? settled.reason : settled.status}`,
 	);
 	process.exitCode = 1;
 }

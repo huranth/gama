@@ -1,3 +1,5 @@
+// 16 REAL ---------------------------------------------------------------------
+
 import { createProvider, envApiKeyAuth, type Model } from "@huranth/gama-ai";
 import { openAICompletionsApi } from "@huranth/gama-ai/compat";
 import { createModels } from "@huranth/gama-ai/models";
@@ -45,12 +47,23 @@ if (process.env.OPENAI_API_KEY === undefined) {
 	registry.install(
 		defineExtension({
 			name: "concise",
-			sections: [section("preamble", () => "You are a concise assistant.", { tag: false })],
+			sections: [
+				section("preamble", () => "You are a concise assistant.", {
+					tag: false,
+				}),
+			],
 		}),
 	);
-	const harness = await Harness.open(new MemoryStorage(), { models, registry }, context);
+	const harness = await Harness.open(
+		new MemoryStorage(),
+		{ models, registry },
+		context,
+	);
 	const root = await harness.root(context, {
-		agent: { model: { provider: "openai", modelId: "gpt-6-sol" }, thinkingLevel: "high" },
+		agent: {
+			model: { provider: "openai", modelId: "gpt-6-sol" },
+			thinkingLevel: "high",
+		},
 	});
 	const liveWatch = (await harness.watchDoc(LiveDoc, root.id, context))!;
 	let printed = "";
@@ -60,12 +73,17 @@ if (process.env.OPENAI_API_KEY === undefined) {
 		printed = text;
 	};
 	liveWatch.start(async (value) => {
-		const block = value?.generation?.message?.content.find((content) => content.type === "text");
+		const block = value?.generation?.message?.content.find(
+			(content) => content.type === "text",
+		);
 		if (block?.type === "text") printText(block.text);
 	});
 	harness.resume();
 	process.stdout.write("answer: ");
-	const poem = await root.submit({ type: "input", content: "Write a long poem" }, context);
+	const poem = await root.submit(
+		{ type: "input", content: "Write a long poem" },
+		context,
+	);
 	const settledPoem = await poem.wait(context);
 	await liveWatch.stop();
 	if (settledPoem.status === "done" && settledPoem.type === "input") {

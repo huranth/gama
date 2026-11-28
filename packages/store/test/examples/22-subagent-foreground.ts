@@ -1,3 +1,5 @@
+// 22 SUBAGENT -----------------------------------------------------------------
+
 import {
 	type AssistantMessage,
 	createProvider,
@@ -32,16 +34,25 @@ import {
 	watchEvents,
 } from "../../src/index.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const context = BACKGROUND_CONTEXT;
+
+// answer text
 
 async function answerText(
 	api: ToolExecutionApi,
 	answer: EntryId,
 	callContext: Context,
 ): Promise<string> {
-	const entry = await api.commit((tx) => tx.entry(AssistantEntry, answer), callContext);
+	const entry = await api.commit(
+		(tx) => tx.entry(AssistantEntry, answer),
+		callContext,
+	);
 	const message = entry?.model?.[0] as AssistantMessage;
-	return message.content.flatMap((c) => (c.type === "text" ? [c.text] : [])).join("");
+	return message.content
+		.flatMap((c) => (c.type === "text" ? [c.text] : []))
+		.join("");
 }
 
 const Subagent: Extension = defineExtension({
@@ -49,7 +60,9 @@ const Subagent: Extension = defineExtension({
 	tools: [
 		defineTool({
 			name: "subagent",
-			description: "Delegate a self-contained task to a subagent and get its answer back.",
+			description:
+				"Delegate a self-contained task to a subagent and get its answer " +
+				"back.",
 			parameters: Type.Object({
 				task: Type.String({ description: "What the subagent should do" }),
 			}),
@@ -57,13 +70,16 @@ const Subagent: Extension = defineExtension({
 			execute: async (args, api, callContext) => {
 				const { task } = args;
 				const child = await api.commit(async (tx) => {
-					const existing = (await tx.scanConversations({ ownerTaskId: api.taskId }, 1))
-						.items[0];
+					const existing = (
+						await tx.scanConversations({ ownerTaskId: api.taskId }, 1)
+					).items[0];
 					if (existing !== undefined) return existing.id;
 					const created = await tx.createConversation({
 						ownership: { kind: "task", taskId: api.taskId },
 					});
-					await configure(tx, created.id, { extensions: { remove: [Subagent] } });
+					await configure(tx, created.id, {
+						extensions: { remove: [Subagent] },
+					});
 					return created.id;
 				}, callContext);
 				await api.details({ conversationId: child }, callContext);
@@ -74,12 +90,17 @@ const Subagent: Extension = defineExtension({
 					content: task,
 					requestId: `subagent:${api.taskId}`,
 				} as const;
-				const settled = await (await handle.submit(request, callContext)).wait(callContext);
+				const settled = await (
+					await handle.submit(request, callContext)
+				).wait(callContext);
 				if (settled.status !== "done" || settled.type !== "input") {
 					throw new Error(`Subagent failed: ${settled.status}`);
 				}
 				const text = await answerText(api, settled.answer, callContext);
-				return { content: [{ type: "text", text }], details: { conversationId: child } };
+				return {
+					content: [{ type: "text", text }],
+					details: { conversationId: child },
+				};
 			},
 		}),
 	],
@@ -129,16 +150,24 @@ if (process.env.OPENAI_API_KEY !== undefined) {
 
 const registry = createRegistry();
 registry.install(Subagent);
-const harness = await Harness.open(new MemoryStorage(), { models, registry }, context);
+const harness = await Harness.open(
+	new MemoryStorage(),
+	{ models, registry },
+	context,
+);
 const root = await harness.root(context, { agent: { model } });
 
 const print = (indent: string, event: AgentEvent): void => {
 	if (event.type === "message_end" && event.entry.kind === "gama.assistant") {
 		const message = event.entry.model?.[0] as AssistantMessage;
-		const text = message.content.flatMap((c) => (c.type === "text" ? [c.text] : [])).join("");
+		const text = message.content
+			.flatMap((c) => (c.type === "text" ? [c.text] : []))
+			.join("");
 		if (text !== "") console.log(`${indent}assistant: ${text}`);
 	} else if (event.type === "tool_execution_start") {
-		console.log(`${indent}tool ${event.toolName}(${JSON.stringify(event.args)})`);
+		console.log(
+			`${indent}tool ${event.toolName}(${JSON.stringify(event.args)})`,
+		);
 	}
 };
 const attached = new Set<ConversationId>();
@@ -149,9 +178,11 @@ const attach = async (id: ConversationId, indent: string): Promise<void> => {
 		for (const event of events) {
 			print(indent, event);
 			if (event.type !== "tool_execution_update") continue;
-			const child = (event.details as { conversationId?: ConversationId } | undefined)
-				?.conversationId;
-			if (child !== undefined && !attached.has(child)) await attach(child, `${indent}  `);
+			const child = (
+				event.details as { conversationId?: ConversationId } | undefined
+			)?.conversationId;
+			if (child !== undefined && !attached.has(child))
+				await attach(child, `${indent}  `);
 		}
 	});
 };
@@ -160,7 +191,9 @@ await attach(root.id, "");
 const submission = await root.submit(
 	{
 		type: "input",
-		content: "Use the subagent tool to find three prime numbers, then tell me what it said.",
+		content:
+			"Use the subagent tool to find three prime numbers, then tell me " +
+			"what it said.",
 	},
 	context,
 );

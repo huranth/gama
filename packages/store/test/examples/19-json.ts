@@ -1,3 +1,5 @@
+// 19 JSON ---------------------------------------------------------------------
+
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,6 +27,8 @@ import {
 import { createBashTool, createReadTool } from "../../src/ops/index.ts";
 import { NodeExecutionEnv } from "../../src/system/node.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const context = BACKGROUND_CONTEXT;
 const args = process.argv.slice(2);
 const mode = args.includes("--ops") ? "ops" : "events";
@@ -32,7 +36,9 @@ const storageIndex = args.indexOf("--storage");
 const storageKind = storageIndex < 0 ? "sqlite" : args[storageIndex + 1];
 const prompt =
 	args.find(
-		(arg, index) => !arg.startsWith("--") && (storageIndex < 0 || index !== storageIndex + 1),
+		(arg, index) =>
+			!arg.startsWith("--") &&
+			(storageIndex < 0 || index !== storageIndex + 1),
 	) ?? "What is in this directory?";
 
 let storage: Storage;
@@ -46,10 +52,13 @@ if (storageKind === "sqlite") {
 } else if (storageKind === "memory") {
 	storage = new MemoryStorage();
 } else {
-	throw new Error(`Unknown --storage ${storageKind}; use sqlite, jsonl, or memory`);
+	throw new Error(
+		`Unknown --storage ${storageKind}; use sqlite, jsonl, or memory`,
+	);
 }
 
-const print = (value: unknown): void => void process.stdout.write(`${JSON.stringify(value)}\n`);
+const print = (value: unknown): void =>
+	void process.stdout.write(`${JSON.stringify(value)}\n`);
 
 const models = createModels();
 let model = { provider: "openai", modelId: "gpt-6-sol" };
@@ -82,11 +91,17 @@ if (process.env.OPENAI_API_KEY !== undefined) {
 	models.setProvider(faux.provider);
 	model = { provider: "faux", modelId: "faux-1" };
 	faux.setResponses([
-		fauxAssistantMessage([fauxToolCall("bash", { command: "ls" }, { id: "call-1" })], {
-			stopReason: "toolUse",
-		}),
+		fauxAssistantMessage(
+			[fauxToolCall("bash", { command: "ls" }, { id: "call-1" })],
+			{
+				stopReason: "toolUse",
+			},
+		),
 		fauxAssistantMessage([
-			fauxText("This directory holds the durable package sources, tests, and docs."),
+			fauxText(
+				"This directory holds the durable package sources, tests, and " +
+					"docs.",
+			),
 		]),
 	]);
 }
@@ -96,11 +111,19 @@ registry.install(
 	defineExtension({
 		name: "coding",
 		tools: [createReadTool(), createBashTool()],
-		sections: [section("preamble", () => "You are a concise coding assistant.", { tag: false })],
+		sections: [
+			section("preamble", () => "You are a concise coding assistant.", {
+				tag: false,
+			}),
+		],
 	}),
 );
 const env = new NodeExecutionEnv({ cwd: process.cwd() });
-const harness = await Harness.open(storage, { models, registry, env: () => env }, context);
+const harness = await Harness.open(
+	storage,
+	{ models, registry, env: () => env },
+	context,
+);
 const root = await harness.root(context, { agent: { model } });
 
 let stop: () => Promise<unknown>;
@@ -120,10 +143,14 @@ if (mode === "events") {
 	stop = () => watch.stop();
 }
 
-const submission = await root.submit({ type: "input", content: prompt }, context);
+const submission = await root.submit(
+	{ type: "input", content: prompt },
+	context,
+);
 await submission.wait(context);
 await harness.waitForIdle(context);
 await new Promise((resolve) => setTimeout(resolve, 0));
 await stop();
 await harness.close(context);
-if (location !== undefined) console.error(`${storageKind} storage: ${location}`);
+if (location !== undefined)
+	console.error(`${storageKind} storage: ${location}`);

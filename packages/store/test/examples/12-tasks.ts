@@ -1,3 +1,5 @@
+// 12 TASKS --------------------------------------------------------------------
+
 import { createModels } from "@huranth/gama-ai/models";
 import { BACKGROUND_CONTEXT } from "@huranth/gama-bus/context";
 import {
@@ -11,8 +13,15 @@ import {
 const context = BACKGROUND_CONTEXT;
 
 const payments = new Map<string, number>();
+
+// payment state
+
 type PaymentState = { phase: "prepare" } | { phase: "charge"; key: string };
-const Payment = defineTask<{ amount: number }, PaymentState, { receipt: number }>({
+const Payment = defineTask<
+	{ amount: number },
+	PaymentState,
+	{ receipt: number }
+>({
 	name: "example.payment",
 	version: 1,
 	initial: () => ({ phase: "prepare" }),
@@ -31,7 +40,10 @@ const Payment = defineTask<{ amount: number }, PaymentState, { receipt: number }
 			if (!payments.has(key)) payments.set(key, task.input.amount * 100);
 			const receipt = payments.get(key)!;
 			await runtime.commit(
-				() => ({ status: "terminal", outcome: { status: "completed", result: { receipt } } }),
+				() => ({
+					status: "terminal",
+					outcome: { status: "completed", result: { receipt } },
+				}),
 				taskContext,
 			);
 		},
@@ -53,7 +65,12 @@ const harness = await Harness.open(
 );
 const root = await harness.root(context);
 const paymentId = await root.commit(
-	(tx) => tx.createTask(Payment, { amount: 5 }, { ownership: { kind: "conversation" } }),
+	(tx) =>
+		tx.createTask(
+			Payment,
+			{ amount: 5 },
+			{ ownership: { kind: "conversation" } },
+		),
 	context,
 );
 const paid = await harness.waitForTask(paymentId, context);
