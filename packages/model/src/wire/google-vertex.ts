@@ -1,12 +1,12 @@
+// GOOGLE VERTEX ---------------------------------------------------------------
+
 import {
 	type GenerateContentParameters,
 	GoogleGenAI,
 	type HttpOptions,
 	ResourceScope,
 } from "@google/genai";
-import { clampThinkingLevel } from "../registry.ts";
 import type {
-	AssistantMessage,
 	GoogleApiThinkingLevel,
 	Model,
 	ProviderEnv,
@@ -16,18 +16,21 @@ import type {
 	StreamOptions,
 	TranscriptContext,
 } from "../types.ts";
-import { formatProviderError, normalizeProviderError } from "../utils/error-body.ts";
+import { createEmptyAssistantMessage } from "../types.ts";
+import {
+	formatProviderError,
+	NO_FINISH_REASON,
+	normalizeProviderError,
+} from "../utils/error-body.ts";
 import { ReplyStream } from "../utils/event-stream.ts";
-import { getGamaUserAgent } from "../utils/gama-user-agent.ts";
-import { providerHeadersToRecord } from "../utils/headers.ts";
 import { getProviderEnvValue } from "../utils/provider-env.ts";
 import { appendSystemUpdatesAsUser } from "../utils/transcript.ts";
 import {
-	resolveGoogleBudget,
-	resolveGoogleThinkingLevel,
+	buildGoogleHeaders,
+	CUSTOM_FETCH_MESSAGE,
+	GOOGLE_SINGLE_ATTEMPT,
+	googleThinkingOptions,
 	retryGoogleRequest,
-	toGoogleThinkingLevel,
-	usesGoogleThinkingLevel,
 } from "./google-shared.ts";
 import {
 	buildGoogleParams,
@@ -35,7 +38,10 @@ import {
 	resolveTimeoutMs,
 	stripBlockIndexes,
 } from "./google-stream.ts";
+import { failStream } from "./shared-stream.ts";
 import { buildBaseOptions } from "./simple-options.ts";
+
+// PUBLIC SURFACE --------------------------------------------------------------
 
 export interface GoogleVertexOptions extends StreamOptions {
 	toolChoice?: "auto" | "none" | "any";
@@ -48,9 +54,13 @@ export interface GoogleVertexOptions extends StreamOptions {
 	location?: string;
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 const API_VERSION = "v1";
 
 const GCP_VERTEX_CREDENTIALS_MARKER = "gcp-vertex-credentials";
+
+// CLIENT SETUP ----------------------------------------------------------------
 
 function createClient(
 	model: Model<"google-vertex">,
@@ -72,6 +82,8 @@ function createClient(
 	});
 }
 
+// api key
+
 function createClientWithApiKey(
 	model: Model<"google-vertex">,
 	apiKey: string,
@@ -86,6 +98,8 @@ function createClientWithApiKey(
 	});
 }
 
+// http options
+
 function buildHttpOptions(
 	model: Model<"google-vertex">,
 	optionsHeaders?: ProviderHeaders,
@@ -95,13 +109,8 @@ function buildHttpOptions(
 	const baseUrl = resolveCustomBaseUrl(model.baseUrl);
 	const timeout = resolveTimeoutMs(timeoutMs);
 	if (timeout !== undefined) httpOptions.timeout = timeout;
-	// Single attempt
-	httpOptions.retryOptions = { attempts: 1 };
-	const headers = providerHeadersToRecord({
-		"User-Agent": getGamaUserAgent(),
-		...model.headers,
-		...optionsHeaders,
-	});
+	httpOptions.retryOptions = { attempts: GOOGLE_SINGLE_ATTEMPT };
+	const headers = buildGoogleHeaders(model, optionsHeaders);
 
 	if (baseUrl) {
 		httpOptions.baseUrl = baseUrl;
@@ -115,6 +124,8 @@ function buildHttpOptions(
 	return Object.keys(httpOptions).length > 0 ? httpOptions : undefined;
 }
 
+// base url
+
 function resolveCustomBaseUrl(baseUrl: string): string | undefined {
 	const trimmed = baseUrl.trim();
 	if (!trimmed) return undefined;
@@ -123,6 +134,8 @@ function resolveCustomBaseUrl(baseUrl: string): string | undefined {
 	return trimmed;
 }
 
+// api version
+
 function baseUrlIncludesApiVersion(baseUrl: string): boolean {
 	try {
 		const url = new URL(baseUrl);
@@ -130,16 +143,26 @@ function baseUrlIncludesApiVersion(baseUrl: string): boolean {
 
 		return parts.some((part) => /^v\d+(?:beta\d*)?$/.test(part));
 	} catch {
+		// bad url
 		return /(?:^|\/)v\d+(?:beta\d*)?(?:\/|$)/.test(baseUrl);
 	}
 }
 
-function buildGoogleAuthOptions(env?: ProviderEnv): { keyFilename: string } | undefined {
-	const keyFilename = getProviderEnvValue("GOOGLE_APPLICATION_CREDENTIALS", env);
+// auth options
+
+function buildGoogleAuthOptions(
+	env?: ProviderEnv,
+): { keyFilename: string } | undefined {
+	const keyFilename = getProviderEnvValue(
+		"GOOGLE_APPLICATION_CREDENTIALS",
+		env,
+	);
 	if (!keyFilename) return undefined;
 
 	return { keyFilename };
 }
+
+// api key
 
 function resolveApiKey(options?: GoogleVertexOptions): string | undefined {
 	const apiKey = options?.apiKey?.trim();
@@ -150,9 +173,13 @@ function resolveApiKey(options?: GoogleVertexOptions): string | undefined {
 	return apiKey;
 }
 
+// api key
+
 function isPlaceholderApiKey(apiKey: string): boolean {
 	return /^<[^>]+>$/.test(apiKey);
 }
+
+// resolve project
 
 function resolveProject(options?: GoogleVertexOptions): string {
 	const project =
@@ -167,14 +194,20 @@ function resolveProject(options?: GoogleVertexOptions): string {
 	return project;
 }
 
+// resolve location
+
 function resolveLocation(options?: GoogleVertexOptions): string {
-	const location = options?.location || getProviderEnvValue("GOOGLE_CLOUD_LOCATION", options?.env);
+	const location =
+		options?.location ||
+		getProviderEnvValue("GOOGLE_CLOUD_LOCATION", options?.env);
 	if (!location) {
 		throw new Error("Missing location");
 	}
 
 	return location;
 }
+
+// API -------------------------------------------------------------------------
 
 export const stream: StreamFunction<"google-vertex", GoogleVertexOptions> = (
 	model: Model<"google-vertex">,
@@ -185,32 +218,21 @@ export const stream: StreamFunction<"google-vertex", GoogleVertexOptions> = (
 	const transcript = appendSystemUpdatesAsUser(context);
 
 	void (async () => {
-		const output: AssistantMessage = {
-			role: "assistant",
-			content: [],
-			api: "google-vertex",
-			provider: model.provider,
-			model: model.id,
-			usage: {
-				input: 0,
-				output: 0,
-				cacheRead: 0,
-				cacheWrite: 0,
-				totalTokens: 0,
-				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-			},
-			stopReason: "pending",
-			timestamp: Date.now(),
-		};
+		const output = createEmptyAssistantMessage(model);
 
 		try {
 			if (options?.fetch && options.fetch !== globalThis.fetch) {
-				throw new Error("Custom fetch unsupported");
+				throw new Error(CUSTOM_FETCH_MESSAGE);
 			}
 
 			const apiKey = resolveApiKey(options);
 			const client = apiKey
-				? createClientWithApiKey(model, apiKey, options?.headers, options?.timeoutMs)
+				? createClientWithApiKey(
+						model,
+						apiKey,
+						options?.headers,
+						options?.timeoutMs,
+					)
 				: createClient(
 						model,
 						resolveProject(options),
@@ -223,7 +245,8 @@ export const stream: StreamFunction<"google-vertex", GoogleVertexOptions> = (
 			let params = buildGoogleParams(model, transcript, options);
 
 			const nextParams = await options?.onPayload?.(params, model);
-			if (nextParams !== undefined) params = nextParams as GenerateContentParameters;
+			if (nextParams !== undefined)
+				params = nextParams as GenerateContentParameters;
 
 			const googleStream = await retryGoogleRequest(
 				() => client.models.generateContentStream(params),
@@ -236,22 +259,26 @@ export const stream: StreamFunction<"google-vertex", GoogleVertexOptions> = (
 				output,
 				model,
 				options,
-				pendingMessage: "No finish reason",
+				pendingMessage: NO_FINISH_REASON,
 			});
 		} catch (error) {
 			stripBlockIndexes(output);
-			output.stopReason = options?.signal?.aborted ? "aborted" : "error";
-			output.errorMessage = formatProviderError(normalizeProviderError(error));
-
-			stream.push({ type: "error", reason: output.stopReason, error: output });
-			stream.end();
+			failStream(
+				stream,
+				output,
+				formatProviderError(normalizeProviderError(error)),
+				options?.signal,
+			);
 		}
 	})();
 
 	return stream;
 };
 
-export const streamSimple: StreamFunction<"google-vertex", SimpleStreamOptions> = (
+export const streamSimple: StreamFunction<
+	"google-vertex",
+	SimpleStreamOptions
+> = (
 	model: Model<"google-vertex">,
 	context: TranscriptContext,
 	options?: SimpleStreamOptions,
@@ -260,25 +287,15 @@ export const streamSimple: StreamFunction<"google-vertex", SimpleStreamOptions> 
 		...buildBaseOptions(model, context, options, undefined),
 		toolChoice: options?.toolChoice,
 	} satisfies GoogleVertexOptions;
+	const thinking = googleThinkingOptions(
+		model,
+		options?.reasoning,
+		options?.thinkingBudgets,
+	);
 
-	if (!options?.reasoning) {
+	if (!thinking) {
 		return stream(model, context, { ...base, thinking: { enabled: false } });
 	}
 
-	const clamped = clampThinkingLevel(model, options.reasoning);
-	if (clamped === "off") {
-		return stream(model, context, { ...base, thinking: { enabled: false } });
-	}
-
-	const level = resolveGoogleThinkingLevel(model, clamped);
-	if (usesGoogleThinkingLevel(model)) {
-		return stream(model, context, {
-			...base,
-			thinking: { enabled: true, level: toGoogleThinkingLevel(level) },
-		});
-	}
-
-	const budgetTokens = resolveGoogleBudget(model.id, level, options.thinkingBudgets);
-
-	return stream(model, context, { ...base, thinking: { enabled: true, budgetTokens } });
+	return stream(model, context, { ...base, thinking });
 };

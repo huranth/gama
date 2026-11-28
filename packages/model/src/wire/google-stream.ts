@@ -1,3 +1,5 @@
+// GOOGLE STREAM ---------------------------------------------------------------
+
 import type {
 	GenerateContentConfig,
 	GenerateContentParameters,
@@ -16,10 +18,15 @@ import type {
 	ToolCall,
 	TranscriptContext,
 } from "../types.ts";
+import { ABORTED_MESSAGE } from "../utils/abort.ts";
+import { UNKNOWN_ERROR } from "../utils/error-body.ts";
 import type { ReplyStream } from "../utils/event-stream.ts";
 import { sanitizeSurrogates } from "../utils/sanitize-unicode.ts";
 import { getSystemMessageText } from "../utils/text.ts";
-import { getCurrentTools, getInitialSystemMessage } from "../utils/transcript.ts";
+import {
+	getCurrentTools,
+	getInitialSystemMessage,
+} from "../utils/transcript.ts";
 import {
 	convertMessages,
 	convertTools,
@@ -32,7 +39,11 @@ import {
 	toGoogleSdkThinkingLevel,
 } from "./google-shared.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 type GoogleApi = "google-generative-ai" | "google-vertex";
+
+// request options
 
 export interface GoogleRequestOptions extends StreamOptions {
 	toolChoice?: "auto" | "none" | "any";
@@ -43,7 +54,11 @@ export interface GoogleRequestOptions extends StreamOptions {
 	};
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 let toolCallCounter = 0;
+
+// API -------------------------------------------------------------------------
 
 export function stripBlockIndexes(output: AssistantMessage): void {
 	for (const block of output.content) {
@@ -51,18 +66,30 @@ export function stripBlockIndexes(output: AssistantMessage): void {
 	}
 }
 
-export function resolveTimeoutMs(value: number | undefined): number | undefined {
-	if (value === undefined || !Number.isFinite(value) || value <= 0) return undefined;
+// timeout ms
+
+export function resolveTimeoutMs(
+	value: number | undefined,
+): number | undefined {
+	if (value === undefined || !Number.isFinite(value) || value <= 0)
+		return undefined;
 
 	return Math.floor(value);
 }
 
-function applyAbortSignal(config: GenerateContentConfig, signal: AbortSignal | undefined): void {
+// abort signal
+
+function applyAbortSignal(
+	config: GenerateContentConfig,
+	signal: AbortSignal | undefined,
+): void {
 	if (!signal) return;
 	if (signal.aborted) throw new Error("Request aborted");
 
 	config.abortSignal = signal;
 }
+
+// thinking config
 
 function applyThinkingConfig<T extends GoogleApi>(
 	config: GenerateContentConfig,
@@ -88,6 +115,8 @@ function applyThinkingConfig<T extends GoogleApi>(
 	config.thinkingConfig = thinkingConfig;
 }
 
+// REQUEST BUILDING ------------------------------------------------------------
+
 export function buildGoogleParams<T extends GoogleApi>(
 	model: Model<T>,
 	context: TranscriptContext,
@@ -100,15 +129,23 @@ export function buildGoogleParams<T extends GoogleApi>(
 	const supportsStrictMode = supportsGoogleStrictToolSampling(model.id);
 	const toolMode =
 		tools.length > 0
-			? resolveGoogleFunctionCallingMode(tools, options.toolChoice, supportsStrictMode)
+			? resolveGoogleFunctionCallingMode(
+					tools,
+					options.toolChoice,
+					supportsStrictMode,
+				)
 			: undefined;
 
 	const config: GenerateContentConfig = {};
-	if (options.temperature !== undefined) config.temperature = options.temperature;
-	if (options.maxTokens !== undefined) config.maxOutputTokens = options.maxTokens;
+	if (options.temperature !== undefined)
+		config.temperature = options.temperature;
+	if (options.maxTokens !== undefined)
+		config.maxOutputTokens = options.maxTokens;
 	if (systemText) config.systemInstruction = sanitizeSurrogates(systemText);
-	if (tools.length > 0) config.tools = convertTools(tools, false, supportsStrictMode);
-	if (toolMode !== undefined) config.toolConfig = { functionCallingConfig: { mode: toolMode } };
+	if (tools.length > 0)
+		config.tools = convertTools(tools, false, supportsStrictMode);
+	if (toolMode !== undefined)
+		config.toolConfig = { functionCallingConfig: { mode: toolMode } };
 
 	applyThinkingConfig(config, model, options);
 	applyAbortSignal(config, options.signal);
@@ -116,11 +153,15 @@ export function buildGoogleParams<T extends GoogleApi>(
 	return { model: model.id, contents, config };
 }
 
+// function call
+
 interface GoogleFunctionCall {
 	id?: string;
 	name?: string;
 	args?: unknown;
 }
+
+// consume args
 
 interface ConsumeArgs<T extends GoogleApi> {
 	googleStream: AsyncIterable<GenerateContentResponse>;
@@ -131,10 +172,13 @@ interface ConsumeArgs<T extends GoogleApi> {
 	pendingMessage: string;
 }
 
+// RESPONSE STREAMING ----------------------------------------------------------
+
 export async function consumeGoogleStream<T extends GoogleApi>(
 	args: ConsumeArgs<T>,
 ): Promise<void> {
-	const { googleStream, stream, output, model, options, pendingMessage } = args;
+	const { googleStream, stream, output, model, options, pendingMessage } =
+		args;
 
 	stream.push({ type: "start", partial: output });
 
@@ -172,7 +216,11 @@ export async function consumeGoogleStream<T extends GoogleApi>(
 			};
 
 			output.content.push(block);
-			stream.push({ type: "thinking_start", contentIndex: blockIndex(), partial: output });
+			stream.push({
+				type: "thinking_start",
+				contentIndex: blockIndex(),
+				partial: output,
+			});
 
 			return block;
 		}
@@ -180,7 +228,11 @@ export async function consumeGoogleStream<T extends GoogleApi>(
 		const block: TextContent = { type: "text", text: "" };
 
 		output.content.push(block);
-		stream.push({ type: "text_start", contentIndex: blockIndex(), partial: output });
+		stream.push({
+			type: "text_start",
+			contentIndex: blockIndex(),
+			partial: output,
+		});
 
 		return block;
 	};
@@ -202,14 +254,25 @@ export async function consumeGoogleStream<T extends GoogleApi>(
 					currentBlock = block;
 				}
 
-				appendTextPart(output, stream, block, part.text, part.thoughtSignature);
+				appendTextPart(
+					output,
+					stream,
+					block,
+					part.text,
+					part.thoughtSignature,
+				);
 			}
 
 			if (part.functionCall) {
 				endBlock(currentBlock);
 				currentBlock = null;
 
-				appendToolCall(output, stream, part.functionCall, part.thoughtSignature);
+				appendToolCall(
+					output,
+					stream,
+					part.functionCall,
+					part.thoughtSignature,
+				);
 			}
 		}
 
@@ -217,8 +280,11 @@ export async function consumeGoogleStream<T extends GoogleApi>(
 			output.rawStopReason = candidate.finishReason;
 			output.stopReason = mapStopReason(candidate.finishReason);
 
-			const hasToolCalls = output.content.some((block) => block.type === "toolCall");
-			if (hasToolCalls && output.stopReason === "stop") output.stopReason = "toolUse";
+			const hasToolCalls = output.content.some(
+				(block) => block.type === "toolCall",
+			);
+			if (hasToolCalls && output.stopReason === "stop")
+				output.stopReason = "toolUse";
 		}
 
 		applyUsage(output, model, chunk.usageMetadata);
@@ -226,7 +292,7 @@ export async function consumeGoogleStream<T extends GoogleApi>(
 
 	endBlock(currentBlock);
 
-	if (options?.signal?.aborted) throw new Error("Request was aborted");
+	if (options?.signal?.aborted) throw new Error(ABORTED_MESSAGE);
 	if (output.stopReason === "pending") throw new Error(pendingMessage);
 
 	if (output.stopReason === "aborted" || output.stopReason === "error") {
@@ -236,6 +302,8 @@ export async function consumeGoogleStream<T extends GoogleApi>(
 	stream.push({ type: "done", reason: output.stopReason, message: output });
 	stream.end();
 }
+
+// text part
 
 function appendTextPart(
 	output: AssistantMessage,
@@ -248,9 +316,17 @@ function appendTextPart(
 
 	if (block.type === "thinking") {
 		block.thinking += text;
-		block.thinkingSignature = retainThoughtSignature(block.thinkingSignature, signature);
+		block.thinkingSignature = retainThoughtSignature(
+			block.thinkingSignature,
+			signature,
+		);
 
-		stream.push({ type: "thinking_delta", contentIndex: index, delta: text, partial: output });
+		stream.push({
+			type: "thinking_delta",
+			contentIndex: index,
+			delta: text,
+			partial: output,
+		});
 
 		return;
 	}
@@ -258,8 +334,15 @@ function appendTextPart(
 	block.text += text;
 	block.textSignature = retainThoughtSignature(block.textSignature, signature);
 
-	stream.push({ type: "text_delta", contentIndex: index, delta: text, partial: output });
+	stream.push({
+		type: "text_delta",
+		contentIndex: index,
+		delta: text,
+		partial: output,
+	});
 }
+
+// tool call
 
 function appendToolCall(
 	output: AssistantMessage,
@@ -270,7 +353,9 @@ function appendToolCall(
 	const providedId = call.id;
 	const hasDuplicateId =
 		providedId !== undefined &&
-		output.content.some((block) => block.type === "toolCall" && block.id === providedId);
+		output.content.some(
+			(block) => block.type === "toolCall" && block.id === providedId,
+		);
 	const generatedId = `${call.name}_${Date.now()}_${++toolCallCounter}`;
 
 	const toolCall: ToolCall = {
@@ -284,15 +369,26 @@ function appendToolCall(
 	output.content.push(toolCall);
 	const index = output.content.length - 1;
 
-	stream.push({ type: "toolcall_start", contentIndex: index, partial: output });
+	stream.push({
+		type: "toolcall_start",
+		contentIndex: index,
+		partial: output,
+	});
 	stream.push({
 		type: "toolcall_delta",
 		contentIndex: index,
 		delta: JSON.stringify(toolCall.arguments),
 		partial: output,
 	});
-	stream.push({ type: "toolcall_end", contentIndex: index, toolCall, partial: output });
+	stream.push({
+		type: "toolcall_end",
+		contentIndex: index,
+		toolCall,
+		partial: output,
+	});
 }
+
+// apply usage
 
 function applyUsage<T extends GoogleApi>(
 	output: AssistantMessage,
@@ -328,8 +424,10 @@ function applyUsage<T extends GoogleApi>(
 	calculateCost(model, output.usage);
 }
 
+// reason error
+
 function stopReasonError(rawStopReason: string | undefined): string {
 	if (rawStopReason) return `Provider error: ${rawStopReason}`;
 
-	return "Unknown error";
+	return UNKNOWN_ERROR;
 }

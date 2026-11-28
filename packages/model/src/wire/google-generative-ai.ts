@@ -1,7 +1,7 @@
+// GOOGLE GENERATIVE -----------------------------------------------------------
+
 import { type GenerateContentParameters, GoogleGenAI } from "@google/genai";
-import { clampThinkingLevel } from "../registry.ts";
 import type {
-	AssistantMessage,
 	GoogleApiThinkingLevel,
 	Model,
 	ProviderHeaders,
@@ -10,17 +10,21 @@ import type {
 	StreamOptions,
 	TranscriptContext,
 } from "../types.ts";
-import { formatProviderError, normalizeProviderError } from "../utils/error-body.ts";
+import { createEmptyAssistantMessage } from "../types.ts";
+import {
+	formatProviderError,
+	NO_FINISH_REASON,
+	normalizeProviderError,
+	requireApiKey,
+} from "../utils/error-body.ts";
 import { ReplyStream } from "../utils/event-stream.ts";
-import { getGamaUserAgent } from "../utils/gama-user-agent.ts";
-import { providerHeadersToRecord } from "../utils/headers.ts";
 import { appendSystemUpdatesAsUser } from "../utils/transcript.ts";
 import {
-	resolveGoogleBudget,
-	resolveGoogleThinkingLevel,
+	buildGoogleHeaders,
+	CUSTOM_FETCH_MESSAGE,
+	GOOGLE_SINGLE_ATTEMPT,
+	googleThinkingOptions,
 	retryGoogleRequest,
-	toGoogleThinkingLevel,
-	usesGoogleThinkingLevel,
 } from "./google-shared.ts";
 import {
 	buildGoogleParams,
@@ -28,7 +32,10 @@ import {
 	resolveTimeoutMs,
 	stripBlockIndexes,
 } from "./google-stream.ts";
+import { failStream } from "./shared-stream.ts";
 import { buildBaseOptions } from "./simple-options.ts";
+
+// PUBLIC SURFACE --------------------------------------------------------------
 
 export interface GoogleOptions extends StreamOptions {
 	toolChoice?: "auto" | "none" | "any";
@@ -39,6 +46,8 @@ export interface GoogleOptions extends StreamOptions {
 	};
 }
 
+// http options
+
 interface HttpOptions {
 	baseUrl?: string;
 	apiVersion?: string;
@@ -47,7 +56,7 @@ interface HttpOptions {
 	retryOptions?: { attempts?: number };
 }
 
-const GOOGLE_FETCH_MESSAGE = "Custom fetch unsupported";
+// CLIENT SETUP ----------------------------------------------------------------
 
 function createClient(
 	model: Model<"google-generative-ai">,
@@ -55,23 +64,25 @@ function createClient(
 	optionsHeaders?: ProviderHeaders,
 	timeoutMs?: number,
 ): GoogleGenAI {
-	const httpOptions: HttpOptions = model.baseUrl ? { baseUrl: model.baseUrl, apiVersion: "" } : {};
+	const httpOptions: HttpOptions = model.baseUrl
+		? { baseUrl: model.baseUrl, apiVersion: "" }
+		: {};
 	const timeout = resolveTimeoutMs(timeoutMs);
 	if (timeout !== undefined) httpOptions.timeout = timeout;
-	// Single attempt
-	httpOptions.retryOptions = { attempts: 1 };
-	const headers = providerHeadersToRecord({
-		"User-Agent": getGamaUserAgent(),
-		...model.headers,
-		...optionsHeaders,
-	});
+	httpOptions.retryOptions = { attempts: GOOGLE_SINGLE_ATTEMPT };
+	const headers = buildGoogleHeaders(model, optionsHeaders);
 
 	if (headers) httpOptions.headers = headers;
 
 	const hasOptions = Object.keys(httpOptions).length > 0;
 
-	return new GoogleGenAI({ apiKey, httpOptions: hasOptions ? httpOptions : undefined });
+	return new GoogleGenAI({
+		apiKey,
+		httpOptions: hasOptions ? httpOptions : undefined,
+	});
 }
+
+// API -------------------------------------------------------------------------
 
 export const stream: StreamFunction<"google-generative-ai", GoogleOptions> = (
 	model: Model<"google-generative-ai">,
@@ -82,38 +93,27 @@ export const stream: StreamFunction<"google-generative-ai", GoogleOptions> = (
 	const transcript = appendSystemUpdatesAsUser(context);
 
 	void (async () => {
-		const output: AssistantMessage = {
-			role: "assistant",
-			content: [],
-			api: "google-generative-ai",
-			provider: model.provider,
-			model: model.id,
-			usage: {
-				input: 0,
-				output: 0,
-				cacheRead: 0,
-				cacheWrite: 0,
-				totalTokens: 0,
-				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-			},
-			stopReason: "pending",
-			timestamp: Date.now(),
-		};
+		const output = createEmptyAssistantMessage(model);
 
 		try {
 			const customFetch = options?.fetch;
 			if (customFetch && customFetch !== globalThis.fetch) {
-				throw new Error(GOOGLE_FETCH_MESSAGE);
+				throw new Error(CUSTOM_FETCH_MESSAGE);
 			}
 
-			const apiKey = options?.apiKey;
-			if (!apiKey) throw new Error(`No API key: ${model.provider}`);
+			const apiKey = requireApiKey(model.provider, options?.apiKey);
 
-			const client = createClient(model, apiKey, options?.headers, options?.timeoutMs);
+			const client = createClient(
+				model,
+				apiKey,
+				options?.headers,
+				options?.timeoutMs,
+			);
 			let params = buildGoogleParams(model, transcript, options);
 
 			const nextParams = await options?.onPayload?.(params, model);
-			if (nextParams !== undefined) params = nextParams as GenerateContentParameters;
+			if (nextParams !== undefined)
+				params = nextParams as GenerateContentParameters;
 
 			const googleStream = await retryGoogleRequest(
 				() => client.models.generateContentStream(params),
@@ -126,52 +126,45 @@ export const stream: StreamFunction<"google-generative-ai", GoogleOptions> = (
 				output,
 				model,
 				options,
-				pendingMessage: "No finish reason",
+				pendingMessage: NO_FINISH_REASON,
 			});
 		} catch (error) {
 			stripBlockIndexes(output);
-			output.stopReason = options?.signal?.aborted ? "aborted" : "error";
-			output.errorMessage = formatProviderError(normalizeProviderError(error));
-
-			stream.push({ type: "error", reason: output.stopReason, error: output });
-			stream.end();
+			failStream(
+				stream,
+				output,
+				formatProviderError(normalizeProviderError(error)),
+				options?.signal,
+			);
 		}
 	})();
 
 	return stream;
 };
 
-export const streamSimple: StreamFunction<"google-generative-ai", SimpleStreamOptions> = (
+export const streamSimple: StreamFunction<
+	"google-generative-ai",
+	SimpleStreamOptions
+> = (
 	model: Model<"google-generative-ai">,
 	context: TranscriptContext,
 	options?: SimpleStreamOptions,
 ): ReplyStream => {
-	const apiKey = options?.apiKey;
-	if (!apiKey) throw new Error(`No API key: ${model.provider}`);
+	const apiKey = requireApiKey(model.provider, options?.apiKey);
 
 	const base = {
 		...buildBaseOptions(model, context, options, apiKey),
 		toolChoice: options?.toolChoice,
 	} satisfies GoogleOptions;
+	const thinking = googleThinkingOptions(
+		model,
+		options?.reasoning,
+		options?.thinkingBudgets,
+	);
 
-	if (!options?.reasoning) {
+	if (!thinking) {
 		return stream(model, context, { ...base, thinking: { enabled: false } });
 	}
 
-	const clamped = clampThinkingLevel(model, options.reasoning);
-	if (clamped === "off") {
-		return stream(model, context, { ...base, thinking: { enabled: false } });
-	}
-
-	const level = resolveGoogleThinkingLevel(model, clamped);
-	if (usesGoogleThinkingLevel(model)) {
-		return stream(model, context, {
-			...base,
-			thinking: { enabled: true, level: toGoogleThinkingLevel(level) },
-		});
-	}
-
-	const budgetTokens = resolveGoogleBudget(model.id, level, options.thinkingBudgets);
-
-	return stream(model, context, { ...base, thinking: { enabled: true, budgetTokens } });
+	return stream(model, context, { ...base, thinking });
 };

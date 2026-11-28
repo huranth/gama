@@ -1,3 +1,5 @@
+// GOOGLE SHARED ---------------------------------------------------------------
+
 import {
 	type Content,
 	FinishReason,
@@ -12,6 +14,7 @@ import type {
 	GoogleApiThinkingLevel,
 	ImageContent,
 	Model,
+	ProviderHeaders,
 	ResolvedGoogleThinkingLevel,
 	StopReason,
 	StreamOptions,
@@ -24,26 +27,58 @@ import type {
 	TranscriptContext,
 	UserMessage,
 } from "../types.ts";
+import { getGamaUserAgent } from "../utils/gama-user-agent.ts";
+import { providerHeadersToRecord } from "../utils/headers.ts";
 import { retryProviderRequest } from "../utils/provider-retry.ts";
 import { sanitizeSurrogates } from "../utils/sanitize-unicode.ts";
-import { appendSystemUpdatesAsUser, withoutInitialSystemMessage } from "../utils/transcript.ts";
+import { ATTACHED_IMAGE_TEXT } from "../utils/text.ts";
+import { normalizeToolCallId } from "../utils/tool-call-id.ts";
+import {
+	appendSystemUpdatesAsUser,
+	withoutInitialSystemMessage,
+} from "../utils/transcript.ts";
 import {
 	getJsonSchemaToolParameters,
 	resolveJsonSchemaStrictSampling,
 } from "./constrained-sampling.ts";
 import { transformMessages } from "./transform-messages.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 type GoogleApiType = "google-generative-ai" | "google-vertex";
 
-export type { GoogleApiThinkingLevel, ResolvedGoogleThinkingLevel } from "../types.ts";
+export type {
+	GoogleApiThinkingLevel,
+	ResolvedGoogleThinkingLevel,
+} from "../types.ts";
+
+// budget entry
 
 interface GoogleBudgetEntry {
 	match: string;
 	budgets: Record<ResolvedGoogleThinkingLevel, number>;
 }
 
-const GOOGLE_SDK_THINKING_LEVEL_MAP: Record<GoogleApiThinkingLevel, GoogleSdkThinkingLevel> = {
-	THINKING_LEVEL_UNSPECIFIED: GoogleSdkThinkingLevel.THINKING_LEVEL_UNSPECIFIED,
+// CONSTANTS -------------------------------------------------------------------
+
+export const CUSTOM_FETCH_MESSAGE = "Custom fetch unsupported";
+
+export const GOOGLE_SINGLE_ATTEMPT = 1;
+
+// thinking config
+
+export interface GoogleThinking {
+	enabled: true;
+	budgetTokens?: number;
+	level?: GoogleApiThinkingLevel;
+}
+
+const GOOGLE_SDK_THINKING_LEVEL_MAP: Record<
+	GoogleApiThinkingLevel,
+	GoogleSdkThinkingLevel
+> = {
+	THINKING_LEVEL_UNSPECIFIED:
+		GoogleSdkThinkingLevel.THINKING_LEVEL_UNSPECIFIED,
 	MINIMAL: GoogleSdkThinkingLevel.MINIMAL,
 	LOW: GoogleSdkThinkingLevel.LOW,
 	MEDIUM: GoogleSdkThinkingLevel.MEDIUM,
@@ -51,9 +86,18 @@ const GOOGLE_SDK_THINKING_LEVEL_MAP: Record<GoogleApiThinkingLevel, GoogleSdkThi
 };
 
 const GOOGLE_BUDGETS: GoogleBudgetEntry[] = [
-	{ match: "2.5-pro", budgets: { minimal: 128, low: 2048, medium: 8192, high: 32768 } },
-	{ match: "2.5-flash-lite", budgets: { minimal: 512, low: 2048, medium: 8192, high: 24576 } },
-	{ match: "2.5-flash", budgets: { minimal: 128, low: 2048, medium: 8192, high: 24576 } },
+	{
+		match: "2.5-pro",
+		budgets: { minimal: 128, low: 2048, medium: 8192, high: 32768 },
+	},
+	{
+		match: "2.5-flash-lite",
+		budgets: { minimal: 512, low: 2048, medium: 8192, high: 24576 },
+	},
+	{
+		match: "2.5-flash",
+		budgets: { minimal: 128, low: 2048, medium: 8192, high: 24576 },
+	},
 ];
 
 const base64SignaturePattern = /^[A-Za-z0-9+/]+={0,2}$/;
@@ -69,19 +113,31 @@ const JSON_SCHEMA_META_DECLARATIONS = new Set([
 	"definitions",
 ]);
 
+// INTERNALS -------------------------------------------------------------------
+
 function isBlank(text: string | undefined): boolean {
 	if (!text) return true;
 
 	return text.trim() === "";
 }
 
-export function toGoogleSdkThinkingLevel(level: GoogleApiThinkingLevel): GoogleSdkThinkingLevel {
+// thinking level
+
+export function toGoogleSdkThinkingLevel(
+	level: GoogleApiThinkingLevel,
+): GoogleSdkThinkingLevel {
 	return GOOGLE_SDK_THINKING_LEVEL_MAP[level];
 }
 
-export function isThinkingPart(part: Pick<Part, "thought" | "thoughtSignature">): boolean {
+// thinking part
+
+export function isThinkingPart(
+	part: Pick<Part, "thought" | "thoughtSignature">,
+): boolean {
 	return part.thought === true;
 }
+
+// thought signature
 
 export function retainThoughtSignature(
 	existing: string | undefined,
@@ -92,6 +148,8 @@ export function retainThoughtSignature(
 	return existing;
 }
 
+// major version
+
 function getGeminiMajorVersion(modelId: string): number | undefined {
 	const match = modelId.toLowerCase().match(/^gemini(?:-live)?-(\d+)/);
 	if (!match) return undefined;
@@ -99,12 +157,16 @@ function getGeminiMajorVersion(modelId: string): number | undefined {
 	return Number.parseInt(match[1], 10);
 }
 
+// GUARDS ----------------------------------------------------------------------
+
 function isValidThoughtSignature(signature: string | undefined): boolean {
 	if (!signature) return false;
 	if (signature.length % 4 !== 0) return false;
 
 	return base64SignaturePattern.test(signature);
 }
+
+// thought signature
 
 function resolveThoughtSignature(
 	isSameProviderAndModel: boolean,
@@ -116,12 +178,16 @@ function resolveThoughtSignature(
 	return signature;
 }
 
+// function response
+
 function supportsMultimodalFunctionResponse(modelId: string): boolean {
 	const majorVersion = getGeminiMajorVersion(modelId);
 	if (majorVersion === undefined) return true;
 
 	return majorVersion >= 3;
 }
+
+// tool sampling
 
 export function supportsGoogleStrictToolSampling(modelId: string): boolean {
 	const majorVersion = getGeminiMajorVersion(modelId);
@@ -130,7 +196,13 @@ export function supportsGoogleStrictToolSampling(modelId: string): boolean {
 	return majorVersion >= 3;
 }
 
-export function usesGoogleThinkingLevel<T extends GoogleApiType>(model: Model<T>): boolean {
+// thinking level
+
+export function usesGoogleThinkingLevel<T extends GoogleApiType>(
+	model: Model<T>,
+): boolean {
+	if (model.thinkingLevelMode) return model.thinkingLevelMode === "level";
+
 	const id = model.id.toLowerCase();
 	const isGemini3LevelModel = /gemini-3(?:\.\d+)?-(?:pro|flash)/.test(id);
 	const isGemma4 = /gemma-?4/.test(id);
@@ -143,6 +215,8 @@ export function usesGoogleThinkingLevel<T extends GoogleApiType>(model: Model<T>
 	);
 }
 
+// SETUP -----------------------------------------------------------------------
+
 export function requiresToolCallId(modelId: string): boolean {
 	const majorVersion = getGeminiMajorVersion(modelId);
 
@@ -153,12 +227,15 @@ export function requiresToolCallId(modelId: string): boolean {
 	);
 }
 
+// THINKING --------------------------------------------------------------------
+
 export function resolveGoogleThinkingLevel<T extends GoogleApiType>(
 	model: Model<T>,
 	level: ThinkingLevel,
 ): ResolvedGoogleThinkingLevel {
 	const mapped = model.thinkingLevelMap?.[level];
-	const resolvedLevel = typeof mapped === "string" ? mapped.toLowerCase() : level;
+	const resolvedLevel =
+		typeof mapped === "string" ? mapped.toLowerCase() : level;
 
 	switch (resolvedLevel) {
 		case "minimal":
@@ -171,7 +248,11 @@ export function resolveGoogleThinkingLevel<T extends GoogleApiType>(
 	}
 }
 
-export function toGoogleThinkingLevel(level: ResolvedGoogleThinkingLevel): GoogleApiThinkingLevel {
+// thinking level
+
+export function toGoogleThinkingLevel(
+	level: ResolvedGoogleThinkingLevel,
+): GoogleApiThinkingLevel {
 	switch (level) {
 		case "minimal":
 			return "MINIMAL";
@@ -184,6 +265,8 @@ export function toGoogleThinkingLevel(level: ResolvedGoogleThinkingLevel): Googl
 	}
 }
 
+// thinking config
+
 export function getDisabledGoogleThinkingConfig<T extends GoogleApiType>(
 	model: Model<T>,
 ): ThinkingConfig {
@@ -191,7 +274,6 @@ export function getDisabledGoogleThinkingConfig<T extends GoogleApiType>(
 
 	const fallback = clampThinkingLevel(model, "off");
 	if (fallback === "off") {
-		// Gemini 3
 		return { thinkingLevel: GoogleSdkThinkingLevel.MINIMAL };
 	}
 
@@ -200,6 +282,30 @@ export function getDisabledGoogleThinkingConfig<T extends GoogleApiType>(
 
 	return { thinkingLevel: toGoogleSdkThinkingLevel(apiLevel) };
 }
+
+// simple thinking
+
+export function googleThinkingOptions<T extends GoogleApiType>(
+	model: Model<T>,
+	reasoning: ThinkingLevel | undefined,
+	customBudgets?: ThinkingBudgets,
+): GoogleThinking | undefined {
+	if (!reasoning) return undefined;
+
+	const clamped = clampThinkingLevel(model, reasoning);
+	if (clamped === "off") return undefined;
+
+	const level = resolveGoogleThinkingLevel(model, clamped);
+	if (usesGoogleThinkingLevel(model)) {
+		return { enabled: true, level: toGoogleThinkingLevel(level) };
+	}
+
+	const budgetTokens = resolveGoogleBudget(model.id, level, customBudgets);
+
+	return { enabled: true, budgetTokens };
+}
+
+// google budget
 
 export function resolveGoogleBudget(
 	modelId: string,
@@ -214,6 +320,8 @@ export function resolveGoogleBudget(
 
 	return entry.budgets[level];
 }
+
+// TOOLS AND MESSAGES ----------------------------------------------------------
 
 export function convertTools(
 	tools: Tool[],
@@ -235,6 +343,21 @@ export function convertTools(
 	return [{ functionDeclarations }];
 }
 
+// headers
+
+export function buildGoogleHeaders(
+	model: Model<GoogleApiType>,
+	optionsHeaders?: ProviderHeaders,
+): Record<string, string> | undefined {
+	return providerHeadersToRecord({
+		"User-Agent": getGamaUserAgent(),
+		...model.headers,
+		...optionsHeaders,
+	});
+}
+
+// tool choice
+
 export function mapToolChoice(choice: string): FunctionCallingConfigMode {
 	switch (choice) {
 		case "auto":
@@ -248,13 +371,16 @@ export function mapToolChoice(choice: string): FunctionCallingConfigMode {
 	}
 }
 
+// calling mode
+
 export function resolveGoogleFunctionCallingMode(
 	tools: Tool[],
 	toolChoice: string | undefined,
 	supportsStrictMode: boolean,
 ): FunctionCallingConfigMode | undefined {
 	const useStrictMode = tools.some(
-		(tool) => resolveJsonSchemaStrictSampling(tool, supportsStrictMode) === true,
+		(tool) =>
+			resolveJsonSchemaStrictSampling(tool, supportsStrictMode) === true,
 	);
 
 	if (toolChoice === "none" || toolChoice === "any") {
@@ -265,6 +391,8 @@ export function resolveGoogleFunctionCallingMode(
 
 	return toolChoice ? mapToolChoice(toolChoice) : undefined;
 }
+
+// map reason
 
 export function mapStopReason(reason: FinishReason): StopReason {
 	switch (reason) {
@@ -297,6 +425,8 @@ export function mapStopReason(reason: FinishReason): StopReason {
 	}
 }
 
+// for api
+
 function sanitizeForOpenApi(schema: unknown): unknown {
 	if (Array.isArray(schema)) return schema.map(sanitizeForOpenApi);
 	if (typeof schema !== "object" || schema === null) return schema;
@@ -310,16 +440,23 @@ function sanitizeForOpenApi(schema: unknown): unknown {
 	return result;
 }
 
+// RENDER ----------------------------------------------------------------------
+
 export function convertMessages<T extends GoogleApiType>(
 	model: Model<T>,
 	context: TranscriptContext,
 ): Content[] {
-	const conversation = withoutInitialSystemMessage(appendSystemUpdatesAsUser(context).messages);
+	const conversation = withoutInitialSystemMessage(
+		appendSystemUpdatesAsUser(context).messages,
+	);
 	const contents: Content[] = [];
-	// Parallel turn
 	const deferredImageTurns: Content[] = [];
 
-	for (const message of transformMessages(conversation, model, toolCallIdNormalizer(model))) {
+	for (const message of transformMessages(
+		conversation,
+		model,
+		toolCallIdNormalizer(model),
+	)) {
 		if (message.role === "toolResult") {
 			pushToolResult(contents, model, message, deferredImageTurns);
 			continue;
@@ -327,7 +464,8 @@ export function convertMessages<T extends GoogleApiType>(
 
 		contents.push(...deferredImageTurns.splice(0));
 		if (message.role === "user") pushUserContent(contents, message);
-		else if (message.role === "assistant") pushAssistantContent(contents, model, message);
+		else if (message.role === "assistant")
+			pushAssistantContent(contents, model, message);
 	}
 
 	contents.push(...deferredImageTurns);
@@ -335,15 +473,24 @@ export function convertMessages<T extends GoogleApiType>(
 	return contents;
 }
 
-function toolCallIdNormalizer<T extends GoogleApiType>(model: Model<T>): (id: string) => string {
+// id normalizer
+
+function toolCallIdNormalizer<T extends GoogleApiType>(
+	model: Model<T>,
+): (id: string) => string {
 	if (!requiresToolCallId(model.id)) return (id) => id;
 
-	return (id) => id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
+	return normalizeToolCallId;
 }
+
+// user content
 
 function pushUserContent(contents: Content[], message: UserMessage): void {
 	if (typeof message.content === "string") {
-		contents.push({ role: "user", parts: [{ text: sanitizeSurrogates(message.content) }] });
+		contents.push({
+			role: "user",
+			parts: [{ text: sanitizeSurrogates(message.content) }],
+		});
 
 		return;
 	}
@@ -361,17 +508,23 @@ function pushUserContent(contents: Content[], message: UserMessage): void {
 	contents.push({ role: "user", parts });
 }
 
+// assistant content
+
 function pushAssistantContent<T extends GoogleApiType>(
 	contents: Content[],
 	model: Model<T>,
 	message: AssistantMessage,
 ): void {
 	const parts: Part[] = [];
-	const isSameProviderAndModel = message.provider === model.provider && message.model === model.id;
+	const isSameProviderAndModel =
+		message.provider === model.provider && message.model === model.id;
 
 	for (const block of message.content) {
 		if (block.type === "text") {
-			const signature = resolveThoughtSignature(isSameProviderAndModel, block.textSignature);
+			const signature = resolveThoughtSignature(
+				isSameProviderAndModel,
+				block.textSignature,
+			);
 			if (isBlank(block.text) && !signature) continue;
 
 			parts.push({
@@ -381,11 +534,18 @@ function pushAssistantContent<T extends GoogleApiType>(
 		} else if (block.type === "thinking") {
 			pushThinkingPart(parts, block, isSameProviderAndModel);
 		} else if (block.type === "toolCall") {
-			const signature = resolveThoughtSignature(isSameProviderAndModel, block.thoughtSignature);
+			const signature = resolveThoughtSignature(
+				isSameProviderAndModel,
+				block.thoughtSignature,
+			);
 			const id = requiresToolCallId(model.id) ? { id: block.id } : {};
 
 			parts.push({
-				functionCall: { name: block.name, args: block.arguments ?? {}, ...id },
+				functionCall: {
+					name: block.name,
+					args: block.arguments ?? {},
+					...id,
+				},
 				...(signature && { thoughtSignature: signature }),
 			});
 		}
@@ -396,12 +556,13 @@ function pushAssistantContent<T extends GoogleApiType>(
 	contents.push({ role: "model", parts });
 }
 
+// thinking part
+
 function pushThinkingPart(
 	parts: Part[],
 	block: ThinkingContent,
 	isSameProviderAndModel: boolean,
 ): void {
-	// Plain text
 	if (!isSameProviderAndModel) {
 		if (isBlank(block.thinking)) return;
 
@@ -410,7 +571,10 @@ function pushThinkingPart(
 		return;
 	}
 
-	const signature = resolveThoughtSignature(isSameProviderAndModel, block.thinkingSignature);
+	const signature = resolveThoughtSignature(
+		isSameProviderAndModel,
+		block.thinkingSignature,
+	);
 	if (isBlank(block.thinking) && !signature) return;
 
 	parts.push({
@@ -420,17 +584,25 @@ function pushThinkingPart(
 	});
 }
 
-function functionResponseValue(hasText: boolean, text: string, hasImages: boolean): string {
+// PUBLIC API ------------------------------------------------------------------
+
+function functionResponseValue(
+	hasText: boolean,
+	text: string,
+	hasImages: boolean,
+): string {
 	if (hasText) {
 		return sanitizeSurrogates(text);
 	}
 
 	if (hasImages) {
-		return "(see attached image)";
+		return ATTACHED_IMAGE_TEXT;
 	}
 
 	return "";
 }
+
+// tool result
 
 function pushToolResult<T extends GoogleApiType>(
 	contents: Content[],
@@ -470,6 +642,8 @@ function pushToolResult<T extends GoogleApiType>(
 	}
 }
 
+// tool result
+
 function attachToolResult(contents: Content[], part: Part): void {
 	const last = contents[contents.length - 1];
 	const parts = last?.role === "user" ? last.parts : undefined;
@@ -483,6 +657,8 @@ function attachToolResult(contents: Content[], part: Part): void {
 	contents.push({ role: "user", parts: [part] });
 }
 
+// image parts
+
 function toImageParts<T extends GoogleApiType>(
 	model: Model<T>,
 	message: ToolResultMessage,
@@ -491,8 +667,12 @@ function toImageParts<T extends GoogleApiType>(
 
 	return message.content
 		.filter((part): part is ImageContent => part.type === "image")
-		.map((part) => ({ inlineData: { mimeType: part.mimeType, data: part.data } }));
+		.map((part) => ({
+			inlineData: { mimeType: part.mimeType, data: part.data },
+		}));
 }
+
+// RETRIES ---------------------------------------------------------------------
 
 export function retryGoogleRequest<T>(
 	request: () => Promise<T>,
@@ -503,7 +683,11 @@ export function retryGoogleRequest<T>(
 			try {
 				return await request();
 			} catch (error) {
-				if (error instanceof Error && "status" in error && !("headers" in error)) {
+				if (
+					error instanceof Error &&
+					"status" in error &&
+					!("headers" in error)
+				) {
 					(error as { headers?: Headers }).headers = undefined;
 				}
 
