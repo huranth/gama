@@ -1,3 +1,5 @@
+// OPENROUTER IMAGES -----------------------------------------------------------
+
 import OpenAI from "openai";
 import type {
 	ChatCompletion,
@@ -6,6 +8,7 @@ import type {
 	ChatCompletionContentPartText,
 	ChatCompletionCreateParamsNonStreaming,
 } from "openai/resources/chat/completions.js";
+import { calculateCost } from "../registry.ts";
 import type {
 	AssistantImages,
 	ImageApi,
@@ -22,36 +25,55 @@ import {
 	formatProviderError,
 	MAX_PROVIDER_ERROR_BODY_CHARS,
 	normalizeProviderError,
+	requireApiKey,
 	safeJsonStringify,
 	truncateErrorText,
 } from "../utils/error-body.ts";
 import { headersToRecord, providerHeadersToRecord } from "../utils/headers.ts";
 import { retryProviderRequest } from "../utils/provider-retry.ts";
 import { sanitizeSurrogates } from "../utils/sanitize-unicode.ts";
+import { toDataUrl } from "../utils/text.ts";
+import { buildRequestOptions } from "./shared-stream.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const DATA_URL_PATTERN = /^data:([^;]+);base64,(.+)$/;
 
-const PER_MILLION = 1_000_000;
+// TYPES -----------------------------------------------------------------------
 
 interface OpenRouterGeneratedImage {
 	image_url?: string | { url?: string };
 }
 
-type OpenRouterImageGenerationMessage = ChatCompletion["choices"][number]["message"] & {
-	images?: OpenRouterGeneratedImage[];
-};
+// generation message
+
+type OpenRouterImageGenerationMessage =
+	ChatCompletion["choices"][number]["message"] & {
+		images?: OpenRouterGeneratedImage[];
+	};
+
+// generation choice
 
 type OpenRouterImageGenerationChoice = ChatCompletion["choices"][number] & {
 	message: OpenRouterImageGenerationMessage;
 };
 
+// generation response
+
 type OpenRouterImageGenerationResponse = ChatCompletion & {
 	choices: OpenRouterImageGenerationChoice[];
 };
 
-type OpenRouterImagesCreateParams = Omit<ChatCompletionCreateParamsNonStreaming, "modalities"> & {
+// images params
+
+type OpenRouterImagesCreateParams = Omit<
+	ChatCompletionCreateParamsNonStreaming,
+	"modalities"
+> & {
 	modalities: Array<"image" | "text">;
 };
+
+// PARSE -----------------------------------------------------------------------
 
 function createClient(
 	model: ImageModel<ImageApi>,
@@ -64,11 +86,18 @@ function createClient(
 		baseURL: model.baseUrl,
 		dangerouslyAllowBrowser: true,
 		fetch,
-		defaultHeaders: providerHeadersToRecord({ ...model.headers, ...optionsHeaders }),
+		defaultHeaders: providerHeadersToRecord({
+			...model.headers,
+			...optionsHeaders,
+		}),
 	});
 }
 
-function toContentPart(item: TextContent | ImageContent): ChatCompletionContentPart {
+// content part
+
+function toContentPart(
+	item: TextContent | ImageContent,
+): ChatCompletionContentPart {
 	if (item.type === "text") {
 		return {
 			type: "text",
@@ -79,10 +108,12 @@ function toContentPart(item: TextContent | ImageContent): ChatCompletionContentP
 	return {
 		type: "image_url",
 		image_url: {
-			url: `data:${item.mimeType};base64,${item.data}`,
+			url: toDataUrl(item.mimeType, item.data),
 		},
 	} satisfies ChatCompletionContentPartImage;
 }
+
+// build params
 
 function buildParams(
 	model: ImageModel<ImageApi>,
@@ -103,11 +134,18 @@ function buildParams(
 	};
 }
 
-function parseGeneratedImages(images: OpenRouterGeneratedImage[] | undefined): ImageContent[] {
+// generated images
+
+function parseGeneratedImages(
+	images: OpenRouterGeneratedImage[] | undefined,
+): ImageContent[] {
 	const result: ImageContent[] = [];
 
 	for (const image of images ?? []) {
-		const url = typeof image.image_url === "string" ? image.image_url : image.image_url?.url;
+		const url =
+			typeof image.image_url === "string"
+				? image.image_url
+				: image.image_url?.url;
 		if (!url?.startsWith("data:")) continue;
 
 		const matches = url.match(DATA_URL_PATTERN);
@@ -123,26 +161,35 @@ function parseGeneratedImages(images: OpenRouterGeneratedImage[] | undefined): I
 	return result;
 }
 
+// describe payload
+
 function describePayload(value: unknown): string {
-	return truncateErrorText(safeJsonStringify(value), MAX_PROVIDER_ERROR_BODY_CHARS);
+	return truncateErrorText(
+		safeJsonStringify(value),
+		MAX_PROVIDER_ERROR_BODY_CHARS,
+	);
 }
+
+// parse usage
 
 function parseUsage(
 	rawUsage: {
 		prompt_tokens?: number;
 		completion_tokens?: number;
-		prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number };
+		prompt_tokens_details?: {
+			cached_tokens?: number;
+			cache_write_tokens?: number;
+		};
 	},
 	model: ImageModel<ImageApi>,
 ): Usage {
 	const promptTokens = rawUsage.prompt_tokens || 0;
-	const reportedCachedTokens = rawUsage.prompt_tokens_details?.cached_tokens || 0;
-	const cacheWriteTokens = rawUsage.prompt_tokens_details?.cache_write_tokens || 0;
+	const reportedCachedTokens =
+		rawUsage.prompt_tokens_details?.cached_tokens || 0;
+	const cacheWriteTokens =
+		rawUsage.prompt_tokens_details?.cache_write_tokens || 0;
 
-	const cacheReadTokens =
-		cacheWriteTokens > 0
-			? Math.max(0, reportedCachedTokens - cacheWriteTokens)
-			: reportedCachedTokens;
+	const cacheReadTokens = reportedCachedTokens;
 
 	const input = Math.max(0, promptTokens - cacheReadTokens - cacheWriteTokens);
 	const output = rawUsage.completion_tokens || 0;
@@ -153,20 +200,15 @@ function parseUsage(
 		cacheRead: cacheReadTokens,
 		cacheWrite: cacheWriteTokens,
 		totalTokens: input + output + cacheReadTokens + cacheWriteTokens,
-		cost: {
-			input: (model.cost.input / PER_MILLION) * input,
-			output: (model.cost.output / PER_MILLION) * output,
-			cacheRead: (model.cost.cacheRead / PER_MILLION) * cacheReadTokens,
-			cacheWrite: (model.cost.cacheWrite / PER_MILLION) * cacheWriteTokens,
-			total: 0,
-		},
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 	};
 
-	usage.cost.total =
-		usage.cost.input + usage.cost.output + usage.cost.cacheRead + usage.cost.cacheWrite;
+	calculateCost(model, usage);
 
 	return usage;
 }
+
+// PARTS -----------------------------------------------------------------------
 
 export const generateImages: ImagesFunction<ImagesOptions> = async (
 	model: ImageModel<ImageApi>,
@@ -183,45 +225,55 @@ export const generateImages: ImagesFunction<ImagesOptions> = async (
 	};
 
 	try {
-		const apiKey = options?.apiKey;
-		if (!apiKey) throw new Error(`No API key: ${model.provider}`);
+		const apiKey = requireApiKey(model.provider, options?.apiKey);
 
-		const client = createClient(model, apiKey, options?.headers, options?.fetch);
+		const client = createClient(
+			model,
+			apiKey,
+			options?.headers,
+			options?.fetch,
+		);
 		let params = buildParams(model, context);
 		const nextParams = await options?.onPayload?.(params, model);
 		if (nextParams !== undefined) params = nextParams as typeof params;
 
-		const requestOptions = {
-			...(options?.signal ? { signal: options.signal } : {}),
-			...(options?.timeoutMs !== undefined ? { timeout: options.timeoutMs } : {}),
-			maxRetries: 0,
-		};
-		const { data: response, response: rawResponse } = await retryProviderRequest(
-			() =>
-				client.chat.completions
-					.create(params as unknown as ChatCompletionCreateParamsNonStreaming, requestOptions)
-					.withResponse(),
-			{
-				maxRetries: options?.maxRetries,
-				maxRetryDelayMs: options?.maxRetryDelayMs,
-				signal: options?.signal,
-			},
-		);
+		const requestOptions = buildRequestOptions(options);
+		const { data: response, response: rawResponse } =
+			await retryProviderRequest(
+				() =>
+					client.chat.completions
+						.create(
+							params as unknown as ChatCompletionCreateParamsNonStreaming,
+							requestOptions,
+						)
+						.withResponse(),
+				{
+					maxRetries: options?.maxRetries,
+					maxRetryDelayMs: options?.maxRetryDelayMs,
+					signal: options?.signal,
+				},
+			);
 		await options?.onResponse?.(
-			{ status: rawResponse.status, headers: headersToRecord(rawResponse.headers) },
+			{
+				status: rawResponse.status,
+				headers: headersToRecord(rawResponse.headers),
+			},
 			model,
 		);
 
 		const imageResponse = response as OpenRouterImageGenerationResponse;
 		output.responseId = imageResponse.id;
-		if (imageResponse.usage) output.usage = parseUsage(imageResponse.usage, model);
+		if (imageResponse.usage)
+			output.usage = parseUsage(imageResponse.usage, model);
 
 		const choice = imageResponse.choices?.[0];
 		if (!choice) throw new Error("No image returned");
 
 		const images = parseGeneratedImages(choice.message.images);
 		if (images.length === 0) {
-			throw new Error(`No image data in response: ${describePayload(choice.message.images)}`, {
+			const payload = describePayload(choice.message.images);
+
+			throw new Error(`No image data in response: ${payload}`, {
 				cause: choice.message.images,
 			});
 		}

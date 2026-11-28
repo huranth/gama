@@ -1,3 +1,5 @@
+// SYSTEM ONE ------------------------------------------------------------------
+
 import { calculateCost } from "../registry.ts";
 import type {
 	ClassifierAnswer,
@@ -10,52 +12,42 @@ import type {
 	ProviderHeaders,
 	Usage,
 } from "../types.ts";
-import { formatProviderError, normalizeProviderError } from "../utils/error-body.ts";
+import {
+	formatProviderError,
+	httpError,
+	normalizeProviderError,
+	requireApiKey,
+	timeoutError,
+} from "../utils/error-body.ts";
 import { headersToRecord, providerHeadersToRecord } from "../utils/headers.ts";
 import { retryProviderRequest } from "../utils/provider-retry.ts";
 import { isRecord } from "../utils/record.ts";
 
 export { isRecord };
 
+// CONTRACT --------------------------------------------------------------------
+
 export interface SystemOneWireRequest {
 	state: ClassifierContext["state"];
 	questions: Record<string, unknown>;
 }
 
+// one transport
+
 export interface SystemOneTransport {
 	api: ClassifierApi;
 	label: string;
 	url(model: ClassifierModel<ClassifierApi>): URL;
-	payload(model: ClassifierModel<ClassifierApi>, request: SystemOneWireRequest): unknown;
+	payload(
+		model: ClassifierModel<ClassifierApi>,
+		request: SystemOneWireRequest,
+	): unknown;
 	output(body: unknown): Record<string, unknown>;
 }
 
-type SystemOneError = Error & {
-	status?: number;
-	headers?: Headers;
-	body?: string;
-};
+// HELPERS ---------------------------------------------------------------------
 
-function httpError(response: Response, body: string): SystemOneError {
-	const error = new Error(`HTTP error: ${response.status}`) as SystemOneError;
-
-	error.status = response.status;
-	error.headers = response.headers;
-	error.body = body;
-
-	return error;
-}
-
-function timeoutError(timeoutMs: number): SystemOneError {
-	const error = new Error(`Request timed out: ${timeoutMs}ms`) as SystemOneError;
-
-	error.name = "TimeoutError";
-	error.status = undefined;
-	error.headers = undefined;
-	error.body = "";
-
-	return error;
-}
+// combine signals
 
 function combineSignals(
 	signal: AbortSignal | undefined,
@@ -66,11 +58,15 @@ function combineSignals(
 	return signal ?? timeoutSignal;
 }
 
+// wire question
+
 function wireQuestion(question: ClassifierQuestion): unknown {
 	if (question.type !== "bool") return question;
 
 	return { ...question, type: "noul" };
 }
+
+// wire request
 
 function wireRequest(context: ClassifierContext): SystemOneWireRequest {
 	const questions = Object.entries(context.questions).map(([id, question]) => [
@@ -83,6 +79,8 @@ function wireRequest(context: ClassifierContext): SystemOneWireRequest {
 		questions: Object.fromEntries(questions),
 	};
 }
+
+// PARSE -----------------------------------------------------------------------
 
 function requestHeaders(
 	model: ClassifierModel<ClassifierApi>,
@@ -98,6 +96,8 @@ function requestHeaders(
 	return headers ?? {};
 }
 
+// required number
+
 function requiredNumber(label: string, value: unknown, field: string): number {
 	if (typeof value !== "number" || !Number.isFinite(value)) {
 		throw new Error(`Invalid field: ${field} (${label})`);
@@ -106,13 +106,22 @@ function requiredNumber(label: string, value: unknown, field: string): number {
 	return value;
 }
 
+// token count
+
 function tokenCount(value: unknown): number {
-	if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return 0;
+	if (typeof value !== "number" || !Number.isFinite(value) || value <= 0)
+		return 0;
 
 	return value;
 }
 
-function probabilities(label: string, value: unknown, id: string): Record<string, number> {
+// probabilities
+
+function probabilities(
+	label: string,
+	value: unknown,
+	id: string,
+): Record<string, number> {
 	if (!isRecord(value)) throw new Error(`Invalid probabilities: ${id}`);
 
 	const entries = Object.entries(value).map(([key, probability]) => [
@@ -123,10 +132,16 @@ function probabilities(label: string, value: unknown, id: string): Record<string
 	return Object.fromEntries(entries);
 }
 
-function parseUsage(value: unknown, model: ClassifierModel<ClassifierApi>): Usage | undefined {
+// parse usage
+
+function parseUsage(
+	value: unknown,
+	model: ClassifierModel<ClassifierApi>,
+): Usage | undefined {
 	if (!isRecord(value)) return undefined;
 
-	const hasTokens = value.input_tokens !== undefined || value.output_tokens !== undefined;
+	const hasTokens =
+		value.input_tokens !== undefined || value.output_tokens !== undefined;
 	if (!hasTokens) return undefined;
 
 	const input = tokenCount(value.input_tokens);
@@ -145,6 +160,8 @@ function parseUsage(value: unknown, model: ClassifierModel<ClassifierApi>): Usag
 	return usage;
 }
 
+// parse answer
+
 function parseAnswer(
 	label: string,
 	id: string,
@@ -162,7 +179,11 @@ function parseAnswer(
 			type: "choice",
 			choice: answer.choice,
 			probabilities: probabilities(label, answer.probabilities, id),
-			confidence: requiredNumber(label, answer.confidence, `confidence for ${id}`),
+			confidence: requiredNumber(
+				label,
+				answer.confidence,
+				`confidence for ${id}`,
+			),
 		};
 	}
 
@@ -174,7 +195,11 @@ function parseAnswer(
 		return {
 			type: "score",
 			score: requiredNumber(label, answer.score, `score for ${id}`),
-			confidence: requiredNumber(label, answer.confidence, `confidence for ${id}`),
+			confidence: requiredNumber(
+				label,
+				answer.confidence,
+				`confidence for ${id}`,
+			),
 		};
 	}
 
@@ -187,6 +212,8 @@ function parseAnswer(
 		probability: requiredNumber(label, answer.noul, `probability for ${id}`),
 	};
 }
+
+// parse answers
 
 function parseAnswers(
 	label: string,
@@ -203,6 +230,8 @@ function parseAnswers(
 
 	return Object.fromEntries(answers);
 }
+
+// send request
 
 async function sendRequest(
 	transport: SystemOneTransport,
@@ -240,6 +269,8 @@ async function sendRequest(
 	}
 }
 
+// request classifier
+
 async function requestClassifier(
 	transport: SystemOneTransport,
 	model: ClassifierModel<ClassifierApi>,
@@ -268,6 +299,8 @@ async function requestClassifier(
 	return transport.output(body);
 }
 
+// CLASSIFICATION --------------------------------------------------------------
+
 export async function classifySystemOne(
 	transport: SystemOneTransport,
 	model: ClassifierModel<ClassifierApi>,
@@ -284,12 +317,18 @@ export async function classifySystemOne(
 	};
 
 	try {
-		if (model.api !== transport.api) throw new Error(`Unsupported classifier API: ${model.api}`);
+		if (model.api !== transport.api)
+			throw new Error(`Unsupported classifier API: ${model.api}`);
 
-		const apiKey = options?.apiKey;
-		if (!apiKey) throw new Error(`No API key: ${model.provider}`);
+		const apiKey = requireApiKey(model.provider, options?.apiKey);
 
-		const result = await requestClassifier(transport, model, context, apiKey, options);
+		const result = await requestClassifier(
+			transport,
+			model,
+			context,
+			apiKey,
+			options,
+		);
 		const usage = parseUsage(result.usage, model);
 		if (usage) output.usage = usage;
 

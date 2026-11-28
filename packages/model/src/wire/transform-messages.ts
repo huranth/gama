@@ -1,3 +1,5 @@
+// TRANSFORM MESSAGES ----------------------------------------------------------
+
 import type {
 	Api,
 	AssistantMessage,
@@ -9,16 +11,26 @@ import type {
 	ToolCall,
 	ToolResultMessage,
 } from "../types.ts";
+import { NON_VISION_IMAGE_TEXT } from "../utils/text.ts";
 
-const NON_VISION_USER_IMAGE_PLACEHOLDER = "(image omitted: model does not support images)";
+// CONSTANTS -------------------------------------------------------------------
 
-const NON_VISION_TOOL_IMAGE_PLACEHOLDER = "(tool image omitted: model does not support images)";
+const NON_VISION_TOOL_IMAGE_PLACEHOLDER =
+	"(tool image omitted: model does not support images)";
+
+const MISSING_TOOL_RESULT_TEXT = "No result provided";
+
+// HELPERS ---------------------------------------------------------------------
 
 function transformMessage<TApi extends Api>(
 	msg: Message,
 	model: Model<TApi>,
 	toolCallIds: Map<string, string>,
-	normalizeToolCallId?: (id: string, model: Model<TApi>, source: AssistantMessage) => string,
+	normalizeToolCallId?: (
+		id: string,
+		model: Model<TApi>,
+		source: AssistantMessage,
+	) => string,
 ): Message {
 	if (msg.role === "system" || msg.role === "user") return msg;
 
@@ -32,7 +44,12 @@ function transformMessage<TApi extends Api>(
 	}
 
 	if (msg.role === "assistant") {
-		const content = transformAssistantContent(msg, model, toolCallIds, normalizeToolCallId);
+		const content = transformAssistantContent(
+			msg,
+			model,
+			toolCallIds,
+			normalizeToolCallId,
+		);
 
 		return { ...msg, content };
 	}
@@ -40,11 +57,17 @@ function transformMessage<TApi extends Api>(
 	return msg;
 }
 
+// assistant content
+
 function transformAssistantContent<TApi extends Api>(
 	message: AssistantMessage,
 	model: Model<TApi>,
 	toolCallIds: Map<string, string>,
-	normalizeToolCallId?: (id: string, model: Model<TApi>, source: AssistantMessage) => string,
+	normalizeToolCallId?: (
+		id: string,
+		model: Model<TApi>,
+		source: AssistantMessage,
+	) => string,
 ): (TextContent | ThinkingContent | ToolCall)[] {
 	const isSameModel = sameModel(message, model);
 	const blocks: (TextContent | ThinkingContent | ToolCall)[] = [];
@@ -71,14 +94,13 @@ function transformAssistantContent<TApi extends Api>(
 				normalizeToolCallId,
 			);
 			blocks.push(next);
-			continue;
 		}
-
-		blocks.push(block);
 	}
 
 	return blocks;
 }
+
+// transform thinking
 
 function transformThinking(
 	block: ThinkingContent,
@@ -94,13 +116,19 @@ function transformThinking(
 	return { type: "text", text: block.thinking };
 }
 
+// tool call
+
 function transformToolCall<TApi extends Api>(
 	toolCall: ToolCall,
 	model: Model<TApi>,
 	source: AssistantMessage,
 	isSameModel: boolean,
 	toolCallIds: Map<string, string>,
-	normalizeToolCallId?: (id: string, model: Model<TApi>, source: AssistantMessage) => string,
+	normalizeToolCallId?: (
+		id: string,
+		model: Model<TApi>,
+		source: AssistantMessage,
+	) => string,
 ): ToolCall {
 	let result = toolCall;
 
@@ -119,11 +147,20 @@ function transformToolCall<TApi extends Api>(
 	return { ...result, id: normalizedId };
 }
 
-function sameModel<TApi extends Api>(message: AssistantMessage, model: Model<TApi>): boolean {
+// same model
+
+function sameModel<TApi extends Api>(
+	message: AssistantMessage,
+	model: Model<TApi>,
+): boolean {
 	return (
-		message.provider === model.provider && message.api === model.api && message.model === model.id
+		message.provider === model.provider &&
+		message.api === model.api &&
+		message.model === model.id
 	);
 }
+
+// images placeholder
 
 function replaceImagesWithPlaceholder(
 	content: (TextContent | ImageContent)[],
@@ -149,6 +186,8 @@ function replaceImagesWithPlaceholder(
 	return result;
 }
 
+// unsupported images
+
 function downgradeUnsupportedImages<TApi extends Api>(
 	messages: Message[],
 	model: Model<TApi>,
@@ -159,7 +198,7 @@ function downgradeUnsupportedImages<TApi extends Api>(
 		if (msg.role === "user" && Array.isArray(msg.content)) {
 			const content = replaceImagesWithPlaceholder(
 				msg.content,
-				NON_VISION_USER_IMAGE_PLACEHOLDER,
+				NON_VISION_IMAGE_TEXT,
 			);
 
 			return { ...msg, content };
@@ -178,6 +217,8 @@ function downgradeUnsupportedImages<TApi extends Api>(
 	});
 }
 
+// tool calls
+
 function dropUnansweredToolCalls(messages: Message[]): Message[] {
 	const result: Message[] = [];
 	const heldSystemMessages: Message[] = [];
@@ -193,7 +234,7 @@ function dropUnansweredToolCalls(messages: Message[]): Message[] {
 				role: "toolResult",
 				toolCallId: call.id,
 				toolName: call.name,
-				content: [{ type: "text", text: "No result provided" }],
+				content: [{ type: "text", text: MISSING_TOOL_RESULT_TEXT }],
 				isError: true,
 				timestamp: Date.now(),
 			} as ToolResultMessage);
@@ -208,9 +249,12 @@ function dropUnansweredToolCalls(messages: Message[]): Message[] {
 	for (const message of messages) {
 		if (message.role === "assistant") {
 			closeToolCalls();
-			if (message.stopReason === "error" || message.stopReason === "aborted") continue;
+			if (message.stopReason === "error" || message.stopReason === "aborted")
+				continue;
 
-			const toolCalls = message.content.filter((block) => block.type === "toolCall");
+			const toolCalls = message.content.filter(
+				(block) => block.type === "toolCall",
+			);
 			if (toolCalls.length > 0) {
 				sawToolCalls = true;
 				pendingToolCalls = toolCalls as ToolCall[];
@@ -250,13 +294,21 @@ function dropUnansweredToolCalls(messages: Message[]): Message[] {
 	return result;
 }
 
+// PARTS -----------------------------------------------------------------------
+
 export function transformMessages<TApi extends Api>(
 	messages: Message[],
 	model: Model<TApi>,
-	normalizeToolCallId?: (id: string, model: Model<TApi>, source: AssistantMessage) => string,
+	normalizeToolCallId?: (
+		id: string,
+		model: Model<TApi>,
+		source: AssistantMessage,
+	) => string,
 ): Message[] {
 	const toolCallIds = new Map<string, string>();
-	const normalized = messages.map((msg) => (msg.content == null ? { ...msg, content: [] } : msg));
+	const normalized = messages.map((msg) =>
+		msg.content == null ? { ...msg, content: [] } : msg,
+	);
 	const imageAware = downgradeUnsupportedImages(normalized, model);
 	const transformed = imageAware.map((msg) =>
 		transformMessage(msg, model, toolCallIds, normalizeToolCallId),

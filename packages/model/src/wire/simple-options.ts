@@ -1,3 +1,5 @@
+// SIMPLE OPTIONS --------------------------------------------------------------
+
 import type {
 	Api,
 	CacheRetention,
@@ -10,14 +12,21 @@ import type {
 	ThinkingLevel,
 	TranscriptContext,
 } from "../types.ts";
+import { missingApiKeyError } from "../utils/error-body.ts";
 import { estimateContextTokens } from "../utils/estimate.ts";
 import { getProviderEnvValue } from "../utils/provider-env.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const CONTEXT_SAFETY_TOKENS = 4096;
 
 const MIN_MAX_TOKENS = 1;
 
 export const MIN_ANSWER_TOKENS = 1024;
+
+export const DEFAULT_THINKING_BUDGET_TOKENS = 1024;
+
+// CACHE AND KEYS --------------------------------------------------------------
 
 export function resolveCacheRetention(
 	cacheRetention?: CacheRetention,
@@ -34,7 +43,12 @@ export function resolveCacheRetention(
 	return "short";
 }
 
-export function hasHeader(headers: ProviderHeaders | undefined, name: string): boolean {
+// has header
+
+export function hasHeader(
+	headers: ProviderHeaders | undefined,
+	name: string,
+): boolean {
 	if (!headers) {
 		return false;
 	}
@@ -50,6 +64,8 @@ export function hasHeader(headers: ProviderHeaders | undefined, name: string): b
 	return false;
 }
 
+// api key
+
 export function getClientApiKey(
 	provider: string,
 	apiKey: string | undefined,
@@ -59,19 +75,26 @@ export function getClientApiKey(
 		return apiKey;
 	}
 
-	if (hasHeader(headers, "authorization") || hasHeader(headers, "cf-aig-authorization")) {
+	if (
+		hasHeader(headers, "authorization") ||
+		hasHeader(headers, "cf-aig-authorization")
+	) {
 		return "unused";
 	}
 
-	throw new Error(`No API key: ${provider}`);
+	throw missingApiKeyError(provider);
 }
 
+// THINKING BUDGETS ------------------------------------------------------------
+
 export const DEFAULT_THINKING_BUDGETS: ThinkingBudgets = {
-	minimal: 1024,
+	minimal: DEFAULT_THINKING_BUDGET_TOKENS,
 	low: 2048,
 	medium: 8192,
 	high: 16384,
 };
+
+// clamp reasoning
 
 export function clampReasoning(
 	effort: ThinkingLevel | undefined,
@@ -82,6 +105,8 @@ export function clampReasoning(
 
 	return effort;
 }
+
+// for level
 
 export function thinkingBudgetForLevel(
 	reasoningLevel: ThinkingLevel,
@@ -94,10 +119,17 @@ export function thinkingBudgetForLevel(
 	return budgets[level];
 }
 
-export function clampThinkingBudgetToAnswerRoom(thinkingBudget: number, ceiling: number): number {
+// API -------------------------------------------------------------------------
+
+export function clampThinkingBudgetToAnswerRoom(
+	thinkingBudget: number,
+	ceiling: number,
+): number {
 	const answerRoom = ceiling - MIN_ANSWER_TOKENS;
 	return Math.min(thinkingBudget, Math.max(0, answerRoom));
 }
+
+// for thinking
 
 export function adjustMaxTokensForThinking(
 	baseMaxTokens: number | undefined,
@@ -114,10 +146,16 @@ export function adjustMaxTokensForThinking(
 	const maxTokens = Math.min(baseMaxTokens + thinkingBudget, modelMaxTokens);
 
 	const needsRoom = maxTokens <= thinkingBudget;
-	if (needsRoom) thinkingBudget = clampThinkingBudgetToAnswerRoom(thinkingBudget, maxTokens);
+	if (needsRoom)
+		thinkingBudget = clampThinkingBudgetToAnswerRoom(
+			thinkingBudget,
+			maxTokens,
+		);
 
 	return { maxTokens, thinkingBudget };
 }
+
+// tokens context
 
 export function clampMaxTokensToContext(
 	model: Model<Api>,
@@ -126,13 +164,15 @@ export function clampMaxTokensToContext(
 ): number {
 	if (model.contextWindow <= 0) return Math.max(MIN_MAX_TOKENS, maxTokens);
 
-	const used = estimateContextTokens(context).tokens;
+	const used = estimateContextTokens(context, model.tokenEstimate).tokens;
 	const available = model.contextWindow - used - CONTEXT_SAFETY_TOKENS;
 
 	const room = Math.max(MIN_MAX_TOKENS, available);
 
 	return Math.min(maxTokens, room);
 }
+
+// BASE OPTIONS ----------------------------------------------------------------
 
 export function buildBaseOptions(
 	model: Model<Api>,
