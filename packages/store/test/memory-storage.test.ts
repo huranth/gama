@@ -1,3 +1,5 @@
+// MEMORY STORAGE --------------------------------------------------------------
+
 import { BACKGROUND_CONTEXT } from "@huranth/gama-bus/context";
 import { registerStorageConformance } from "@huranth/gama-durable/testing";
 import { describe, expect, it } from "vitest";
@@ -29,9 +31,13 @@ it("does not expose retained state through a prepared commit", async () => {
 	]);
 	const exposed = prepared.writes[0];
 	if (exposed.type !== "entry") throw new Error("Expected an entry write");
-	expect(() => (exposed.value.data as { nested: number[] }).nested.push(2)).toThrow();
+	expect(() =>
+		(exposed.value.data as { nested: number[] }).nested.push(2),
+	).toThrow();
 
 	expect(prepared.apply()).toBe(seqFromNumber(2));
 	expect(prepared.apply()).toBe(seqFromNumber(2));
-	expect((await storage.entry(entryId, BACKGROUND_CONTEXT))?.entry.data).toEqual({ nested: [1] });
+	expect(
+		(await storage.entry(entryId, BACKGROUND_CONTEXT))?.entry.data,
+	).toEqual({ nested: [1] });
 });

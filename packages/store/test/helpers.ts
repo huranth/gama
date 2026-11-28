@@ -1,6 +1,19 @@
+// STORE HELPERS ---------------------------------------------------------------
+
+import { mkdtempSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+// temp dir
+
+const TEMP_PREFIX = "gama-durable";
+
+export function makeTempDir(label: string): string {
+	return mkdtempSync(join(tmpdir(), `${TEMP_PREFIX}-${label}-`));
+}
+
+// temp dirs
 
 export function createTempDirs() {
 	const directories = new Set<string>();
