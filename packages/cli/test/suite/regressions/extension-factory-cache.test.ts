@@ -1,3 +1,5 @@
+// EXTENSION FACTORY -----------------------------------------------------------
+
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,28 +11,44 @@ import {
 } from "../../../src/core/ext/loader.ts";
 import { DefaultResourceLoader } from "../../../src/core/resource-loader.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 interface TestState {
 	moduleLoads?: number;
 	factoryRuns?: number;
 }
 
+// state
+
 function state(): TestState {
-	const global = globalThis as typeof globalThis & { __extensionFactoryCacheTest?: TestState };
+	const global = globalThis as typeof globalThis & {
+		__extensionFactoryCacheTest?: TestState;
+	};
 	if (!global.__extensionFactoryCacheTest) {
 		global.__extensionFactoryCacheTest = {};
 	}
 	return global.__extensionFactoryCacheTest;
 }
 
+// reset state
+
 function resetState(): void {
-	delete (globalThis as typeof globalThis & { __extensionFactoryCacheTest?: TestState })
-		.__extensionFactoryCacheTest;
+	delete (
+		globalThis as typeof globalThis & {
+			__extensionFactoryCacheTest?: TestState;
+		}
+	).__extensionFactoryCacheTest;
 }
+
+// counting extension
 
 function writeCountingExtension(filePath: string): void {
 	writeFileSync(
 		filePath,
 		`
+
+// CONSTANTS -------------------------------------------------------------------
+
 const state = (globalThis.__extensionFactoryCacheTest ??= {});
 state.moduleLoads = (state.moduleLoads ?? 0) + 1;
 
@@ -74,19 +92,23 @@ describe("extension factory cache", () => {
 		clearExtensionCache();
 	});
 
-	it("caches extension modules for cached same-cwd loads but reruns factories", async () => {
-		const { root, cwd } = fixture("same-cwd");
-		const extensionPath = join(root, "counting.ts");
-		writeCountingExtension(extensionPath);
+	it(
+		"caches extension modules for cached same-cwd loads but reruns " +
+			"factories",
+		async () => {
+			const { root, cwd } = fixture("same-cwd");
+			const extensionPath = join(root, "counting.ts");
+			writeCountingExtension(extensionPath);
 
-		const first = await loadExtensionsCached([extensionPath], cwd);
-		const second = await loadExtensionsCached([extensionPath], cwd);
+			const first = await loadExtensionsCached([extensionPath], cwd);
+			const second = await loadExtensionsCached([extensionPath], cwd);
 
-		expect(state().moduleLoads).toBe(1);
-		expect(state().factoryRuns).toBe(2);
-		expect(first.extensions[0]).not.toBe(second.extensions[0]);
-		expect(first.runtime).not.toBe(second.runtime);
-	});
+			expect(state().moduleLoads).toBe(1);
+			expect(state().factoryRuns).toBe(2);
+			expect(first.extensions[0]).not.toBe(second.extensions[0]);
+			expect(first.runtime).not.toBe(second.runtime);
+		},
+	);
 
 	it("does not cache direct loadExtensions calls", async () => {
 		const { root, cwd } = fixture("direct");

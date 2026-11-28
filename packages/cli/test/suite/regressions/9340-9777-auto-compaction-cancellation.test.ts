@@ -1,10 +1,19 @@
+// 9340 9777 -------------------------------------------------------------------
+
 import { type AssistantMessage, fauxAssistantMessage } from "@huranth/gama-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHarness, type Harness } from "../harness.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 type SessionWithCompactionInternals = {
-	_runAutoCompaction: (reason: "overflow" | "threshold", willRetry: boolean) => Promise<boolean>;
+	_runAutoCompaction: (
+		reason: "overflow" | "threshold",
+		willRetry: boolean,
+	) => Promise<boolean>;
 };
+
+// compactable session
 
 function seedCompactableSession(harness: Harness): void {
 	const model = harness.getModel();
@@ -28,14 +37,16 @@ function seedCompactableSession(harness: Harness): void {
 		},
 	};
 	harness.sessionManager.appendMessage(assistant);
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages =
+		harness.sessionManager.buildSessionContext().messages;
 }
 
+// auto compaction
+
 function runAutoCompaction(harness: Harness): Promise<boolean> {
-	return (harness.session as unknown as SessionWithCompactionInternals)._runAutoCompaction(
-		"threshold",
-		false,
-	);
+	return (
+		harness.session as unknown as SessionWithCompactionInternals
+	)._runAutoCompaction("threshold", false);
 }
 
 describe("automatic compaction cancellation regressions", () => {
@@ -52,7 +63,11 @@ describe("automatic compaction cancellation regressions", () => {
 		const harness = await createHarness({
 			models: [{ id: "faux-1", contextWindow: 200, maxTokens: 50 }],
 			settings: {
-				compaction: { enabled: true, reserveTokens: 50, keepRecentTokens: 1 },
+				compaction: {
+					enabled: true,
+					reserveTokens: 50,
+					keepRecentTokens: 1,
+				},
 				retry: { enabled: false },
 			},
 			extensionFactories: [
@@ -70,7 +85,10 @@ describe("automatic compaction cancellation regressions", () => {
 			}),
 		]);
 		harness.session.subscribe((event) => {
-			if (event.type === "message_end" && event.message.role === "assistant") {
+			if (
+				event.type === "message_end" &&
+				event.message.role === "assistant"
+			) {
 				harness.session.abortCompaction();
 				void harness.session.abort();
 			}
@@ -82,7 +100,9 @@ describe("automatic compaction cancellation regressions", () => {
 	});
 
 	it("cancels summarization authentication", async () => {
-		const harness = await createHarness({ settings: { compaction: { keepRecentTokens: 1 } } });
+		const harness = await createHarness({
+			settings: { compaction: { keepRecentTokens: 1 } },
+		});
 		harnesses.push(harness);
 		seedCompactableSession(harness);
 		let markAuthStarted = () => {};
@@ -96,9 +116,13 @@ describe("automatic compaction cancellation regressions", () => {
 				markAuthStarted();
 				if (!authSignal) throw new Error("Missing auth abort signal");
 				return await new Promise<never>((_resolve, reject) => {
-					authSignal?.addEventListener("abort", () => reject(authSignal?.reason), {
-						once: true,
-					});
+					authSignal?.addEventListener(
+						"abort",
+						() => reject(authSignal?.reason),
+						{
+							once: true,
+						},
+					);
 				});
 			},
 		);
@@ -109,7 +133,11 @@ describe("automatic compaction cancellation regressions", () => {
 		const wasCompacting = harness.session.isCompacting;
 		await Promise.all([compaction, harness.session.abort()]);
 
-		expect({ started, wasCompacting, authAborted: authSignal?.aborted }).toEqual({
+		expect({
+			started,
+			wasCompacting,
+			authAborted: authSignal?.aborted,
+		}).toEqual({
 			started: 1,
 			wasCompacting: true,
 			authAborted: true,
@@ -118,11 +146,14 @@ describe("automatic compaction cancellation regressions", () => {
 	});
 
 	it("cancels synchronously from compaction_start", async () => {
-		const harness = await createHarness({ settings: { compaction: { keepRecentTokens: 1 } } });
+		const harness = await createHarness({
+			settings: { compaction: { keepRecentTokens: 1 } },
+		});
 		harnesses.push(harness);
 		seedCompactableSession(harness);
 		harness.session.subscribe((event) => {
-			if (event.type === "compaction_start") harness.session.abortCompaction();
+			if (event.type === "compaction_start")
+				harness.session.abortCompaction();
 		});
 
 		await runAutoCompaction(harness);
@@ -138,10 +169,14 @@ describe("automatic compaction cancellation regressions", () => {
 			() => Object.assign(new Error("auth failed"), { name: "AbortError" }),
 		],
 	] as const)("reports %s as a failure", async (_label, createError) => {
-		const harness = await createHarness({ settings: { compaction: { keepRecentTokens: 1 } } });
+		const harness = await createHarness({
+			settings: { compaction: { keepRecentTokens: 1 } },
+		});
 		harnesses.push(harness);
 		seedCompactableSession(harness);
-		vi.spyOn(harness.session.modelRuntime, "getAuth").mockRejectedValue(createError());
+		vi.spyOn(harness.session.modelRuntime, "getAuth").mockRejectedValue(
+			createError(),
+		);
 
 		await runAutoCompaction(harness);
 

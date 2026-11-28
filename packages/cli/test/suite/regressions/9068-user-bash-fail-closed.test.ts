@@ -1,13 +1,22 @@
+// 9068 USER -------------------------------------------------------------------
+
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type {
 	ExtensionAPI,
 	UserBashEvent,
 	UserBashEventResult,
 } from "../../../src/core/ext/types.ts";
-import type { SessionRuntime } from "../../../src/core/session/runtime.ts";
 import { runRpcMode } from "../../../src/rpc/server.ts";
 import { TermApp } from "../../../src/term/app.ts";
+import {
+	createRuntimeHost,
+	parseOutputLines,
+	restoreListeners,
+	takeListenerSnapshot,
+} from "../../rpc-helpers.ts";
 import { createHarness, type Harness } from "../harness.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const rpcIo = vi.hoisted(() => ({
 	outputLines: [] as string[],
@@ -44,54 +53,13 @@ vi.mock("../../../src/rpc/jsonl.js", () => ({
 	serializeJsonLine: (value: unknown) => `${JSON.stringify(value)}\n`,
 }));
 
-type NodeListener = Parameters<typeof process.on>[1];
+// runtime host
 
-type ListenerSnapshot = {
-	stdinEnd: NodeListener[];
-	signals: Map<NodeJS.Signals, NodeListener[]>;
-};
+// rpc harness
 
-function takeListenerSnapshot(): ListenerSnapshot {
-	const signals: NodeJS.Signals[] =
-		process.platform === "win32" ? ["SIGTERM"] : ["SIGTERM", "SIGHUP"];
-	return {
-		stdinEnd: process.stdin.listeners("end") as NodeListener[],
-		signals: new Map(
-			signals.map((signal) => [signal, process.listeners(signal) as NodeListener[]]),
-		),
-	};
-}
-
-function restoreListeners(snapshot: ListenerSnapshot): void {
-	for (const listener of process.stdin.listeners("end") as NodeListener[]) {
-		if (!snapshot.stdinEnd.includes(listener)) process.stdin.off("end", listener);
-	}
-	for (const [signal, previousListeners] of snapshot.signals) {
-		for (const listener of process.listeners(signal) as NodeListener[]) {
-			if (!previousListeners.includes(listener)) process.off(signal, listener);
-		}
-	}
-}
-
-function parseOutputLines(): Array<Record<string, unknown>> {
-	return rpcIo.outputLines
-		.flatMap((line) => line.split("\n"))
-		.filter((line) => line.trim().length > 0)
-		.map((line) => JSON.parse(line) as Record<string, unknown>);
-}
-
-function createRuntimeHost(harness: Harness): SessionRuntime {
-	return {
-		session: harness.session,
-		newSession: vi.fn(async () => ({ cancelled: true })),
-		switchSession: vi.fn(async () => ({ cancelled: true })),
-		fork: vi.fn(async () => ({ cancelled: true, selectedText: "" })),
-		dispose: vi.fn(async () => {}),
-		setRebindSession: vi.fn(),
-	} as unknown as SessionRuntime;
-}
-
-async function startRpcHarness(extension: (gama: ExtensionAPI) => void): Promise<{
+async function startRpcHarness(
+	extension: (gama: ExtensionAPI) => void,
+): Promise<{
 	harness: Harness;
 	send(command: Record<string, unknown>): void;
 	cleanup(): void;
@@ -114,16 +82,22 @@ async function startRpcHarness(extension: (gama: ExtensionAPI) => void): Promise
 	return {
 		harness,
 		send(command) {
-			if (!rpcIo.lineHandler) throw new Error("RPC line handler is not attached");
+			if (!rpcIo.lineHandler)
+				throw new Error("RPC line handler is not attached");
 			rpcIo.lineHandler(JSON.stringify(command));
 		},
 		cleanup,
 	};
 }
 
+// bash context
+
 type InteractiveBashContext = {
 	defaultEditor: { onSubmit?: (text: string) => Promise<void> | void };
-	editor: { addToHistory?: (text: string) => void; setText(text: string): void };
+	editor: {
+		addToHistory?: (text: string) => void;
+		setText(text: string): void;
+	};
 	routeBuiltinInput(text: string): Promise<boolean>;
 	session: Harness["session"];
 	sessionManager: Harness["sessionManager"];
@@ -132,7 +106,6 @@ type InteractiveBashContext = {
 	pendingMessagesContainer: { addChild(component: unknown): void };
 	pendingBashComponents: unknown[];
 	isBashMode: boolean;
-	handleBashCommand(command: string, excludeFromContext?: boolean): Promise<void>;
 	showError(message: string): void;
 	updateEditorBorderColor(): void;
 	dismissWelcomeLogo(): void;
@@ -140,12 +113,10 @@ type InteractiveBashContext = {
 
 const interactiveModePrototype = TermApp.prototype as unknown as {
 	setupEditorSubmitHandler(this: InteractiveBashContext): void;
-	routeBuiltinInput(this: InteractiveBashContext, text: string): Promise<boolean>;
-	handleBashCommand(
+	routeBuiltinInput(
 		this: InteractiveBashContext,
-		command: string,
-		excludeFromContext?: boolean,
-	): Promise<void>;
+		text: string,
+	): Promise<boolean>;
 };
 
 const localResult = {
@@ -172,9 +143,14 @@ const rpcCases: Array<{
 		executeCount: 0,
 	},
 	{
-		name: "fails the request without executing bash when a handler returns an empty result",
+		name:
+			"fails the request without executing bash when a handler returns " +
+			"an empty result",
 		extension: (gama) => {
-			gama.on("user_bash", async () => ({}) as unknown as UserBashEventResult);
+			gama.on(
+				"user_bash",
+				async () => ({}) as unknown as UserBashEventResult,
+			);
 		},
 		error: "Invalid handler result",
 		executeCount: 0,
@@ -204,20 +180,23 @@ describe("RPC user_bash failure handling (#9068)", () => {
 			rpc.send({ id: "bash-request", type: "bash", command: "pwd" });
 
 			await vi.waitFor(() => {
-				const response = parseOutputLines().find(
-					(output) => output.type === "response" && output.id === "bash-request",
+				const response = parseOutputLines(rpcIo.outputLines).find(
+					(output) =>
+						output.type === "response" && output.id === "bash-request",
 				);
 				expect(response).toMatchObject({
 					id: "bash-request",
 					type: "response",
 					command: "bash",
 					success: error === undefined,
-					...(error ? { error: expect.stringContaining(error) } : { data: localResult }),
+					...(error
+						? { error: expect.stringContaining(error) }
+						: { data: localResult }),
 				});
 			});
 
 			if (error) {
-				expect(parseOutputLines()).toEqual(
+				expect(parseOutputLines(rpcIo.outputLines)).toEqual(
 					expect.arrayContaining([
 						expect.objectContaining({
 							type: "extension_error",
@@ -267,7 +246,6 @@ describe("Interactive user_bash failure handling (#9068)", () => {
 				pendingMessagesContainer: { addChild: vi.fn() },
 				pendingBashComponents: [],
 				isBashMode: true,
-				handleBashCommand: interactiveModePrototype.handleBashCommand,
 				showError: vi.fn(),
 				updateEditorBorderColor: vi.fn(),
 				dismissWelcomeLogo: vi.fn(),

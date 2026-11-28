@@ -1,3 +1,5 @@
+// 9540 EXTENSION --------------------------------------------------------------
+
 import { describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
@@ -26,6 +28,8 @@ vi.mock("../../../src/core/ext/virtual-modules.ts", () => {
 
 import { loadExtensions } from "../../../src/core/ext/loader.ts";
 
+// options probe
+
 interface JitiOptionsProbe {
 	alias?: unknown;
 	tryNative?: boolean;
@@ -34,24 +38,28 @@ interface JitiOptionsProbe {
 }
 
 describe("extension loader lazy imports", () => {
-	it("defers ordinary jiti and its virtual modules until importing an extension", async () => {
-		expect(state.jitiModuleLoads).toBe(0);
-		expect(state.jitiStaticModuleLoads).toBe(0);
-		expect(state.virtualModulesLoads).toBe(0);
+	it(
+		"defers ordinary jiti and its virtual modules until importing an " +
+			"extension",
+		async () => {
+			expect(state.jitiModuleLoads).toBe(0);
+			expect(state.jitiStaticModuleLoads).toBe(0);
+			expect(state.virtualModulesLoads).toBe(0);
 
-		const result = await loadExtensions(["/extension.ts"], "/");
+			const result = await loadExtensions(["/extension.ts"], "/");
 
-		expect(result.errors).toEqual([]);
-		expect(result.extensions).toHaveLength(1);
-		expect(state.jitiModuleLoads).toBe(1);
-		expect(state.jitiStaticModuleLoads).toBe(0);
-		expect(state.virtualModulesLoads).toBe(1);
-		expect(state.createJiti).toHaveBeenCalledOnce();
+			expect(result.errors).toEqual([]);
+			expect(result.extensions).toHaveLength(1);
+			expect(state.jitiModuleLoads).toBe(1);
+			expect(state.jitiStaticModuleLoads).toBe(0);
+			expect(state.virtualModulesLoads).toBe(1);
+			expect(state.createJiti).toHaveBeenCalledOnce();
 
-		const options = state.createJiti.mock.calls[0][1] as JitiOptionsProbe;
-		expect(options.tryNative).toBeUndefined();
-		expect(options.tsconfigPaths).toBe(true);
-		expect(options.alias).toBeUndefined();
-		expect(options.virtualModules).toBeDefined();
-	});
+			const options = state.createJiti.mock.calls[0][1] as JitiOptionsProbe;
+			expect(options.tryNative).toBeUndefined();
+			expect(options.tsconfigPaths).toBe(true);
+			expect(options.alias).toBeUndefined();
+			expect(options.virtualModules).toBeDefined();
+		},
+	);
 });

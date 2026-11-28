@@ -1,5 +1,9 @@
+// STARTUP SESSION -------------------------------------------------------------
+
 import { describe, expect, it, vi } from "vitest";
 import { TermApp } from "../../../src/term/app.ts";
+
+// rebind context
 
 type RebindContext = {
 	session: object;
@@ -13,6 +17,8 @@ type RebindContext = {
 	updateTerminalTitle: () => void;
 };
 
+// mode prototype
+
 type InteractiveModePrototype = {
 	rebindCurrentSession(
 		this: RebindContext,
@@ -20,7 +26,8 @@ type InteractiveModePrototype = {
 	): Promise<void>;
 };
 
-const interactiveModePrototype = TermApp.prototype as unknown as InteractiveModePrototype;
+const interactiveModePrototype =
+	TermApp.prototype as unknown as InteractiveModePrototype;
 
 describe("overlapping startup and replacement session rebinds", () => {
 	it("does not subscribe from the stale startup rebind", async () => {
@@ -54,13 +61,15 @@ describe("overlapping startup and replacement session rebinds", () => {
 			updateTerminalTitle,
 		};
 
-		const startupRebind = interactiveModePrototype.rebindCurrentSession.call(context);
+		const startupRebind =
+			interactiveModePrototype.rebindCurrentSession.call(context);
 		expect(bindCount).toBe(1);
 
 		context.session = replacementSession;
-		const replacementRebind = interactiveModePrototype.rebindCurrentSession.call(context, {
-			renderBeforeBind: true,
-		});
+		const replacementRebind =
+			interactiveModePrototype.rebindCurrentSession.call(context, {
+				renderBeforeBind: true,
+			});
 
 		expect(bindCount).toBe(2);
 		expect(subscribeToAgent).toHaveBeenCalledTimes(1);

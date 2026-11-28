@@ -1,17 +1,9 @@
+// PRE PROMPT ------------------------------------------------------------------
+
 import { type AssistantMessage, fauxAssistantMessage } from "@huranth/gama-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createUsage } from "../../test-helpers.ts";
 import { createHarness, getUserTexts, type Harness } from "../harness.ts";
-
-function createUsage(totalTokens: number) {
-	return {
-		input: totalTokens,
-		output: 0,
-		cacheRead: 0,
-		cacheWrite: 0,
-		totalTokens,
-		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-	};
-}
 
 describe("pre-prompt compaction regression", () => {
 	const harnesses: Harness[] = [];
@@ -29,7 +21,13 @@ describe("pre-prompt compaction regression", () => {
 		async () => {
 			const harness = await createHarness({
 				models: [{ id: "faux-1", contextWindow: 100, maxTokens: 100 }],
-				settings: { compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 0 } },
+				settings: {
+					compaction: {
+						enabled: true,
+						keepRecentTokens: 1,
+						reserveTokens: 0,
+					},
+				},
 				extensionFactories: [
 					(gama) => {
 						gama.on("session_before_compact", async (event) => ({
@@ -68,7 +66,9 @@ describe("pre-prompt compaction regression", () => {
 			harness.setResponses([fauxAssistantMessage("answered next prompt")]);
 			const continueSpy = vi.spyOn(harness.session.agent, "continue");
 
-			await expect(harness.session.prompt("next prompt")).resolves.toBeUndefined();
+			await expect(
+				harness.session.prompt("next prompt"),
+			).resolves.toBeUndefined();
 
 			expect(continueSpy).not.toHaveBeenCalled();
 			expect(harness.eventsOfType("compaction_end").at(-1)).toMatchObject({

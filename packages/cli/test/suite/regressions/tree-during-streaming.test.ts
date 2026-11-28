@@ -1,3 +1,5 @@
+// TREE DURING -----------------------------------------------------------------
+
 import { fauxAssistantMessage } from "@huranth/gama-ai";
 import { describe, expect, it } from "vitest";
 import { userMsg } from "../../test-helpers.ts";
@@ -18,7 +20,8 @@ describe("tree navigation during an active response", () => {
 						.navigateTree(targetId, { summarize: false })
 						.catch((error) => error);
 					leafUnchanged =
-						activeLeafId !== targetId && harness.sessionManager.getLeafId() === activeLeafId;
+						activeLeafId !== targetId &&
+						harness.sessionManager.getLeafId() === activeLeafId;
 					return fauxAssistantMessage("response");
 				},
 			]);
