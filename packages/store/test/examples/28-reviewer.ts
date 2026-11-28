@@ -1,8 +1,14 @@
+// 28 REVIEWER -----------------------------------------------------------------
+
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AssistantMessage } from "@huranth/gama-ai";
-import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@huranth/gama-ai/catalog/faux";
+import {
+	fauxAssistantMessage,
+	fauxProvider,
+	fauxToolCall,
+} from "@huranth/gama-ai/catalog/faux";
 import { createModels } from "@huranth/gama-ai/models";
 import { BACKGROUND_CONTEXT } from "@huranth/gama-bus/context";
 import {
@@ -19,14 +25,22 @@ import { CodingTools, createReadTool } from "../../src/ops/index.ts";
 import { NodeExecutionEnv } from "../../src/system/node.ts";
 
 const context = BACKGROUND_CONTEXT;
+
+// text of
+
 const textOf = (message: AssistantMessage) =>
-	message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
+	message.content
+		.flatMap((part) => (part.type === "text" ? [part.text] : []))
+		.join("");
 
 const DONE = "No further findings.";
 const Reviewer = defineExtension({
 	name: "reviewer",
 	sections: [
-		section("role", () => `You review diffs. Report problems as a list. Never edit files.`),
+		section(
+			"role",
+			() => `You review diffs. Report problems as a list. Never edit files.`,
+		),
 	],
 	hooks: [
 		hook(GenerationTask, {
@@ -34,20 +48,27 @@ const Reviewer = defineExtension({
 				textOf(answer).includes(DONE)
 					? undefined
 					: {
-							continue: `Look again for anything you missed. Say "${DONE}" when there is nothing left.`,
+							continue:
+								`Look again for anything you missed. Say ` +
+								`"${DONE}" when there is nothing left.`,
 						},
 		}),
 	],
 });
 
 const worktree = await mkdtemp(join(tmpdir(), "gama-durable-review-"));
-await writeFile(join(worktree, "user.ts"), "export const name = (user) => user.name;\n");
+await writeFile(
+	join(worktree, "user.ts"),
+	"export const name = (user) => user.name;\n",
+);
 
 const faux = fauxProvider({ models: [{ id: "big" }, { id: "small" }] });
 const models = createModels();
 models.setProvider(faux.provider);
 faux.setResponses([
-	fauxAssistantMessage(fauxToolCall("read", { path: "user.ts" }), { stopReason: "toolUse" }),
+	fauxAssistantMessage(fauxToolCall("read", { path: "user.ts" }), {
+		stopReason: "toolUse",
+	}),
 	fauxAssistantMessage("1. `name` does not handle a missing user."),
 	fauxAssistantMessage(`2. \`user\` has no type. ${DONE}`),
 ]);
@@ -65,7 +86,9 @@ const harness = await Harness.open(
 	},
 	context,
 );
-await harness.root(context, { agent: { model: { provider: "faux", modelId: "big" } } });
+await harness.root(context, {
+	agent: { model: { provider: "faux", modelId: "big" } },
+});
 
 const reviewer = await harness.createConversation(
 	{
@@ -88,7 +111,9 @@ console.log(
 	agent.cwd === worktree,
 );
 
-await (await reviewer.submit({ type: "input", content: "Review user.ts." }, context)).wait(context);
+await (
+	await reviewer.submit({ type: "input", content: "Review user.ts." }, context)
+).wait(context);
 const page = await reviewer.entries({}, 20, undefined, context);
 for (const entry of [...page.items].reverse()) {
 	const message = entry.model?.[0];

@@ -1,3 +1,5 @@
+// 24 CHILD --------------------------------------------------------------------
+
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,13 +17,24 @@ import {
 	type TaskId,
 } from "../../src/index.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const context = BACKGROUND_CONTEXT;
 
 const charged = new Set<string>();
 
+// TYPES -----------------------------------------------------------------------
+
 type PaymentInput = { card: string };
+
+// payment result
+
 type PaymentResult = { card: string };
-const Payment = defineTask<PaymentInput, { phase: "charge"; at: number }, PaymentResult>({
+const Payment = defineTask<
+	PaymentInput,
+	{ phase: "charge"; at: number },
+	PaymentResult
+>({
 	name: "example.payment",
 	version: 1,
 	initial: () => ({ phase: "charge", at: Date.now() + 100 }),
@@ -31,7 +44,10 @@ const Payment = defineTask<PaymentInput, { phase: "charge"; at: number }, Paymen
 			if (card.startsWith("expired")) {
 				const error = { message: `${card} declined` };
 				await runtime.commit(
-					() => ({ status: "terminal", outcome: { status: "failed", error } }),
+					() => ({
+						status: "terminal",
+						outcome: { status: "failed", error },
+					}),
 					taskContext,
 				);
 				return;
@@ -39,14 +55,19 @@ const Payment = defineTask<PaymentInput, { phase: "charge"; at: number }, Paymen
 			charged.add(card);
 			await runtime.sleep(task.state.checkpoint.at, taskContext);
 			await runtime.commit(
-				() => ({ status: "terminal", outcome: { status: "completed", result: { card } } }),
+				() => ({
+					status: "terminal",
+					outcome: { status: "completed", result: { card } },
+				}),
 				taskContext,
 			);
 		},
 	},
 	abort: async (task, runtime, taskContext) => {
 		const refunded = charged.delete(task.input.card);
-		console.log(`  payment ${task.input.card} aborted${refunded ? ", refunded" : ""}`);
+		console.log(
+			`  payment ${task.input.card} aborted${refunded ? ", refunded" : ""}`,
+		);
 		await runtime.commit(
 			() => ({ status: "terminal", outcome: { status: "aborted" } }),
 			taskContext,
@@ -54,7 +75,11 @@ const Payment = defineTask<PaymentInput, { phase: "charge"; at: number }, Paymen
 	},
 });
 
-type CheckoutState = { phase: "pay" } | { phase: "decide"; payments: TaskId<PaymentResult>[] };
+// checkout state
+
+type CheckoutState =
+	| { phase: "pay" }
+	| { phase: "decide"; payments: TaskId<PaymentResult>[] };
 const Checkout = defineTask<{ cards: string[] }, CheckoutState, string>({
 	name: "example.checkout",
 	version: 1,
@@ -81,16 +106,33 @@ const Checkout = defineTask<{ cards: string[] }, CheckoutState, string>({
 			}, taskContext);
 		},
 		decide: async (task, runtime, taskContext) => {
-			const outcomes = await runtime.outcomes(task.state.checkpoint.payments, taskContext);
-			console.log(`  payments: ${outcomes.map((outcome) => outcome.status).join(", ")}`);
-			const paid = outcomes.every((outcome) => outcome.status === "completed");
+			const outcomes = await runtime.outcomes(
+				task.state.checkpoint.payments,
+				taskContext,
+			);
+			console.log(
+				`  payments: ` +
+					`${outcomes.map((outcome) => outcome.status).join(", ")}`,
+			);
+			const paid = outcomes.every(
+				(outcome) => outcome.status === "completed",
+			);
 			await runtime.commit(
 				() =>
 					paid
-						? { status: "terminal", outcome: { status: "completed", result: "order placed" } }
+						? {
+								status: "terminal",
+								outcome: {
+									status: "completed",
+									result: "order placed",
+								},
+							}
 						: {
 								status: "terminal",
-								outcome: { status: "failed", error: { message: "payment failed" } },
+								outcome: {
+									status: "failed",
+									error: { message: "payment failed" },
+								},
 							},
 				taskContext,
 			);
@@ -106,33 +148,54 @@ const Checkout = defineTask<{ cards: string[] }, CheckoutState, string>({
 });
 
 const registry = createRegistry();
-registry.install(defineExtension({ name: "checkout", tasks: [Payment, Checkout] }));
+registry.install(
+	defineExtension({ name: "checkout", tasks: [Payment, Checkout] }),
+);
 const directory = await mkdtemp(join(tmpdir(), "gama-durable-example-"));
 const databasePath = join(directory, "session.sqlite");
+
+// open
+
 const open = async () =>
 	Harness.open(
 		await openNodeSqliteStorage(databasePath),
 		{ models: createModels(), registry },
 		context,
 	);
+
+// print graph
+
 function printGraph(graph: TaskGraph): void {
 	const nodes = Object.values(graph.tasks);
 	const print = (node: TaskGraphNode, depth: number): void => {
 		const state = node.state;
 		const status =
-			state.status === "waiting" ? `waiting on ${state.on.join(", ")}` : state.status;
+			state.status === "waiting"
+				? `waiting on ${state.on.join(", ")}`
+				: state.status;
 		console.log(`  ${"  ".repeat(depth)}${node.kind} ${node.id}: ${status}`);
-		for (const child of nodes.filter((candidate) => candidate.owner === node.id))
+		for (const child of nodes.filter(
+			(candidate) => candidate.owner === node.id,
+		))
 			print(child, depth + 1);
 	};
-	for (const node of nodes.filter((candidate) => candidate.owner === undefined)) {
+	for (const node of nodes.filter(
+		(candidate) => candidate.owner === undefined,
+	)) {
 		print(node, 0);
 	}
 }
 
+// checkout
+
 const checkout = (root: Conversation, cards: string[]) =>
 	root.commit(
-		(tx) => tx.createTask(Checkout, { cards }, { ownership: { kind: "conversation" } }),
+		(tx) =>
+			tx.createTask(
+				Checkout,
+				{ cards },
+				{ ownership: { kind: "conversation" } },
+			),
 		context,
 	);
 
@@ -141,7 +204,10 @@ let root = await harness.root(context);
 
 console.log("One card is declined:");
 let id = await checkout(root, ["visa-1", "expired-2", "visa-3", "visa-4"]);
-console.log(`  checkout: ${(await harness.waitForTask(id, context)).state.outcome.status}`);
+console.log(
+	`  checkout: ` +
+		`${(await harness.waitForTask(id, context)).state.outcome.status}`,
+);
 
 console.log("The customer cancels:");
 id = await checkout(root, ["visa-5", "visa-6", "visa-7", "visa-8"]);
@@ -151,15 +217,23 @@ const graph = await harness.taskGraph(context);
 printGraph(graph.value);
 graph.dispose();
 await harness.abortTask(id, context);
-console.log(`  checkout: ${(await harness.waitForTask(id, context)).state.outcome.status}`);
+console.log(
+	`  checkout: ` +
+		`${(await harness.waitForTask(id, context)).state.outcome.status}`,
+);
 
-console.log("The process stops while the payments run, and a new one continues:");
+console.log(
+	"The process stops while the payments run, and a new one continues:",
+);
 id = await checkout(root, ["visa-9", "visa-10", "visa-11", "visa-12"]);
 await new Promise((resolve) => setTimeout(resolve, 20));
 await harness.close(context);
 harness = await open();
 root = await harness.root(context);
-console.log(`  checkout: ${(await harness.waitForTask(id, context)).state.outcome.status}`);
+console.log(
+	`  checkout: ` +
+		`${(await harness.waitForTask(id, context)).state.outcome.status}`,
+);
 
 await harness.close(context);
 await rm(directory, { recursive: true, force: true });
