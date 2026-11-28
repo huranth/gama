@@ -1,5 +1,13 @@
+// GIT UPDATE ------------------------------------------------------------------
+
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -10,16 +18,22 @@ import type { PackageContext } from "../src/core/pkg/types.ts";
 import { SettingsStore } from "../src/core/settings.ts";
 import { allowNetwork } from "./test-network-env.ts";
 
+// git
+
 function git(args: string[], cwd: string): string {
 	const result = spawnSync("git", args, {
 		cwd,
 		encoding: "utf-8",
 	});
 	if (result.status !== 0) {
-		throw new Error(`Command failed: git ${args.join(" ")}\n${result.stderr}`);
+		throw new Error(
+			`Command failed: git ${args.join(" ")}\n${result.stderr}`,
+		);
 	}
 	return result.stdout.trim();
 }
+
+// git repo
 
 function initGitRepo(repoDir: string): void {
 	git(["init", "--initial-branch=main"], repoDir);
@@ -27,28 +41,44 @@ function initGitRepo(repoDir: string): void {
 	git(["config", "--local", "user.name", "Test"], repoDir);
 }
 
-function createCommit(repoDir: string, filename: string, content: string, message: string): string {
+// create commit
+
+function createCommit(
+	repoDir: string,
+	filename: string,
+	content: string,
+	message: string,
+): string {
 	writeFileSync(join(repoDir, filename), content);
 	git(["add", filename], repoDir);
 	git(["commit", "-m", message], repoDir);
 	return git(["rev-parse", "HEAD"], repoDir);
 }
 
+// current commit
+
 function getCurrentCommit(repoDir: string): string {
 	return git(["rev-parse", "HEAD"], repoDir);
 }
 
+// file content
+
 function getFileContent(repoDir: string, filename: string): string {
 	return readFileSync(join(repoDir, filename), "utf-8");
 }
+
+// git path
 
 function temporaryGitPath(agentDir: string, source: string): string {
 	const parsed = parseSource(source);
 
 	if (parsed.type !== "git") throw new Error("Not a git source");
 
-	// agentDir only
-	return getGitInstallPath({ agentDir } as PackageContext, parsed, "temporary");
+	return getGitInstallPath(
+		{ agentDir } as PackageContext,
+		parsed,
+		"temporary",
+	);
 }
 
 describe("DefaultPackageManager git update", () => {
@@ -92,9 +122,11 @@ describe("DefaultPackageManager git update", () => {
 	function setupRemoteAndInstall(): void {
 		mkdirSync(remoteDir, { recursive: true });
 		initGitRepo(remoteDir);
-		createCommit(remoteDir, "extension.ts", "// v1", "Initial commit");
+		createCommit(remoteDir, "extension.ts", "v1", "Initial commit");
 
-		mkdirSync(join(agentDir, "git", "github.com", "test"), { recursive: true });
+		mkdirSync(join(agentDir, "git", "github.com", "test"), {
+			recursive: true,
+		});
 		git(["clone", remoteDir, installedDir], tempDir);
 		git(["config", "--local", "user.email", "test@test.com"], installedDir);
 		git(["config", "--local", "user.name", "Test"], installedDir);
@@ -110,9 +142,11 @@ describe("DefaultPackageManager git update", () => {
 				join(remoteDir, "package.json"),
 				JSON.stringify({ name: "test-extension", version: "1.0.0" }),
 			);
-			createCommit(remoteDir, "extension.ts", "// v1", "Initial commit");
+			createCommit(remoteDir, "extension.ts", "v1", "Initial commit");
 
-			mkdirSync(join(agentDir, "git", "github.com", "test"), { recursive: true });
+			mkdirSync(join(agentDir, "git", "github.com", "test"), {
+				recursive: true,
+			});
 			git(["clone", remoteDir, installedDir], tempDir);
 			settingsManager.setPackages([gitSource]);
 
@@ -134,14 +168,18 @@ describe("DefaultPackageManager git update", () => {
 					encoding: "utf-8",
 				});
 				if (result.status !== 0) {
-					throw new Error(`Command failed: ${command} ${args.join(" ")}\n${result.stderr}`);
+					throw new Error(
+						`Command failed: ${command} ` +
+							`${args.join(" ")}\n${result.stderr}`,
+					);
 				}
 			};
 
 			await packageManager.update();
 
 			expect(executedCommands).toContain(
-				"git fetch --prune --no-tags origin +refs/heads/main:refs/remotes/origin/main",
+				"git fetch --prune --no-tags origin " +
+					"+refs/heads/main:refs/remotes/origin/main",
 			);
 			expect(executedCommands).not.toContain("git fetch --prune origin");
 			expect(executedCommands).not.toContain("git reset --hard @{upstream}");
@@ -152,14 +190,19 @@ describe("DefaultPackageManager git update", () => {
 
 		it("update to latest commit when remote has new commits", async () => {
 			setupRemoteAndInstall();
-			expect(getFileContent(installedDir, "extension.ts")).toBe("// v1");
+			expect(getFileContent(installedDir, "extension.ts")).toBe("v1");
 
-			const newCommit = createCommit(remoteDir, "extension.ts", "// v2", "Second commit");
+			const newCommit = createCommit(
+				remoteDir,
+				"extension.ts",
+				"v2",
+				"Second commit",
+			);
 
 			await packageManager.update();
 
 			expect(getCurrentCommit(installedDir)).toBe(newCommit);
-			expect(getFileContent(installedDir, "extension.ts")).toBe("// v2");
+			expect(getFileContent(installedDir, "extension.ts")).toBe("v2");
 		});
 	});
 
@@ -167,35 +210,53 @@ describe("DefaultPackageManager git update", () => {
 		it("handle complete history rewrite", async () => {
 			setupRemoteAndInstall();
 
-			createCommit(remoteDir, "extension.ts", "// v2", "v2");
-			createCommit(remoteDir, "extension.ts", "// v3", "v3");
+			createCommit(remoteDir, "extension.ts", "v2", "v2");
+			createCommit(remoteDir, "extension.ts", "v3", "v3");
 
 			await packageManager.update();
-			expect(getFileContent(installedDir, "extension.ts")).toBe("// v3");
+			expect(getFileContent(installedDir, "extension.ts")).toBe("v3");
 
 			git(["reset", "--hard", "HEAD~2"], remoteDir);
-			createCommit(remoteDir, "extension.ts", "// rewrite-a", "Rewrite A");
-			const finalCommit = createCommit(remoteDir, "extension.ts", "// rewrite-b", "Rewrite B");
+			createCommit(remoteDir, "extension.ts", "rewrite-a", "Rewrite A");
+			const finalCommit = createCommit(
+				remoteDir,
+				"extension.ts",
+				"rewrite-b",
+				"Rewrite B",
+			);
 
 			await packageManager.update();
 
 			expect(getCurrentCommit(installedDir)).toBe(finalCommit);
-			expect(getFileContent(installedDir, "extension.ts")).toBe("// rewrite-b");
+			expect(getFileContent(installedDir, "extension.ts")).toBe("rewrite-b");
 		});
 	});
 
 	describe("pinned sources", () => {
 		it(
-			"checkouteckout the configured pinned git ref during " + "full and targeted updates",
+			"checkouteckout the configured pinned git ref during " +
+				"full and targeted updates",
 			async () => {
 				mkdirSync(remoteDir, { recursive: true });
 				initGitRepo(remoteDir);
-				const v1Commit = createCommit(remoteDir, "extension.ts", "// v1", "Initial commit");
+				const v1Commit = createCommit(
+					remoteDir,
+					"extension.ts",
+					"v1",
+					"Initial commit",
+				);
 				git(["tag", "v1"], remoteDir);
-				const v2Commit = createCommit(remoteDir, "extension.ts", "// v2", "Second commit");
+				const v2Commit = createCommit(
+					remoteDir,
+					"extension.ts",
+					"v2",
+					"Second commit",
+				);
 				git(["tag", "v2"], remoteDir);
 
-				mkdirSync(join(agentDir, "git", "github.com", "test"), { recursive: true });
+				mkdirSync(join(agentDir, "git", "github.com", "test"), {
+					recursive: true,
+				});
 				git(["clone", remoteDir, installedDir], tempDir);
 				git(["checkout", "v1"], installedDir);
 				expect(getCurrentCommit(installedDir)).toBe(v1Commit);
@@ -206,14 +267,14 @@ describe("DefaultPackageManager git update", () => {
 				await packageManager.update();
 
 				expect(getCurrentCommit(installedDir)).toBe(v2Commit);
-				expect(getFileContent(installedDir, "extension.ts")).toBe("// v2");
+				expect(getFileContent(installedDir, "extension.ts")).toBe("v2");
 
 				git(["checkout", "v1"], installedDir);
 
 				await packageManager.update(pinnedSource);
 
 				expect(getCurrentCommit(installedDir)).toBe(v2Commit);
-				expect(getFileContent(installedDir, "extension.ts")).toBe("// v2");
+				expect(getFileContent(installedDir, "extension.ts")).toBe("v2");
 			},
 		);
 	});
@@ -221,15 +282,23 @@ describe("DefaultPackageManager git update", () => {
 	describe("temporary git sources", () => {
 		it("refresh cached temporary git sources when resolving", async () => {
 			const cachedDir = temporaryGitPath(agentDir, gitSource);
-			const extensionFile = join(cachedDir, "gama-extensions", "session-breakdown.ts");
+			const extensionFile = join(
+				cachedDir,
+				"gama-extensions",
+				"session-breakdown.ts",
+			);
 
 			rmSync(cachedDir, { recursive: true, force: true });
 			mkdirSync(join(cachedDir, "gama-extensions"), { recursive: true });
 			writeFileSync(
 				join(cachedDir, "package.json"),
-				JSON.stringify({ gama: { extensions: ["./gama-extensions"] } }, null, 2),
+				JSON.stringify(
+					{ gama: { extensions: ["./gama-extensions"] } },
+					null,
+					2,
+				),
 			);
-			writeFileSync(extensionFile, "// stale");
+			writeFileSync(extensionFile, "stale");
 
 			const executedCommands: string[] = [];
 			const managerWithInternals = packageManager as unknown as {
@@ -247,7 +316,7 @@ describe("DefaultPackageManager git update", () => {
 			managerWithInternals.runCommand = async (command, args) => {
 				executedCommands.push(`${command} ${args.join(" ")}`);
 				if (command === "git" && args[0] === "reset") {
-					writeFileSync(extensionFile, "// fresh");
+					writeFileSync(extensionFile, "fresh");
 				}
 			};
 			managerWithInternals.runCommandCapture = async (_command, args) => {
@@ -263,12 +332,17 @@ describe("DefaultPackageManager git update", () => {
 				return "";
 			};
 
-			await packageManager.resolveExtensionSources([gitSource], { temporary: true });
+			await packageManager.resolveExtensionSources([gitSource], {
+				temporary: true,
+			});
 
 			expect(executedCommands).toContain(
-				"git fetch --prune --no-tags origin +refs/heads/main:refs/remotes/origin/main",
+				"git fetch --prune --no-tags origin " +
+					"+refs/heads/main:refs/remotes/origin/main",
 			);
-			expect(getFileContent(cachedDir, "gama-extensions/session-breakdown.ts")).toBe("// fresh");
+			expect(
+				getFileContent(cachedDir, "gama-extensions/session-breakdown.ts"),
+			).toBe("fresh");
 		});
 	});
 });

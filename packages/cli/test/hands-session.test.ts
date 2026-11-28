@@ -1,9 +1,15 @@
+// HANDS SESSION ---------------------------------------------------------------
+
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getModel } from "@huranth/gama-ai/compat";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { HAND_KINDS, HAND_SYSTEM_PROMPT, handKindLabel } from "../src/core/hands.ts";
+import {
+	HAND_KINDS,
+	HAND_SYSTEM_PROMPT,
+	handKindLabel,
+} from "../src/core/hands.ts";
 import { createAgentSession } from "../src/core/kit.ts";
 import { DefaultResourceLoader } from "../src/core/resource-loader.ts";
 import { SessionStore } from "../src/core/sessions.ts";
@@ -23,9 +29,18 @@ describe("hands session wiring", () => {
 		if (tempDir) rmSync(tempDir, { recursive: true, force: true });
 	});
 
-	async function createSession(enableHands?: boolean, appendSystemPrompt?: string) {
-		const settingsManager = SettingsStore.inMemory({ defaultTools: ["read"] });
-		const resourceLoader = new DefaultResourceLoader({ cwd: tempDir, agentDir, settingsManager });
+	async function createSession(
+		enableHands?: boolean,
+		appendSystemPrompt?: string,
+	) {
+		const settingsManager = SettingsStore.inMemory({
+			defaultTools: ["read"],
+		});
+		const resourceLoader = new DefaultResourceLoader({
+			cwd: tempDir,
+			agentDir,
+			settingsManager,
+		});
 		await resourceLoader.reload();
 		const { session } = await createAgentSession({
 			cwd: tempDir,
@@ -41,18 +56,49 @@ describe("hands session wiring", () => {
 	}
 
 	test("defines specialized hand roles", () => {
-		expect(Object.keys(HAND_KINDS)).toEqual(["scout", "digger", "runner", "critic", "builder"]);
+		expect(Object.keys(HAND_KINDS)).toEqual([
+			"scout",
+			"digger",
+			"runner",
+			"critic",
+			"builder",
+		]);
 		expect(handKindLabel("scout")).toBe("scout hand");
-		expect(HAND_KINDS.scout.tools).toEqual(["read", "grep", "find", "ls", "outline"]);
+		expect(HAND_KINDS.scout.tools).toEqual([
+			"read",
+			"grep",
+			"find",
+			"ls",
+			"outline",
+		]);
 		expect(HAND_KINDS.runner.tools).toContain("bash");
-		expect(HAND_KINDS.runner.prompt).toContain('"output"');
-		expect(HAND_KINDS.runner.prompt).not.toContain("outputTail");
-		expect(HAND_KINDS.runner.prompt).toContain("complete command output");
+		expect(HAND_KINDS.runner.prompt).toContain("Run the command once");
+		expect(HAND_KINDS.runner.prompt).toContain("short exact");
 		expect(HAND_KINDS.critic.description).toContain("independently verifies");
-		expect(HAND_KINDS.critic.description).toContain("after a scout or digger");
-		expect(HAND_KINDS.critic.prompt).toContain("widen scope");
-		expect(HAND_KINDS.critic.prompt).toContain("confirmed, refuted, or unverified");
-		expect(HAND_SYSTEM_PROMPT).toContain("Never truncate");
+		expect(HAND_KINDS.critic.description).toContain(
+			"after a scout or digger",
+		);
+		expect(HAND_KINDS.critic.prompt).toContain(
+			"confirmed, refuted, or unverified",
+		);
+		expect(HAND_KINDS.scout.prompt).toContain(
+			"You know better than a rule list",
+		);
+		expect(HAND_KINDS.digger.prompt).toContain(
+			"You know better than a rule list",
+		);
+		expect(HAND_KINDS.runner.prompt).toContain(
+			"You know better than a rule list",
+		);
+		expect(HAND_KINDS.critic.prompt).toContain(
+			"You know better than a rule list",
+		);
+		expect(HAND_KINDS.builder.prompt).toContain(
+			"You know better than a rule list",
+		);
+		expect(HAND_SYSTEM_PROMPT).toContain("You know better than a rule list");
+		expect(HAND_SYSTEM_PROMPT).toContain("summarize the logs");
+		expect(HAND_SYSTEM_PROMPT).toContain("Never truncate the handoff");
 		expect(handKindLabel("builder")).toBe("builder hand");
 		expect(HAND_KINDS.builder.tools).toBeUndefined();
 	});
@@ -65,12 +111,15 @@ describe("hands session wiring", () => {
 		session.dispose();
 	});
 
-	test("appends the compact hand reply style", async () => {
+	test("appends the hand reply style", async () => {
 		const session = await createSession(false, HAND_SYSTEM_PROMPT);
-		expect(session.systemPrompt).toContain("compact handoff checkpoint");
-		expect(session.systemPrompt).toContain("no offers to continue");
-		expect(session.systemPrompt).toContain("1-3 plain sentences");
-		expect(session.systemPrompt).toContain("Never truncate");
+		expect(session.systemPrompt).toContain(
+			"You're a hand, not the coordinator",
+		);
+		expect(session.systemPrompt).toContain("what the next agent needs");
+		expect(session.systemPrompt).toContain(
+			"choose the clearest complete handoff",
+		);
 		session.dispose();
 	});
 
@@ -79,20 +128,41 @@ describe("hands session wiring", () => {
 		expect(session.getActiveToolNames()).toContain("hands");
 		expect(session.systemPrompt).toContain("- hands:");
 		expect(session.systemPrompt).toContain("<delegation>");
-		expect(session.systemPrompt).toContain("Hands are your default workers");
-		expect(session.systemPrompt).toContain("Prefer hands for any task");
-		expect(session.systemPrompt).toContain("explicitly says");
-		expect(session.systemPrompt).toContain("Route by role");
-		expect(session.systemPrompt).toContain("start critics on the highest-impact");
-		expect(session.systemPrompt).toContain("one subsystem or one question");
-		expect(session.getToolDefinition("hands")?.description).toContain(
-			"default workers for real work",
+		expect(session.systemPrompt).toContain(
+			"Hands are there for work that splits",
 		);
-		expect(session.getToolDefinition("hands")?.description).toContain("role-bound workers");
-		expect(session.getToolDefinition("hands")?.description).toContain("after a scout or digger");
-		expect(session.getToolDefinition("hands")?.description).toContain("Action talk");
-		expect(session.getToolDefinition("hands")?.description).toContain("scout hand");
-		expect(session.getToolDefinition("hands")?.description).toContain("builder hand");
+		expect(session.systemPrompt).toContain(
+			"doesn't need to ask for them by name",
+		);
+		expect(session.systemPrompt).toContain(
+			"prefer splitting them across hands",
+		);
+		expect(session.systemPrompt).toContain("If the user says no hands");
+		expect(session.systemPrompt).toContain("You decide the split");
+		expect(session.systemPrompt).toContain("Route by role when useful");
+		const delegation =
+			session.systemPrompt.match(
+				/<delegation>\n([\s\S]*?)\n<\/delegation>/,
+			)?.[1] ?? "";
+		expect(delegation).toContain("Hands are there");
+		expect(session.getToolDefinition("hands")?.description).toContain(
+			"parallel workers for independent parts",
+		);
+		expect(session.getToolDefinition("hands")?.description).toContain(
+			"role-bound workers",
+		);
+		expect(session.getToolDefinition("hands")?.description).toContain(
+			"after a scout or digger",
+		);
+		expect(session.getToolDefinition("hands")?.description).toContain(
+			"Action talk",
+		);
+		expect(session.getToolDefinition("hands")?.description).toContain(
+			"scout hand",
+		);
+		expect(session.getToolDefinition("hands")?.description).toContain(
+			"builder hand",
+		);
 		session.dispose();
 	});
 });

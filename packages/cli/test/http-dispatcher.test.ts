@@ -1,9 +1,16 @@
+// HTTP DISPATCHER -------------------------------------------------------------
+
 import http from "node:http";
 import net from "node:net";
 import tls from "node:tls";
 import * as undici from "undici";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { applyHttpProxySettings, configureHttpDispatcher } from "../src/core/http-dispatcher.ts";
+import {
+	applyHttpProxySettings,
+	configureHttpDispatcher,
+} from "../src/core/http-dispatcher.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const PROXY_ENV_KEYS = ["HTTP_PROXY", "HTTPS_PROXY"] as const;
 const DISPATCHER_PROXY_ENV_KEYS = [
@@ -18,10 +25,9 @@ describe("http proxy settings", () => {
 	let savedEnv: Record<(typeof PROXY_ENV_KEYS)[number], string | undefined>;
 
 	beforeEach(() => {
-		savedEnv = Object.fromEntries(PROXY_ENV_KEYS.map((key) => [key, process.env[key]])) as Record<
-			(typeof PROXY_ENV_KEYS)[number],
-			string | undefined
-		>;
+		savedEnv = Object.fromEntries(
+			PROXY_ENV_KEYS.map((key) => [key, process.env[key]]),
+		) as Record<(typeof PROXY_ENV_KEYS)[number], string | undefined>;
 		for (const key of PROXY_ENV_KEYS) {
 			delete process.env[key];
 		}
@@ -66,12 +72,18 @@ describe("http proxy settings", () => {
 describe("http dispatcher", () => {
 	const originalDispatcher = undici.getGlobalDispatcher();
 	const originalFetch = globalThis.fetch;
-	let savedProxyEnv: Record<(typeof DISPATCHER_PROXY_ENV_KEYS)[number], string | undefined>;
+	let savedProxyEnv: Record<
+		(typeof DISPATCHER_PROXY_ENV_KEYS)[number],
+		string | undefined
+	>;
 
 	beforeEach(() => {
 		savedProxyEnv = Object.fromEntries(
 			DISPATCHER_PROXY_ENV_KEYS.map((key) => [key, process.env[key]]),
-		) as Record<(typeof DISPATCHER_PROXY_ENV_KEYS)[number], string | undefined>;
+		) as Record<
+			(typeof DISPATCHER_PROXY_ENV_KEYS)[number],
+			string | undefined
+		>;
 		for (const key of DISPATCHER_PROXY_ENV_KEYS) {
 			delete process.env[key];
 		}
@@ -99,7 +111,9 @@ describe("http dispatcher", () => {
 		const origin = http.createServer((_request, response) => {
 			response.end("origin");
 		});
-		await new Promise<void>((resolve) => origin.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) =>
+			origin.listen(0, "127.0.0.1", resolve),
+		);
 		const originAddress = origin.address();
 		if (!originAddress || typeof originAddress === "string") {
 			throw new Error("Origin did not bind to a TCP port");
@@ -112,20 +126,27 @@ describe("http dispatcher", () => {
 				proxyRequestLines.push(requestLine);
 				if (!requestLine.startsWith("CONNECT ")) {
 					client.end(
-						"HTTP/1.1 501 Not Implemented\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+						"HTTP/1.1 501 Not Implemented\r\ncontent-length: " +
+							"0\r\nconnection: close\r\n\r\n",
 					);
 					return;
 				}
 
-				const upstream = net.connect(originAddress.port, "127.0.0.1", () => {
-					client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-					client.pipe(upstream).pipe(client);
-				});
+				const upstream = net.connect(
+					originAddress.port,
+					"127.0.0.1",
+					() => {
+						client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+						client.pipe(upstream).pipe(client);
+					},
+				);
 				upstream.on("error", () => client.destroy());
 				client.on("error", () => upstream.destroy());
 			});
 		});
-		await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) =>
+			proxy.listen(0, "127.0.0.1", resolve),
+		);
 		const proxyAddress = proxy.address();
 		if (!proxyAddress || typeof proxyAddress === "string") {
 			throw new Error("Proxy did not bind to a TCP port");
@@ -136,16 +157,18 @@ describe("http dispatcher", () => {
 		const dispatcher = undici.getGlobalDispatcher();
 		try {
 			const originUrl = `http://127.0.0.1:${originAddress.port}/v1/chat/completions`;
-			await expect(undici.fetch(originUrl).then((response) => response.text())).resolves.toBe(
-				"origin",
-			);
-			await expect(undici.fetch(originUrl).then((response) => response.text())).resolves.toBe(
-				"origin",
-			);
+			await expect(
+				undici.fetch(originUrl).then((response) => response.text()),
+			).resolves.toBe("origin");
+			await expect(
+				undici.fetch(originUrl).then((response) => response.text()),
+			).resolves.toBe("origin");
 			expect(proxyRequestLines).not.toHaveLength(0);
 			expect(proxyRequestLines).toEqual(
 				expect.arrayContaining([
-					expect.stringMatching(`^CONNECT 127\\.0\\.0\\.1:${originAddress.port} HTTP/1\\.1$`),
+					expect.stringMatching(
+						`^CONNECT 127\\.0\\.0\\.1:${originAddress.port} HTTP/1\\.1$`,
+					),
 				]),
 			);
 		} finally {
@@ -158,24 +181,35 @@ describe("http dispatcher", () => {
 		}
 	});
 
-	it("allows two seconds for HTTPS connection attempts without changing the Node default", async () => {
-		globalThis.fetch = async () => {
-			throw new Error("Unexpected global fetch");
-		};
-		const originalAttemptTimeoutMs = net.getDefaultAutoSelectFamilyAttemptTimeout();
-		const connectSpy = vi.spyOn(tls, "connect").mockImplementation(() => {
-			throw new Error("Connection captured");
-		});
+	it(
+		"allows two seconds for HTTPS connection attempts without changing the " +
+			"Node default",
+		async () => {
+			globalThis.fetch = async () => {
+				throw new Error("Unexpected global fetch");
+			};
+			const originalAttemptTimeoutMs =
+				net.getDefaultAutoSelectFamilyAttemptTimeout();
+			const connectSpy = vi.spyOn(tls, "connect").mockImplementation(() => {
+				throw new Error("Connection captured");
+			});
 
-		configureHttpDispatcher();
-		await expect(undici.fetch("https://example.invalid")).rejects.toThrow();
+			configureHttpDispatcher();
+			await expect(
+				undici.fetch("https://example.invalid"),
+			).rejects.toThrow();
 
-		expect(connectSpy).toHaveBeenCalledWith(
-			expect.objectContaining({
-				autoSelectFamilyAttemptTimeout: 2_000,
-			}),
-		);
-		expect(connectSpy.mock.calls[0]?.[0]).not.toHaveProperty("autoSelectFamily");
-		expect(net.getDefaultAutoSelectFamilyAttemptTimeout()).toBe(originalAttemptTimeoutMs);
-	});
+			expect(connectSpy).toHaveBeenCalledWith(
+				expect.objectContaining({
+					autoSelectFamilyAttemptTimeout: 2_000,
+				}),
+			);
+			expect(connectSpy.mock.calls[0]?.[0]).not.toHaveProperty(
+				"autoSelectFamily",
+			);
+			expect(net.getDefaultAutoSelectFamilyAttemptTimeout()).toBe(
+				originalAttemptTimeoutMs,
+			);
+		},
+	);
 });

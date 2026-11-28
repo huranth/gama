@@ -1,16 +1,38 @@
+// GIT MERGE -------------------------------------------------------------------
+
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import mergeAndResolve from "../examples/extensions/git-merge-and-resolve.ts";
-import type { ExecResult, ExtensionAPI, ExtensionContext } from "../src/core/ext/index.ts";
+import type {
+	ExecResult,
+	ExtensionAPI,
+	ExtensionContext,
+} from "../src/core/ext/index.ts";
 
-type AgentEndHandler = (event: { type: "agent_end" }, ctx: ExtensionContext) => Promise<undefined>;
+// TYPES -----------------------------------------------------------------------
+
+type AgentEndHandler = (
+	event: { type: "agent_end" },
+	ctx: ExtensionContext,
+) => Promise<undefined>;
+
+// CONSTANTS -------------------------------------------------------------------
 
 const ok: ExecResult = { stdout: "", stderr: "", code: 0, killed: false };
-const fail: ExecResult = { stdout: "", stderr: "error", code: 1, killed: false };
+const fail: ExecResult = {
+	stdout: "",
+	stderr: "error",
+	code: 1,
+	killed: false,
+};
 
-function withUpstream(results: Map<string, ExecResult>): Map<string, ExecResult> {
+// with upstream
+
+function withUpstream(
+	results: Map<string, ExecResult>,
+): Map<string, ExecResult> {
 	results.set("git rev-parse --git-dir", ok);
 	results.set("git rev-parse MERGE_HEAD", fail);
 	results.set("git status --porcelain", ok);
@@ -22,14 +44,18 @@ function withUpstream(results: Map<string, ExecResult>): Map<string, ExecResult>
 	return results;
 }
 
+// setup
+
 function setup(cwd: string, execResults: Map<string, ExecResult>) {
 	let handler: AgentEndHandler | undefined;
 	const sendUserMessage = vi.fn();
 
-	const exec = vi.fn<ExtensionAPI["exec"]>().mockImplementation(async (cmd, args) => {
-		const key = [cmd, ...args].join(" ");
-		return execResults.get(key) ?? fail;
-	});
+	const exec = vi
+		.fn<ExtensionAPI["exec"]>()
+		.mockImplementation(async (cmd, args) => {
+			const key = [cmd, ...args].join(" ");
+			return execResults.get(key) ?? fail;
+		});
 
 	const api = {
 		on: (event: string, h: AgentEndHandler) => {
@@ -100,7 +126,10 @@ describe("git-merge-and-resolve example", () => {
 		const results = new Map<string, ExecResult>();
 		results.set("git rev-parse --git-dir", ok);
 		results.set("git rev-parse MERGE_HEAD", ok);
-		results.set("git diff --name-only --diff-filter=U", { ...ok, stdout: "file.ts\n" });
+		results.set("git diff --name-only --diff-filter=U", {
+			...ok,
+			stdout: "file.ts\n",
+		});
 
 		const { trigger, exec, sendUserMessage } = setup(cwd, results);
 		await trigger();
@@ -116,7 +145,10 @@ describe("git-merge-and-resolve example", () => {
 		const results = new Map<string, ExecResult>();
 		results.set("git rev-parse --git-dir", ok);
 		results.set("git rev-parse MERGE_HEAD", fail);
-		results.set("git status --porcelain", { ...ok, stdout: " M src/index.ts\n" });
+		results.set("git status --porcelain", {
+			...ok,
+			stdout: " M src/index.ts\n",
+		});
 
 		const { trigger, exec, sendUserMessage } = setup(cwd, results);
 		await trigger();
@@ -169,7 +201,10 @@ describe("git-merge-and-resolve example", () => {
 
 		const results = withUpstream(new Map<string, ExecResult>());
 		results.set("git merge --no-ff origin/main", { ...fail, code: 1 });
-		results.set("git diff --name-only --diff-filter=U", { ...ok, stdout: "src/index.ts\n" });
+		results.set("git diff --name-only --diff-filter=U", {
+			...ok,
+			stdout: "src/index.ts\n",
+		});
 
 		const { trigger, sendUserMessage } = setup(cwd, results);
 		await trigger();
@@ -194,7 +229,10 @@ describe("git-merge-and-resolve example", () => {
 
 		const results = withUpstream(new Map<string, ExecResult>());
 		results.set("git merge --no-ff origin/main", { ...fail, code: 1 });
-		results.set("git diff --name-only --diff-filter=U", { ...ok, stdout: "empty-ours.ts\n" });
+		results.set("git diff --name-only --diff-filter=U", {
+			...ok,
+			stdout: "empty-ours.ts\n",
+		});
 
 		const { trigger, sendUserMessage } = setup(cwd, results);
 		await trigger();
@@ -204,15 +242,21 @@ describe("git-merge-and-resolve example", () => {
 		expect(message).toContain("empty-ours.ts:1-4 (ours empty, theirs 3)");
 	});
 
-	it("skips message when merge fails but no conflict markers found", async () => {
-		const cwd = createTempDir();
-		const results = withUpstream(new Map<string, ExecResult>());
-		results.set("git merge --no-ff origin/main", { ...fail, code: 1 });
-		results.set("git diff --name-only --diff-filter=U", { ...ok, stdout: "" });
+	it(
+		"skips message when merge fails " + "but no conflict markers found",
+		async () => {
+			const cwd = createTempDir();
+			const results = withUpstream(new Map<string, ExecResult>());
+			results.set("git merge --no-ff origin/main", { ...fail, code: 1 });
+			results.set("git diff --name-only --diff-filter=U", {
+				...ok,
+				stdout: "",
+			});
 
-		const { trigger, sendUserMessage } = setup(cwd, results);
-		await trigger();
+			const { trigger, sendUserMessage } = setup(cwd, results);
+			await trigger();
 
-		expect(sendUserMessage).not.toHaveBeenCalled();
-	});
+			expect(sendUserMessage).not.toHaveBeenCalled();
+		},
+	);
 });

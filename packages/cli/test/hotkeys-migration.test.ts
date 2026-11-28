@@ -1,3 +1,5 @@
+// HOTKEYS MIGRATION -----------------------------------------------------------
+
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -16,7 +18,9 @@ describe("keybindings migration", () => {
 	});
 
 	function createAgentDir(config: Record<string, unknown>): string {
-		const agentDir = fs.mkdtempSync(path.join(os.tmpdir(), "gama-keybindings-test-"));
+		const agentDir = fs.mkdtempSync(
+			path.join(os.tmpdir(), "gama-keybindings-test-"),
+		);
 		tempDirs.push(agentDir);
 		fs.writeFileSync(
 			path.join(agentDir, "keybindings.json"),

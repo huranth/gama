@@ -1,3 +1,5 @@
+// GAMA USER -------------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import { getGamaUserAgent } from "../src/utils/gama-user-agent.ts";
 
@@ -8,7 +10,11 @@ describe("getGamaUserAgent", () => {
 			: `node/${process.version}`;
 		const userAgent = getGamaUserAgent("1.2.3");
 
-		expect(userAgent).toBe(`gama/1.2.3 (${process.platform}; ${runtime}; ${process.arch})`);
-		expect(userAgent).toMatch(/^gama\/[^\s()]+ \([^;()]+;\s*[^;()]+;\s*[^()]+\)$/);
+		expect(userAgent).toBe(
+			`gama/1.2.3 (${process.platform}; ${runtime}; ${process.arch})`,
+		);
+		expect(userAgent).toMatch(
+			/^gama\/[^\s()]+ \([^;()]+;\s*[^;()]+;\s*[^()]+\)$/,
+		);
 	});
 });

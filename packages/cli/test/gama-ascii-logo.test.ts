@@ -1,3 +1,5 @@
+// GAMA ASCII ------------------------------------------------------------------
+
 import type { TUI } from "@huranth/gama-tui";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import {
@@ -5,13 +7,16 @@ import {
 	GAMA_ASCII_ROWS,
 	GAMA_ASCII_TOTAL_ROWS,
 	GAMA_ASCII_WIDTH,
-	GAMA_BAND_HEX,
+	GAMA_BAND_COUNT,
 	GamaAsciiLogo,
 	gamaAsciiBandOffset,
 	gamaAsciiBandOfRow,
+	gamaBandColors,
 } from "../src/term/parts/gama-ascii-logo.ts";
 import { initTheme } from "../src/term/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
+
+// tui
 
 function tui(): { ui: TUI; requestRender: ReturnType<typeof vi.fn> } {
 	const requestRender = vi.fn();
@@ -40,8 +45,8 @@ describe("gama ASCII logo", () => {
 	});
 
 	it("stacks six 2-row courses, base course first, each its own color", () => {
-		expect(GAMA_BAND_HEX).toHaveLength(6);
-		expect(new Set(GAMA_BAND_HEX).size).toBe(6);
+		expect(GAMA_BAND_COUNT).toBe(6);
+		expect(new Set(gamaBandColors()).size).toBe(6);
 		expect(gamaAsciiBandOfRow(11)).toBe(0);
 		expect(gamaAsciiBandOfRow(10)).toBe(0);
 		expect(gamaAsciiBandOfRow(0)).toBe(5);
@@ -83,7 +88,9 @@ describe("gama ASCII logo", () => {
 			vi.advanceTimersByTime(60 * 200);
 			const raw = logo.render(100).join("\n");
 			const colors = new Set(
-				[...raw.matchAll(/38;(2;\d+;\d+;\d+|5;\d+)/g)].map((match) => match[1]),
+				[...raw.matchAll(/38;(2;\d+;\d+;\d+|5;\d+)/g)].map(
+					(match) => match[1],
+				),
 			);
 			expect(colors.size).toBeGreaterThanOrEqual(6);
 		} finally {
@@ -91,23 +98,26 @@ describe("gama ASCII logo", () => {
 		}
 	});
 
-	it("paints courses in one flat color each with zero background, ever", () => {
-		const { ui } = tui();
-		const logo = new GamaAsciiLogo(ui);
-		try {
-			for (const at of [0, 360, 1500, 4000]) {
-				vi.advanceTimersByTime(at);
-				for (const line of logo.render(100)) {
-					expect(line).not.toMatch(/\x1b\[48[;:]/);
-					if (line !== "") {
-						expect(line.startsWith("\x1b[49m")).toBe(true);
+	it(
+		"paints courses in one flat color " + "each with zero background, ever",
+		() => {
+			const { ui } = tui();
+			const logo = new GamaAsciiLogo(ui);
+			try {
+				for (const at of [0, 360, 1500, 4000]) {
+					vi.advanceTimersByTime(at);
+					for (const line of logo.render(100)) {
+						expect(line).not.toMatch(/\x1b\[48[;:]/);
+						if (line !== "") {
+							expect(line.startsWith("\x1b[49m")).toBe(true);
+						}
 					}
 				}
+			} finally {
+				logo.stop();
 			}
-		} finally {
-			logo.stop();
-		}
-	});
+		},
+	);
 
 	it("lifts off top-first on dismiss, then hands back for removal", () => {
 		const { ui } = tui();
@@ -154,18 +164,21 @@ describe("gama ASCII logo", () => {
 		}
 	});
 
-	it("sweeps light across the mark, then freezes and releases its timer", () => {
-		const { ui, requestRender } = tui();
-		const logo = new GamaAsciiLogo(ui);
-		const callsAfterStart = requestRender.mock.calls.length;
-		vi.advanceTimersByTime(60 * 200);
-		expect(logo.isSettled).toBe(true);
-		const frozen = logo.render(100).map(stripAnsi).join("\n");
-		const callsAfterSettle = requestRender.mock.calls.length;
-		expect(callsAfterSettle).toBeGreaterThan(callsAfterStart);
-		vi.advanceTimersByTime(60 * 200);
-		expect(requestRender.mock.calls.length).toBe(callsAfterSettle);
-		expect(logo.render(100).map(stripAnsi).join("\n")).toBe(frozen);
-		logo.stop();
-	});
+	it(
+		"sweeps light across the mark, then " + "freezes and releases its timer",
+		() => {
+			const { ui, requestRender } = tui();
+			const logo = new GamaAsciiLogo(ui);
+			const callsAfterStart = requestRender.mock.calls.length;
+			vi.advanceTimersByTime(60 * 200);
+			expect(logo.isSettled).toBe(true);
+			const frozen = logo.render(100).map(stripAnsi).join("\n");
+			const callsAfterSettle = requestRender.mock.calls.length;
+			expect(callsAfterSettle).toBeGreaterThan(callsAfterStart);
+			vi.advanceTimersByTime(60 * 200);
+			expect(requestRender.mock.calls.length).toBe(callsAfterSettle);
+			expect(logo.render(100).map(stripAnsi).join("\n")).toBe(frozen);
+			logo.stop();
+		},
+	);
 });

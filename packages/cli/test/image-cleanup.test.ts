@@ -1,3 +1,5 @@
+// IMAGE CLEANUP ---------------------------------------------------------------
+
 import { describe, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => {
@@ -26,11 +28,15 @@ import { resizeImageInProcess } from "../src/utils/image-resize-core.ts";
 describe("image cleanup", () => {
 	it("frees the raw image when EXIF handling throws", async () => {
 		mock.free.mockClear();
-		expect(await convertImageBytesToPng(new Uint8Array([1, 2, 3]))).toBeNull();
+		expect(
+			await convertImageBytesToPng(new Uint8Array([1, 2, 3])),
+		).toBeNull();
 		expect(mock.free).toHaveBeenCalledTimes(1);
 
 		mock.free.mockClear();
-		expect(await resizeImageInProcess(new Uint8Array([1, 2, 3]), "image/png")).toBeNull();
+		expect(
+			await resizeImageInProcess(new Uint8Array([1, 2, 3]), "image/png"),
+		).toBeNull();
 		expect(mock.free).toHaveBeenCalledTimes(1);
 	});
 });
