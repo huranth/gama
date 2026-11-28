@@ -1,3 +1,5 @@
+// BASH ------------------------------------------------------------------------
+
 import type { Context } from "@huranth/gama-bus";
 import { type Static, Type } from "typebox";
 import { defineTool } from "../engine/define.ts";
@@ -5,7 +7,11 @@ import type { ToolExecutionApi, ToolRegistration } from "../engine/types.ts";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "../truncate.ts";
 import { requireEnv } from "./env.ts";
 
+// tool input
+
 export type BashToolInput = Static<typeof bashSchema>;
+
+// bash execution
 
 export interface BashExecution {
 	command: string;
@@ -14,28 +20,39 @@ export interface BashExecution {
 	inheritEnv: boolean;
 }
 
+// bash prepare
+
 export type BashPrepare = (
 	execution: BashExecution,
 	api: ToolExecutionApi,
 	context: Context,
 ) => void | Promise<void>;
 
+// tool options
+
 export interface BashToolOptions {
 	commandPrefix?: string;
 	prepare?: BashPrepare;
 }
 
-// Max timer
+// CONSTANTS -------------------------------------------------------------------
+
 const MAX_TIMER_MS = 2_147_483_647;
 
 const MAX_TIMEOUT_SECONDS = MAX_TIMER_MS / 1000;
 
+// IMPLEMENTATION --------------------------------------------------------------
+
 const bashSchema = Type.Object({
 	command: Type.String({ description: "Bash command to execute" }),
 	timeout: Type.Optional(
-		Type.Number({ description: "Timeout in seconds (optional, no default timeout)" }),
+		Type.Number({
+			description: "Timeout in seconds (optional, no default timeout)",
+		}),
 	),
 });
+
+// HELPERS ---------------------------------------------------------------------
 
 function validateTimeout(timeout: number | undefined): void {
 	if (timeout === undefined) return;
@@ -47,15 +64,19 @@ function validateTimeout(timeout: number | undefined): void {
 	}
 }
 
-export function createBashTool(options?: BashToolOptions): ToolRegistration<typeof bashSchema> {
+// TOOL ------------------------------------------------------------------------
+
+export function createBashTool(
+	options?: BashToolOptions,
+): ToolRegistration<typeof bashSchema> {
 	return defineTool({
 		name: "bash",
 		description:
-			"Execute a bash command in the current working directory. Returns combined stdout " +
-			"and stderr. Output is truncated to last " +
-			`${DEFAULT_MAX_LINES} lines or ${DEFAULT_MAX_BYTES / 1024}KB (whichever is hit ` +
-			"first). If truncated, full output is saved to a temp file. Optionally provide a " +
-			"timeout in seconds.",
+			"Execute a bash command in the current working directory. " +
+			"Returns combined stdout and stderr. Output is truncated to last " +
+			`${DEFAULT_MAX_LINES} lines or ${DEFAULT_MAX_BYTES / 1024}KB ` +
+			"(whichever is hit first). If truncated, full output is saved " +
+			"to a temp file. Optionally provide a timeout in seconds",
 		parameters: bashSchema,
 		outputLimits: { retain: "tail" },
 		async execute(args, api, context) {
@@ -64,7 +85,9 @@ export function createBashTool(options?: BashToolOptions): ToolRegistration<type
 
 			const env = requireEnv(api);
 			const execution: BashExecution = {
-				command: options?.commandPrefix ? `${options.commandPrefix}\n${command}` : command,
+				command: options?.commandPrefix
+					? `${options.commandPrefix}\n${command}`
+					: command,
 				cwd: env.cwd,
 				env: {},
 				inheritEnv: true,
@@ -79,11 +102,16 @@ export function createBashTool(options?: BashToolOptions): ToolRegistration<type
 					inheritEnv: execution.inheritEnv,
 					...(timeout === undefined ? {} : { timeout }),
 					onOutput: (text) => api.output(text),
-					spill: { afterBytes: DEFAULT_MAX_BYTES, afterLines: DEFAULT_MAX_LINES },
+					spill: {
+						afterBytes: DEFAULT_MAX_BYTES,
+						afterLines: DEFAULT_MAX_LINES,
+					},
 				},
 				context,
 			);
-			const spillPath = result.ok ? result.value.spillPath : result.error.spillPath;
+			const spillPath = result.ok
+				? result.value.spillPath
+				: result.error.spillPath;
 			if (spillPath !== undefined) {
 				api.diagnostic({
 					severity: "info",
@@ -93,13 +121,15 @@ export function createBashTool(options?: BashToolOptions): ToolRegistration<type
 			}
 
 			if (!result.ok) {
-				if (result.error.code === "aborted" && context.abortSignal?.aborted) throw result.error;
+				if (result.error.code === "aborted" && context.abortSignal?.aborted)
+					throw result.error;
 
 				if (result.error.code === "timeout") {
 					throw new Error(`Command timeout: ${timeout}`);
 				}
 
-				if (result.error.code === "aborted") throw new Error("Command aborted");
+				if (result.error.code === "aborted")
+					throw new Error("Command aborted");
 				throw result.error;
 			}
 

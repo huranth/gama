@@ -1,3 +1,5 @@
+// OPS -------------------------------------------------------------------------
+
 import { defineExtension } from "../engine/define.ts";
 import { createBashTool } from "./bash.ts";
 import { createEditTool } from "./edit.ts";
@@ -12,13 +14,26 @@ export {
 	createBashTool,
 } from "./bash.ts";
 
-export { createEditTool, type EditToolDetails, type EditToolInput } from "./edit.ts";
+export {
+	createEditTool,
+	type EditToolDetails,
+	type EditToolInput,
+} from "./edit.ts";
 
-export { createReadTool, type ReadToolDetails, type ReadToolInput } from "./read.ts";
+export {
+	createReadTool,
+	type ReadToolDetails,
+	type ReadToolInput,
+} from "./read.ts";
 
 export { createWriteTool, type WriteToolInput } from "./write.ts";
 
 export const CodingTools = defineExtension({
 	name: "coding-tools",
-	tools: [createReadTool(), createWriteTool(), createEditTool(), createBashTool()],
+	tools: [
+		createReadTool(),
+		createWriteTool(),
+		createEditTool(),
+		createBashTool(),
+	],
 });

@@ -1,3 +1,5 @@
+// FILE MUTATION ---------------------------------------------------------------
+
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Context } from "@huranth/gama-bus";
 import { type ExecutionEnv, getOrThrow } from "../system/index.ts";
@@ -6,10 +8,18 @@ const queues = new Map<string, Promise<void>>();
 
 const active = new AsyncLocalStorage<ReadonlySet<string>>();
 
-async function mutationKey(env: ExecutionEnv, path: string, context: Context): Promise<string> {
+// mutation key
+
+async function mutationKey(
+	env: ExecutionEnv,
+	path: string,
+	context: Context,
+): Promise<string> {
 	const absolutePath = getOrThrow(await env.absolutePath(path, context));
 	return `${env.id}\0${await canonical(env, absolutePath, context)}`;
 }
+
+// canonical
 
 async function canonical(
 	env: ExecutionEnv,
@@ -23,12 +33,22 @@ async function canonical(
 	if (result.error.code === "not_supported") return normalize(absolutePath);
 	if (result.error.code !== "not_found") throw result.error;
 	const parent = getOrThrow(await env.joinPath([absolutePath, ".."], context));
-	if (parent === absolutePath || !absolutePath.startsWith(parent)) return absolutePath;
-	const name = absolutePath.slice(parent.length + (/[/\\]$/.test(parent) ? 0 : 1));
+	if (parent === absolutePath || !absolutePath.startsWith(parent))
+		return absolutePath;
+	const name = absolutePath.slice(
+		parent.length + (/[/\\]$/.test(parent) ? 0 : 1),
+	);
 	return normalize(
-		getOrThrow(await env.joinPath([await canonical(env, parent, context), name], context)),
+		getOrThrow(
+			await env.joinPath(
+				[await canonical(env, parent, context), name],
+				context,
+			),
+		),
 	);
 }
+
+// mutation queue
 
 export async function withFileMutationQueue<T>(
 	env: ExecutionEnv,

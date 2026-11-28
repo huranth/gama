@@ -1,3 +1,5 @@
+// READ ------------------------------------------------------------------------
+
 import { type Static, Type } from "typebox";
 import { defineTool } from "../engine/define.ts";
 import { characterEnd } from "../engine/output.ts";
@@ -14,31 +16,52 @@ import { requireEnv } from "./env.ts";
 import { detectSupportedImageMimeType } from "./image.ts";
 import { resolveReadToolPath } from "./path-utils.ts";
 
+// tool input
+
 export type ReadToolInput = Static<typeof readSchema>;
+
+// IMPLEMENTATION --------------------------------------------------------------
 
 export type ReadToolDetails = {
 	truncation?: Omit<TruncationResult, "content">;
 };
 
+// CONSTANTS -------------------------------------------------------------------
+
 const readSchema = Type.Object({
-	path: Type.String({ description: "Path to the file to read (relative or absolute)" }),
+	path: Type.String({
+		description: "Path to the file to read (relative or absolute)",
+	}),
 	offset: Type.Optional(
-		Type.Number({ description: "Line number to start reading from (1-indexed)" }),
+		Type.Number({
+			description: "Line number to start reading from (1-indexed)",
+		}),
 	),
-	limit: Type.Optional(Type.Number({ description: "Maximum number of lines to read" })),
+	limit: Type.Optional(
+		Type.Number({ description: "Maximum number of lines to read" }),
+	),
 });
 
-export function createReadTool(): ToolRegistration<typeof readSchema, ReadToolDetails> {
+// TOOL ------------------------------------------------------------------------
+
+export function createReadTool(): ToolRegistration<
+	typeof readSchema,
+	ReadToolDetails
+> {
 	return defineTool({
 		name: "read",
 		description:
-			`Read the contents of a text file. Output is truncated to ${DEFAULT_MAX_LINES} lines ` +
-			`or ${DEFAULT_MAX_BYTES / 1024}KB (whichever is hit first). Use offset/limit for ` +
-			"large files. When you need the full file, continue with offset until complete.",
+			"Read the contents of a text file. Output is truncated to " +
+			`${DEFAULT_MAX_LINES} lines or ${DEFAULT_MAX_BYTES / 1024}KB ` +
+			"(whichever is hit first). Use offset/limit for large files. " +
+			"When you need the full file, continue with offset until complete",
 		parameters: readSchema,
 		async execute(args, api, context) {
 			const { path, offset, limit } = args;
-			if (offset !== undefined && (!Number.isInteger(offset) || offset < 1)) {
+			if (
+				offset !== undefined &&
+				(!Number.isInteger(offset) || offset < 1)
+			) {
 				throw new Error("Invalid offset");
 			}
 			if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {
@@ -46,7 +69,9 @@ export function createReadTool(): ToolRegistration<typeof readSchema, ReadToolDe
 			}
 			const env = requireEnv(api);
 			const absolutePath = await resolveReadToolPath(env, path, context);
-			const bytes = getOrThrow(await env.readBinaryFile(absolutePath, context));
+			const bytes = getOrThrow(
+				await env.readBinaryFile(absolutePath, context),
+			);
 			const mimeType = detectSupportedImageMimeType(bytes);
 			if (mimeType) {
 				return {
@@ -56,7 +81,9 @@ export function createReadTool(): ToolRegistration<typeof readSchema, ReadToolDe
 						{
 							severity: "error",
 							code: "unsupported_image",
-							message: `${path} is an image (${mimeType}); reading images is not supported`,
+							message:
+								`${path} is an image (${mimeType}); reading ` +
+								`images is not supported`,
 						},
 					],
 				};
@@ -64,7 +91,8 @@ export function createReadTool(): ToolRegistration<typeof readSchema, ReadToolDe
 
 			const textContent = new TextDecoder().decode(bytes);
 			const allLines = textContent.split("\n");
-			const hasTrailingNewline = allLines.length > 1 && allLines.at(-1) === "";
+			const hasTrailingNewline =
+				allLines.length > 1 && allLines.at(-1) === "";
 			const totalFileLines = allLines.length - (hasTrailingNewline ? 1 : 0);
 			const startLine = offset ? Math.max(0, offset - 1) : 0;
 			const startLineDisplay = startLine + 1;
@@ -82,7 +110,8 @@ export function createReadTool(): ToolRegistration<typeof readSchema, ReadToolDe
 				selectedContent = allLines.slice(startLine).join("\n");
 			}
 
-			const { content: headText, ...truncation } = truncateHead(selectedContent);
+			const { content: headText, ...truncation } =
+				truncateHead(selectedContent);
 			const diagnostics: ToolDiagnostic[] = [];
 			let outputText = headText;
 			let details: ReadToolDetails | undefined;
@@ -94,14 +123,20 @@ export function createReadTool(): ToolRegistration<typeof readSchema, ReadToolDe
 					severity: "warn",
 					code: "truncated",
 					message:
-						`Line ${startLineDisplay} is ${formatSize(lineBytes.byteLength)}, exceeds ` +
-						`the ${formatSize(DEFAULT_MAX_BYTES)} limit; showing its first ` +
-						`${formatSize(end)}. Use bash: sed -n '${startLineDisplay}p' ${path} ` +
+						`Line ${startLineDisplay} is ` +
+						`${formatSize(lineBytes.byteLength)}, exceeds ` +
+						`the ${formatSize(DEFAULT_MAX_BYTES)} limit; showing its ` +
+						`first ` +
+						`${formatSize(end)}. Use bash: sed -n ` +
+						`'${startLineDisplay}p' ${path} ` +
 						`| tail -c +${end + 1}`,
 				});
-				details = { truncation: { ...truncation, outputBytes: end, outputLines: 1 } };
+				details = {
+					truncation: { ...truncation, outputBytes: end, outputLines: 1 },
+				};
 			} else if (truncation.truncated) {
-				const endLineDisplay = startLineDisplay + truncation.outputLines - 1;
+				const endLineDisplay =
+					startLineDisplay + truncation.outputLines - 1;
 				const nextOffset = endLineDisplay + 1;
 				const limitText =
 					truncation.truncatedBy === "lines"
@@ -112,7 +147,8 @@ export function createReadTool(): ToolRegistration<typeof readSchema, ReadToolDe
 					code: "truncated",
 					message:
 						`Showing lines ${startLineDisplay}-${endLineDisplay} of ` +
-						`${totalFileLines}${limitText}. Use offset=${nextOffset} to continue.`,
+						`${totalFileLines}${limitText}. Use offset=${nextOffset} to ` +
+						`continue.`,
 				});
 				details = { truncation };
 			} else if (
@@ -123,12 +159,15 @@ export function createReadTool(): ToolRegistration<typeof readSchema, ReadToolDe
 				const nextOffset = startLine + userLimitedLines + 1;
 				diagnostics.push({
 					severity: "info",
-					message: `${remaining} more lines in file. Use offset=${nextOffset} to continue.`,
+					message:
+						`${remaining} more lines in file. Use ` +
+						`offset=${nextOffset} to continue.`,
 				});
 			}
 
 			return {
-				content: outputText === "" ? [] : [{ type: "text", text: outputText }],
+				content:
+					outputText === "" ? [] : [{ type: "text", text: outputText }],
 				...(details === undefined ? {} : { details }),
 				diagnostics,
 			};

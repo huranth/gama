@@ -1,10 +1,20 @@
+// IMAGE -----------------------------------------------------------------------
+
+import { startsWith, startsWithAscii } from "@huranth/gama-ai/utils/bytes";
+
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 const IHDR_LENGTH = 13;
 
+const VALID_BIT_DEPTHS = [1, 4, 8, 16, 24, 32];
+
+// uint16 le
+
 function readUint16LE(buffer: Uint8Array, offset: number): number {
 	return (buffer[offset] ?? 0) + ((buffer[offset + 1] ?? 0) << 8);
 }
+
+// uint32 be
 
 function readUint32BE(buffer: Uint8Array, offset: number): number {
 	return (
@@ -15,6 +25,8 @@ function readUint32BE(buffer: Uint8Array, offset: number): number {
 	);
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function readUint32LE(buffer: Uint8Array, offset: number): number {
 	return (
 		(buffer[offset] ?? 0) +
@@ -24,18 +36,7 @@ function readUint32LE(buffer: Uint8Array, offset: number): number {
 	);
 }
 
-function startsWith(buffer: Uint8Array, bytes: number[]): boolean {
-	if (buffer.length < bytes.length) return false;
-	return bytes.every((byte, index) => buffer[index] === byte);
-}
-
-function startsWithAscii(buffer: Uint8Array, offset: number, text: string): boolean {
-	if (buffer.length < offset + text.length) return false;
-	for (let index = 0; index < text.length; index++) {
-		if (buffer[offset + index] !== text.charCodeAt(index)) return false;
-	}
-	return true;
-}
+// is png
 
 function isPng(buffer: Uint8Array): boolean {
 	return (
@@ -44,6 +45,8 @@ function isPng(buffer: Uint8Array): boolean {
 		startsWithAscii(buffer, 12, "IHDR")
 	);
 }
+
+// animated png
 
 function isAnimatedPng(buffer: Uint8Array): boolean {
 	let offset = PNG_SIGNATURE.length;
@@ -59,6 +62,8 @@ function isAnimatedPng(buffer: Uint8Array): boolean {
 	return false;
 }
 
+// is bmp
+
 function isBmp(buffer: Uint8Array): boolean {
 	if (buffer.length < 26) return false;
 	const declaredFileSize = readUint32LE(buffer, 2);
@@ -66,7 +71,8 @@ function isBmp(buffer: Uint8Array): boolean {
 	const dibHeaderSize = readUint32LE(buffer, 14);
 	if (declaredFileSize !== 0 && declaredFileSize < 26) return false;
 	if (pixelDataOffset < 14 + dibHeaderSize) return false;
-	if (declaredFileSize !== 0 && pixelDataOffset >= declaredFileSize) return false;
+	if (declaredFileSize !== 0 && pixelDataOffset >= declaredFileSize)
+		return false;
 
 	let colorPlanes: number;
 	let bitsPerPixel: number;
@@ -80,18 +86,29 @@ function isBmp(buffer: Uint8Array): boolean {
 	} else {
 		return false;
 	}
-	return colorPlanes === 1 && [1, 4, 8, 16, 24, 32].includes(bitsPerPixel);
+	return colorPlanes === 1 && VALID_BIT_DEPTHS.includes(bitsPerPixel);
 }
 
-export function detectSupportedImageMimeType(buffer: Uint8Array): string | undefined {
-	if (startsWith(buffer, [0xff, 0xd8, 0xff])) return buffer[3] === 0xf7 ? undefined : "image/jpeg";
+// mime type
+
+export function detectSupportedImageMimeType(
+	buffer: Uint8Array,
+): string | undefined {
+	if (startsWith(buffer, [0xff, 0xd8, 0xff]))
+		return buffer[3] === 0xf7 ? undefined : "image/jpeg";
 	if (startsWith(buffer, PNG_SIGNATURE)) {
 		return isPng(buffer) && !isAnimatedPng(buffer) ? "image/png" : undefined;
 	}
-	if (startsWithAscii(buffer, 0, "GIF87a") || startsWithAscii(buffer, 0, "GIF89a")) {
+	if (
+		startsWithAscii(buffer, 0, "GIF87a") ||
+		startsWithAscii(buffer, 0, "GIF89a")
+	) {
 		return "image/gif";
 	}
-	if (startsWithAscii(buffer, 0, "RIFF") && startsWithAscii(buffer, 8, "WEBP")) {
+	if (
+		startsWithAscii(buffer, 0, "RIFF") &&
+		startsWithAscii(buffer, 8, "WEBP")
+	) {
 		return "image/webp";
 	}
 	if (startsWithAscii(buffer, 0, "BM") && isBmp(buffer)) return "image/bmp";

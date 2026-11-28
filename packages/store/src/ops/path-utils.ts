@@ -1,3 +1,5 @@
+// PATH UTILS ------------------------------------------------------------------
+
 import type { Context } from "@huranth/gama-bus";
 import { type ExecutionEnv, getOrThrow } from "../system/index.ts";
 
@@ -5,10 +7,14 @@ const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 
 const NARROW_NO_BREAK_SPACE = "\u202F";
 
+// tool path
+
 function normalizeToolPath(path: string): string {
 	const normalized = path.replace(UNICODE_SPACES, " ");
 	return normalized.startsWith("@") ? normalized.slice(1) : normalized;
 }
+
+// tool path
 
 export async function resolveToolPath(
 	env: ExecutionEnv,
@@ -17,6 +23,8 @@ export async function resolveToolPath(
 ): Promise<string> {
 	return getOrThrow(await env.absolutePath(normalizeToolPath(path), context));
 }
+
+// tool path
 
 export async function resolveReadToolPath(
 	env: ExecutionEnv,

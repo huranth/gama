@@ -1,9 +1,28 @@
+// EDIT DIFF -------------------------------------------------------------------
+
+import {
+	fuzzyFindText,
+	normalizeForFuzzyMatch,
+	normalizeToLF,
+} from "@huranth/gama-ai/utils/edit-match";
+import {
+	DEFAULT_PATCH_CONTEXT,
+	generateUnifiedPatch,
+} from "@huranth/gama-ai/utils/patch";
 import * as Diff from "diff";
+
+// re-export
+
+export { generateUnifiedPatch };
+
+// TYPES -----------------------------------------------------------------------
 
 interface LineSpan {
 	start: number;
 	end: number;
 }
+
+// matched edit
 
 interface MatchedEdit {
 	editIndex: number;
@@ -12,51 +31,47 @@ interface MatchedEdit {
 	newText: string;
 }
 
+// change group
+
 interface ChangeGroup {
 	startLine: number;
 	endLine: number;
 	replacements: TextReplacement[];
 }
 
-type TextReplacement = Pick<MatchedEdit, "matchIndex" | "matchLength" | "newText">;
+// text replacement
 
-export interface FuzzyMatchResult {
-	found: boolean;
-	index: number;
-	matchLength: number;
-	usedFuzzyMatch: boolean;
-	contentForReplacement: string;
-}
+type TextReplacement = Pick<
+	MatchedEdit,
+	"matchIndex" | "matchLength" | "newText"
+>;
+
+// EDITING ---------------------------------------------------------------------
 
 export interface Edit {
 	oldText: string;
 	newText: string;
 }
 
+// edits result
+
 export interface AppliedEditsResult {
 	baseContent: string;
 	newContent: string;
 }
 
-export function normalizeToLF(text: string): string {
-	return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-}
+// NORMALIZING -----------------------------------------------------------------
 
-export function restoreLineEndings(text: string, ending: "\r\n" | "\n"): string {
+// line endings
+
+export function restoreLineEndings(
+	text: string,
+	ending: "\r\n" | "\n",
+): string {
 	return ending === "\r\n" ? text.replace(/\n/g, "\r\n") : text;
 }
 
-export function normalizeForFuzzyMatch(text: string): string {
-	return text
-		.normalize("NFKC")
-		.split("\n")
-		.map((line) => line.trimEnd())
-		.join("\n")
-		.replace(/[\u2018\u2019\u201A\u201B]/g, "'")
-		.replace(/[\u201C\u201D\u201E\u201F]/g, '"')
-		.replace(/[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]/g, "-")
-		.replace(/[\u00A0\u2002-\u200A\u202F\u205F\u3000]/g, " ");
-}
+// line spans
 
 function getLineSpans(content: string): LineSpan[] {
 	let offset = 0;
@@ -67,11 +82,7 @@ function getLineSpans(content: string): LineSpan[] {
 	});
 }
 
-export function stripBom(content: string): { bom: string; text: string } {
-	return content.startsWith("\uFEFF")
-		? { bom: "\uFEFF", text: content.slice(1) }
-		: { bom: "", text: content };
-}
+// count occurrences
 
 function countOccurrences(content: string, oldText: string): number {
 	const fuzzyContent = normalizeForFuzzyMatch(content);
@@ -79,23 +90,19 @@ function countOccurrences(content: string, oldText: string): number {
 	return fuzzyContent.split(fuzzyOldText).length - 1;
 }
 
-export function generateUnifiedPatch(
-	path: string,
-	oldContent: string,
-	newContent: string,
-	contextLines = 4,
-): string {
-	return Diff.createTwoFilesPatch(path, path, oldContent, newContent, undefined, undefined, {
-		context: contextLines,
-		headerOptions: Diff.FILE_HEADERS_ONLY,
-	});
-}
+// IMPLEMENTATION --------------------------------------------------------------
 
 function splitLinesWithEndings(content: string): string[] {
 	return content.match(/[^\n]*\n|[^\n]+/g) ?? [];
 }
 
-function applyReplacements(content: string, replacements: TextReplacement[], offset = 0): string {
+// apply replacements
+
+function applyReplacements(
+	content: string,
+	replacements: TextReplacement[],
+	offset = 0,
+): string {
 	let result = content;
 	for (let i = replacements.length - 1; i >= 0; i--) {
 		const replacement = replacements[i];
@@ -108,21 +115,31 @@ function applyReplacements(content: string, replacements: TextReplacement[], off
 	return result;
 }
 
+// found error
+
 function getNotFoundError(path: string): Error {
 	return new Error(`Edit missing: ${path}`);
 }
+
+// duplicate error
 
 function getDuplicateError(path: string): Error {
 	return new Error(`Ambiguous edit: ${path}`);
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function getEmptyOldTextError(path: string): Error {
 	return new Error(`Empty oldText: ${path}`);
 }
 
+// change error
+
 function getNoChangeError(path: string): Error {
 	return new Error(`No changes: ${path}`);
 }
+
+// line ending
 
 export function detectLineEnding(content: string): "\r\n" | "\n" {
 	const crlfIdx = content.indexOf("\r\n");
@@ -132,40 +149,7 @@ export function detectLineEnding(content: string): "\r\n" | "\n" {
 	return crlfIdx < lfIdx ? "\r\n" : "\n";
 }
 
-export function fuzzyFindText(content: string, oldText: string): FuzzyMatchResult {
-	const exactIndex = content.indexOf(oldText);
-	if (exactIndex !== -1) {
-		return {
-			found: true,
-			index: exactIndex,
-			matchLength: oldText.length,
-			usedFuzzyMatch: false,
-			contentForReplacement: content,
-		};
-	}
-
-	const fuzzyContent = normalizeForFuzzyMatch(content);
-	const fuzzyOldText = normalizeForFuzzyMatch(oldText);
-	const fuzzyIndex = fuzzyContent.indexOf(fuzzyOldText);
-
-	if (fuzzyIndex === -1) {
-		return {
-			found: false,
-			index: -1,
-			matchLength: 0,
-			usedFuzzyMatch: false,
-			contentForReplacement: content,
-		};
-	}
-
-	return {
-		found: true,
-		index: fuzzyIndex,
-		matchLength: fuzzyOldText.length,
-		usedFuzzyMatch: true,
-		contentForReplacement: fuzzyContent,
-	};
-}
+// INTERNALS -------------------------------------------------------------------
 
 export function applyReplacementsPreservingUnchangedLines(
 	originalContent: string,
@@ -179,7 +163,9 @@ export function applyReplacementsPreservingUnchangedLines(
 	}
 
 	const groups: ChangeGroup[] = [];
-	const sortedReplacements = [...replacements].sort((a, b) => a.matchIndex - b.matchIndex);
+	const sortedReplacements = [...replacements].sort(
+		(a, b) => a.matchIndex - b.matchIndex,
+	);
 	for (const replacement of sortedReplacements) {
 		const range = getReplacementLineRange(baseLines, replacement);
 		const current = groups[groups.length - 1];
@@ -194,7 +180,9 @@ export function applyReplacementsPreservingUnchangedLines(
 	let originalLineIndex = 0;
 	let result = "";
 	for (const group of groups) {
-		result += originalLines.slice(originalLineIndex, group.startLine).join("");
+		result += originalLines
+			.slice(originalLineIndex, group.startLine)
+			.join("");
 
 		const groupStartOffset = baseLines[group.startLine].start;
 		const groupEndOffset = baseLines[group.endLine - 1].end;
@@ -210,7 +198,12 @@ export function applyReplacementsPreservingUnchangedLines(
 	return result;
 }
 
-function getReplacementLineRange(lines: LineSpan[], replacement: TextReplacement) {
+// line range
+
+function getReplacementLineRange(
+	lines: LineSpan[],
+	replacement: TextReplacement,
+) {
 	const replacementStart = replacement.matchIndex;
 	const replacementEnd = replacement.matchIndex + replacement.matchLength;
 
@@ -236,6 +229,8 @@ function getReplacementLineRange(lines: LineSpan[], replacement: TextReplacement
 
 	return { startLine, endLine: endLine + 1 };
 }
+
+// normalized content
 
 export function applyEditsToNormalizedContent(
 	normalizedContent: string,
@@ -269,7 +264,6 @@ export function applyEditsToNormalizedContent(
 			throw getNotFoundError(path);
 		}
 
-		// Exact count
 		const occurrences = matchResult.usedFuzzyMatch
 			? countOccurrences(replacementBaseContent, edit.oldText)
 			: replacementBaseContent.split(edit.oldText).length - 1;
@@ -310,10 +304,12 @@ export function applyEditsToNormalizedContent(
 	return { baseContent, newContent };
 }
 
+// diff string
+
 export function generateDiffString(
 	oldContent: string,
 	newContent: string,
-	contextLines = 4,
+	contextLines = DEFAULT_PATCH_CONTEXT,
 ): { diff: string; firstChangedLine: number | undefined } {
 	const parts = Diff.diffLines(oldContent, newContent);
 	const output: string[] = [];
@@ -322,6 +318,8 @@ export function generateDiffString(
 	const newLines = newContent.split("\n");
 	const maxLineNum = Math.max(oldLines.length, newLines.length);
 	const lineNumWidth = String(maxLineNum).length;
+
+	// state ----------------------------------------------------------------------
 
 	let oldLineNum = 1;
 	let newLineNum = 1;
@@ -354,14 +352,18 @@ export function generateDiffString(
 			lastWasChange = true;
 		} else {
 			const nextPartIsChange =
-				i < parts.length - 1 && (parts[i + 1].added || parts[i + 1].removed);
+				i < parts.length - 1 &&
+				(parts[i + 1].added || parts[i + 1].removed);
 			const hasLeadingChange = lastWasChange;
 			const hasTrailingChange = nextPartIsChange;
 
 			if (hasLeadingChange && hasTrailingChange) {
 				if (raw.length <= contextLines * 2) {
 					for (const line of raw) {
-						const lineNum = String(oldLineNum).padStart(lineNumWidth, " ");
+						const lineNum = String(oldLineNum).padStart(
+							lineNumWidth,
+							" ",
+						);
 						output.push(` ${lineNum} ${line}`);
 						oldLineNum++;
 						newLineNum++;
@@ -369,10 +371,14 @@ export function generateDiffString(
 				} else {
 					const leadingLines = raw.slice(0, contextLines);
 					const trailingLines = raw.slice(raw.length - contextLines);
-					const skippedLines = raw.length - leadingLines.length - trailingLines.length;
+					const skippedLines =
+						raw.length - leadingLines.length - trailingLines.length;
 
 					for (const line of leadingLines) {
-						const lineNum = String(oldLineNum).padStart(lineNumWidth, " ");
+						const lineNum = String(oldLineNum).padStart(
+							lineNumWidth,
+							" ",
+						);
 						output.push(` ${lineNum} ${line}`);
 						oldLineNum++;
 						newLineNum++;
@@ -383,7 +389,10 @@ export function generateDiffString(
 					newLineNum += skippedLines;
 
 					for (const line of trailingLines) {
-						const lineNum = String(oldLineNum).padStart(lineNumWidth, " ");
+						const lineNum = String(oldLineNum).padStart(
+							lineNumWidth,
+							" ",
+						);
 						output.push(` ${lineNum} ${line}`);
 						oldLineNum++;
 						newLineNum++;
