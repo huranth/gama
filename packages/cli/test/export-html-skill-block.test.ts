@@ -1,3 +1,5 @@
+// EXPORT HTML -----------------------------------------------------------------
+
 import { readFileSync } from "fs";
 import { describe, expect, it } from "vitest";
 
@@ -12,11 +14,15 @@ describe("export HTML skill block rendering", () => {
 		expect(templateJs).toMatch(/skillBlock\.userMessage/);
 	});
 
-	it("renders skill invocation and user message as separate sibling blocks", () => {
-		expect(templateJs).toMatch(/skill-invocation/);
+	it(
+		"renders skill invocation and user " +
+			"message as separate sibling blocks",
+		() => {
+			expect(templateJs).toMatch(/skill-invocation/);
 
-		expect(templateJs).toMatch(/hasUserContent/);
-	});
+			expect(templateJs).toMatch(/hasUserContent/);
+		},
+	);
 
 	it("renders skill content as markdown, not raw text", () => {
 		expect(templateJs).toMatch(/safeMarkedParse\(skillBlock\.content\)/);

@@ -1,3 +1,5 @@
+// EXPERIMENTAL ----------------------------------------------------------------
+
 import { afterEach, describe, expect, it } from "vitest";
 import { areExperimentalFeaturesEnabled } from "../src/core/experimental.ts";
 

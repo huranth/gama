@@ -1,3 +1,5 @@
+// EXIT CODE -------------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import { exitCodeLabel } from "../src/core/exit-code.ts";
 

@@ -1,3 +1,5 @@
+// DEFAULT TOOLS ---------------------------------------------------------------
+
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +18,8 @@ import {
 } from "../src/core/session/services.ts";
 import { SessionStore } from "../src/core/sessions.ts";
 import { SettingsStore } from "../src/core/settings.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 type ToolOptions = Pick<
 	CreateAgentSessionOptions,
@@ -68,37 +72,52 @@ describe("defaultTools setting", () => {
 		).session;
 	}
 
-	it("uses the configured list as the initial built-in selection", async () => {
-		const session = await createSession(["grep", "find"]);
+	it(
+		"uses the configured list as " + "the initial built-in selection",
+		async () => {
+			const session = await createSession(["grep", "find"]);
 
-		expect(
-			session
-				.getAllTools()
-				.map((tool) => tool.name)
-				.sort(),
-		).toEqual([
-			"bash",
-			"edit",
-			"fetch",
-			"find",
-			"grep",
-			"ls",
-			"outline",
-			"powershell",
-			"read",
-			"write",
-		]);
-		expect(session.getActiveToolNames()).toEqual(["grep", "find"]);
-		expect(session.systemPrompt).toContain("- grep:");
-		expect(session.systemPrompt).not.toContain("- read:");
-		session.dispose();
-	});
+			expect(
+				session
+					.getAllTools()
+					.map((tool) => tool.name)
+					.sort(),
+			).toEqual([
+				"bash",
+				"edit",
+				"fetch",
+				"find",
+				"grep",
+				"ls",
+				"outline",
+				"powershell",
+				"read",
+				"write",
+			]);
+			expect(session.getActiveToolNames()).toEqual(["grep", "find"]);
+			expect(session.systemPrompt).toContain("- grep:");
+			expect(session.systemPrompt).not.toContain("- read:");
+			session.dispose();
+		},
+	);
 
 	it("can select powershell instead of bash", async () => {
-		const session = await createSession(["read", "powershell", "edit", "write"]);
+		const session = await createSession([
+			"read",
+			"powershell",
+			"edit",
+			"write",
+		]);
 
-		expect(session.getActiveToolNames()).toEqual(["read", "powershell", "edit", "write"]);
-		expect(session.systemPrompt).toContain("- powershell: Execute PowerShell commands");
+		expect(session.getActiveToolNames()).toEqual([
+			"read",
+			"powershell",
+			"edit",
+			"write",
+		]);
+		expect(session.systemPrompt).toContain(
+			"- powershell: Run a PowerShell command",
+		);
 		expect(session.systemPrompt).not.toContain("- bash:");
 		session.dispose();
 	});
@@ -111,7 +130,10 @@ describe("defaultTools setting", () => {
 					label: "Inactive Tool",
 					description: "Extension tool registered inactive",
 					parameters: Type.Object({}),
-					execute: async () => ({ content: [{ type: "text", text: "ok" }], details: {} }),
+					execute: async () => ({
+						content: [{ type: "text", text: "ok" }],
+						details: {},
+					}),
 					defaultActive: false,
 				});
 			},
@@ -121,7 +143,11 @@ describe("defaultTools setting", () => {
 			"bash",
 			"edit",
 			"fetch",
+			"find",
+			"grep",
 			"inactive_tool",
+			"ls",
+			"outline",
 			"read",
 		]);
 		session.dispose();
@@ -137,7 +163,10 @@ describe("defaultTools setting", () => {
 						label: "SDK Tool",
 						description: "SDK custom tool",
 						parameters: Type.Object({}),
-						execute: async () => ({ content: [{ type: "text", text: "ok" }], details: {} }),
+						execute: async () => ({
+							content: [{ type: "text", text: "ok" }],
+							details: {},
+						}),
 					},
 				],
 			},
@@ -148,7 +177,10 @@ describe("defaultTools setting", () => {
 						label: "Static Tool",
 						description: "Statically registered extension tool",
 						parameters: Type.Object({}),
-						execute: async () => ({ content: [{ type: "text", text: "ok" }], details: {} }),
+						execute: async () => ({
+							content: [{ type: "text", text: "ok" }],
+							details: {},
+						}),
 					});
 					gama.on("session_start", () => {
 						gama.registerTool({
@@ -174,17 +206,26 @@ describe("defaultTools setting", () => {
 			"static_tool",
 		]);
 		expect(session.getAllTools().map((tool) => tool.name)).toEqual(
-			expect.arrayContaining(["read", "dynamic_tool", "sdk_tool", "static_tool"]),
+			expect.arrayContaining([
+				"read",
+				"dynamic_tool",
+				"sdk_tool",
+				"static_tool",
+			]),
 		);
 		session.dispose();
 	});
 
 	it("preserves explicit tool option precedence", async () => {
-		const allowlistedSession = await createSession(["grep"], { tools: ["read"] });
+		const allowlistedSession = await createSession(["grep"], {
+			tools: ["read"],
+		});
 		expect(allowlistedSession.getActiveToolNames()).toEqual(["read"]);
 		allowlistedSession.dispose();
 
-		const excludedSession = await createSession(["read", "grep"], { excludeTools: ["read"] });
+		const excludedSession = await createSession(["read", "grep"], {
+			excludeTools: ["read"],
+		});
 		expect(excludedSession.getActiveToolNames()).toEqual(["grep"]);
 		excludedSession.dispose();
 
@@ -201,13 +242,19 @@ describe("defaultTools setting", () => {
 				label: "Inactive Tool",
 				description: "Extension tool registered inactive",
 				parameters: Type.Object({}),
-				execute: async () => ({ content: [{ type: "text", text: "ok" }], details: {} }),
+				execute: async () => ({
+					content: [{ type: "text", text: "ok" }],
+					details: {},
+				}),
 				defaultActive: false,
 			});
 		};
 
 		const writeSettings = (settings: object) =>
-			writeFileSync(join(agentDir, "settings.json"), JSON.stringify(settings));
+			writeFileSync(
+				join(agentDir, "settings.json"),
+				JSON.stringify(settings),
+			);
 
 		async function createFileSession(options: ToolOptions = {}) {
 			const settingsManager = SettingsStore.create(tempDir, agentDir);
@@ -233,14 +280,23 @@ describe("defaultTools setting", () => {
 
 		it("activates only tools newly added to defaultTools", async () => {
 			const session = await createFileSession();
-			expect(session.getActiveToolNames()).toEqual(["read", "bash", "edit", "write", "fetch"]);
+			expect(session.getActiveToolNames()).toEqual([
+				"read",
+				"grep",
+				"find",
+				"ls",
+				"outline",
+				"bash",
+				"edit",
+				"write",
+				"fetch",
+			]);
 			session.setActiveToolsByName(["read", "edit", "write"]);
 
-			writeSettings({ defaultTools: ["+inactive_tool", "+grep"] });
+			writeSettings({ defaultTools: ["+inactive_tool"] });
 			await session.reload();
 			expect(session.getActiveToolNames().sort()).toEqual([
 				"edit",
-				"grep",
 				"inactive_tool",
 				"read",
 				"write",
@@ -250,7 +306,6 @@ describe("defaultTools setting", () => {
 			await session.reload();
 			expect(session.getActiveToolNames().sort()).toEqual([
 				"edit",
-				"grep",
 				"inactive_tool",
 				"read",
 				"write",
@@ -280,7 +335,10 @@ describe("defaultTools setting", () => {
 				"bash",
 				"edit",
 				"fetch",
+				"find",
 				"inactive_tool",
+				"ls",
+				"outline",
 				"read",
 				"write",
 			]);

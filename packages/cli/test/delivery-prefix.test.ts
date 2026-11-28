@@ -1,9 +1,13 @@
+// DELIVERY PREFIX -------------------------------------------------------------
+
 import { describe, expect, test } from "vitest";
 import { parseDeliveryPrefix } from "../src/term/app.ts";
 
 describe("delivery prefix", () => {
 	test("leaves a plain prompt on steering", () => {
-		expect(parseDeliveryPrefix("fix the bug")).toEqual({ text: "fix the bug" });
+		expect(parseDeliveryPrefix("fix the bug")).toEqual({
+			text: "fix the bug",
+		});
 	});
 
 	test("/s strips the prefix and steers", () => {
@@ -21,10 +25,16 @@ describe("delivery prefix", () => {
 	});
 
 	test("bare /s makes steering the default", () => {
-		expect(parseDeliveryPrefix("/s")).toEqual({ text: "", setDefault: "steer" });
+		expect(parseDeliveryPrefix("/s")).toEqual({
+			text: "",
+			setDefault: "steer",
+		});
 	});
 
 	test("bare /q makes queue the default", () => {
-		expect(parseDeliveryPrefix("/q   ")).toEqual({ text: "", setDefault: "followUp" });
+		expect(parseDeliveryPrefix("/q   ")).toEqual({
+			text: "",
+			setDefault: "followUp",
+		});
 	});
 });

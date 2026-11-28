@@ -1,3 +1,5 @@
+// EXPORT HTML -----------------------------------------------------------------
+
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +12,17 @@ describe("HTML session export", () => {
 	afterEach(() => {
 		if (tempDir) rmSync(tempDir, { recursive: true, force: true });
 		tempDir = undefined;
+	});
+
+	it("uses the embedded home directory instead of OS-specific paths", () => {
+		const templateJs = readFileSync(
+			new URL("../src/core/html/template.js", import.meta.url),
+			"utf8",
+		);
+
+		expect(templateJs).toContain("data.homeDir");
+		expect(templateJs).not.toContain("startsWith('/Users/')");
+		expect(templateJs).not.toContain("startsWith('/home/')");
 	});
 
 	it("refuses to overwrite the source session file", async () => {

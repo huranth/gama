@@ -1,3 +1,5 @@
+// EDIT TOOL -------------------------------------------------------------------
+
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -5,7 +7,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { ExtensionToolContext } from "../src/core/ext/types.ts";
 import { createEditToolDefinition } from "../src/core/tools/edit.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const tempDirs: string[] = [];
+
+// temp dir
 
 async function createTempDir(): Promise<string> {
 	const dir = await mkdtemp(join(tmpdir(), "gama-edit-legacy-input-"));
@@ -15,7 +21,9 @@ async function createTempDir(): Promise<string> {
 
 afterEach(async () => {
 	await Promise.all(
-		tempDirs.splice(0, tempDirs.length).map((dir) => rm(dir, { recursive: true, force: true })),
+		tempDirs
+			.splice(0, tempDirs.length)
+			.map((dir) => rm(dir, { recursive: true, force: true })),
 	);
 });
 
@@ -92,7 +100,9 @@ describe("edit tool prepareArguments", () => {
 			undefined,
 			{} as ExtensionToolContext,
 		);
-		expect(result.content).toEqual([{ type: "text", text: "Edited 1 block in legacy.txt" }]);
+		expect(result.content).toEqual([
+			{ type: "text", text: "Edited 1 block in legacy.txt" },
+		]);
 		expect(await readFile(filePath, "utf8")).toBe("after\n");
 	});
 });

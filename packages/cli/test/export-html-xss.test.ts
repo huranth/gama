@@ -1,3 +1,5 @@
+// EXPORT HTML -----------------------------------------------------------------
+
 import { readFileSync } from "fs";
 import { describe, expect, it } from "vitest";
 
@@ -7,19 +9,27 @@ describe("export HTML markdown link sanitization", () => {
 		"utf-8",
 	);
 
-	it("overrides the marked link renderer to use scheme allow-list sanitization", () => {
-		expect(templateJs).toMatch(/link\s*\(\s*token\s*\)/);
-		expect(templateJs).toMatch(/sanitizeMarkdownUrl\(token\.href\)/);
-		expect(templateJs).toMatch(/\^\(https\?\|mailto\|tel\|ftp\)/);
-	});
+	it(
+		"overrides the marked link renderer to use scheme allow-list " +
+			"sanitization",
+		() => {
+			expect(templateJs).toMatch(/link\s*\(\s*token\s*\)/);
+			expect(templateJs).toMatch(/sanitizeMarkdownUrl\(token\.href\)/);
+			expect(templateJs).toMatch(/\^\(https\?\|mailto\|tel\|ftp\)/);
+		},
+	);
 
-	it("overrides the marked image renderer to use scheme allow-list sanitization", () => {
-		expect(templateJs).toMatch(/image\s*\(\s*token\s*\)/);
-		expect(templateJs).toMatch(/sanitizeMarkdownUrl\(token\.href\)/);
-	});
+	it(
+		"overrides the marked image renderer to use scheme allow-list " +
+			"sanitization",
+		() => {
+			expect(templateJs).toMatch(/image\s*\(\s*token\s*\)/);
+			expect(templateJs).toMatch(/sanitizeMarkdownUrl\(token\.href\)/);
+		},
+	);
 
 	it("strips C0 controls before checking and emitting markdown URLs", () => {
-		expect(templateJs).toContain("replace(/[\\x00-\\x1f\\x7f]/g, '')");
+		expect(templateJs).toContain('replace(/[\\x00-\\x1f\\x7f]/g, "")');
 		expect(templateJs).not.toMatch(/\^\\s\*\(javascript\|vbscript\|data\):/i);
 	});
 
@@ -34,7 +44,9 @@ describe("export HTML markdown link sanitization", () => {
 
 	it("escapes image data attributes", () => {
 		expect(templateJs).not.toMatch(/;base64,\$\{img\.data\}"/);
-		expect(templateJs).toMatch(/;base64,\$\{escapeHtml\(img\.data \|\| (?:''|"")\)\}"/);
+		expect(templateJs).toMatch(
+			/;base64,\$\{escapeHtml\(img\.data \|\| (?:''|"")\)\}"/,
+		);
 	});
 
 	it("escapes entry IDs before inserting them into attributes", () => {
@@ -45,12 +57,18 @@ describe("export HTML markdown link sanitization", () => {
 	});
 
 	it("escapes tree metadata rendered from session fields", () => {
-		expect(templateJs).not.toMatch(/\[\$\{msg\.toolName \|\| 'tool'\}\]/);
+		expect(templateJs).not.toMatch(
+			/\[\$\{msg\.toolName \|\| ['"]tool['"]\}\]/,
+		);
 		expect(templateJs).not.toMatch(/\[\$\{msg\.role\}\]/);
 		expect(templateJs).not.toMatch(/\[model: \$\{entry\.modelId\}\]/);
-		expect(templateJs).not.toMatch(/\[thinking: \$\{entry\.thinkingLevel\}\]/);
+		expect(templateJs).not.toMatch(
+			/\[thinking: \$\{entry\.thinkingLevel\}\]/,
+		);
 		expect(templateJs).not.toMatch(/\[\$\{entry\.type\}\]/);
-		expect(templateJs).toMatch(/\$\{escapeHtml\(msg\.toolName \|\| 'tool'\)\}/);
+		expect(templateJs).toMatch(
+			/\$\{escapeHtml\(msg\.toolName \|\| ['"]tool['"]\)\}/,
+		);
 		expect(templateJs).toMatch(/\$\{escapeHtml\(msg\.role\)\}/);
 		expect(templateJs).toMatch(/\$\{escapeHtml\(entry\.modelId\)\}/);
 		expect(templateJs).toMatch(/\$\{escapeHtml\(entry\.thinkingLevel\)\}/);
@@ -58,9 +76,11 @@ describe("export HTML markdown link sanitization", () => {
 	});
 
 	it("escapes model names in the exported header", () => {
-		expect(templateJs).not.toMatch(/\$\{globalStats\.models\.join\(', '\) \|\| 'unknown'\}/);
+		expect(templateJs).not.toMatch(
+			/\$\{globalStats\.models\.join\(['"], ['"]\) \|\| ['"]unknown['"]\}/,
+		);
 		expect(templateJs).toMatch(
-			/\$\{escapeHtml\(globalStats\.models\.join\(', '\) \|\| 'unknown'\)\}/,
+			/\$\{escapeHtml\(globalStats\.models\.join\(['"], ['"]\) \|\| ['"]unknown['"]\)\}/,
 		);
 	});
 });

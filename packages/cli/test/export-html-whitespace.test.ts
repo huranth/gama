@@ -1,3 +1,5 @@
+// EXPORT HTML -----------------------------------------------------------------
+
 import type { Component } from "@huranth/gama-tui";
 import { readFileSync } from "fs";
 import { describe, expect, it } from "vitest";
@@ -19,7 +21,8 @@ describe("export HTML tool output whitespace", () => {
 			expect(css).toMatch(
 				new RegExp(
 					"\\.output-preview > div:not\\(\\.expand-hint\\),\\s*" +
-						"\\.output-full > div:not\\(\\.expand-hint\\) \\{[\\s\\S]*?white-space:\\s*pre-wrap;",
+						"\\.output-full > div:not\\(\\.expand-hint\\) " +
+						"\\{[\\s\\S]*?white-space:\\s*pre-wrap;",
 				),
 			);
 			expect(css).toMatch(/\.ansi-line\s*\{[\s\S]*?white-space:\s*pre;/);
@@ -52,7 +55,9 @@ describe("export HTML tool output whitespace", () => {
 			cwd: "/tmp",
 		});
 
-		expect(renderer.renderResult("id", "custom", [], undefined, false)?.expanded).toBe(
+		expect(
+			renderer.renderResult("id", "custom", [], undefined, false)?.expanded,
+		).toBe(
 			'<div class="ansi-line"><span style="color:#800000">one</span></div>' +
 				'<div class="ansi-line">two</div>',
 		);
