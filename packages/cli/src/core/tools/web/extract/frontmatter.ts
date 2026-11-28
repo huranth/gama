@@ -1,5 +1,9 @@
+// FRONTMATTER -----------------------------------------------------------------
+
 import { decodeHtmlEntities } from "./entities.ts";
 import { normalizeText } from "./text.ts";
+
+// frontmatter doc
 
 export interface FrontmatterDoc {
 	title?: string;
@@ -7,8 +11,11 @@ export interface FrontmatterDoc {
 	text: string;
 }
 
-// Field name
+// field
+
 type Field = "title" | "description";
+
+// markdown frontmatter
 
 export function extractMarkdownFrontmatter(body: string): FrontmatterDoc {
 	const match = body.match(FRONTMATTER_PATTERN);
@@ -23,10 +30,9 @@ export function extractMarkdownFrontmatter(body: string): FrontmatterDoc {
 	};
 }
 
-// Block fence
-const FRONTMATTER_PATTERN = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
+const FRONTMATTER_PATTERN =
+	/^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
 
-// Escape map
 const DOUBLE_QUOTE_ESCAPES: Record<string, string> = {
 	n: "\n",
 	t: "\t",
@@ -35,21 +41,19 @@ const DOUBLE_QUOTE_ESCAPES: Record<string, string> = {
 	"\\": "\\",
 };
 
-// Hex radix
 const HEX_RADIX = 16;
 
-// Value shape
 const FIELD_VALUE =
 	String.raw`[ \t]*(?:"((?:\\.|[^"\\\r\n])*)"|'((?:''|[^'\r\n])*)'|([^\r\n]*))` +
 	String.raw`[ \t]*\r?$`;
 
-// Field patterns
 const FIELD_PATTERNS: Record<Field, RegExp> = {
 	title: new RegExp(`^title:${FIELD_VALUE}`, "m"),
 	description: new RegExp(`^description:${FIELD_VALUE}`, "m"),
 };
 
-// Field text
+// HELPERS ---------------------------------------------------------------------
+
 function value(frontmatter: string, key: Field): string {
 	const match = frontmatter.match(FIELD_PATTERNS[key]);
 	if (!match) return "";
@@ -57,7 +61,8 @@ function value(frontmatter: string, key: Field): string {
 	return normalizeText(decodeHtmlEntities(rawValue(match)));
 }
 
-// Raw value
+// raw value
+
 function rawValue(match: RegExpMatchArray): string {
 	if (match[1] !== undefined) return unescapeDoubleQuoted(match[1]);
 	if (match[2] !== undefined) return match[2].replace(/''/g, "'");
@@ -65,7 +70,8 @@ function rawValue(match: RegExpMatchArray): string {
 	return match[3] ?? "";
 }
 
-// Quote escapes
+// double quoted
+
 function unescapeDoubleQuoted(raw: string): string {
 	return raw.replace(/\\(u[0-9a-fA-F]{4}|.)/g, (_, token: string) => {
 		if (token[0] === "u") {

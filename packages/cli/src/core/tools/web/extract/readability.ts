@@ -1,6 +1,10 @@
+// READABILITY -----------------------------------------------------------------
+
 import { removeBoilerplate, stripTags } from "./boilerplate.ts";
 import { decodeCodeEntities, decodeHtmlEntities } from "./entities.ts";
 import { normalizeText, truncateText } from "./text.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 export interface ExtractedContent {
 	title?: string;
@@ -8,6 +12,8 @@ export interface ExtractedContent {
 	text: string;
 	truncated: boolean;
 }
+
+// CONSTANTS -------------------------------------------------------------------
 
 const MIN_CANDIDATE_TEXT = 30;
 
@@ -21,9 +27,12 @@ const LIST_INDENT = "  ";
 
 const LIST_ROOT = 1;
 
-const HINT_PATTERN = /(?:class|id|role)\s*=\s*["'][^"']*\b(?:article|main|content|post)\b/i;
+const HINT_PATTERN =
+	/(?:class|id|role)\s*=\s*["'][^"']*\b(?:article|main|content|post)\b/i;
 
 const ARTICLE_BODY_PATTERN = /itemprop\s*=\s*["']articleBody/i;
+
+// TOKENIZER -------------------------------------------------------------------
 
 interface TagToken {
 	start: number;
@@ -34,17 +43,27 @@ interface TagToken {
 	selfClosing: boolean;
 }
 
+// is letter
+
 function isLetter(code: number): boolean {
 	return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
 }
 
+// name char
+
 function isNameChar(char: string | undefined): boolean {
 	if (!char) return false;
 	const code = char.charCodeAt(0);
-	return isLetter(code) || (code >= 48 && code <= 57) || char === "_" || char === "-";
+	return (
+		isLetter(code) ||
+		(code >= 48 && code <= 57) ||
+		char === "_" ||
+		char === "-"
+	);
 }
 
-// Tag scan
+// read tag
+
 function readTag(html: string, start: number): TagToken | null | undefined {
 	let at = start + 1;
 	const close = html[at] === "/";
@@ -78,6 +97,8 @@ function readTag(html: string, start: number): TagToken | null | undefined {
 	return { start, end: end + 1, close, tag, attrs, selfClosing };
 }
 
+// SCAN ------------------------------------------------------------------------
+
 function scanTags(html: string): TagToken[] {
 	const tokens: TagToken[] = [];
 	let at = 0;
@@ -101,9 +122,12 @@ function scanTags(html: string): TagToken[] {
 
 const ATTR_PATTERNS = new Map<string, RegExp>();
 
-const CODE_PLACEHOLDER = "\u0000";
+const CODE_PLACEHOLDER = "\uE000";
 
-const CODE_SLOT = new RegExp(`${CODE_PLACEHOLDER}(\\d+)${CODE_PLACEHOLDER}`, "g");
+const CODE_SLOT = new RegExp(
+	`${CODE_PLACEHOLDER}(\\d+)${CODE_PLACEHOLDER}`,
+	"g",
+);
 
 const HEADING_OR_LIST = new RegExp(
 	`<h([1-${MAX_HEADING}])\\b[^>]*>|<(\\/?)(ul|ol|li)\\b[^>]*>`,
@@ -140,24 +164,34 @@ const VOID_TAGS = new Set([
 	"param",
 ]);
 
+// BLOCKS ----------------------------------------------------------------------
+
 interface Block {
 	tag: string;
 	attrs: string;
 	html: string;
 }
 
+// element score
+
 interface ElementScore {
 	textLength: number;
 	linkLength: number;
 }
 
+// scored body
+
 interface ScoredBody extends ElementScore {
 	entry: Block;
 }
 
+// GUARDS ----------------------------------------------------------------------
+
 function isRoot(tag: string): boolean {
 	return tag === "article" || tag === "main";
 }
+
+// is linkable
 
 function isLinkable(url: string): boolean {
 	if (!url) return false;
@@ -165,9 +199,13 @@ function isLinkable(url: string): boolean {
 	return !DEAD_LINK_PREFIXES.some((prefix) => url.startsWith(prefix));
 }
 
+// inline text
+
 function inlineText(html: string): string {
 	return stripTags(html).replace(/\s+/g, " ").trim();
 }
+
+// text length
 
 function linkTextLength(html: string): number {
 	let total = 0;
@@ -178,6 +216,8 @@ function linkTextLength(html: string): number {
 	return total;
 }
 
+// METADATA --------------------------------------------------------------------
+
 function extractTitle(html: string): string | undefined {
 	const raw = html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1];
 	if (raw === undefined) return undefined;
@@ -186,13 +226,18 @@ function extractTitle(html: string): string | undefined {
 	return value || undefined;
 }
 
+// meta content
+
 function extractMetaContent(html: string, name: string): string | undefined {
 	const wanted = name.toLowerCase();
 
 	for (const token of scanTags(html)) {
 		if (token.close || token.tag !== "meta") continue;
 
-		const keys = [extractAttr(token.attrs, "name"), extractAttr(token.attrs, "property")];
+		const keys = [
+			extractAttr(token.attrs, "name"),
+			extractAttr(token.attrs, "property"),
+		];
 		if (!keys.some((key) => key.toLowerCase() === wanted)) continue;
 
 		const raw = extractAttr(token.attrs, "content");
@@ -202,6 +247,8 @@ function extractMetaContent(html: string, name: string): string | undefined {
 
 	return undefined;
 }
+
+// extract attr
 
 function extractAttr(attrs: string, name: string): string {
 	let pattern = ATTR_PATTERNS.get(name);
@@ -214,9 +261,16 @@ function extractAttr(attrs: string, name: string): string {
 	return (match?.[1] ?? match?.[2] ?? match?.[3] ?? "").trim();
 }
 
+// attr pattern
+
 function attrPattern(name: string): RegExp {
-	return new RegExp(`(?<![\\w-])${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i");
+	return new RegExp(
+		`(?<![\\w-])${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`,
+		"i",
+	);
 }
+
+// CONVERT ---------------------------------------------------------------------
 
 function convertBlocks(html: string): string {
 	return html
@@ -225,6 +279,8 @@ function convertBlocks(html: string): string {
 		.replace(BLOCK_ENDS, "\n")
 		.replace(BLOCK_STARTS, "\n");
 }
+
+// convert images
 
 function convertImages(html: string): string {
 	return html.replace(/<img\b[^>]*>/gi, (tag) => {
@@ -236,6 +292,8 @@ function convertImages(html: string): string {
 		return `![${alt}](${src})`;
 	});
 }
+
+// convert links
 
 function convertLinks(html: string, allowUrls: boolean): string {
 	const seen = new Set<string>();
@@ -252,6 +310,8 @@ function convertLinks(html: string, allowUrls: boolean): string {
 		return `[${text}](${url})`;
 	});
 }
+
+// and lists
 
 function convertHeadingsAndLists(html: string): string {
 	let depth = 0;
@@ -271,12 +331,16 @@ function convertHeadingsAndLists(html: string): string {
 	});
 }
 
+// CANDIDATES ------------------------------------------------------------------
+
 function isCandidate(tag: string, attrs: string): boolean {
 	if (isRoot(tag)) return true;
 	if (tag !== "div" && tag !== "section") return false;
 
 	return HINT_PATTERN.test(attrs) || ARTICLE_BODY_PATTERN.test(attrs);
 }
+
+// score candidate
 
 function scoreCandidate(tag: string, metric: ElementScore): number | undefined {
 	const length = metric.textLength;
@@ -288,6 +352,8 @@ function scoreCandidate(tag: string, metric: ElementScore): number | undefined {
 	return length * bonus * (1 - linkDensity);
 }
 
+// measure body
+
 function measureBody(entry: Block): ScoredBody {
 	return {
 		entry,
@@ -295,6 +361,8 @@ function measureBody(entry: Block): ScoredBody {
 		linkLength: linkTextLength(entry.html),
 	};
 }
+
+// largest of
 
 function largestOf(metrics: ScoredBody[], tag: string): Block | undefined {
 	let best: ScoredBody | undefined;
@@ -307,6 +375,8 @@ function largestOf(metrics: ScoredBody[], tag: string): Block | undefined {
 
 	return best?.entry;
 }
+
+// pick candidate
 
 function pickCandidate(html: string): string {
 	const bodies = collectBodies(html, isCandidate);
@@ -331,7 +401,12 @@ function pickCandidate(html: string): string {
 	return best?.html ?? html;
 }
 
-function collectBodies(html: string, isWanted: (tag: string, attrs: string) => boolean): Block[] {
+// collect bodies
+
+function collectBodies(
+	html: string,
+	isWanted: (tag: string, attrs: string) => boolean,
+): Block[] {
 	const bodies: Block[] = [];
 	const stack: { tag: string; attrs: string; start: number }[] = [];
 
@@ -359,6 +434,8 @@ function collectBodies(html: string, isWanted: (tag: string, attrs: string) => b
 	return bodies;
 }
 
+// CODE ------------------------------------------------------------------------
+
 function codeLanguage(inner: string): string {
 	const tag = inner.match(/<code\b[^>]*>/i)?.[0] ?? "";
 	const classes = extractAttr(tag, "class");
@@ -367,14 +444,23 @@ function codeLanguage(inner: string): string {
 	return match?.[1] ?? "";
 }
 
+// code block
+
 function renderCodeBlock(inner: string): string {
 	const language = codeLanguage(inner);
-	const raw = inner.replace(/^\s*<code\b[^>]*>/i, "").replace(/<\/code>\s*$/i, "");
+	const raw = inner
+		.replace(/^\s*<code\b[^>]*>/i, "")
+		.replace(/<\/code>\s*$/i, "");
 
-	const code = decodeCodeEntities(stripTags(raw, "")).replace(/^\s+|\s+$/g, "");
+	const code = decodeCodeEntities(stripTags(raw, "")).replace(
+		/^\s+|\s+$/g,
+		"",
+	);
 
 	return `\`\`\`${language}\n${code}\n\`\`\``;
 }
+
+// inline code
 
 function convertInlineCode(html: string, blocks: string[]): string {
 	return html.replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, (_, inner) => {
@@ -386,6 +472,8 @@ function convertInlineCode(html: string, blocks: string[]): string {
 	});
 }
 
+// code blocks
+
 function extractCodeBlocks(html: string, blocks: string[]): { body: string } {
 	const body = html.replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (_, inner) => {
 		blocks.push(renderCodeBlock(inner));
@@ -395,9 +483,16 @@ function extractCodeBlocks(html: string, blocks: string[]): { body: string } {
 	return { body };
 }
 
+// code blocks
+
 function restoreCodeBlocks(text: string, blocks: string[]): string {
-	return text.replace(CODE_SLOT, (_, index: string) => blocks[Number(index)] ?? "");
+	return text.replace(
+		CODE_SLOT,
+		(_, index: string) => blocks[Number(index)] ?? "",
+	);
 }
+
+// render markdown
 
 function renderMarkdown(html: string): string {
 	const blocks: string[] = [];
@@ -413,6 +508,8 @@ function renderMarkdown(html: string): string {
 	return restoreCodeBlocks(out, blocks);
 }
 
+// convert markdown
+
 function convertToMarkdown(html: string): string {
 	const cleaned = removeBoilerplate(html);
 	const chosen = pickCandidate(cleaned);
@@ -420,24 +517,34 @@ function convertToMarkdown(html: string): string {
 	return renderMarkdown(chosen);
 }
 
+// try markdown
+
 function tryMarkdown(html: string): string {
 	try {
 		return convertToMarkdown(html);
 	} catch {
+		// no markdown
 		return "";
 	}
 }
 
-export function extractReadableHtml(html: string, maxChars: number): ExtractedContent {
+// EXTRACTION ------------------------------------------------------------------
+
+export function extractReadableHtml(
+	html: string,
+	maxChars: number,
+): ExtractedContent {
 	const title = extractTitle(html);
 	const description =
-		extractMetaContent(html, "description") ?? extractMetaContent(html, "og:description");
+		extractMetaContent(html, "description") ??
+		extractMetaContent(html, "og:description");
 
 	let text = tryMarkdown(html);
 
-	// Plain fallback
 	if (!text) {
-		text = normalizeText(decodeHtmlEntities(stripTags(removeBoilerplate(html))));
+		text = normalizeText(
+			decodeHtmlEntities(stripTags(removeBoilerplate(html))),
+		);
 	}
 
 	const cut = truncateText(text, maxChars);

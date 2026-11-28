@@ -1,3 +1,7 @@
+// BOILERPLATE -----------------------------------------------------------------
+
+// CONSTANTS -------------------------------------------------------------------
+
 const DROP_TAGS = [
 	"head",
 	"title",
@@ -18,40 +22,57 @@ const DROP_TAGS = [
 
 const RAW_TAGS: readonly string[] = ["script", "style"];
 
-const ORPHAN_CLOSE_PATTERN = new RegExp(`</(?:${DROP_TAGS.join("|")})\\s*>`, "gi");
+const ORPHAN_CLOSE_PATTERN = new RegExp(
+	`</(?:${DROP_TAGS.join("|")})\\s*>`,
+	"gi",
+);
 
 const READABLE_RATIO = 0.1;
 
-const WIKI_PAGE = /id=["']mw-content-text|class=["'][^"']*\bmw-parser-output\b/i;
+const WIKI_PAGE =
+	/id=["']mw-content-text|class=["'][^"']*\bmw-parser-output\b/i;
 
 const JUNK_CLASS =
 	/\b(?:infobox|taxobox|navbox|vertical-navbox|metadata|ambox|sistersitebox|side-box)\b/i;
+
+// CLEANING --------------------------------------------------------------------
 
 export function stripTags(html: string, replacement = " "): string {
 	const lastClose = html.lastIndexOf(">");
 	if (lastClose === -1) return html;
 
-	const body = html.slice(0, lastClose + 1).replace(/<[^>]*>/g, () => replacement);
+	const body = html
+		.slice(0, lastClose + 1)
+		.replace(/<[^>]*>/g, () => replacement);
 
 	return `${body}${html.slice(lastClose + 1)}`;
 }
 
-// Tag scanner
+// ascii lower
+
 function asciiLower(value: string): string {
 	return value.replace(/[A-Z]/g, (char) => char.toLowerCase());
 }
+
+// orphan closes
 
 function stripOrphanCloses(html: string): string {
 	return html.replace(ORPHAN_CLOSE_PATTERN, "\n");
 }
 
+// word char
+
 function isWordChar(char: string): boolean {
 	return /[a-z0-9_]/i.test(char);
 }
 
+// is space
+
 function isSpace(char: string | undefined): boolean {
 	return char === " " || char === "\t" || char === "\n" || char === "\r";
 }
+
+// like tag
 
 function looksLikeTag(lower: string, position: number): boolean {
 	if (lower[position] !== "<") return false;
@@ -60,6 +81,8 @@ function looksLikeTag(lower: string, position: number): boolean {
 
 	return next === "!" || next === "/" || /[a-z]/i.test(next);
 }
+
+// find opener
 
 function findOpener(lower: string, tagName: string, from: number): number {
 	const open = `<${tagName}`;
@@ -76,6 +99,8 @@ function findOpener(lower: string, tagName: string, from: number): number {
 	return -1;
 }
 
+// match close
+
 function matchClose(lower: string, position: number, tagName: string): number {
 	const close = `</${tagName}`;
 	if (!lower.startsWith(close, position)) return -1;
@@ -85,6 +110,8 @@ function matchClose(lower: string, position: number, tagName: string): number {
 
 	return lower[index] === ">" ? index + 1 : -1;
 }
+
+// find close
 
 function findClose(lower: string, tagName: string, from: number): number {
 	const close = `</${tagName}`;
@@ -101,7 +128,8 @@ function findClose(lower: string, tagName: string, from: number): number {
 	return -1;
 }
 
-// Nested close
+// find nested
+
 function findNestedClose(lower: string, tagName: string, from: number): number {
 	let depth = 1;
 	let scan = from;
@@ -124,6 +152,8 @@ function findNestedClose(lower: string, tagName: string, from: number): number {
 	return -1;
 }
 
+// ELEMENTS --------------------------------------------------------------------
+
 export function removeElement(
 	html: string,
 	tagName: string,
@@ -139,7 +169,7 @@ export function removeElement(
 		if (open === -1) break;
 
 		const gt = html.indexOf(">", open);
-		if (gt === -1) break; // Missing end
+		if (gt === -1) break;
 
 		const attrs = html.slice(open + tagName.length + 1, gt);
 		if (shouldRemove && !shouldRemove(attrs)) {
@@ -148,7 +178,7 @@ export function removeElement(
 		}
 
 		const closeEnd = findNestedClose(lower, tagName, gt + 1);
-		if (closeEnd === -1) break; // No close
+		if (closeEnd === -1) break;
 
 		result += `${html.slice(copyFrom, open)}\n`;
 		copyFrom = closeEnd;
@@ -157,6 +187,8 @@ export function removeElement(
 
 	return result + html.slice(copyFrom);
 }
+
+// LOOSE -----------------------------------------------------------------------
 
 function removeLoose(html: string, tagName: string): string {
 	const lower = asciiLower(html);
@@ -171,11 +203,9 @@ function removeLoose(html: string, tagName: string): string {
 		const gt = html.indexOf(">", open);
 		if (gt === -1) break;
 
-		// Swallow tag
 		let stop = gt + 1;
 		while (stop < html.length && !looksLikeTag(lower, stop)) stop += 1;
 
-		// Own close
 		const closeEnd = matchClose(lower, stop, tagName);
 		if (closeEnd !== -1) stop = closeEnd;
 
@@ -187,12 +217,13 @@ function removeLoose(html: string, tagName: string): string {
 	return result + html.slice(copyFrom);
 }
 
+// is unclosed
+
 function isUnclosed(html: string, tagName: string): boolean {
 	const lower = asciiLower(html);
 	let opens = 0;
 	let scan = 0;
 
-	// Monotonic cursor
 	let gt = lower.indexOf(">");
 	for (;;) {
 		const open = findOpener(lower, tagName, scan);
@@ -218,11 +249,15 @@ function isUnclosed(html: string, tagName: string): boolean {
 	return opens > closes;
 }
 
+// loose removal
+
 function needsLooseRemoval(html: string, tag: string): boolean {
 	if (!RAW_TAGS.includes(tag)) return false;
 
 	return isUnclosed(html, tag);
 }
+
+// raw text
 
 function insideRawText(html: string, position: number): boolean {
 	const lower = asciiLower(html.slice(0, position));
@@ -238,11 +273,14 @@ function insideRawText(html: string, position: number): boolean {
 			scan = found + 1;
 		}
 
-		if (lastOpen !== -1 && findClose(lower, tag, lastOpen) === -1) return true;
+		if (lastOpen !== -1 && findClose(lower, tag, lastOpen) === -1)
+			return true;
 	}
 
 	return false;
 }
+
+// tag attribute
 
 function insideTagAttribute(html: string, position: number): boolean {
 	let inTag = false;
@@ -271,9 +309,13 @@ function insideTagAttribute(html: string, position: number): boolean {
 	return inTag;
 }
 
+// NOISE -----------------------------------------------------------------------
+
 function stripDataMw(html: string): string {
 	return html.replace(/\sdata-mw\s*=\s*(?:"[^"]*"|'[^']*')/gi, "");
 }
+
+// strip noise
 
 function stripNoise(html: string): string {
 	const cleaned = stripDataMw(html)
@@ -282,14 +324,20 @@ function stripNoise(html: string): string {
 		.replace(/<!doctype[^>]*>/gi, "\n");
 
 	const unterminated = cleaned.indexOf("<!--");
-	const isAttribute = unterminated !== -1 && insideTagAttribute(cleaned, unterminated);
-	if (unterminated !== -1 && !isAttribute && !insideRawText(cleaned, unterminated)) {
-		// Unclosed comment
+	const isAttribute =
+		unterminated !== -1 && insideTagAttribute(cleaned, unterminated);
+	if (
+		unterminated !== -1 &&
+		!isAttribute &&
+		!insideRawText(cleaned, unterminated)
+	) {
 		return `${cleaned.slice(0, unterminated)}\n`;
 	}
 
 	return cleaned;
 }
+
+// junk blocks
 
 function dropJunkBlocks(html: string): string {
 	if (!WIKI_PAGE.test(html) || !JUNK_CLASS.test(html)) return html;
@@ -303,6 +351,8 @@ function dropJunkBlocks(html: string): string {
 	return cleaned;
 }
 
+// STRIPPING -------------------------------------------------------------------
+
 function dropBoilerplateTags(html: string): string {
 	let cleaned = dropJunkBlocks(html);
 
@@ -315,9 +365,13 @@ function dropBoilerplateTags(html: string): string {
 	return stripOrphanCloses(cleaned);
 }
 
+// boilerplate loose
+
 function removeBoilerplateLoose(raw: string): string {
 	return dropBoilerplateTags(stripNoise(raw));
 }
+
+// against unclosed
 
 function guardAgainstUnclosed(raw: string, cleaned: string): string {
 	const readable = stripTags(cleaned).length;
@@ -325,6 +379,8 @@ function guardAgainstUnclosed(raw: string, cleaned: string): string {
 
 	return removeBoilerplateLoose(raw);
 }
+
+// API -------------------------------------------------------------------------
 
 export function removeBoilerplate(html: string): string {
 	const cleaned = dropBoilerplateTags(stripNoise(html));
