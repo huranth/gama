@@ -1,6 +1,15 @@
+// CACHE VIEW ------------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import type { CacheSnapshot } from "../src/core/cache/session.ts";
-import { cacheRows, formatMoney, formatPercent, hitTone } from "../src/core/cache/view.ts";
+import {
+	cacheRows,
+	formatMoney,
+	formatPercent,
+	hitTone,
+} from "../src/core/cache/view.ts";
+
+// snapshot
 
 function snapshot(overrides: Partial<CacheSnapshot> = {}): CacheSnapshot {
 	return {
@@ -112,7 +121,9 @@ describe("cacheRows", () => {
 	});
 
 	it("prints the warm and cold turn counts once each", () => {
-		const rows = cacheRows(snapshot({ warmTurns: 3, coldTurns: 2, warmRatio: 0.6 }));
+		const rows = cacheRows(
+			snapshot({ warmTurns: 3, coldTurns: 2, warmRatio: 0.6 }),
+		);
 
 		expect(rows).toContainEqual(["turns", "3 warm, 2 cold, 60.0% hit"]);
 	});

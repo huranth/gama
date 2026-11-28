@@ -1,5 +1,9 @@
+// CLIENT CLONE ----------------------------------------------------------------
+
 import { describe, expect, it, vi } from "vitest";
 import { RpcClient } from "../src/rpc/client.ts";
+
+// client private
 
 type RpcClientPrivate = {
 	send: (command: { type: string }) => Promise<unknown>;
