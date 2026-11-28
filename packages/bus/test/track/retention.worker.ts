@@ -1,10 +1,16 @@
+// RETENTION WORKER ------------------------------------------------------------
+
 import assert from "node:assert/strict";
 import { setImmediate } from "node:timers/promises";
 import { type Tracker, track } from "../../src/patch/index.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const retainedSettledObjects: object[] = [];
 const retainedLargePrepared: object[] = [];
 const retainedSettledChanges: object[] = [];
+
+// collect
 
 async function collect(ref: WeakRef<object>): Promise<void> {
 	assert.ok(global.gc, "worker requires --expose-gc");
@@ -16,24 +22,34 @@ async function collect(ref: WeakRef<object>): Promise<void> {
 	assert.fail("released change data is still retained");
 }
 
+// aborted payload
+
 function abortedPayload(
 	tracker: Tracker<{ payload: { rows: { value: number }[] } | null }>,
 ): WeakRef<object> {
 	const change = tracker.beginChange();
-	change.state.payload = { rows: Array.from({ length: 50_000 }, (_, value) => ({ value })) };
+	change.state.payload = {
+		rows: Array.from({ length: 50_000 }, (_, value) => ({ value })),
+	};
 	const reference = new WeakRef(change.state.payload.rows);
 	change.abort();
 	return reference;
 }
 
+// unadopted prepared
+
 function unadoptedPrepared(
 	tracker: Tracker<{ payload: { rows: { value: number }[] } | null }>,
 ): WeakRef<object> {
 	const change = tracker.beginChange();
-	change.state.payload = { rows: Array.from({ length: 50_000 }, (_, value) => ({ value })) };
+	change.state.payload = {
+		rows: Array.from({ length: 50_000 }, (_, value) => ({ value })),
+	};
 	const prepared = change.prepare();
 	return new WeakRef(prepared.value.payload!.rows);
 }
+
+// draft proxies
 
 function draftProxies(
 	tracker: Tracker<{ payload: { rows: { value: number }[] } | null }>,
@@ -44,6 +60,8 @@ function draftProxies(
 	change.abort();
 	return reference;
 }
+
+// assert retained
 
 async function assertRetained(reference: WeakRef<object>): Promise<void> {
 	assert.ok(global.gc, "worker requires --expose-gc");
@@ -58,8 +76,15 @@ async function assertRetained(reference: WeakRef<object>): Promise<void> {
 	);
 }
 
-function settledLifecycle(): { tracker: WeakRef<object>; future: WeakRef<object> } {
-	const tracker = track<{ payload: { rows: { value: number }[] } | null }>({ payload: null });
+// settled lifecycle
+
+function settledLifecycle(): {
+	tracker: WeakRef<object>;
+	future: WeakRef<object>;
+} {
+	const tracker = track<{ payload: { rows: { value: number }[] } | null }>({
+		payload: null,
+	});
 	const change = tracker.beginChange();
 	change.state.payload = { rows: [{ value: 1 }] };
 	const retainedPrepared = change.prepare();
@@ -67,7 +92,9 @@ function settledLifecycle(): { tracker: WeakRef<object>; future: WeakRef<object>
 	retainedSettledObjects.push(change, retainedPrepared);
 
 	const futurePrepared = tracker.prepareReplace({
-		payload: { rows: Array.from({ length: 50_000 }, (_, value) => ({ value })) },
+		payload: {
+			rows: Array.from({ length: 50_000 }, (_, value) => ({ value })),
+		},
 	});
 	tracker.adopt(futurePrepared);
 	return {
@@ -83,7 +110,9 @@ if (scenario === "settled-lifecycle") {
 	await collect(references.future);
 } else if (scenario === "retained-settled-prepared") {
 	const tracker = track({
-		payload: { rows: Array.from({ length: 50_000 }, (_, value) => ({ value })) },
+		payload: {
+			rows: Array.from({ length: 50_000 }, (_, value) => ({ value })),
+		},
 	});
 	const retain = (): { base: WeakRef<object>; value: WeakRef<object> } => {
 		const change = tracker.beginChange();
@@ -99,7 +128,9 @@ if (scenario === "settled-lifecycle") {
 	};
 	const references = retain();
 	const replace = (): void => {
-		const replacement = tracker.prepareReplace({ payload: { rows: [{ value: 1 }] } });
+		const replacement = tracker.prepareReplace({
+			payload: { rows: [{ value: 1 }] },
+		});
 		tracker.adopt(replacement);
 	};
 	replace();
@@ -110,9 +141,14 @@ if (scenario === "settled-lifecycle") {
 	await collect(references.value);
 } else if (scenario === "retained-settled-change") {
 	const tracker = track({
-		payload: { rows: Array.from({ length: 50_000 }, (_, value) => ({ value })) },
+		payload: {
+			rows: Array.from({ length: 50_000 }, (_, value) => ({ value })),
+		},
 	});
-	const settleChange = (): { base: WeakRef<object>; value: WeakRef<object> } => {
+	const settleChange = (): {
+		base: WeakRef<object>;
+		value: WeakRef<object>;
+	} => {
 		const change = tracker.beginChange();
 		change.state.payload.rows[0]!.value = -1;
 		const prepared = change.prepare();
@@ -126,7 +162,9 @@ if (scenario === "settled-lifecycle") {
 	};
 	const references = settleChange();
 	const replace = (): void => {
-		const replacement = tracker.prepareReplace({ payload: { rows: [{ value: 1 }] } });
+		const replacement = tracker.prepareReplace({
+			payload: { rows: [{ value: 1 }] },
+		});
 		tracker.adopt(replacement);
 	};
 	replace();
@@ -136,7 +174,9 @@ if (scenario === "settled-lifecycle") {
 } else if (scenario === "retained-settled-proxy") {
 	const tracker = track({
 		child: { value: 0 },
-		payload: { rows: Array.from({ length: 50_000 }, (_, value) => ({ value })) },
+		payload: {
+			rows: Array.from({ length: 50_000 }, (_, value) => ({ value })),
+		},
 	});
 	const obsolete = new WeakRef(tracker.value.payload.rows);
 	const commit = (): object => {
@@ -157,9 +197,14 @@ if (scenario === "settled-lifecycle") {
 	};
 	replace();
 	await collect(obsolete);
-	assert.throws(() => (retainedSettledChanges[0] as { value: number }).value, /settled/);
+	assert.throws(
+		() => (retainedSettledChanges[0] as { value: number }).value,
+		/settled/,
+	);
 } else if (scenario === "retained-large-settled-proxy") {
-	const tracker = track({ rows: Array.from({ length: 100_000 }, (_, value) => ({ value })) });
+	const tracker = track({
+		rows: Array.from({ length: 100_000 }, (_, value) => ({ value })),
+	});
 	const obsolete = new WeakRef(tracker.value.rows);
 	const commit = (): object => {
 		const change = tracker.beginChange();
@@ -178,7 +223,10 @@ if (scenario === "settled-lifecycle") {
 	};
 	replace();
 	await collect(obsolete);
-	assert.throws(() => (retainedSettledChanges[0] as { value: number }).value, /settled/);
+	assert.throws(
+		() => (retainedSettledChanges[0] as { value: number }).value,
+		/settled/,
+	);
 } else if (scenario === "retained-large-placement-proxies") {
 	type Root = {
 		child: { value: number };
@@ -187,7 +235,9 @@ if (scenario === "settled-lifecycle") {
 		second: number[] | null;
 		rows: Array<number[] | null>;
 	};
-	const run = (kind: "write" | "writes" | "insert" | "override"): WeakRef<object> => {
+	const run = (
+		kind: "write" | "writes" | "insert" | "override",
+	): WeakRef<object> => {
 		const tracker = track<Root>({
 			child: { value: 0 },
 			visited: Array.from({ length: 5_000 }, (_, value) => ({ value })),
@@ -203,15 +253,19 @@ if (scenario === "settled-lifecycle") {
 		if (kind === "write" || kind === "writes") {
 			held = change.state.child;
 			change.state.first = Array<number>(50_000).fill(1);
-			if (kind === "writes") change.state.second = Array<number>(50_000).fill(2);
+			if (kind === "writes")
+				change.state.second = Array<number>(50_000).fill(2);
 		} else {
 			held = change.state.rows;
-			if (kind === "insert") change.state.rows.push(Array<number>(50_000).fill(1));
+			if (kind === "insert")
+				change.state.rows.push(Array<number>(50_000).fill(1));
 			else change.state.rows[0] = Array<number>(50_000).fill(1);
 		}
 		const prepared = change.prepare();
 		const payload =
-			kind === "write" || kind === "writes" ? prepared.value.first : prepared.value.rows[0];
+			kind === "write" || kind === "writes"
+				? prepared.value.first
+				: prepared.value.rows[0];
 		assert.ok(payload);
 		const reference = new WeakRef(payload);
 		tracker.adopt(prepared);
@@ -226,7 +280,12 @@ if (scenario === "settled-lifecycle") {
 		retainedSettledChanges.push(held);
 		return reference;
 	};
-	const references = [run("write"), run("writes"), run("insert"), run("override")];
+	const references = [
+		run("write"),
+		run("writes"),
+		run("insert"),
+		run("override"),
+	];
 	for (const reference of references) {
 		await collect(reference);
 	}
@@ -234,13 +293,17 @@ if (scenario === "settled-lifecycle") {
 		assert.throws(() => Reflect.get(held, "length"), /settled/);
 } else if (scenario === "stale-unprepared-change") {
 	const tracker = track({
-		payload: { rows: Array.from({ length: 50_000 }, (_, value) => ({ value })) },
+		payload: {
+			rows: Array.from({ length: 50_000 }, (_, value) => ({ value })),
+		},
 	});
 	const stale = tracker.beginChange();
 	stale.state.payload.rows[0]!.value = -1;
 	const obsolete = new WeakRef(tracker.value.payload.rows);
 	const replace = (): void => {
-		const winner = tracker.prepareReplace({ payload: { rows: [{ value: 1 }] } });
+		const winner = tracker.prepareReplace({
+			payload: { rows: [{ value: 1 }] },
+		});
 		tracker.adopt(winner);
 	};
 	replace();
@@ -250,7 +313,9 @@ if (scenario === "settled-lifecycle") {
 	assert.equal(retainedSettledChanges.length, 1);
 } else if (scenario === "same-job-fast-cleanup") {
 	assert.ok(global.gc, "worker requires --expose-gc");
-	const tracker = track({ rows: Array.from({ length: 100_000 }, (_, value) => ({ value })) });
+	const tracker = track({
+		rows: Array.from({ length: 100_000 }, (_, value) => ({ value })),
+	});
 	global.gc();
 	const readyHeap = process.memoryUsage().heapUsed;
 	const commit = (value: number): void => {
@@ -267,8 +332,12 @@ if (scenario === "settled-lifecycle") {
 		commit(-value - 1);
 	}
 	global.gc();
-	const retainedMiB = (process.memoryUsage().heapUsed - readyHeap) / (1024 * 1024);
-	assert.ok(retainedMiB < 16, `same-job cleanup retained ${retainedMiB.toFixed(2)} MiB`);
+	const retainedMiB =
+		(process.memoryUsage().heapUsed - readyHeap) / (1024 * 1024);
+	assert.ok(
+		retainedMiB < 16,
+		`same-job cleanup retained ${retainedMiB.toFixed(2)} MiB`,
+	);
 	assert.equal(tracker.value.rows.at(-1)!.value, -100);
 } else if (scenario === "same-job-folded-ops-cleanup") {
 	assert.ok(global.gc, "worker requires --expose-gc");
@@ -293,8 +362,12 @@ if (scenario === "settled-lifecycle") {
 		commit(value);
 	}
 	global.gc();
-	const retainedMiB = (process.memoryUsage().heapUsed - readyHeap) / (1024 * 1024);
-	assert.ok(retainedMiB < 8, `same-job folded operations retained ${retainedMiB.toFixed(2)} MiB`);
+	const retainedMiB =
+		(process.memoryUsage().heapUsed - readyHeap) / (1024 * 1024);
+	assert.ok(
+		retainedMiB < 8,
+		`same-job folded operations retained ${retainedMiB.toFixed(2)} MiB`,
+	);
 	assert.equal(tracker.value.field0, 100);
 } else if (scenario === "lifecycle-churn") {
 	const tracker = track({ value: 0 });
@@ -308,11 +381,15 @@ if (scenario === "settled-lifecycle") {
 	assert.deepEqual(tracker.value, { value: 1 });
 } else if (scenario === "obsolete-revisions") {
 	const tracker = track({
-		payload: { rows: Array.from({ length: 50_000 }, (_, value) => ({ value })) },
+		payload: {
+			rows: Array.from({ length: 50_000 }, (_, value) => ({ value })),
+		},
 	});
 	const oldRoot = new WeakRef(tracker.value.payload.rows);
 	const replace = (value: number): void => {
-		const prepared = tracker.prepareReplace({ payload: { rows: [{ value }] } });
+		const prepared = tracker.prepareReplace({
+			payload: { rows: [{ value }] },
+		});
 		tracker.adopt(prepared);
 	};
 	for (let value = 0; value < 100; value++) {
@@ -321,7 +398,9 @@ if (scenario === "settled-lifecycle") {
 	await collect(oldRoot);
 	assert.deepEqual(tracker.value, { payload: { rows: [{ value: 99 }] } });
 } else {
-	const tracker = track<{ payload: { rows: { value: number }[] } | null }>({ payload: null });
+	const tracker = track<{ payload: { rows: { value: number }[] } | null }>({
+		payload: null,
+	});
 	let reference: WeakRef<object>;
 	switch (scenario) {
 		case "aborted-payload":
