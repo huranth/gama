@@ -1,3 +1,5 @@
+// NODE ------------------------------------------------------------------------
+
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants, createWriteStream, type WriteStream } from "node:fs";
@@ -19,6 +21,7 @@ import {
 import { homedir, constants as osConstants, tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isLegacyWslBashPath } from "@huranth/gama-ai/utils/platform";
 import type { Context } from "@huranth/gama-bus";
 import {
 	type ExecutionEnv,
@@ -36,13 +39,19 @@ import {
 	toError,
 } from "./index.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 type SpillChunk = string | Uint8Array;
+
+// shell config
 
 interface ShellConfig {
 	shell: string;
 	args: string[];
 	commandTransport?: "argv" | "stdin";
 }
+
+// CONSTANTS -------------------------------------------------------------------
 
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
@@ -54,12 +63,20 @@ const SPILL_HIGH_WATER_MARK = 1024 * 1024;
 
 const SHELL_LOOKUP_TIMEOUT_MS = 5000;
 
+const NEWLINE_BYTE = 0x0a;
+
+// HELPERS ---------------------------------------------------------------------
+
 function abortResult<TValue>(
 	signal: AbortSignal | undefined,
 	path?: string,
 ): Result<TValue, FileError> | undefined {
-	return signal?.aborted ? err(new FileError("aborted", "aborted", path)) : undefined;
+	return signal?.aborted
+		? err(new FileError("aborted", "aborted", path))
+		: undefined;
 }
+
+// path exists
 
 async function pathExists(path: string): Promise<boolean> {
 	try {
@@ -70,10 +87,18 @@ async function pathExists(path: string): Promise<boolean> {
 	}
 }
 
-function isLegacyWslBashPath(path: string): boolean {
-	const normalized = path.replace(/\//g, "\\").toLowerCase();
-	return /^[a-z]:\\windows\\(?:system32|sysnative)\\bash\.exe$/.test(normalized);
+// is executable
+
+async function isExecutable(path: string): Promise<boolean> {
+	try {
+		await access(path, constants.X_OK);
+		return true;
+	} catch {
+		return false;
+	}
 }
+
+// IMPLEMENTATION --------------------------------------------------------------
 
 function getBashShellConfig(shell: string): ShellConfig {
 	return isLegacyWslBashPath(shell)
@@ -81,9 +106,13 @@ function getBashShellConfig(shell: string): ShellConfig {
 		: { shell, args: ["-c"] };
 }
 
+// node error
+
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {
 	return error instanceof Error && "code" in error;
 }
+
+// kind stats
 
 function fileKindFromStats(stats: {
 	isFile(): boolean;
@@ -96,6 +125,8 @@ function fileKindFromStats(stats: {
 	return undefined;
 }
 
+// info stats
+
 function fileInfoFromStats(
 	path: string,
 	stats: {
@@ -107,7 +138,8 @@ function fileInfoFromStats(
 	},
 ): Result<FileInfo, FileError> {
 	const kind = fileKindFromStats(stats);
-	if (!kind) return err(new FileError("invalid", "Unsupported file type", path));
+	if (!kind)
+		return err(new FileError("invalid", "Unsupported file type", path));
 	return ok({
 		name: basename(path),
 		path,
@@ -116,6 +148,8 @@ function fileInfoFromStats(
 		mtimeMs: stats.mtimeMs,
 	});
 }
+
+// run command
 
 async function runCommand(
 	command: string,
@@ -152,6 +186,8 @@ async function runCommand(
 	});
 }
 
+// shell env
+
 function getShellEnv(
 	baseEnv?: NodeJS.ProcessEnv,
 	extraEnv?: Record<string, string>,
@@ -166,7 +202,6 @@ function getShellEnv(
 		};
 	}
 
-	// Windows env
 	const merged = new Map<string, [string, string]>();
 	for (const source of [process.env, baseEnv, extraEnv]) {
 		for (const [key, value] of Object.entries(source ?? {})) {
@@ -175,6 +210,8 @@ function getShellEnv(
 	}
 	return Object.fromEntries(merged.values());
 }
+
+// process tree
 
 function killProcessTree(pid: number): void {
 	if (process.platform === "win32") {
@@ -191,8 +228,11 @@ function killProcessTree(pid: number): void {
 					windowsHide: true,
 				},
 			);
-			child.once("error", () => {});
-		} catch {}
+			// best effort
+			child.once("error", () => undefined);
+		} catch {
+			// best effort
+		}
 		return;
 	}
 
@@ -201,25 +241,33 @@ function killProcessTree(pid: number): void {
 	} catch {
 		try {
 			process.kill(pid, "SIGKILL");
-		} catch {}
+		} catch {
+			// cleanup
+		}
 	}
 }
 
-async function findBashOnPath(): Promise<string | null> {
-	const result =
-		process.platform === "win32"
-			? await runCommand("where", ["bash.exe"], SHELL_LOOKUP_TIMEOUT_MS)
-			: await runCommand("which", ["bash"], SHELL_LOOKUP_TIMEOUT_MS);
+// INTERNALS -------------------------------------------------------------------
+
+async function findOnPath(name: string): Promise<string | null> {
+	const result = await runCommand(
+		process.platform === "win32" ? "where" : "which",
+		[name],
+		SHELL_LOOKUP_TIMEOUT_MS,
+	);
 	if (result.status !== 0 || !result.stdout) return null;
 	const firstMatch = result.stdout.trim().split(/\r?\n/)[0];
 	return firstMatch && (await pathExists(firstMatch)) ? firstMatch : null;
 }
 
+// file error
+
 function toFileError(error: unknown, fallbackPath?: string): FileError {
 	if (error instanceof FileError) return error;
 	const cause = toError(error);
 	const nodeError = isNodeError(error) ? error : undefined;
-	const path = typeof nodeError?.path === "string" ? nodeError.path : fallbackPath;
+	const path =
+		typeof nodeError?.path === "string" ? nodeError.path : fallbackPath;
 	if (nodeError) {
 		const message = nodeError.message;
 		switch (nodeError.code) {
@@ -241,7 +289,11 @@ function toFileError(error: unknown, fallbackPath?: string): FileError {
 	return new FileError("unknown", cause.message, path, cause);
 }
 
-function resolveTimeoutMs(timeout: number | undefined): Result<number | undefined, ExecutionError> {
+// timeout ms
+
+function resolveTimeoutMs(
+	timeout: number | undefined,
+): Result<number | undefined, ExecutionError> {
 	if (timeout === undefined) return ok(undefined);
 	if (!Number.isFinite(timeout) || timeout <= 0) {
 		return err(new ExecutionError("timeout", "Invalid timeout"));
@@ -249,10 +301,17 @@ function resolveTimeoutMs(timeout: number | undefined): Result<number | undefine
 
 	const timeoutMs = timeout * 1000;
 	if (timeoutMs > MAX_TIMEOUT_MS) {
-		return err(new ExecutionError("timeout", `Timeout maximum: ${MAX_TIMEOUT_SECONDS}`));
+		return err(
+			new ExecutionError(
+				"timeout",
+				`Timeout maximum: ${MAX_TIMEOUT_SECONDS}`,
+			),
+		);
 	}
 	return ok(timeoutMs);
 }
+
+// resolve path
 
 function resolvePath(cwd: string, path: string): string {
 	let normalized = path;
@@ -266,10 +325,16 @@ function resolvePath(cwd: string, path: string): string {
 	} else if (normalized.startsWith("file://")) {
 		try {
 			normalized = fileURLToPath(normalized);
-		} catch {}
+		} catch {
+			// best effort
+		}
 	}
-	return isAbsolute(normalized) ? resolve(normalized) : resolve(cwd, normalized);
+	return isAbsolute(normalized)
+		? resolve(normalized)
+		: resolve(cwd, normalized);
 }
+
+// child process
 
 function waitForChildProcess(
 	child: ChildProcess,
@@ -329,14 +394,20 @@ function waitForChildProcess(
 			cleanup();
 			reject(error);
 		};
-		const onExit = (code: number | null, signal: NodeJS.Signals | null): void => {
+		const onExit = (
+			code: number | null,
+			signal: NodeJS.Signals | null,
+		): void => {
 			exited = true;
 			exitCode = code;
 			exitSignal = signal;
 			maybeFinalizeAfterExit();
 			if (!settled) armIdleTimer();
 		};
-		const onClose = (code: number | null, signal: NodeJS.Signals | null): void => {
+		const onClose = (
+			code: number | null,
+			signal: NodeJS.Signals | null,
+		): void => {
 			exitCode = code;
 			exitSignal = signal;
 			finalize();
@@ -352,6 +423,8 @@ function waitForChildProcess(
 	});
 }
 
+// shell config
+
 async function getShellConfig(
 	customShellPath?: string,
 ): Promise<Result<ShellConfig, ExecutionError>> {
@@ -360,7 +433,10 @@ async function getShellConfig(
 			return ok(getBashShellConfig(customShellPath));
 		}
 		return err(
-			new ExecutionError("shell_unavailable", `Custom shell path not found: ${customShellPath}`),
+			new ExecutionError(
+				"shell_unavailable",
+				`Custom shell path not found: ${customShellPath}`,
+			),
 		);
 	}
 	if (process.platform === "win32") {
@@ -368,15 +444,17 @@ async function getShellConfig(
 		const programFiles = process.env.ProgramFiles;
 		if (programFiles) candidates.push(`${programFiles}\\Git\\bin\\bash.exe`);
 		const programFilesX86 = process.env["ProgramFiles(x86)"];
-		if (programFilesX86) candidates.push(`${programFilesX86}\\Git\\bin\\bash.exe`);
+		if (programFilesX86)
+			candidates.push(`${programFilesX86}\\Git\\bin\\bash.exe`);
 		const localAppData = process.env.LOCALAPPDATA;
-		if (localAppData) candidates.push(`${localAppData}\\Programs\\Git\\bin\\bash.exe`);
+		if (localAppData)
+			candidates.push(`${localAppData}\\Programs\\Git\\bin\\bash.exe`);
 		for (const candidate of candidates) {
 			if (await pathExists(candidate)) {
 				return ok(getBashShellConfig(candidate));
 			}
 		}
-		const bashOnPath = await findBashOnPath();
+		const bashOnPath = await findOnPath("bash.exe");
 		if (bashOnPath) {
 			return ok(getBashShellConfig(bashOnPath));
 		}
@@ -384,23 +462,46 @@ async function getShellConfig(
 			new ExecutionError(
 				"shell_unavailable",
 				`No bash shell found. Options:\n` +
-					`  1. Install Git for Windows: https://git-scm.com/download/win\n` +
+					`  1. Install Git for Windows: ` +
+					`https://git-scm.com/download/win\n` +
 					`  2. Add your bash to PATH (Cygwin, MSYS2, etc.)\n` +
 					"  3. Configure an explicit shellPath\n\n" +
-					`Searched Git Bash in:\n${candidates.map((path) => `  ${path}`).join("\n")}`,
+					`Searched Git Bash ` +
+					`in:\n${candidates.map((path) => `  ${path}`).join("\n")}`,
 			),
 		);
 	}
 
+	const envShell = process.env.SHELL;
+	if (envShell && (await isExecutable(envShell))) {
+		return ok(getBashShellConfig(envShell));
+	}
 	if (await pathExists("/bin/bash")) {
 		return ok(getBashShellConfig("/bin/bash"));
 	}
-	const bashOnPath = await findBashOnPath();
+	const bashOnPath = await findOnPath("bash");
 	if (bashOnPath) {
 		return ok(getBashShellConfig(bashOnPath));
 	}
-	return ok({ shell: "sh", args: ["-c"] });
+	if (await pathExists("/bin/sh")) {
+		return ok(getBashShellConfig("/bin/sh"));
+	}
+	const shOnPath = await findOnPath("sh");
+	if (shOnPath) {
+		return ok(getBashShellConfig(shOnPath));
+	}
+	return err(
+		new ExecutionError(
+			"shell_unavailable",
+			`No shell found. Options:\n` +
+				"  1. Set SHELL to an executable\n" +
+				"  2. Add bash or sh to PATH\n" +
+				"  3. Configure an explicit shellPath",
+		),
+	);
 }
+
+// line reader
 
 class NodeTextLineReader implements TextLineReader {
 	private readonly file: Awaited<ReturnType<typeof openFile>>;
@@ -417,11 +518,18 @@ class NodeTextLineReader implements TextLineReader {
 		this.path = path;
 	}
 
-	async readLine(context: Context): Promise<Result<TextLine | undefined, FileError>> {
-		const aborted = abortResult<TextLine | undefined>(context.abortSignal, this.path);
+	async readLine(
+		context: Context,
+	): Promise<Result<TextLine | undefined, FileError>> {
+		const aborted = abortResult<TextLine | undefined>(
+			context.abortSignal,
+			this.path,
+		);
 		if (aborted) return aborted;
 		if (this.closed)
-			return err(new FileError("invalid", "Text line reader is closed", this.path));
+			return err(
+				new FileError("invalid", "Text line reader is closed", this.path),
+			);
 
 		try {
 			while (true) {
@@ -454,9 +562,12 @@ class NodeTextLineReader implements TextLineReader {
 					this.buffered += this.decoder.decode();
 					this.ended = true;
 				} else {
-					this.buffered += this.decoder.decode(this.chunk.subarray(0, bytesRead), {
-						stream: true,
-					});
+					this.buffered += this.decoder.decode(
+						this.chunk.subarray(0, bytesRead),
+						{
+							stream: true,
+						},
+					);
 				}
 			}
 		} catch (error) {
@@ -470,9 +581,13 @@ class NodeTextLineReader implements TextLineReader {
 		this.buffered = "";
 		try {
 			await this.file.close();
-		} catch {}
+		} catch {
+			// cleanup
+		}
 	}
 }
+
+// ENVIRONMENT -----------------------------------------------------------------
 
 export class NodeExecutionEnv implements ExecutionEnv {
 	readonly id: string = "node:local";
@@ -480,18 +595,29 @@ export class NodeExecutionEnv implements ExecutionEnv {
 	private shellPath?: string;
 	private shellEnv?: NodeJS.ProcessEnv;
 	private activeChildPids = new Set<number>();
+	private spillPaths = new Set<string>();
 
-	constructor(options: { cwd: string; shellPath?: string; shellEnv?: NodeJS.ProcessEnv }) {
+	constructor(options: {
+		cwd: string;
+		shellPath?: string;
+		shellEnv?: NodeJS.ProcessEnv;
+	}) {
 		this.cwd = options.cwd;
 		this.shellPath = options.shellPath;
 		this.shellEnv = options.shellEnv;
 	}
 
-	async absolutePath(path: string, _context: Context): Promise<Result<string, FileError>> {
+	async absolutePath(
+		path: string,
+		_context: Context,
+	): Promise<Result<string, FileError>> {
 		return ok(resolvePath(this.cwd, path));
 	}
 
-	async joinPath(parts: string[], _context: Context): Promise<Result<string, FileError>> {
+	async joinPath(
+		parts: string[],
+		_context: Context,
+	): Promise<Result<string, FileError>> {
 		return ok(join(...parts));
 	}
 
@@ -516,7 +642,8 @@ export class NodeExecutionEnv implements ExecutionEnv {
 			return err(
 				new ExecutionError(
 					"spawn_error",
-					`Working directory does not exist: ${cwd}\nCannot execute bash commands.`,
+					`Working directory does not exist: ${cwd}\nCannot execute bash ` +
+						`commands`,
 					cause,
 				),
 			);
@@ -542,7 +669,11 @@ export class NodeExecutionEnv implements ExecutionEnv {
 			const failCallback = (error: unknown) => {
 				if (callbackError !== undefined) return;
 				const cause = toError(error);
-				callbackError = new ExecutionError("callback_error", cause.message, cause);
+				callbackError = new ExecutionError(
+					"callback_error",
+					cause.message,
+					cause,
+				);
 				onAbort();
 			};
 			const stdoutDecoder = new TextDecoder();
@@ -577,7 +708,13 @@ export class NodeExecutionEnv implements ExecutionEnv {
 				child?.stderr?.pause();
 			};
 			const resumeOutput = () => {
-				if (callbackError || spillError || timedOut || signal?.aborted || spillBackpressured)
+				if (
+					callbackError ||
+					spillError ||
+					timedOut ||
+					signal?.aborted ||
+					spillBackpressured
+				)
 					return;
 				child?.stdout?.resume();
 				child?.stderr?.resume();
@@ -618,6 +755,7 @@ export class NodeExecutionEnv implements ExecutionEnv {
 					);
 					if (!created.ok) throw created.error;
 					spillPath = created.value;
+					this.spillPaths.add(spillPath);
 					spillStream = createWriteStream(spillPath, {
 						flags: "a",
 						highWaterMark: SPILL_HIGH_WATER_MARK,
@@ -634,7 +772,12 @@ export class NodeExecutionEnv implements ExecutionEnv {
 			const finishSpill = async (): Promise<void> => {
 				await spillStart;
 				const stream = spillStream;
-				if (stream === undefined || spillError !== undefined || stream.destroyed) return;
+				if (
+					stream === undefined ||
+					spillError !== undefined ||
+					stream.destroyed
+				)
+					return;
 				await new Promise<void>((resolveFinish) => {
 					stream.once("error", () => resolveFinish());
 					stream.once("finish", resolveFinish);
@@ -643,26 +786,36 @@ export class NodeExecutionEnv implements ExecutionEnv {
 			};
 
 			try {
-				const commandFromStdin = shellConfig.value.commandTransport === "stdin";
+				const commandFromStdin =
+					shellConfig.value.commandTransport === "stdin";
 				child = spawn(
 					shellConfig.value.shell,
-					commandFromStdin ? shellConfig.value.args : [...shellConfig.value.args, command],
+					commandFromStdin
+						? shellConfig.value.args
+						: [...shellConfig.value.args, command],
 					{
 						cwd,
 						detached: process.platform !== "win32",
-						env: getShellEnv(this.shellEnv, options?.env, options?.inheritEnv),
+						env: getShellEnv(
+							this.shellEnv,
+							options?.env,
+							options?.inheritEnv,
+						),
 						stdio: [commandFromStdin ? "pipe" : "ignore", "pipe", "pipe"],
 						windowsHide: true,
 					},
 				);
 				if (child.pid) this.activeChildPids.add(child.pid);
 				if (commandFromStdin) {
-					child.stdin?.on("error", () => {});
+					// best effort
+					child.stdin?.on("error", () => undefined);
 					child.stdin?.end(command);
 				}
 			} catch (error) {
 				const cause = toError(error);
-				settle(err(new ExecutionError("spawn_error", cause.message, cause)));
+				settle(
+					err(new ExecutionError("spawn_error", cause.message, cause)),
+				);
 				return;
 			}
 
@@ -679,32 +832,36 @@ export class NodeExecutionEnv implements ExecutionEnv {
 				else signal.addEventListener("abort", onAbort, { once: true });
 			}
 
-			const feed = (decoder: InstanceType<typeof TextDecoder>) => (chunk: Uint8Array) => {
-				emit(decoder.decode(chunk, { stream: true }));
-				const spill = options?.spill;
-				if (spill === undefined || chunk.length === 0) return;
-				if (spillStart !== undefined) {
+			const feed =
+				(decoder: InstanceType<typeof TextDecoder>) =>
+				(chunk: Uint8Array) => {
+					emit(decoder.decode(chunk, { stream: true }));
+					const spill = options?.spill;
+					if (spill === undefined || chunk.length === 0) return;
+					if (spillStart !== undefined) {
+						startSpill(chunk);
+						return;
+					}
+					seenBytes += chunk.length;
+					for (
+						let index = chunk.indexOf(NEWLINE_BYTE);
+						index !== -1;
+						index = chunk.indexOf(NEWLINE_BYTE, index + 1)
+					)
+						seenNewlines++;
+					const lines =
+						seenNewlines +
+						(chunk[chunk.length - 1] === NEWLINE_BYTE ? 0 : 1);
+					if (seenBytes <= spill.afterBytes && lines <= spill.afterLines) {
+						spillPrefix.push(chunk);
+						return;
+					}
+					for (const prefix of spillPrefix) {
+						startSpill(prefix);
+					}
+					spillPrefix.length = 0;
 					startSpill(chunk);
-					return;
-				}
-				seenBytes += chunk.length;
-				for (
-					let index = chunk.indexOf(0x0a);
-					index !== -1;
-					index = chunk.indexOf(0x0a, index + 1)
-				)
-					seenNewlines++;
-				const lines = seenNewlines + (chunk[chunk.length - 1] === 0x0a ? 0 : 1);
-				if (seenBytes <= spill.afterBytes && lines <= spill.afterLines) {
-					spillPrefix.push(chunk);
-					return;
-				}
-				for (const prefix of spillPrefix) {
-					startSpill(prefix);
-				}
-				spillPrefix.length = 0;
-				startSpill(chunk);
-			};
+				};
 			child.stdout?.on("data", feed(stdoutDecoder));
 			child.stderr?.on("data", feed(stderrDecoder));
 
@@ -729,7 +886,8 @@ export class NodeExecutionEnv implements ExecutionEnv {
 							? new ExecutionError("aborted", "aborted")
 							: undefined;
 					if (interrupted !== undefined) {
-						if (spillPath !== undefined) interrupted.spillPath = spillPath;
+						if (spillPath !== undefined)
+							interrupted.spillPath = spillPath;
 						settle(err(interrupted));
 						return;
 					}
@@ -737,9 +895,16 @@ export class NodeExecutionEnv implements ExecutionEnv {
 						settle(err(spillError));
 						return;
 					}
-					const signalCode = exitSignal ? 128 + (osConstants.signals[exitSignal] ?? 0) : 1;
+					const signalCode = exitSignal
+						? 128 + (osConstants.signals[exitSignal] ?? 0)
+						: 1;
 					const exitCode = code ?? signalCode;
-					settle(ok({ exitCode, ...(spillPath === undefined ? {} : { spillPath }) }));
+					settle(
+						ok({
+							exitCode,
+							...(spillPath === undefined ? {} : { spillPath }),
+						}),
+					);
 				},
 				async (error: Error) => {
 					try {
@@ -756,7 +921,9 @@ export class NodeExecutionEnv implements ExecutionEnv {
 						);
 						return;
 					}
-					settle(err(new ExecutionError("spawn_error", error.message, error)));
+					settle(
+						err(new ExecutionError("spawn_error", error.message, error)),
+					);
 				},
 			);
 		});
@@ -767,11 +934,17 @@ export class NodeExecutionEnv implements ExecutionEnv {
 		context: Context,
 	): Promise<Result<TextLineReader, FileError>> {
 		const resolved = resolvePath(this.cwd, path);
-		const aborted = abortResult<TextLineReader>(context.abortSignal, resolved);
+		const aborted = abortResult<TextLineReader>(
+			context.abortSignal,
+			resolved,
+		);
 		if (aborted) return aborted;
 		try {
 			const file = await openFile(resolved, "r");
-			const afterOpenAbort = abortResult<TextLineReader>(context.abortSignal, resolved);
+			const afterOpenAbort = abortResult<TextLineReader>(
+				context.abortSignal,
+				resolved,
+			);
 			if (afterOpenAbort) {
 				await file.close().catch(() => undefined);
 				return afterOpenAbort;
@@ -782,7 +955,10 @@ export class NodeExecutionEnv implements ExecutionEnv {
 		}
 	}
 
-	async readTextFile(path: string, context: Context): Promise<Result<string, FileError>> {
+	async readTextFile(
+		path: string,
+		context: Context,
+	): Promise<Result<string, FileError>> {
 		const resolved = resolvePath(this.cwd, path);
 		const signal = context.abortSignal;
 		const aborted = abortResult<string>(signal, resolved);
@@ -799,12 +975,16 @@ export class NodeExecutionEnv implements ExecutionEnv {
 		options: { maxLines?: number } | undefined,
 		context: Context,
 	): Promise<Result<string[], FileError>> {
-		if (options?.maxLines !== undefined && options.maxLines <= 0) return ok([]);
+		if (options?.maxLines !== undefined && options.maxLines <= 0)
+			return ok([]);
 		const opened = await this.openTextLineReader(path, context);
 		if (!opened.ok) return opened;
 		const lines: string[] = [];
 		try {
-			while (options?.maxLines === undefined || lines.length < options.maxLines) {
+			while (
+				options?.maxLines === undefined ||
+				lines.length < options.maxLines
+			) {
 				const line = await opened.value.readLine(context);
 				if (!line.ok) return line;
 				if (line.value === undefined) break;
@@ -816,7 +996,10 @@ export class NodeExecutionEnv implements ExecutionEnv {
 		}
 	}
 
-	async readBinaryFile(path: string, context: Context): Promise<Result<Uint8Array, FileError>> {
+	async readBinaryFile(
+		path: string,
+		context: Context,
+	): Promise<Result<Uint8Array, FileError>> {
 		const resolved = resolvePath(this.cwd, path);
 		const signal = context.abortSignal;
 		const aborted = abortResult<Uint8Array>(signal, resolved);
@@ -825,6 +1008,30 @@ export class NodeExecutionEnv implements ExecutionEnv {
 			return ok(await readFile(resolved, { signal }));
 		} catch (error) {
 			return err(toFileError(error, resolved));
+		}
+	}
+
+	async readBinaryFileRange(
+		path: string,
+		offset: number,
+		length: number,
+		context: Context,
+	): Promise<Result<Uint8Array, FileError>> {
+		const resolved = resolvePath(this.cwd, path);
+		const signal = context.abortSignal;
+		const aborted = abortResult<Uint8Array>(signal, resolved);
+		if (aborted) return aborted;
+
+		let handle: Awaited<ReturnType<typeof openFile>> | undefined;
+		try {
+			handle = await openFile(resolved, "r");
+			const buffer = Buffer.alloc(length);
+			const { bytesRead } = await handle.read(buffer, 0, length, offset);
+			return ok(buffer.subarray(0, bytesRead));
+		} catch (error) {
+			return err(toFileError(error, resolved));
+		} finally {
+			await handle?.close();
 		}
 	}
 
@@ -879,7 +1086,11 @@ export class NodeExecutionEnv implements ExecutionEnv {
 		if (aborted) return aborted;
 		if (!Number.isSafeInteger(size) || size < 0) {
 			return err(
-				new FileError("invalid", "File size must be a non-negative safe integer", resolved),
+				new FileError(
+					"invalid",
+					"File size must be a non-negative safe integer",
+					resolved,
+				),
 			);
 		}
 		let file: Awaited<ReturnType<typeof openFile>> | undefined;
@@ -895,7 +1106,10 @@ export class NodeExecutionEnv implements ExecutionEnv {
 		}
 	}
 
-	async flushFile(path: string, context: Context): Promise<Result<void, FileError>> {
+	async flushFile(
+		path: string,
+		context: Context,
+	): Promise<Result<void, FileError>> {
 		const resolved = resolvePath(this.cwd, path);
 		const signal = context.abortSignal;
 		const aborted = abortResult<void>(signal, resolved);
@@ -903,11 +1117,23 @@ export class NodeExecutionEnv implements ExecutionEnv {
 		let file: Awaited<ReturnType<typeof openFile>> | undefined;
 		try {
 			if ((await stat(resolved)).isDirectory()) {
-				return err(new FileError("is_directory", "Cannot flush a directory", resolved));
+				return err(
+					new FileError(
+						"is_directory",
+						"Cannot flush a directory",
+						resolved,
+					),
+				);
 			}
 			file = await openFile(resolved, "r+");
 			if ((await file.stat()).isDirectory()) {
-				return err(new FileError("is_directory", "Cannot flush a directory", resolved));
+				return err(
+					new FileError(
+						"is_directory",
+						"Cannot flush a directory",
+						resolved,
+					),
+				);
 			}
 			await file.sync();
 			const afterSyncAbort = abortResult<void>(signal, resolved);
@@ -936,7 +1162,10 @@ export class NodeExecutionEnv implements ExecutionEnv {
 		}
 	}
 
-	async fileInfo(path: string, context: Context): Promise<Result<FileInfo, FileError>> {
+	async fileInfo(
+		path: string,
+		context: Context,
+	): Promise<Result<FileInfo, FileError>> {
 		const resolved = resolvePath(this.cwd, path);
 		const aborted = abortResult<FileInfo>(context.abortSignal, resolved);
 		if (aborted) return aborted;
@@ -947,7 +1176,10 @@ export class NodeExecutionEnv implements ExecutionEnv {
 		}
 	}
 
-	async listDir(path: string, context: Context): Promise<Result<FileInfo[], FileError>> {
+	async listDir(
+		path: string,
+		context: Context,
+	): Promise<Result<FileInfo[], FileError>> {
 		const resolved = resolvePath(this.cwd, path);
 		const signal = context.abortSignal;
 		const aborted = abortResult<FileInfo[]>(signal, resolved);
@@ -960,7 +1192,10 @@ export class NodeExecutionEnv implements ExecutionEnv {
 				if (loopAbort) return loopAbort;
 				const entryPath = resolve(resolved, entry.name);
 				try {
-					const info = fileInfoFromStats(entryPath, await lstat(entryPath));
+					const info = fileInfoFromStats(
+						entryPath,
+						await lstat(entryPath),
+					);
 					if (info.ok) infos.push(info.value);
 				} catch (error) {
 					if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
@@ -973,7 +1208,10 @@ export class NodeExecutionEnv implements ExecutionEnv {
 		}
 	}
 
-	async canonicalPath(path: string, context: Context): Promise<Result<string, FileError>> {
+	async canonicalPath(
+		path: string,
+		context: Context,
+	): Promise<Result<string, FileError>> {
 		const resolved = resolvePath(this.cwd, path);
 		const aborted = abortResult<string>(context.abortSignal, resolved);
 		if (aborted) return aborted;
@@ -984,7 +1222,10 @@ export class NodeExecutionEnv implements ExecutionEnv {
 		}
 	}
 
-	async exists(path: string, context: Context): Promise<Result<boolean, FileError>> {
+	async exists(
+		path: string,
+		context: Context,
+	): Promise<Result<boolean, FileError>> {
 		const result = await this.fileInfo(path, context);
 		if (result.ok) return ok(true);
 		if (result.error.code === "not_found") return ok(false);
@@ -1054,7 +1295,9 @@ export class NodeExecutionEnv implements ExecutionEnv {
 			await writeFile(filePath, "");
 			return ok(filePath);
 		} catch (error) {
-			await rm(dir.value, { recursive: true, force: true }).catch(() => undefined);
+			await rm(dir.value, { recursive: true, force: true }).catch(
+				() => undefined,
+			);
 			return err(toFileError(error, filePath));
 		}
 	}
@@ -1064,5 +1307,9 @@ export class NodeExecutionEnv implements ExecutionEnv {
 			killProcessTree(pid);
 		}
 		this.activeChildPids.clear();
+		for (const path of this.spillPaths) {
+			await rm(path, { force: true }).catch(() => undefined);
+		}
+		this.spillPaths.clear();
 	}
 }

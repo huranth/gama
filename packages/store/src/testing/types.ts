@@ -1,4 +1,8 @@
+// TEST TYPES ------------------------------------------------------------------
+
 import type { Storage } from "../types.ts";
+
+// conformance assertions
 
 export interface StorageConformanceAssertions {
 	ok(value: unknown, message?: string): void;
@@ -9,14 +13,20 @@ export interface StorageConformanceAssertions {
 	rejects(operation: Promise<unknown>, messageIncludes: string): Promise<void>;
 }
 
+// conformance provider
+
 export type StorageConformanceProvider = (
 	use: (storage: Storage) => Promise<void>,
 ) => Promise<void>;
+
+// conformance options
 
 export interface StorageConformanceOptions {
 	readonly assertions: StorageConformanceAssertions;
 	readonly withStorage: StorageConformanceProvider;
 }
+
+// conformance case
 
 export interface StorageConformanceCase {
 	readonly name: string;

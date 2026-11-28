@@ -1,3 +1,5 @@
+// OBSERVATION -----------------------------------------------------------------
+
 import type {
 	Context,
 	JsonValue,
@@ -9,7 +11,11 @@ import { withoutAbortSignal } from "@huranth/gama-bus/context";
 import type { Op } from "@huranth/gama-bus/delta";
 import type { JsonObject, WatchEnd, WatchHandle } from "../types.ts";
 
+// document value
+
 export type ObservedDocumentValue = Readonly<JsonObject> | null;
+
+// TYPES -----------------------------------------------------------------------
 
 type WatchFrame<T> = {
 	readonly value: T;
@@ -17,15 +23,23 @@ type WatchFrame<T> = {
 	readonly context: Context;
 };
 
+// CONSTANTS -------------------------------------------------------------------
+
 const MAX_PENDING_WATCH_FRAMES = 100;
 
 export const RETIREMENT_OPERATIONS: readonly Op[] = [["r", null]];
+
+// IMPLEMENTATION --------------------------------------------------------------
 
 function toError(error: unknown): Error {
 	return error instanceof Error ? error : new Error(String(error));
 }
 
-export class CommittedStateSource<T = ObservedDocumentValue> implements ReplicatedStateSource<T> {
+// SOURCES ---------------------------------------------------------------------
+
+export class CommittedStateSource<T = ObservedDocumentValue>
+	implements ReplicatedStateSource<T>
+{
 	readonly #attachments = new Set<SessionSourceAttachment<T>>();
 	#release: (() => void) | undefined;
 	#value: T | undefined;
@@ -86,6 +100,8 @@ export class CommittedStateSource<T = ObservedDocumentValue> implements Replicat
 	}
 }
 
+// CLASSES ---------------------------------------------------------------------
+
 class SessionSourceAttachment<T> implements ReplicatedStateSourceAttachment<T> {
 	readonly snapshot: { readonly value: T; readonly cursor: number };
 	#release: (() => void) | undefined;
@@ -96,7 +112,10 @@ class SessionSourceAttachment<T> implements ReplicatedStateSourceAttachment<T> {
 	#scheduled = false;
 	#delivering = false;
 
-	constructor(snapshot: { readonly value: T; readonly cursor: number }, release: () => void) {
+	constructor(
+		snapshot: { readonly value: T; readonly cursor: number },
+		release: () => void,
+	) {
 		this.snapshot = snapshot;
 		this.#release = release;
 	}
@@ -151,14 +170,20 @@ class SessionSourceAttachment<T> implements ReplicatedStateSourceAttachment<T> {
 	}
 }
 
-export class CommittedWatch<T = ObservedDocumentValue> implements WatchHandle<T> {
+// committed watch
+
+export class CommittedWatch<T = ObservedDocumentValue>
+	implements WatchHandle<T>
+{
 	readonly #detach: () => void;
 	readonly #replace: (() => T) | undefined;
 	readonly #closedPromise: Promise<WatchEnd>;
 	readonly #pending: WatchFrame<T>[] = [];
 	#resolveClosed!: (end: WatchEnd) => void;
 	#value: T;
-	#listener: ((value: T, ops: readonly Op[], context: Context) => Promise<void>) | undefined;
+	#listener:
+		| ((value: T, ops: readonly Op[], context: Context) => Promise<void>)
+		| undefined;
 	#started = false;
 	#scheduled = false;
 	#running = false;
@@ -186,7 +211,13 @@ export class CommittedWatch<T = ObservedDocumentValue> implements WatchHandle<T>
 		return this.#closedPromise;
 	}
 
-	start(listener: (value: T, ops: readonly Op[], context: Context) => Promise<void>): void {
+	start(
+		listener: (
+			value: T,
+			ops: readonly Op[],
+			context: Context,
+		) => Promise<void>,
+	): void {
 		if (this.#started) throw new Error("Watch started");
 		if (this.#end !== undefined) throw new Error("Watch stopped");
 		this.#started = true;
@@ -200,11 +231,14 @@ export class CommittedWatch<T = ObservedDocumentValue> implements WatchHandle<T>
 	}
 
 	observeCancellation(signal: AbortSignal): void {
-		if (this.#cancellationSignal !== undefined) throw new Error("Watch cancelled");
+		if (this.#cancellationSignal !== undefined)
+			throw new Error("Watch cancelled");
 		if (this.#end !== undefined) return;
 		this.#cancellationSignal = signal;
 		this.#cancellationListener = () => this.cancel();
-		signal.addEventListener("abort", this.#cancellationListener, { once: true });
+		signal.addEventListener("abort", this.#cancellationListener, {
+			once: true,
+		});
 		if (signal.aborted) this.cancel();
 	}
 
@@ -258,7 +292,10 @@ export class CommittedWatch<T = ObservedDocumentValue> implements WatchHandle<T>
 					await this.#listener!(frame.value, frame.ops, deliveryContext);
 				} catch (error) {
 					if (this.#end === undefined) {
-						this.#terminate({ reason: "listener_error", error: toError(error) });
+						this.#terminate({
+							reason: "listener_error",
+							error: toError(error),
+						});
 					}
 					break;
 				}
@@ -269,7 +306,8 @@ export class CommittedWatch<T = ObservedDocumentValue> implements WatchHandle<T>
 			}
 		} finally {
 			this.#running = false;
-			if (this.#end === undefined && this.#pending.length > 0) this.#schedule();
+			if (this.#end === undefined && this.#pending.length > 0)
+				this.#schedule();
 			this.#finishIfReady();
 		}
 	}
@@ -291,8 +329,14 @@ export class CommittedWatch<T = ObservedDocumentValue> implements WatchHandle<T>
 	#finishIfReady(): void {
 		if (this.#resolved || this.#end === undefined) return;
 		this.#resolved = true;
-		if (this.#cancellationSignal !== undefined && this.#cancellationListener !== undefined) {
-			this.#cancellationSignal.removeEventListener("abort", this.#cancellationListener);
+		if (
+			this.#cancellationSignal !== undefined &&
+			this.#cancellationListener !== undefined
+		) {
+			this.#cancellationSignal.removeEventListener(
+				"abort",
+				this.#cancellationListener,
+			);
 		}
 		this.#resolveClosed(this.#end);
 	}

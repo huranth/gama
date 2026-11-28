@@ -1,5 +1,14 @@
-import { type Context, type JsonValue, replicatedState } from "@huranth/gama-bus";
-import { awaitWithContext, withoutAbortSignal } from "@huranth/gama-bus/context";
+// SESSION ---------------------------------------------------------------------
+
+import {
+	type Context,
+	type JsonValue,
+	replicatedState,
+} from "@huranth/gama-bus";
+import {
+	awaitWithContext,
+	withoutAbortSignal,
+} from "@huranth/gama-bus/context";
 import { type Op, track } from "@huranth/gama-bus/delta";
 import {
 	type AnyDocToken,
@@ -8,7 +17,7 @@ import {
 	materializeDocument,
 	resolveAddress,
 } from "../docs.ts";
-import { StorageRejected } from "../errors.ts";
+import { hiddenEntry, StorageRejected, unreadableDocument } from "../errors.ts";
 import { idFromNumber } from "../ids.ts";
 import type {
 	CommitChange,
@@ -50,6 +59,8 @@ import {
 	type TransactionScope,
 } from "./transaction.ts";
 
+// HELPERS ---------------------------------------------------------------------
+
 function observedOperations(
 	observed: { version: number },
 	change: Extract<DocumentCommitChange, { readonly type: "document" }>,
@@ -60,15 +71,21 @@ function observedOperations(
 	return [["r", change.value]];
 }
 
+// cancellation error
+
 function cancellationError(signal: AbortSignal): Error {
 	return signal.reason instanceof Error
 		? signal.reason
 		: new DOMException("The operation was aborted", "AbortError");
 }
 
+// create session
+
 export function createSession(storage: Storage): Session {
 	return new SessionImpl(storage);
 }
+
+// session impl
 
 export class SessionImpl implements Session {
 	readonly #storage: Storage;
@@ -93,15 +110,19 @@ export class SessionImpl implements Session {
 				this.#documents.set(document.addressId, document);
 			},
 			evict: (id, recordId) => {
-				if (this.#documents.get(id)?.record.id === recordId) this.#documents.delete(id);
+				if (this.#documents.get(id)?.record.id === recordId)
+					this.#documents.delete(id);
 			},
-			conversationCreated: (tx, record) => this.conversationCreated(tx, record),
+			conversationCreated: (tx, record) =>
+				this.conversationCreated(tx, record),
 		};
 	}
 
 	commit<T>(change: (tx: Tx) => T | Promise<T>, context: Context): Promise<T> {
 		return this.commitWith(change, context);
 	}
+
+	// lifecycle ------------------------------------------------------------------
 
 	commitWith<T>(
 		change: (tx: Transaction) => T | Promise<T>,
@@ -133,18 +154,33 @@ export class SessionImpl implements Session {
 		conversationId: ConversationId,
 		context: Context,
 	): Promise<
-		| { readonly record: DocumentRecord; readonly version: number; readonly value: JsonObject }
+		| {
+				readonly record: DocumentRecord;
+				readonly version: number;
+				readonly value: JsonObject;
+		  }
 		| undefined
 	> {
 		this.#assertUsable();
 		const definition = token.definition;
 		const resolved = resolveAddress(definition, [conversationId, context]);
-		const loaded = await this.#loadDocument(definition, resolved.id, resolved.address, context);
+		const loaded = await this.#loadDocument(
+			definition,
+			resolved.id,
+			resolved.address,
+			context,
+		);
 		if (loaded === undefined) return undefined;
 		checkRecordScope(definition, loaded.record);
 		checkRecordVersion(definition, loaded.record, loaded.storedVersion);
-		return { record: loaded.record, version: loaded.valueVersion, value: loaded.tracker.value };
+		return {
+			record: loaded.record,
+			version: loaded.valueVersion,
+			value: loaded.tracker.value,
+		};
 	}
+
+	// snapshots
 
 	snapshot<T extends JsonObject>(
 		token: SessionDocToken<T>,
@@ -191,7 +227,12 @@ export class SessionImpl implements Session {
 				? cached
 				: await this.#enqueue(async () => {
 						this.#assertHealthy();
-						return this.#loadDocument(definition, resolved.id, resolved.address, context);
+						return this.#loadDocument(
+							definition,
+							resolved.id,
+							resolved.address,
+							context,
+						);
 					});
 		if (loaded === undefined) return undefined;
 		checkRecordScope(definition, loaded.record);
@@ -248,12 +289,15 @@ export class SessionImpl implements Session {
 					context,
 				);
 				if (loaded === undefined) return undefined;
-				// Close guard
 				this.#assertUsable();
 				const { observer: source, detach } = this.#attachDocument(
 					definition,
 					loaded,
-					(value, release) => new CommittedStateSource<ObservedDocumentValue>(value, release),
+					(value, release) =>
+						new CommittedStateSource<ObservedDocumentValue>(
+							value,
+							release,
+						),
 				);
 				try {
 					return replicatedState(source) as DocumentState<JsonObject>;
@@ -324,12 +368,12 @@ export class SessionImpl implements Session {
 				);
 				if (cancelled) throw cancellationError(signal!);
 				if (loaded === undefined) return undefined;
-				// Close guard
 				this.#assertUsable();
 				return this.#attachDocument(
 					definition,
 					loaded,
-					(value, release) => new CommittedWatch<ObservedDocumentValue>(value, release),
+					(value, release) =>
+						new CommittedWatch<ObservedDocumentValue>(value, release),
 				).observer;
 			});
 			if (watch === undefined) return undefined;
@@ -365,7 +409,9 @@ export class SessionImpl implements Session {
 		const definition = token.definition;
 		const resolved = resolveAddress(definition, args);
 		if (resolved.address.scope.kind !== "conversation") {
-			throw new TypeError("Session.snapshotAsOf() requires a conversation document");
+			throw new TypeError(
+				"Session.snapshotAsOf() requires a conversation document",
+			);
 		}
 		const conversationId = resolved.address.scope.conversationId;
 		const atValue = args[resolved.nextArgument];
@@ -376,23 +422,40 @@ export class SessionImpl implements Session {
 		const context = args[resolved.nextArgument + 1] as Context;
 		return this.#enqueue(async () => {
 			this.#assertHealthy();
-			const storedEntry = await this.#storage.entry(conversationId, at, context);
+			const storedEntry = await this.#storage.entry(
+				conversationId,
+				at,
+				context,
+			);
 			if (storedEntry === undefined) {
-				throw new Error(`Hidden entry: ${at}`);
+				throw hiddenEntry(at);
 			}
 			const address: DocumentAddress = {
 				...resolved.address,
-				scope: { kind: "conversation", conversationId: storedEntry.entry.conversationId },
+				scope: {
+					kind: "conversation",
+					conversationId: storedEntry.entry.conversationId,
+				},
 			};
-			const record = await this.#storage.findDocument(address, storedEntry.commitSeq, context);
+			const record = await this.#storage.findDocument(
+				address,
+				storedEntry.commitSeq,
+				context,
+			);
 			if (record === undefined) return undefined;
-			const stored = await this.#storage.document(record.id, storedEntry.commitSeq, context);
+			const stored = await this.#storage.document(
+				record.id,
+				storedEntry.commitSeq,
+				context,
+			);
 			if (stored === undefined) {
-				throw new Error(`Unreadable document: ${record.id}`);
+				throw unreadableDocument(record.id);
 			}
 			return materializeDocument(definition, stored);
 		});
 	}
+
+	// close ----------------------------------------------------------------------
 
 	close(context: Context): Promise<void> {
 		if (this.#closing === undefined) {
@@ -418,22 +481,30 @@ export class SessionImpl implements Session {
 			const listeners = [...this.#closeListeners];
 			this.#closeListeners.clear();
 			for (const listener of listeners) {
-				// Isolate failures
 				try {
 					listener();
-				} catch {}
+				} catch {
+					// cleanup
+				}
 			}
 		}
 		return awaitWithContext(this.#closing, context);
 	}
 
-	protected conversationCreated(_tx: Transaction, _record: ConversationRecord): Promise<void> {
+	protected conversationCreated(
+		_tx: Transaction,
+		_record: ConversationRecord,
+	): Promise<void> {
 		return Promise.resolve();
 	}
 
 	protected beforeClose(): Promise<void> {
 		return Promise.resolve();
 	}
+
+	// ----------------------------------------------------------------------------
+	// INTERNALS
+	// ----------------------------------------------------------------------------
 
 	subscribeCommits(
 		listener: (publication: CommitPublication, context: Context) => void,
@@ -454,6 +525,8 @@ export class SessionImpl implements Session {
 			this.#documents.clear();
 		});
 	}
+
+	// commits --------------------------------------------------------------------
 
 	async #runCommit<T>(
 		change: (tx: Transaction) => T | Promise<T>,
@@ -519,7 +592,7 @@ export class SessionImpl implements Session {
 			try {
 				listener(publication, context);
 			} catch {
-				// Already durable
+				// best effort
 			}
 		}
 	}
@@ -541,9 +614,15 @@ export class SessionImpl implements Session {
 		const observed = { version: loaded.valueVersion };
 		unsubscribeCommit = this.subscribeCommits((publication, context) => {
 			for (const change of publication.changes) {
-				if (change.type !== "document" || change.record.id !== loaded.record.id) continue;
+				if (
+					change.type !== "document" ||
+					change.record.id !== loaded.record.id
+				)
+					continue;
 				const frameContext =
-					observer instanceof CommittedStateSource ? withoutAbortSignal(context) : context;
+					observer instanceof CommittedStateSource
+						? withoutAbortSignal(context)
+						: context;
 				const ops = observedOperations(observed, change);
 				if (ops.length === 0) continue;
 				observer.advance(change.value, ops, frameContext);
@@ -562,10 +641,18 @@ export class SessionImpl implements Session {
 		const cached = this.#documents.get(addressId);
 		if (cached?.valueVersion === definition.version) return cached;
 		if (cached !== undefined) this.#documents.delete(addressId);
-		const record = await this.#storage.findDocument(address, "current", context);
+		const record = await this.#storage.findDocument(
+			address,
+			"current",
+			context,
+		);
 		if (record === undefined) return undefined;
-		const stored = await this.#storage.document(record.id, "current", context);
-		if (stored === undefined) throw new Error(`Unreadable document: ${record.id}`);
+		const stored = await this.#storage.document(
+			record.id,
+			"current",
+			context,
+		);
+		if (stored === undefined) throw unreadableDocument(record.id);
 		const value = materializeDocument(definition, stored);
 		const loaded: LoadedDocument = {
 			addressId,

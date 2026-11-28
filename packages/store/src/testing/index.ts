@@ -1,3 +1,5 @@
+// TESTING ---------------------------------------------------------------------
+
 export { createExpectAssertions, type ExpectLike } from "./assertions.ts";
 export {
 	STORAGE_MEMORY_SCALES,
@@ -13,7 +15,10 @@ export {
 	TIMING_SCALE,
 } from "./bench.ts";
 export { createStorageConformance } from "./conform.ts";
-export { registerStorageConformance, type StorageConformanceRunner } from "./runner.ts";
+export {
+	registerStorageConformance,
+	type StorageConformanceRunner,
+} from "./runner.ts";
 
 export type {
 	StorageConformanceAssertions,

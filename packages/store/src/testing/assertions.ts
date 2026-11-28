@@ -1,6 +1,12 @@
+// ASSERTIONS ------------------------------------------------------------------
+
 import type { StorageConformanceAssertions } from "./types.ts";
 
+// expect like
+
 export type ExpectLike = (actual: unknown, message?: string) => unknown;
+
+// expect result
 
 type ExpectResult = {
 	toBe(expected: unknown): unknown;
@@ -13,7 +19,11 @@ type ExpectResult = {
 	};
 };
 
-export function createExpectAssertions(expect: ExpectLike): StorageConformanceAssertions {
+// expect assertions
+
+export function createExpectAssertions(
+	expect: ExpectLike,
+): StorageConformanceAssertions {
 	const result = (actual: unknown, message?: string): ExpectResult =>
 		expect(actual, message) as ExpectResult;
 

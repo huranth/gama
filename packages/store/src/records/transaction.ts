@@ -1,5 +1,18 @@
-import { type Context, copyJson, type Draft, type JsonValue } from "@huranth/gama-bus";
-import { type Change, type Op, type Prepared, type Tracker, track } from "@huranth/gama-bus/delta";
+// TRANSACTION -----------------------------------------------------------------
+
+import {
+	type Context,
+	copyJson,
+	type Draft,
+	type JsonValue,
+} from "@huranth/gama-bus";
+import {
+	type Change,
+	type Op,
+	type Prepared,
+	type Tracker,
+	track,
+} from "@huranth/gama-bus/delta";
 import {
 	type AnyDocDefinition,
 	type AnyDocToken,
@@ -12,7 +25,12 @@ import {
 	resolveAddress,
 } from "../docs.ts";
 import { SCAN_PAGE_SIZE } from "../engine/util.ts";
-import { ReadAfterWrite } from "../errors.ts";
+import {
+	ReadAfterWrite,
+	unknownConversation,
+	unknownSubmission,
+	unknownTask,
+} from "../errors.ts";
 import type {
 	ConversationDocFamilyToken,
 	ConversationDocToken,
@@ -56,11 +74,17 @@ import type {
 import { ROOT_CONVERSATION_ID } from "../types.ts";
 import { prepareForkDocumentCopies } from "./forks.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 type AnyTaskRecord = TaskRecord<JsonValue, JsonValue, JsonValue>;
+
+// submission change
 
 type SubmissionChange =
 	| SubmissionSettlement
 	| { readonly status: "placed"; readonly entry: EntryId };
+
+// loaded document
 
 export type LoadedDocument = {
 	readonly addressId: string;
@@ -71,10 +95,14 @@ export type LoadedDocument = {
 	readonly tracker: Tracker<JsonObject>;
 };
 
+// transaction scope
+
 export type TransactionScope = {
 	readonly conversationId?: ConversationId;
 	readonly taskId?: TaskId;
 };
+
+// transaction host
 
 export interface TransactionHost {
 	readonly storage: Storage;
@@ -87,14 +115,24 @@ export interface TransactionHost {
 	): Promise<LoadedDocument | undefined>;
 	install(document: LoadedDocument): void;
 	evict(addressId: string, recordId: DocumentId): void;
-	conversationCreated(tx: Transaction, record: ConversationRecord): Promise<void>;
+	conversationCreated(
+		tx: Transaction,
+		record: ConversationRecord,
+	): Promise<void>;
 }
+
+// transaction task
 
 type TransactionTask = {
 	committedRead?: Promise<AnyTaskRecord | undefined>;
-	write?: { readonly kind: "create" | "replace"; readonly record: AnyTaskRecord };
+	write?: {
+		readonly kind: "create" | "replace";
+		readonly record: AnyTaskRecord;
+	};
 	publicationConversationId?: ConversationId;
 };
+
+// IMPLEMENTATION --------------------------------------------------------------
 
 type DocumentTarget =
 	| { readonly kind: "loaded"; readonly document: LoadedDocument }
@@ -111,6 +149,8 @@ type DocumentTarget =
 	  }
 	| { readonly kind: "retire-only"; readonly record: DocumentRecord };
 
+// document entry
+
 type DocumentEntry = {
 	readonly addressId: string;
 	readonly address: DocumentAddress;
@@ -121,6 +161,8 @@ type DocumentEntry = {
 	prepared?: Prepared<JsonObject>;
 	retireOnCommit: boolean;
 };
+
+// document plan
 
 type DocumentPlan = {
 	readonly addressId: string;
@@ -140,25 +182,42 @@ type DocumentPlan = {
 	conversationId?: ConversationId;
 };
 
+// CONSTANTS -------------------------------------------------------------------
+
 const EMPTY_OPERATIONS: readonly Op[] = [];
 
 const TABLE_JSON_COPY_OPTIONS = { omitUndefinedProperties: true } as const;
 
+// INTERNALS -------------------------------------------------------------------
+
 function publishes(plan: DocumentPlan): boolean {
-	return plan.retire || plan.change?.loaded === undefined || plan.content !== undefined;
+	return (
+		plan.retire ||
+		plan.change?.loaded === undefined ||
+		plan.content !== undefined
+	);
 }
+
+// plan document
 
 function planDocument(document: DocumentEntry): DocumentPlan | undefined {
 	const target = document.target;
 	if (target === undefined) return undefined;
 
-	const plan = { addressId: document.addressId, retire: document.retireOnCommit };
+	const plan = {
+		addressId: document.addressId,
+		retire: document.retireOnCommit,
+	};
 
 	switch (target.kind) {
 		case "created": {
 			const prepared = document.prepared!;
 			const { record, version, tracker } = target;
-			const content = { version, kind: "base", value: prepared.value } as const;
+			const content = {
+				version,
+				kind: "base",
+				value: prepared.value,
+			} as const;
 			return {
 				...plan,
 				record,
@@ -170,7 +229,11 @@ function planDocument(document: DocumentEntry): DocumentPlan | undefined {
 			return {
 				...plan,
 				record: target.record,
-				content: { type: "document.copy", record: target.record, source: target.source },
+				content: {
+					type: "document.copy",
+					record: target.record,
+					source: target.source,
+				},
 			};
 		case "retire-only":
 			return { ...plan, record: target.record };
@@ -211,14 +274,18 @@ function planDocument(document: DocumentEntry): DocumentPlan | undefined {
 	}
 }
 
+// submission change
+
 function applySubmissionChange(
 	current: SubmissionRecord,
 	change: SubmissionChange,
 ): SubmissionRecord {
-	if (current.status === "done" || current.status === "unanswered") return current;
+	if (current.status === "done" || current.status === "unanswered")
+		return current;
 
 	if (change.status === "placed") {
-		if (current.status !== "queued") throw new Error(`Not queued: ${current.id}`);
+		if (current.status !== "queued")
+			throw new Error(`Not queued: ${current.id}`);
 		const status = current.type === "input" ? "placed" : "done";
 
 		return { ...current, status, entry: change.entry } as SubmissionRecord;
@@ -229,6 +296,8 @@ function applySubmissionChange(
 	}
 	return { ...current, ...change } as SubmissionRecord;
 }
+
+// transaction
 
 export class Transaction implements Tx {
 	readonly #host: TransactionHost;
@@ -244,25 +313,36 @@ export class Transaction implements Tx {
 	readonly #forkSourceDocumentIds = new Set<DocumentId>();
 	readonly #tasksById = new Map<TaskId, TransactionTask>();
 	readonly #submissions = new Map<SubmissionId, SubmissionRecord>();
-	readonly #submissionChanges: { readonly id: SubmissionId; readonly change: SubmissionChange }[] =
-		[];
+	readonly #submissionChanges: {
+		readonly id: SubmissionId;
+		readonly change: SubmissionChange;
+	}[] = [];
 
 	readonly #plans: DocumentPlan[] = [];
 	readonly #documents: DocumentEntry[] = [];
 	readonly #latestDocumentByAddress = new Map<string, DocumentEntry>();
 
-	constructor(host: TransactionHost, context: Context, scope: TransactionScope = {}) {
+	constructor(
+		host: TransactionHost,
+		context: Context,
+		scope: TransactionScope = {},
+	) {
 		this.#host = host;
 		this.#context = context;
 		this.#scope = scope;
 	}
 
 	conversation(id: ConversationId): Promise<ConversationRecord | undefined> {
-		return this.#read("conversation", () => this.#host.storage.conversation(id, this.#context));
+		return this.#read("conversation", () =>
+			this.#host.storage.conversation(id, this.#context),
+		);
 	}
 
 	entry(id: EntryId): Promise<EntryRecord | undefined>;
-	entry<D extends JsonValue>(token: Entry<D>, id: EntryId): Promise<TypedEntry<D> | undefined>;
+	entry<D extends JsonValue>(
+		token: Entry<D>,
+		id: EntryId,
+	): Promise<TypedEntry<D> | undefined>;
 	entry(
 		first: EntryId | { readonly kind: string },
 		second?: EntryId,
@@ -270,7 +350,8 @@ export class Transaction implements Tx {
 		const kind = typeof first === "number" ? undefined : first.kind;
 		const id = typeof first === "number" ? first : second!;
 		return this.#read("entry", async () => {
-			const entry = (await this.#host.storage.entry(id, this.#context))?.entry;
+			const entry = (await this.#host.storage.entry(id, this.#context))
+				?.entry;
 			return kind === undefined || entry?.kind === kind ? entry : undefined;
 		});
 	}
@@ -281,7 +362,12 @@ export class Transaction implements Tx {
 
 	scanConversations(query: ConversationQuery, limit: number, cursor?: Cursor) {
 		return this.#read("scanConversations", () =>
-			this.#host.storage.scanConversations(query, limit, cursor, this.#context),
+			this.#host.storage.scanConversations(
+				query,
+				limit,
+				cursor,
+				this.#context,
+			),
 		);
 	}
 
@@ -293,7 +379,11 @@ export class Transaction implements Tx {
 
 	latestHeadMarker(conversationId: ConversationId) {
 		return this.#read("latestHeadMarker", () =>
-			this.#host.storage.findLatestHeadMarker(conversationId, undefined, this.#context),
+			this.#host.storage.findLatestHeadMarker(
+				conversationId,
+				undefined,
+				this.#context,
+			),
 		);
 	}
 
@@ -304,7 +394,9 @@ export class Transaction implements Tx {
 	}
 
 	submission(id: SubmissionId): Promise<SubmissionRecord | undefined> {
-		return this.#read("submission", () => this.#host.storage.submission(id, this.#context));
+		return this.#read("submission", () =>
+			this.#host.storage.submission(id, this.#context),
+		);
 	}
 
 	submissionByRequest(
@@ -312,19 +404,29 @@ export class Transaction implements Tx {
 		requestId: string,
 	): Promise<SubmissionRecord | undefined> {
 		return this.#read("submissionByRequest", () =>
-			this.#host.storage.submissionByRequest(conversationId, requestId, this.#context),
+			this.#host.storage.submissionByRequest(
+				conversationId,
+				requestId,
+				this.#context,
+			),
 		);
 	}
 
 	createConversation(options: {
 		readonly ownership: ConversationOwnership;
 	}): Promise<ConversationRecord> {
-		return this.#write(() => this.#stageConversation(undefined, options.ownership));
+		return this.#write(() =>
+			this.#stageConversation(undefined, options.ownership),
+		);
 	}
 
 	createRootConversation(): Promise<ConversationRecord> {
 		return this.#write(() =>
-			this.#stageConversation(undefined, { kind: "ownerless" }, ROOT_CONVERSATION_ID),
+			this.#stageConversation(
+				undefined,
+				{ kind: "ownerless" },
+				ROOT_CONVERSATION_ID,
+			),
 		);
 	}
 
@@ -334,7 +436,10 @@ export class Transaction implements Tx {
 		options: { readonly ownership: ConversationOwnership },
 	): Promise<ConversationRecord> {
 		return this.#write(() =>
-			this.#stageConversation({ conversationId: parentConversationId, at }, options.ownership),
+			this.#stageConversation(
+				{ conversationId: parentConversationId, at },
+				options.ownership,
+			),
 		);
 	}
 
@@ -343,14 +448,17 @@ export class Transaction implements Tx {
 		ownership: ConversationOwnership,
 		reservedId?: ConversationId,
 	): Promise<ConversationRecord> {
-		const ownerTaskId = ownership.kind === "task" ? ownership.taskId : undefined;
-		const id = reservedId ?? (await this.#host.storage.mintId<ConversationId>());
+		const ownerTaskId =
+			ownership.kind === "task" ? ownership.taskId : undefined;
+		const id =
+			reservedId ?? (await this.#host.storage.mintId<ConversationId>());
 		this.#assertOpen();
 		let owner: ConversationRecord["owner"];
 		if (ownerTaskId !== undefined) {
 			const task = await this.#currentTask(ownerTaskId);
 			this.#assertOpen();
-			if (task === undefined) throw new Error(`Unknown owner: ${ownerTaskId}`);
+			if (task === undefined)
+				throw new Error(`Unknown owner: ${ownerTaskId}`);
 			owner = { conversationId: task.conversationId, taskId: ownerTaskId };
 		}
 		const record: ConversationRecord = {
@@ -380,7 +488,8 @@ export class Transaction implements Tx {
 			this.#documents.push(entry);
 			this.#latestDocumentByAddress.set(entry.addressId, entry);
 		}
-		if (parent !== undefined) this.#forkSourceConversationIds.add(parent.conversationId);
+		if (parent !== undefined)
+			this.#forkSourceConversationIds.add(parent.conversationId);
 		this.#createdConversationIds.add(id);
 		this.#writes.push({ type: "conversation", value: record });
 		await this.#host.conversationCreated(this, record);
@@ -388,7 +497,10 @@ export class Transaction implements Tx {
 		return record;
 	}
 
-	appendEntry(conversationId: ConversationId, value: EntryDraft): Promise<EntryRecord>;
+	appendEntry(
+		conversationId: ConversationId,
+		value: EntryDraft,
+	): Promise<EntryRecord>;
 	appendEntry<D extends JsonValue>(
 		token: Entry<D>,
 		conversationId: ConversationId,
@@ -399,14 +511,18 @@ export class Transaction implements Tx {
 		second: ConversationId | EntryDraft,
 		third?: object,
 	): Promise<EntryRecord> {
-		if (typeof first === "number") return this.#appendEntry(first, second as EntryDraft);
+		if (typeof first === "number")
+			return this.#appendEntry(first, second as EntryDraft);
 		return this.#appendEntry(
 			second as ConversationId,
 			{ ...third, kind: first.kind } as EntryDraft,
 		);
 	}
 
-	#appendEntry(conversationId: ConversationId, value: EntryDraft): Promise<EntryRecord> {
+	#appendEntry(
+		conversationId: ConversationId,
+		value: EntryDraft,
+	): Promise<EntryRecord> {
 		return this.#write(async () => {
 			await this.#requireConversation(conversationId);
 			this.#assertOpen();
@@ -439,7 +555,8 @@ export class Transaction implements Tx {
 			if (ownership.kind === "task") {
 				owner = await this.#currentTask(ownership.taskId);
 				this.#assertOpen();
-				if (owner === undefined) throw new Error(`Unknown owner: ${ownership.taskId}`);
+				if (owner === undefined)
+					throw new Error(`Unknown owner: ${ownership.taskId}`);
 				if (options.background === true)
 					throw new TypeError("A child task cannot be background");
 				if (
@@ -450,9 +567,13 @@ export class Transaction implements Tx {
 				}
 			}
 			const conversationId =
-				owner?.conversationId ?? options.conversationId ?? this.#scope.conversationId;
+				owner?.conversationId ??
+				options.conversationId ??
+				this.#scope.conversationId;
 			if (conversationId === undefined)
-				throw new TypeError("Tx.createTask() requires options.conversationId");
+				throw new TypeError(
+					"Tx.createTask() requires options.conversationId",
+				);
 			await this.#requireConversation(conversationId);
 			this.#assertOpen();
 			const definition = task.definition;
@@ -496,7 +617,10 @@ export class Transaction implements Tx {
 	settleSubmission(id: SubmissionId, settlement: SubmissionSettlement): void {
 		this.#assertOpen();
 		this.#hasTableWrite = true;
-		this.#submissionChanges.push({ id, change: copyJson(settlement) as SubmissionSettlement });
+		this.#submissionChanges.push({
+			id,
+			change: copyJson(settlement) as SubmissionSettlement,
+		});
 	}
 
 	placeSubmission(id: SubmissionId, entry: EntryId): void {
@@ -513,12 +637,18 @@ export class Transaction implements Tx {
 		if (candidate?.state.status === "terminal") {
 			throw new Error(`Duplicate terminal: ${value.id}`);
 		}
-		if (candidate !== undefined && candidate.conversationId !== value.conversationId) {
+		if (
+			candidate !== undefined &&
+			candidate.conversationId !== value.conversationId
+		) {
 			throw new Error(`Fixed conversation: ${value.id}`);
 		}
 		task.write = {
 			kind: task.write?.kind === "create" ? "create" : "replace",
-			record: copyJson(value, TABLE_JSON_COPY_OPTIONS) as unknown as AnyTaskRecord,
+			record: copyJson(
+				value,
+				TABLE_JSON_COPY_OPTIONS,
+			) as unknown as AnyTaskRecord,
 		};
 	}
 
@@ -542,7 +672,10 @@ export class Transaction implements Tx {
 		token: ConversationDocToken<T>,
 		conversationId: ConversationId,
 	): Promise<Draft<T>>;
-	doc<T extends JsonObject>(token: TaskDocToken<T>, taskId: TaskId): Promise<Draft<T>>;
+	doc<T extends JsonObject>(
+		token: TaskDocToken<T>,
+		taskId: TaskId,
+	): Promise<Draft<T>>;
 	doc<T extends JsonObject, I extends JsonValue>(
 		token: SessionDocFamilyToken<T, I>,
 		key: string,
@@ -560,7 +693,10 @@ export class Transaction implements Tx {
 		key: string,
 		seed: I,
 	): Promise<Draft<T>>;
-	doc(token: AnyDocToken, ...args: readonly unknown[]): Promise<Draft<JsonObject>> {
+	doc(
+		token: AnyDocToken,
+		...args: readonly unknown[]
+	): Promise<Draft<JsonObject>> {
 		try {
 			this.#assertOpen();
 			const definition = token.definition;
@@ -577,7 +713,9 @@ export class Transaction implements Tx {
 				}
 			}
 			const seed =
-				definition.family === true ? copyJson(args[resolved.nextArgument]) : undefined;
+				definition.family === true
+					? copyJson(args[resolved.nextArgument])
+					: undefined;
 			const docEntry: DocumentEntry = {
 				addressId: resolved.id,
 				address: resolved.address,
@@ -600,7 +738,10 @@ export class Transaction implements Tx {
 		token: ConversationDocToken<T>,
 		conversationId: ConversationId,
 	): Promise<void>;
-	retireDoc<T extends JsonObject>(token: TaskDocToken<T>, taskId: TaskId): Promise<void>;
+	retireDoc<T extends JsonObject>(
+		token: TaskDocToken<T>,
+		taskId: TaskId,
+	): Promise<void>;
 	retireDoc<T extends JsonObject, I extends JsonValue>(
 		token: SessionDocFamilyToken<T, I>,
 		key: string,
@@ -653,7 +794,12 @@ export class Transaction implements Tx {
 		const definition = entry.definition!;
 		const loaded = skipLoad
 			? undefined
-			: await this.#host.load(definition, entry.addressId, entry.address, this.#context);
+			: await this.#host.load(
+					definition,
+					entry.addressId,
+					entry.address,
+					this.#context,
+				);
 		this.#assertOpen();
 		if (loaded !== undefined) {
 			checkRecordScope(definition, loaded.record);
@@ -663,15 +809,19 @@ export class Transaction implements Tx {
 			return entry.change.state;
 		}
 		const scope = entry.address.scope;
-		if (scope.kind === "conversation") await this.#requireConversation(scope.conversationId);
+		if (scope.kind === "conversation")
+			await this.#requireConversation(scope.conversationId);
 		if (scope.kind === "task") {
 			const task = await this.#currentTask(scope.taskId);
-			if (task === undefined) throw new Error(`Unknown task: ${scope.taskId}`);
-			if (task.state.status === "terminal") throw new Error(`Task closed: ${scope.taskId}`);
+			if (task === undefined) throw unknownTask(scope.taskId);
+			if (task.state.status === "terminal")
+				throw new Error(`Task closed: ${scope.taskId}`);
 		}
 		this.#assertOpen();
 		const value = copyJson(
-			definition.family === true ? definition.initial(seed) : definition.initial(),
+			definition.family === true
+				? definition.initial(seed)
+				: definition.initial(),
 		) as JsonObject;
 		const id = await this.#host.storage.mintId<DocumentId>();
 		this.#assertOpen();
@@ -730,7 +880,11 @@ export class Transaction implements Tx {
 	async #findRetirement(entry: DocumentEntry): Promise<void> {
 		const record =
 			this.#host.cached(entry.addressId)?.record ??
-			(await this.#host.storage.findDocument(entry.address, "current", this.#context));
+			(await this.#host.storage.findDocument(
+				entry.address,
+				"current",
+				this.#context,
+			));
 		this.#assertOpen();
 		if (record === undefined) return;
 		checkRecordScope(entry.definition!, record);
@@ -752,7 +906,8 @@ export class Transaction implements Tx {
 		}
 		try {
 			for (const document of this.#documents) {
-				if (document.change !== undefined) document.prepared = document.change.prepare();
+				if (document.change !== undefined)
+					document.prepared = document.change.prepare();
 			}
 			return await this.#assemble();
 		} catch (error) {
@@ -780,9 +935,11 @@ export class Transaction implements Tx {
 					tracker.adopt(prepared);
 				else prepared.abort();
 				if (loaded !== undefined) {
-					if (loaded.storedVersion < version) loaded.storedVersion = version;
+					if (loaded.storedVersion < version)
+						loaded.storedVersion = version;
 					if (plan.content?.type === "document.change") {
-						if (plan.content.content.kind === "base") loaded.deltasSinceBase = 0;
+						if (plan.content.content.kind === "base")
+							loaded.deltasSinceBase = 0;
 						else loaded.deltasSinceBase++;
 					}
 				} else if (!plan.retire) {
@@ -799,8 +956,17 @@ export class Transaction implements Tx {
 			const conversationId = plan.conversationId;
 			if (plan.retire) {
 				if (committed) this.#host.evict(plan.addressId, record.id);
-				const retired = { version: undefined, value: null, ops: EMPTY_OPERATIONS };
-				publications.push({ type: "document", record, conversationId, ...retired });
+				const retired = {
+					version: undefined,
+					value: null,
+					ops: EMPTY_OPERATIONS,
+				};
+				publications.push({
+					type: "document",
+					record,
+					conversationId,
+					...retired,
+				});
 			} else if (plan.content?.type === "document.copy") {
 				publications.push({
 					type: "document.copy",
@@ -809,7 +975,10 @@ export class Transaction implements Tx {
 					source: plan.content.source,
 				});
 			} else if (change !== undefined && publishes(plan)) {
-				const ops = change.loaded === undefined ? EMPTY_OPERATIONS : change.prepared.ops;
+				const ops =
+					change.loaded === undefined
+						? EMPTY_OPERATIONS
+						: change.prepared.ops;
 				publications.push({
 					type: "document",
 					record,
@@ -835,8 +1004,9 @@ export class Transaction implements Tx {
 		for (const [id, task] of this.#tasksById) {
 			if (task.write?.kind !== "replace") continue;
 			const committed = await this.#committedTask(id);
-			if (committed === undefined) throw new Error(`Unknown task: ${id}`);
-			if (committed.state.status === "terminal") throw new Error(`Task closed: ${id}`);
+			if (committed === undefined) throw unknownTask(id);
+			if (committed.state.status === "terminal")
+				throw new Error(`Task closed: ${id}`);
 			if (committed.conversationId !== task.write.record.conversationId) {
 				throw new Error(`Fixed conversation: ${id}`);
 			}
@@ -851,7 +1021,8 @@ export class Transaction implements Tx {
 			const retiring = new Set<DocumentId>();
 			for (const plan of plans) {
 				const scope = plan.record.scope;
-				if (scope.kind !== "task" || !terminalTaskIds.has(scope.taskId)) continue;
+				if (scope.kind !== "task" || !terminalTaskIds.has(scope.taskId))
+					continue;
 				plan.retire = true;
 				retiring.add(plan.record.id);
 			}
@@ -867,7 +1038,11 @@ export class Transaction implements Tx {
 					);
 					for (const record of page.items) {
 						if (retiring.has(record.id)) continue;
-						plans.push({ addressId: addressId(record), record, retire: true });
+						plans.push({
+							addressId: addressId(record),
+							record,
+							retire: true,
+						});
 						retiring.add(record.id);
 					}
 					cursor = page.next;
@@ -878,19 +1053,23 @@ export class Transaction implements Tx {
 		for (const plan of plans) {
 			if (!publishes(plan)) continue;
 			const scope = plan.record.scope;
-			if (scope.kind === "conversation") plan.conversationId = scope.conversationId;
+			if (scope.kind === "conversation")
+				plan.conversationId = scope.conversationId;
 			if (scope.kind !== "task") continue;
 			const task = this.#taskEntry(scope.taskId);
 			if (task.publicationConversationId === undefined) {
 				const current = await this.#currentTask(scope.taskId);
-				if (current !== undefined) task.publicationConversationId = current.conversationId;
+				if (current !== undefined)
+					task.publicationConversationId = current.conversationId;
 			}
 			plan.conversationId = task.publicationConversationId;
 		}
 
 		for (const { id, change } of this.#submissionChanges) {
-			const current = this.#submissions.get(id) ?? (await storage.submission(id, this.#context));
-			if (current === undefined) throw new Error(`Unknown submission: ${id}`);
+			const current =
+				this.#submissions.get(id) ??
+				(await storage.submission(id, this.#context));
+			if (current === undefined) throw unknownSubmission(id);
 			const next = applySubmissionChange(current, change);
 			if (next !== current) this.#submissions.set(id, next);
 		}
@@ -900,7 +1079,8 @@ export class Transaction implements Tx {
 			writes.push({ type: "submission", value });
 		}
 		for (const task of this.#tasksById.values()) {
-			if (task.write !== undefined) writes.push({ type: "task", value: task.write.record });
+			if (task.write !== undefined)
+				writes.push({ type: "task", value: task.write.record });
 		}
 		for (const plan of plans) {
 			const change = plan.change;
@@ -911,7 +1091,13 @@ export class Transaction implements Tx {
 			) {
 				const { prepared, version } = change;
 				const info = { deltasSinceBase: change.loaded.deltasSinceBase };
-				if (change.definition?.checkpointWhen?.(prepared.value, prepared.ops, info)) {
+				if (
+					change.definition?.checkpointWhen?.(
+						prepared.value,
+						prepared.ops,
+						info,
+					)
+				) {
 					plan.content = {
 						...plan.content,
 						content: { version, kind: "base", value: prepared.value },
@@ -919,7 +1105,8 @@ export class Transaction implements Tx {
 				}
 			}
 			if (plan.content !== undefined) writes.push(plan.content);
-			if (plan.retire) writes.push({ type: "document.retire", id: plan.record.id });
+			if (plan.retire)
+				writes.push({ type: "document.retire", id: plan.record.id });
 		}
 		return writes;
 	}
@@ -927,26 +1114,39 @@ export class Transaction implements Tx {
 	async #validateOwners(): Promise<void> {
 		const owners: { readonly what: string; readonly taskId: TaskId }[] = [];
 		for (const write of this.#writes) {
-			if (write.type !== "conversation" || write.value.owner === undefined) continue;
-			owners.push({ what: "Conversation owner task", taskId: write.value.owner.taskId });
+			if (write.type !== "conversation" || write.value.owner === undefined)
+				continue;
+			owners.push({
+				what: "Conversation owner task",
+				taskId: write.value.owner.taskId,
+			});
 		}
 		for (const task of this.#tasksById.values()) {
-			const record = task.write?.kind === "create" ? task.write.record : undefined;
-			if (record?.owner !== undefined) owners.push({ what: "Task owner", taskId: record.owner });
+			const record =
+				task.write?.kind === "create" ? task.write.record : undefined;
+			if (record?.owner !== undefined)
+				owners.push({ what: "Task owner", taskId: record.owner });
 		}
 		for (const { what, taskId } of owners) {
 			const task = await this.#currentTask(taskId);
 			if (task === undefined) throw new Error(`Unknown ${what}: ${taskId}`);
-			if (task.state.status === "terminal" || task.state.status === "completing") {
+			if (
+				task.state.status === "terminal" ||
+				task.state.status === "completing"
+			) {
 				throw new Error(`${what} status: ${task.state.status}`);
 			}
 			if (task.abortRequested) throw new Error(`${what} aborted: ${taskId}`);
 		}
 		for (const task of this.#tasksById.values()) {
-			const record = task.write?.kind === "create" ? task.write.record : undefined;
+			const record =
+				task.write?.kind === "create" ? task.write.record : undefined;
 			if (record?.owner === undefined) continue;
 			const owner = await this.#currentTask(record.owner);
-			if (owner !== undefined && owner.conversationId !== record.conversationId) {
+			if (
+				owner !== undefined &&
+				owner.conversationId !== record.conversationId
+			) {
 				throw new Error(`Foreign owner: ${record.owner}`);
 			}
 		}
@@ -985,7 +1185,8 @@ export class Transaction implements Tx {
 		const scope = resolved.address.scope;
 		if (
 			scope.kind === "task" &&
-			this.#tasksById.get(scope.taskId)?.write?.record.state.status === "terminal"
+			this.#tasksById.get(scope.taskId)?.write?.record.state.status ===
+				"terminal"
 		) {
 			throw new Error(`Task closed: ${scope.taskId}`);
 		}
@@ -1022,8 +1223,11 @@ export class Transaction implements Tx {
 
 	async #requireConversation(id: ConversationId): Promise<void> {
 		if (this.#createdConversationIds.has(id)) return;
-		if ((await this.#host.storage.conversation(id, this.#context)) === undefined) {
-			throw new Error(`Unknown conversation: ${id}`);
+		if (
+			(await this.#host.storage.conversation(id, this.#context)) ===
+			undefined
+		) {
+			throw unknownConversation(id);
 		}
 	}
 
@@ -1037,7 +1241,10 @@ export class Transaction implements Tx {
 	}
 
 	async #currentTask(id: TaskId): Promise<AnyTaskRecord | undefined> {
-		return this.#tasksById.get(id)?.write?.record ?? (await this.#committedTask(id));
+		return (
+			this.#tasksById.get(id)?.write?.record ??
+			(await this.#committedTask(id))
+		);
 	}
 
 	#committedTask(id: TaskId): Promise<AnyTaskRecord | undefined> {

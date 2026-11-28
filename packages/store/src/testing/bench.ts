@@ -1,3 +1,5 @@
+// BENCH -----------------------------------------------------------------------
+
 import type { JsonValue } from "@huranth/gama-bus";
 import { BACKGROUND_CONTEXT } from "@huranth/gama-bus/context";
 import type {
@@ -14,6 +16,8 @@ import type {
 } from "../types.ts";
 import { ROOT_CONVERSATION_ID } from "../types.ts";
 
+// DATASETS --------------------------------------------------------------------
+
 export type StorageBenchmarkScale = {
 	readonly name: string;
 	readonly entryCount: number;
@@ -21,14 +25,20 @@ export type StorageBenchmarkScale = {
 	readonly documentCount: number;
 };
 
+// stored task
+
 type StoredTask = TaskRecord<JsonValue, JsonValue, JsonValue>;
+
+// benchmark dataset
 
 export type StorageBenchmarkDataset = {
 	readonly firstEntryId: EntryId;
 	readonly filteredTaskCount: number;
 	readonly exactDocumentId: DocumentId;
 	readonly exactDocumentKey: string;
-	readonly replayDocumentIds: Readonly<Record<(typeof REPLAY_TAILS)[number], DocumentId>>;
+	readonly replayDocumentIds: Readonly<
+		Record<(typeof REPLAY_TAILS)[number], DocumentId>
+	>;
 	readonly historicalDocumentId: DocumentId;
 	readonly ancientAt: Seq;
 	readonly recentAt: Seq;
@@ -36,17 +46,23 @@ export type StorageBenchmarkDataset = {
 	readonly ancestorHeadEntryId: EntryId;
 };
 
+// BENCHMARKS ------------------------------------------------------------------
+
 export type StorageReadBenchmark = {
 	readonly name: string;
 	run(storage: Storage, dataset: StorageBenchmarkDataset): Promise<number>;
 	expected(dataset: StorageBenchmarkDataset): number;
 };
 
+// storage benchmark
+
 export type StorageWriteBenchmark = {
 	readonly name: string;
 	readonly expected: number;
 	run(storage: Storage): Promise<number>;
 };
+
+// CONSTANTS -------------------------------------------------------------------
 
 export const STORAGE_MEMORY_SCALES: readonly StorageBenchmarkScale[] = [
 	{ name: "1k", entryCount: 1_000, taskCount: 200, documentCount: 200 },
@@ -62,6 +78,8 @@ export const TIMING_SCALE: StorageBenchmarkScale = {
 
 const FORK_DEPTH = 8;
 
+// IMPLEMENTATION --------------------------------------------------------------
+
 const ENTRIES_PER_FORK = 32;
 
 const BATCH_SIZE = 100;
@@ -69,6 +87,8 @@ const BATCH_SIZE = 100;
 const REPLAY_TAILS = [0, 16, 128, 1_024] as const;
 
 const HISTORY_SEGMENT_LENGTH = 128;
+
+// task
 
 function task(id: TaskId<JsonValue>, index: number): StoredTask {
 	const statuses = ["pending", "running", "terminal"] as const;
@@ -85,12 +105,22 @@ function task(id: TaskId<JsonValue>, index: number): StoredTask {
 	};
 
 	if (status === "terminal") {
-		return { ...common, state: { status, outcome: { status: "completed", result: { index } } } };
+		return {
+			...common,
+			state: { status, outcome: { status: "completed", result: { index } } },
+		};
 	}
-	return { ...common, state: { status, checkpoint: { index, payload: "x".repeat(64) } } };
+	return {
+		...common,
+		state: { status, checkpoint: { index, payload: "x".repeat(64) } },
+	};
 }
 
-export function storageBenchmarkPrimaryRecordCount(scale: StorageBenchmarkScale): number {
+// INTERNALS -------------------------------------------------------------------
+
+export function storageBenchmarkPrimaryRecordCount(
+	scale: StorageBenchmarkScale,
+): number {
 	return (
 		1 +
 		scale.entryCount +
@@ -106,7 +136,10 @@ export const STORAGE_READ_BENCHMARKS: readonly StorageReadBenchmark[] = [
 	{
 		name: "exact entry lookup",
 		async run(storage, dataset) {
-			return (await storage.entry(dataset.firstEntryId, BACKGROUND_CONTEXT))?.entry.id ?? -1;
+			return (
+				(await storage.entry(dataset.firstEntryId, BACKGROUND_CONTEXT))
+					?.entry.id ?? -1
+			);
 		},
 		expected: ({ firstEntryId }) => firstEntryId,
 	},
@@ -129,7 +162,11 @@ export const STORAGE_READ_BENCHMARKS: readonly StorageReadBenchmark[] = [
 		async run(storage) {
 			return (
 				await storage.scanTasks(
-					{ kind: "benchmark.filtered", status: "pending", background: true },
+					{
+						kind: "benchmark.filtered",
+						status: "pending",
+						background: true,
+					},
 					50,
 					undefined,
 					BACKGROUND_CONTEXT,
@@ -317,7 +354,11 @@ export const STORAGE_WRITE_BENCHMARKS: readonly StorageWriteBenchmark[] = [
 						key: String(documentId),
 						scope: { kind: "session" },
 					},
-					content: { kind: "base", version: 1, value: { entryId, taskId } },
+					content: {
+						kind: "base",
+						version: 1,
+						value: { entryId, taskId },
+					},
 				},
 			];
 			await storage.commit(writes, BACKGROUND_CONTEXT);
@@ -326,7 +367,11 @@ export const STORAGE_WRITE_BENCHMARKS: readonly StorageWriteBenchmark[] = [
 	},
 ];
 
-export async function seedStorageWriteBenchmark(storage: Storage): Promise<void> {
+// API -------------------------------------------------------------------------
+
+export async function seedStorageWriteBenchmark(
+	storage: Storage,
+): Promise<void> {
 	await storage.commit(
 		[{ type: "conversation", value: { id: ROOT_CONVERSATION_ID } }],
 		BACKGROUND_CONTEXT,
@@ -347,6 +392,8 @@ export async function seedStorageWriteBenchmark(storage: Storage): Promise<void>
 	);
 }
 
+// storage benchmark
+
 export async function seedStorageBenchmark(
 	storage: Storage,
 	scale: StorageBenchmarkScale = TIMING_SCALE,
@@ -356,10 +403,16 @@ export async function seedStorageBenchmark(
 		BACKGROUND_CONTEXT,
 	);
 
+	// state ----------------------------------------------------------------------
+
 	let firstEntryId: EntryId | undefined;
 	for (let start = 0; start < scale.entryCount; start += BATCH_SIZE) {
 		const writes: StorageWrite[] = [];
-		for (let index = start; index < Math.min(start + BATCH_SIZE, scale.entryCount); index++) {
+		for (
+			let index = start;
+			index < Math.min(start + BATCH_SIZE, scale.entryCount);
+			index++
+		) {
 			const id = await storage.mintId<EntryId>();
 			if (index === 0) firstEntryId = id;
 			writes.push({
@@ -378,7 +431,11 @@ export async function seedStorageBenchmark(
 
 	for (let start = 0; start < scale.taskCount; start += BATCH_SIZE) {
 		const writes: StorageWrite[] = [];
-		for (let index = start; index < Math.min(start + BATCH_SIZE, scale.taskCount); index++) {
+		for (
+			let index = start;
+			index < Math.min(start + BATCH_SIZE, scale.taskCount);
+			index++
+		) {
 			writes.push({
 				type: "task",
 				value: task(await storage.mintId<TaskId<JsonValue>>(), index),
@@ -390,7 +447,11 @@ export async function seedStorageBenchmark(
 	let exactDocumentId: DocumentId | undefined;
 	for (let start = 0; start < scale.documentCount; start += BATCH_SIZE) {
 		const writes: StorageWrite[] = [];
-		for (let index = start; index < Math.min(start + BATCH_SIZE, scale.documentCount); index++) {
+		for (
+			let index = start;
+			index < Math.min(start + BATCH_SIZE, scale.documentCount);
+			index++
+		) {
 			const id = await storage.mintId<DocumentId>();
 			exactDocumentId = id;
 			writes.push({
@@ -401,7 +462,11 @@ export async function seedStorageBenchmark(
 					key: `key-${index}`,
 					scope: { kind: "session" },
 				},
-				content: { kind: "base", version: 1, value: { index, text: "x".repeat(128) } },
+				content: {
+					kind: "base",
+					version: 1,
+					value: { index, text: "x".repeat(128) },
+				},
 			});
 		}
 		await storage.commit(writes, BACKGROUND_CONTEXT);
@@ -420,11 +485,18 @@ export async function seedStorageBenchmark(
 				id,
 				kind: "benchmark.replay",
 				key: String(tail),
-				scope: { kind: "conversation" as const, conversationId: ROOT_CONVERSATION_ID },
+				scope: {
+					kind: "conversation" as const,
+					conversationId: ROOT_CONVERSATION_ID,
+				},
 				history: "rewindable" as const,
 				fork: "asOf" as const,
 			},
-			content: { kind: "base" as const, version: 1, value: { count: 0, text: "x".repeat(64) } },
+			content: {
+				kind: "base" as const,
+				version: 1,
+				value: { count: 0, text: "x".repeat(64) },
+			},
 		})),
 		BACKGROUND_CONTEXT,
 	);
@@ -470,7 +542,11 @@ export async function seedStorageBenchmark(
 				{
 					type: "document.change",
 					id: historicalDocumentId,
-					content: { kind: "delta", version: 1, ops: [["s", ["count"], count]] },
+					content: {
+						kind: "delta",
+						version: 1,
+						ops: [["s", ["count"], count]],
+					},
 				},
 			],
 			BACKGROUND_CONTEXT,
@@ -481,20 +557,32 @@ export async function seedStorageBenchmark(
 			{
 				type: "document.change",
 				id: historicalDocumentId,
-				content: { kind: "base", version: 1, value: { count: HISTORY_SEGMENT_LENGTH } },
+				content: {
+					kind: "base",
+					version: 1,
+					value: { count: HISTORY_SEGMENT_LENGTH },
+				},
 			},
 		],
 		BACKGROUND_CONTEXT,
 	);
 	if (ancientAt === undefined) throw new Error("No commits");
 	let recentAt = ancientAt;
-	for (let count = HISTORY_SEGMENT_LENGTH + 1; count <= HISTORY_SEGMENT_LENGTH * 2; count++) {
+	for (
+		let count = HISTORY_SEGMENT_LENGTH + 1;
+		count <= HISTORY_SEGMENT_LENGTH * 2;
+		count++
+	) {
 		recentAt = await storage.commit(
 			[
 				{
 					type: "document.change",
 					id: historicalDocumentId,
-					content: { kind: "delta", version: 1, ops: [["s", ["count"], count]] },
+					content: {
+						kind: "delta",
+						version: 1,
+						ops: [["s", ["count"], count]],
+					},
 				},
 			],
 			BACKGROUND_CONTEXT,
@@ -513,14 +601,19 @@ export async function seedStorageBenchmark(
 					type: "conversation",
 					value: {
 						id: conversationId,
-						parent: { conversationId: parentConversationId, at: parentAt },
+						parent: {
+							conversationId: parentConversationId,
+							at: parentAt,
+						},
 					},
 				},
 			],
 			BACKGROUND_CONTEXT,
 		);
 		const ids = await Promise.all(
-			Array.from({ length: ENTRIES_PER_FORK }, () => storage.mintId<EntryId>()),
+			Array.from({ length: ENTRIES_PER_FORK }, () =>
+				storage.mintId<EntryId>(),
+			),
 		);
 		await storage.commit(
 			ids.map((id, index) => ({
