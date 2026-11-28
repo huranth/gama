@@ -1,3 +1,5 @@
+// 3616 SETTINGS ---------------------------------------------------------------
+
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -43,47 +45,54 @@ describe("regression #3616: in-memory settings survive reload", () => {
 		});
 	});
 
-	it("preserves initial settings when DefaultResourceLoader reloads", async () => {
-		const settingsManager = SettingsStore.inMemory({
-			defaultThinkingLevel: "high",
-			images: { autoResize: false },
-			compaction: { enabled: false },
-		});
-		const resourceLoader = new DefaultResourceLoader({
-			cwd: tempDir,
-			agentDir,
-			settingsManager,
-			noExtensions: true,
-			noSkills: true,
-			noPromptTemplates: true,
-			noThemes: true,
-			noContextFiles: true,
-		});
+	it(
+		"preserves initial settings when " + "DefaultResourceLoader reloads",
+		async () => {
+			const settingsManager = SettingsStore.inMemory({
+				defaultThinkingLevel: "high",
+				images: { autoResize: false },
+				compaction: { enabled: false },
+			});
+			const resourceLoader = new DefaultResourceLoader({
+				cwd: tempDir,
+				agentDir,
+				settingsManager,
+				noExtensions: true,
+				noSkills: true,
+				noPromptTemplates: true,
+				noThemes: true,
+				noContextFiles: true,
+			});
 
-		await resourceLoader.reload();
+			await resourceLoader.reload();
 
-		expect(settingsManager.getDefaultThinkingLevel()).toBe("high");
-		expect(settingsManager.getImageAutoResize()).toBe(false);
-		expect(settingsManager.getCompactionEnabled()).toBe(false);
-	});
+			expect(settingsManager.getDefaultThinkingLevel()).toBe("high");
+			expect(settingsManager.getImageAutoResize()).toBe(false);
+			expect(settingsManager.getCompactionEnabled()).toBe(false);
+		},
+	);
 
-	it("preserves initial settings after an unrelated setter, flush, and reload", async () => {
-		const settingsManager = SettingsStore.inMemory({
-			images: { autoResize: false },
-			compaction: { enabled: false },
-		});
+	it(
+		"preserves initial settings after an unrelated setter, flush, and " +
+			"reload",
+		async () => {
+			const settingsManager = SettingsStore.inMemory({
+				images: { autoResize: false },
+				compaction: { enabled: false },
+			});
 
-		settingsManager.setTheme("dark");
-		await settingsManager.flush();
-		await settingsManager.reload();
+			settingsManager.setTheme("dark");
+			await settingsManager.flush();
+			await settingsManager.reload();
 
-		expect(settingsManager.getTheme()).toBe("dark");
-		expect(settingsManager.getImageAutoResize()).toBe(false);
-		expect(settingsManager.getCompactionEnabled()).toBe(false);
-		expect(settingsManager.getGlobalSettings()).toEqual({
-			images: { autoResize: false },
-			compaction: { enabled: false },
-			theme: "dark",
-		});
-	});
+			expect(settingsManager.getTheme()).toBe("dark");
+			expect(settingsManager.getImageAutoResize()).toBe(false);
+			expect(settingsManager.getCompactionEnabled()).toBe(false);
+			expect(settingsManager.getGlobalSettings()).toEqual({
+				images: { autoResize: false },
+				compaction: { enabled: false },
+				theme: "dark",
+			});
+		},
+	);
 });

@@ -1,9 +1,16 @@
+// 2023 QUEUED -----------------------------------------------------------------
+
 import type { AgentTool } from "@huranth/gama-agent-core";
 import { fauxAssistantMessage, fauxToolCall } from "@huranth/gama-ai";
 import type { ExtensionAPI } from "@huranth/gama-harness";
 import { Type } from "typebox";
 import { afterEach, describe, expect, it } from "vitest";
-import { createHarness, getAssistantTexts, getUserTexts, type Harness } from "../harness.ts";
+import {
+	createHarness,
+	getAssistantTexts,
+	getUserTexts,
+	type Harness,
+} from "../harness.ts";
 
 describe("issue #2023 queued slash-command follow-up", () => {
 	const harnesses: Harness[] = [];
@@ -54,14 +61,19 @@ describe("issue #2023 queued slash-command follow-up", () => {
 			harnesses.push(harness);
 
 			harness.setResponses([
-				fauxAssistantMessage(fauxToolCall("wait", {}), { stopReason: "toolUse" }),
+				fauxAssistantMessage(fauxToolCall("wait", {}), {
+					stopReason: "toolUse",
+				}),
 				fauxAssistantMessage("first turn complete"),
 				fauxAssistantMessage("queued follow-up handled by model"),
 			]);
 
 			const sawToolStart = new Promise<void>((resolve) => {
 				const unsubscribe = harness.session.subscribe((event) => {
-					if (event.type === "tool_execution_start" && event.toolName === "wait") {
+					if (
+						event.type === "tool_execution_start" &&
+						event.toolName === "wait"
+					) {
 						unsubscribe();
 						resolve();
 					}
@@ -72,13 +84,17 @@ describe("issue #2023 queued slash-command follow-up", () => {
 			await sawToolStart;
 			await new Promise((resolve) => setTimeout(resolve, 0));
 
-			extensionApi?.sendUserMessage("/testcmd queued", { deliverAs: "followUp" });
+			extensionApi?.sendUserMessage("/testcmd queued", {
+				deliverAs: "followUp",
+			});
 			releaseToolExecution?.();
 			await promptPromise;
 
 			expect(commandRuns).toEqual([]);
 			expect(getUserTexts(harness)).toEqual(["start", "/testcmd queued"]);
-			expect(getAssistantTexts(harness)).toContain("queued follow-up handled by model");
+			expect(getAssistantTexts(harness)).toContain(
+				"queued follow-up handled by model",
+			);
 		},
 	);
 });

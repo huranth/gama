@@ -1,3 +1,5 @@
+// 3317 NETWORK ----------------------------------------------------------------
+
 import { fauxAssistantMessage } from "@huranth/gama-ai";
 import { afterEach, describe, expect, it } from "vitest";
 import { createHarness, getAssistantTexts, type Harness } from "../harness.ts";
@@ -27,10 +29,14 @@ describe("issue #3317 network connection lost retry", () => {
 		await harness.session.prompt("test");
 
 		expect(harness.faux.state.callCount).toBe(2);
-		expect(harness.eventsOfType("auto_retry_start").map((event) => event.errorMessage)).toEqual([
-			"Network connection lost.",
-		]);
-		expect(harness.eventsOfType("auto_retry_end").map((event) => event.success)).toEqual([true]);
+		expect(
+			harness
+				.eventsOfType("auto_retry_start")
+				.map((event) => event.errorMessage),
+		).toEqual(["Network connection lost."]);
+		expect(
+			harness.eventsOfType("auto_retry_end").map((event) => event.success),
+		).toEqual([true]);
 		expect(getAssistantTexts(harness)).toContain("recovered after reconnect");
 	});
 });

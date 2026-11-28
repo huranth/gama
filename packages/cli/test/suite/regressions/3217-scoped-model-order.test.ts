@@ -1,11 +1,23 @@
+// 3217 SCOPED -----------------------------------------------------------------
+
 import { setKeybindings, type TUI } from "@huranth/gama-tui";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	vi,
+} from "vitest";
 import { Keymap } from "../../../src/core/hotkeys.ts";
 import { ModelSelectorComponent } from "../../../src/term/parts/model-selector.ts";
 import { ScopedModelsSelectorComponent } from "../../../src/term/parts/scoped-models-selector.ts";
 import { initTheme } from "../../../src/term/theme/theme.ts";
 import { stripAnsi } from "../../../src/utils/ansi.ts";
 import { createHarness, type Harness } from "../harness.ts";
+
+// fake tui
 
 function createFakeTui(): TUI {
 	return {
@@ -30,36 +42,43 @@ describe("issue #3217 scoped model ordering", () => {
 		}
 	});
 
-	it("propagates reordered scoped models back to the session state", async () => {
-		const harness = await createHarness({
-			models: [
-				{ id: "faux-1", name: "One", reasoning: true },
-				{ id: "faux-2", name: "Two", reasoning: true },
-				{ id: "faux-3", name: "Three", reasoning: true },
-			],
-		});
-		harnesses.push(harness);
+	it(
+		"propagates reordered scoped " + "models back to the session state",
+		async () => {
+			const harness = await createHarness({
+				models: [
+					{ id: "faux-1", name: "One", reasoning: true },
+					{ id: "faux-2", name: "Two", reasoning: true },
+					{ id: "faux-3", name: "Three", reasoning: true },
+				],
+			});
+			harnesses.push(harness);
 
-		const orderedIds = harness.models.map((model) => `${model.provider}/${model.id}`);
-		const changes: Array<string[] | null> = [];
-		const selector = new ScopedModelsSelectorComponent(
-			{
-				allModels: [...harness.models],
-				enabledModelIds: orderedIds,
-			},
-			{
-				onChange: (enabledModelIds) => {
-					changes.push(enabledModelIds);
+			const orderedIds = harness.models.map(
+				(model) => `${model.provider}/${model.id}`,
+			);
+			const changes: Array<string[] | null> = [];
+			const selector = new ScopedModelsSelectorComponent(
+				{
+					allModels: [...harness.models],
+					enabledModelIds: orderedIds,
 				},
-				onPersist: () => {},
-				onCancel: () => {},
-			},
-		);
+				{
+					onChange: (enabledModelIds) => {
+						changes.push(enabledModelIds);
+					},
+					onPersist: () => {},
+					onCancel: () => {},
+				},
+			);
 
-		selector.handleInput("\x1b[1;3B");
+			selector.handleInput("\x1b[1;3B");
 
-		expect(changes).toEqual([[orderedIds[1], orderedIds[0], orderedIds[2]]]);
-	});
+			expect(changes).toEqual([
+				[orderedIds[1], orderedIds[0], orderedIds[2]],
+			]);
+		},
+	);
 
 	it("preserves scoped model order in the /model scoped tab", async () => {
 		const harness = await createHarness({

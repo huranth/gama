@@ -1,3 +1,5 @@
+// 3686 SESSION ----------------------------------------------------------------
+
 import { afterEach, describe, expect, it } from "vitest";
 import type { ExtensionAPI } from "../../../src/index.ts";
 import { createHarness, type Harness } from "../harness.ts";
@@ -11,36 +13,48 @@ describe("regression #3686: session name changes emit an event", () => {
 		}
 	});
 
-	it("emits session_info_changed when RunSession.setSessionName is called", async () => {
-		const harness = await createHarness();
-		harnesses.push(harness);
+	it(
+		"emits session_info_changed when " +
+			"RunSession.setSessionName is called",
+		async () => {
+			const harness = await createHarness();
+			harnesses.push(harness);
 
-		harness.session.setSessionName("hello world");
+			harness.session.setSessionName("hello world");
 
-		expect(harness.sessionManager.getSessionName()).toBe("hello world");
-		expect(harness.eventsOfType("session_info_changed").map((event) => event.name)).toEqual([
-			"hello world",
-		]);
-	});
+			expect(harness.sessionManager.getSessionName()).toBe("hello world");
+			expect(
+				harness
+					.eventsOfType("session_info_changed")
+					.map((event) => event.name),
+			).toEqual(["hello world"]);
+		},
+	);
 
-	it("emits session_info_changed when an extension calls gama.setSessionName", async () => {
-		let api: ExtensionAPI | undefined;
-		const harness = await createHarness({
-			extensionFactories: [
-				(gama) => {
-					api = gama;
-				},
-			],
-		});
-		harnesses.push(harness);
+	it(
+		"emits session_info_changed when an " +
+			"extension calls gama.setSessionName",
+		async () => {
+			let api: ExtensionAPI | undefined;
+			const harness = await createHarness({
+				extensionFactories: [
+					(gama) => {
+						api = gama;
+					},
+				],
+			});
+			harnesses.push(harness);
 
-		api?.setSessionName("from extension");
+			api?.setSessionName("from extension");
 
-		expect(harness.sessionManager.getSessionName()).toBe("from extension");
-		expect(harness.eventsOfType("session_info_changed").map((event) => event.name)).toEqual([
-			"from extension",
-		]);
-	});
+			expect(harness.sessionManager.getSessionName()).toBe("from extension");
+			expect(
+				harness
+					.eventsOfType("session_info_changed")
+					.map((event) => event.name),
+			).toEqual(["from extension"]);
+		},
+	);
 
 	it("emits session_info_changed to extensions", async () => {
 		let api: ExtensionAPI | undefined;

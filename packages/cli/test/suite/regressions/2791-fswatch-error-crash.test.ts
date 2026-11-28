@@ -1,5 +1,13 @@
+// 2791 FSWATCH ----------------------------------------------------------------
+
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -14,10 +22,16 @@ describe("issue #2791 fs.watch error event crashes process", () => {
 		const themesDir = join(agentDir, "themes");
 		mkdirSync(themesDir, { recursive: true });
 
-		const darkThemePath = join(__dirname, "../../../src/term/theme/dark.json");
+		const darkThemePath = join(
+			__dirname,
+			"../../../src/term/theme/dark.json",
+		);
 		const darkTheme = JSON.parse(readFileSync(darkThemePath, "utf-8"));
 		darkTheme.name = "custom-test";
-		writeFileSync(join(themesDir, "custom-test.json"), JSON.stringify(darkTheme, null, 2));
+		writeFileSync(
+			join(themesDir, "custom-test.json"),
+			JSON.stringify(darkTheme, null, 2),
+		);
 	});
 
 	afterEach(() => {
@@ -83,6 +97,9 @@ process.exit(0);
 			exitCode = e.status ?? 1;
 		}
 
-		expect(exitCode, `Child crashed (exit ${exitCode}). stderr: ${stderr.trim()}`).toBe(0);
+		expect(
+			exitCode,
+			`Child crashed (exit ${exitCode}). stderr: ${stderr.trim()}`,
+		).toBe(0);
 	});
 });

@@ -1,7 +1,12 @@
+// 2860 REPLACED ---------------------------------------------------------------
+
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fauxAssistantMessage, registerFauxProvider } from "@huranth/gama-ai/compat";
+import {
+	fauxAssistantMessage,
+	registerFauxProvider,
+} from "@huranth/gama-ai/compat";
 import { afterEach, describe, expect, it } from "vitest";
 import { ModelHub } from "../../../src/core/model-run.ts";
 import {
@@ -19,6 +24,8 @@ import type {
 	ExtensionFactory,
 } from "../../../src/index.ts";
 
+// get text
+
 function getText(message: RunSession["messages"][number]): string {
 	if (!("content" in message)) {
 		return "";
@@ -26,7 +33,10 @@ function getText(message: RunSession["messages"][number]): string {
 	return typeof message.content === "string"
 		? message.content
 		: message.content
-				.filter((part): part is { type: "text"; text: string } => part.type === "text")
+				.filter(
+					(part): part is { type: "text"; text: string } =>
+						part.type === "text",
+				)
 				.map((part) => part.text)
 				.join("");
 }
@@ -40,7 +50,10 @@ describe("regression #2860: replaced session callbacks", () => {
 		}
 	});
 
-	async function createRuntimeForTest(extensionFactory: ExtensionFactory, responses: string[]) {
+	async function createRuntimeForTest(
+		extensionFactory: ExtensionFactory,
+		responses: string[],
+	) {
 		const tempDir = join(
 			tmpdir(),
 			`gama-2860-${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -50,7 +63,9 @@ describe("regression #2860: replaced session callbacks", () => {
 		const faux = registerFauxProvider({
 			models: [{ id: "faux-1", reasoning: false }],
 		});
-		faux.setResponses(responses.map((response) => fauxAssistantMessage(response)));
+		faux.setResponses(
+			responses.map((response) => fauxAssistantMessage(response)),
+		);
 
 		const authStorage = AuthStorage.inMemory();
 		await authStorage.modify(faux.getModel().provider, async () => ({
@@ -190,7 +205,8 @@ describe("regression #2860: replaced session callbacks", () => {
 								parentSession: oldSessionFile,
 								withSession: async (replacedCtx) => {
 									events.push(`with:${currentInstance}`);
-									replacementSessionFile = replacedCtx.sessionManager.getSessionFile();
+									replacementSessionFile =
+										replacedCtx.sessionManager.getSessionFile();
 									try {
 										oldCtx?.sessionManager.getSessionFile();
 									} catch {
@@ -201,7 +217,9 @@ describe("regression #2860: replaced session callbacks", () => {
 									} catch {
 										staleGamaThrows = true;
 									}
-									await replacedCtx.sendUserMessage("Hello from the new session!");
+									await replacedCtx.sendUserMessage(
+										"Hello from the new session!",
+									);
 								},
 							});
 						},
@@ -223,7 +241,10 @@ describe("regression #2860: replaced session callbacks", () => {
 				runtime.session.messages
 					.filter((message) => message.role !== "system")
 					.map((message) => `${message.role}:${getText(message)}`),
-			).toEqual(["user:Hello from the new session!", "assistant:hello reply"]);
+			).toEqual([
+				"user:Hello from the new session!",
+				"assistant:hello reply",
+			]);
 		},
 	);
 
@@ -240,7 +261,9 @@ describe("regression #2860: replaced session callbacks", () => {
 						await ctx.fork(leafId, {
 							position: "at",
 							withSession: async (replacedCtx) => {
-								await replacedCtx.sendUserMessage("fork callback message");
+								await replacedCtx.sendUserMessage(
+									"fork callback message",
+								);
 							},
 						});
 					},
@@ -273,7 +296,9 @@ describe("regression #2860: replaced session callbacks", () => {
 					handler: async (_args, ctx) => {
 						await ctx.switchSession(targetSessionPath, {
 							withSession: async (replacedCtx) => {
-								await replacedCtx.sendUserMessage("switch callback message");
+								await replacedCtx.sendUserMessage(
+									"switch callback message",
+								);
 							},
 						});
 					},
