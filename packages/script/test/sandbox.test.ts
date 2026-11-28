@@ -1,3 +1,5 @@
+// SANDBOX ---------------------------------------------------------------------
+
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { afterEach, describe, expect, it } from "vitest";
@@ -10,9 +12,16 @@ import {
 } from "../src/index.ts";
 import { PRELUDE_SOURCE } from "../src/sandbox/prelude-source.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const sandboxes: CodemodeSandbox[] = [];
 
-function createSandbox(tools: CodemodeTool[] = [], timeoutMs = 10_000): CodemodeSandbox {
+// create sandbox
+
+function createSandbox(
+	tools: CodemodeTool[] = [],
+	timeoutMs = 10_000,
+): CodemodeSandbox {
 	const sandbox = new CodemodeSandbox({ tools, timeoutMs });
 	sandboxes.push(sandbox);
 	return sandbox;
@@ -31,26 +40,38 @@ const WEBP = "UklGRgAAAABXRUJQ";
 
 describe("embedded sources", () => {
 	it("parse as JavaScript", () => {
-		expect(() => new vm.Script(PRELUDE_SOURCE, { filename: "prelude.js" })).not.toThrow();
+		expect(
+			() => new vm.Script(PRELUDE_SOURCE, { filename: "prelude.js" }),
+		).not.toThrow();
 	});
 });
 
 describe("script execution", () => {
 	it("returns the script's return value after a JSON round trip", async () => {
 		const sandbox = createSandbox();
-		expect(await sandbox.execute("return { a: 1, b: [true, 'x'] }")).toMatchObject({
+		expect(
+			await sandbox.execute("return { a: 1, b: [true, 'x'] }"),
+		).toMatchObject({
 			ok: true,
 			value: { a: 1, b: [true, "x"] },
 			output: [],
 			calls: [],
 		});
-		expect(await sandbox.execute("return 'plain'")).toMatchObject({ ok: true, value: "plain" });
-		expect(await sandbox.execute("")).toMatchObject({ ok: true, value: undefined });
+		expect(await sandbox.execute("return 'plain'")).toMatchObject({
+			ok: true,
+			value: "plain",
+		});
+		expect(await sandbox.execute("")).toMatchObject({
+			ok: true,
+			value: undefined,
+		});
 	});
 
 	it("supports top-level await", async () => {
 		const sandbox = createSandbox();
-		const result = await sandbox.execute("const x = await Promise.resolve(41); return x + 1");
+		const result = await sandbox.execute(
+			"const x = await Promise.resolve(41); return x + 1",
+		);
 		expect(result).toMatchObject({ ok: true, value: 42 });
 	});
 
@@ -126,19 +147,24 @@ describe("script execution", () => {
 		const errors = result.value as string[];
 		expect(errors[0]).toMatch(/^TypeError: .*circular/);
 		expect(errors.slice(1)).toEqual([
-			"TypeError: image expects a non-empty image URL string, an object with image_url, " +
+			"TypeError: image expects a non-empty image URL string, an object " +
+				"with image_url, " +
 				"or a raw MCP image block",
-			"TypeError: remote image URLs are not supported in tool outputs. Pass a base64 data URI instead",
+			"TypeError: remote image URLs are not supported in tool outputs. " +
+				"Pass a base64 data URI instead",
 			"TypeError: invalid image output. Pass a base64 data URI instead",
 			'TypeError: image only accepts MCP image blocks, got "text"',
 			"TypeError: image expected MCP image data",
-			"TypeError: image expects a non-empty image URL string, an object with image_url, " +
+			"TypeError: image expects a non-empty image URL string, an object " +
+				"with image_url, " +
 				"or a raw MCP image block",
 			...Array(6).fill(
-				"TypeError: invalid image output. The image data is not valid base64 (truncated or corrupted?)",
+				"TypeError: invalid image output. The image data is not valid " +
+					"base64 (truncated or corrupted?)",
 			),
 			...Array(3).fill(
-				"TypeError: invalid image output. The image data is not a PNG, JPEG, GIF, or WebP image",
+				"TypeError: invalid image output. The image data is not a PNG, " +
+					"JPEG, GIF, or WebP image",
 			),
 		]);
 	});
@@ -157,33 +183,44 @@ describe("script execution", () => {
 		]);
 	});
 
-	it("ends the script successfully on exit(), keeping output and store writes", async () => {
-		const sandbox = createSandbox([echo]);
-		const result = await sandbox.execute(`
+	it(
+		"ends the script successfully on exit(), keeping output and store " +
+			"writes",
+		async () => {
+			const sandbox = createSandbox([echo]);
+			const result = await sandbox.execute(`
 			text("before");
 			store("k", 1);
 			await tools.echo(1);
-			try { exit(); } catch {}
+			try { exit(); } catch { /* probe */ }
 			text("after");
 			return "unreachable";
 		`);
-		expect(result).toMatchObject({
-			ok: true,
-			value: undefined,
-			output: [{ type: "text", text: "before" }],
-			storeWrites: { set: { k: 1 }, delete: [] },
-		});
-	});
+			expect(result).toMatchObject({
+				ok: true,
+				value: undefined,
+				output: [{ type: "text", text: "before" }],
+				storeWrites: { set: { k: 1 }, delete: [] },
+			});
+		},
+	);
 
 	it("keeps output produced before a failure", async () => {
 		const sandbox = createSandbox();
-		const result = await sandbox.execute('text("partial");\nthrow new Error("boom")');
-		expect(result).toMatchObject({ ok: false, output: [{ type: "text", text: "partial" }] });
+		const result = await sandbox.execute(
+			'text("partial");\nthrow new Error("boom")',
+		);
+		expect(result).toMatchObject({
+			ok: false,
+			output: [{ type: "text", text: "partial" }],
+		});
 	});
 
 	it("reports syntax errors with the script's line number", async () => {
 		const sandbox = createSandbox();
-		const result = await sandbox.execute("const a = 1;\nconst b = ;\nreturn a");
+		const result = await sandbox.execute(
+			"const a = 1;\nconst b = ;\nreturn a",
+		);
 		expect(result.ok).toBe(false);
 		if (result.ok) return;
 		expect(result.error.kind).toBe("script");
@@ -193,10 +230,16 @@ describe("script execution", () => {
 
 	it("reports thrown errors with the script's line number", async () => {
 		const sandbox = createSandbox();
-		const result = await sandbox.execute("const a = 1;\nthrow new TypeError('boom ' + a)");
+		const result = await sandbox.execute(
+			"const a = 1;\nthrow new TypeError('boom ' + a)",
+		);
 		expect(result.ok).toBe(false);
 		if (result.ok) return;
-		expect(result.error).toMatchObject({ kind: "script", name: "TypeError", message: "boom 1" });
+		expect(result.error).toMatchObject({
+			kind: "script",
+			name: "TypeError",
+			message: "boom 1",
+		});
 		expect(result.error.stack).toMatch(/codemode\.js:2/);
 	});
 
@@ -207,25 +250,35 @@ describe("script execution", () => {
 		);
 		expect(result.ok).toBe(false);
 		if (result.ok) return;
-		expect(result.error.stack).toMatch(/^RangeError: outer\n {4}at .*codemode\.js:2/);
+		expect(result.error.stack).toMatch(
+			/^RangeError: outer\n {4}at .*codemode\.js:2/,
+		);
 		expect(result.error.stack).not.toContain("codemode-prelude.js");
 		expect(result.output[0]).toMatchObject({
 			type: "text",
 			text: expect.stringMatching(/^Error: inner\n {4}at .*codemode\.js:1/),
 		});
-		expect(JSON.stringify(result.output)).not.toContain("codemode-prelude.js");
+		expect(JSON.stringify(result.output)).not.toContain(
+			"codemode-prelude.js",
+		);
 	});
 
 	it("reports non-Error throws", async () => {
 		const sandbox = createSandbox();
 		const result = await sandbox.execute("throw { code: 7 }");
-		expect(result).toMatchObject({ ok: false, error: { kind: "script", message: '{"code":7}' } });
+		expect(result).toMatchObject({
+			ok: false,
+			error: { kind: "script", message: '{"code":7}' },
+		});
 	});
 
 	it("reports a non-serializable return value as a script error", async () => {
 		const sandbox = createSandbox();
 		const result = await sandbox.execute("return 10n");
-		expect(result).toMatchObject({ ok: false, error: { kind: "script", name: "TypeError" } });
+		expect(result).toMatchObject({
+			ok: false,
+			error: { kind: "script", name: "TypeError" },
+		});
 	});
 });
 
@@ -264,7 +317,8 @@ describe("tools", () => {
 			echo,
 			{
 				name: "delay",
-				execute: (args) => new Promise((resolve) => setTimeout(() => resolve(args), 20)),
+				execute: (args) =>
+					new Promise((resolve) => setTimeout(() => resolve(args), 20)),
 			},
 		]);
 		const result = await sandbox.execute(`
@@ -277,34 +331,46 @@ describe("tools", () => {
 		});
 	});
 
-	it("exposes tools under normalized identifiers and lists them in ALL_TOOLS", async () => {
-		const sandbox = createSandbox([
-			{ name: "my-tool", description: "Dashes", execute: () => "dash" },
-			{ name: "my_tool", description: "Shadowed", execute: () => "underscore" },
-			{ name: "mcp__docs__search", execute: () => "mcp" },
-		]);
-		const result = await sandbox.execute(`
-			try { ALL_TOOLS.push({}); } catch {}
+	it(
+		"exposes tools under normalized " +
+			"identifiers and lists them in ALL_TOOLS",
+		async () => {
+			const sandbox = createSandbox([
+				{ name: "my-tool", description: "Dashes", execute: () => "dash" },
+				{
+					name: "my_tool",
+					description: "Shadowed",
+					execute: () => "underscore",
+				},
+				{ name: "mcp__docs__search", execute: () => "mcp" },
+			]);
+			const result = await sandbox.execute(`
+			try { ALL_TOOLS.push({}); } catch { /* probe */ }
 			return {
 				all: ALL_TOOLS,
 				calls: [await tools.my_tool(), await tools["my-tool"](), await tools.mcp__docs__search()],
 			};
 		`);
-		expect(result).toMatchObject({
-			ok: true,
-			value: {
-				all: [
-					{ name: "my_tool", description: "Dashes" },
-					{ name: "mcp__docs__search", description: "" },
-				],
-				calls: ["dash", "dash", "mcp"],
-			},
-		});
-	});
+			expect(result).toMatchObject({
+				ok: true,
+				value: {
+					all: [
+						{ name: "my_tool", description: "Dashes" },
+						{ name: "mcp__docs__search", description: "" },
+					],
+					calls: ["dash", "dash", "mcp"],
+				},
+			});
+		},
+	);
 
 	it("passes undefined arguments and results through", async () => {
-		const sandbox = createSandbox([{ name: "noop", execute: (args) => args }]);
-		const result = await sandbox.execute("return [await tools.noop(), await tools.noop(null)]");
+		const sandbox = createSandbox([
+			{ name: "noop", execute: (args) => args },
+		]);
+		const result = await sandbox.execute(
+			"return [await tools.noop(), await tools.noop(null)]",
+		);
 		expect(result).toMatchObject({ ok: true, value: [null, null] });
 	});
 
@@ -335,7 +401,10 @@ describe("tools", () => {
 	it("rejects calls to unknown tools", async () => {
 		const sandbox = createSandbox();
 		const result = await sandbox.execute("return await tools.missing()");
-		expect(result).toMatchObject({ ok: false, error: { kind: "script", name: "TypeError" } });
+		expect(result).toMatchObject({
+			ok: false,
+			error: { kind: "script", name: "TypeError" },
+		});
 	});
 
 	it("aborts unawaited calls when the script returns", async () => {
@@ -354,35 +423,51 @@ describe("tools", () => {
 		]);
 		const result = await sandbox.execute("tools.slow(); return 'early'");
 		expect(result).toMatchObject({ ok: true, value: "early" });
-		expect(result.calls).toMatchObject([{ name: "slow", status: "cancelled" }]);
+		expect(result.calls).toMatchObject([
+			{ name: "slow", status: "cancelled" },
+		]);
 		expect(aborted).toBe(true);
 	});
 
-	it("names close matches when a script reads a tool that does not exist", async () => {
-		const sandbox = createSandbox([echo, { name: "web-search", execute: () => "" }]);
-		const attempt = async (expression: string) => {
-			const result = await sandbox.execute(`return ${expression};`);
-			return result.ok ? result.value : result.error.message;
-		};
-		expect(await attempt("tools.Echo")).toBe(
-			"tools.Echo does not exist. Did you mean tools.echo? ALL_TOOLS lists every tool. " +
-				'Check for a member with "Echo" in tools.',
-		);
-		expect(await attempt("tools.websearch")).toContain("Did you mean tools.web_search?");
-		expect(await attempt("tools.nothing")).toContain("Available: echo, web_search.");
-		expect(
-			await attempt(
-				"['echo' in tools, 'nothing' in tools, String(tools.toString), JSON.stringify(tools)]",
-			),
-		).toEqual([true, false, "undefined", "{}"]);
-	});
+	it(
+		"names close matches when a script " + "reads a tool that does not exist",
+		async () => {
+			const sandbox = createSandbox([
+				echo,
+				{ name: "web-search", execute: () => "" },
+			]);
+			const attempt = async (expression: string) => {
+				const result = await sandbox.execute(`return ${expression};`);
+				return result.ok ? result.value : result.error.message;
+			};
+			expect(await attempt("tools.Echo")).toBe(
+				"tools.Echo does not exist. Did you mean tools.echo? ALL_TOOLS lists " +
+					"every tool. " +
+					'Check for a member with "Echo" in tools.',
+			);
+			expect(await attempt("tools.websearch")).toContain(
+				"Did you mean tools.web_search?",
+			);
+			expect(await attempt("tools.nothing")).toContain(
+				"Available: echo, web_search.",
+			);
+			expect(
+				await attempt(
+					"['echo' in tools, 'nothing' in tools, String(tools.toString), " +
+						"JSON.stringify(tools)]",
+				),
+			).toEqual([true, false, "undefined", "{}"]);
+		},
+	);
 
 	it("supports register and unregister between executions", async () => {
 		const sandbox = createSandbox();
 		sandbox.registerTool(echo);
 		expect(() => sandbox.registerTool(echo)).toThrow(/Tool exists/);
 		expect(sandbox.tools.map((tool) => tool.name)).toEqual(["echo"]);
-		expect(await sandbox.execute("return await tools.echo('a')")).toMatchObject({
+		expect(
+			await sandbox.execute("return await tools.echo('a')"),
+		).toMatchObject({
 			ok: true,
 			value: "a",
 		});
@@ -410,27 +495,37 @@ describe("store and load", () => {
 		expect(result).toMatchObject({
 			ok: true,
 			value: [41, 42, null, null],
-			storeWrites: { set: { counter: 42, list: [1, { a: null }] }, delete: ["old"] },
+			storeWrites: {
+				set: { counter: 42, list: [1, { a: null }] },
+				delete: ["old"],
+			},
 		});
 	});
 
-	it("returns copies, so mutating a loaded value does not change the store", async () => {
-		const sandbox = createSandbox();
-		const result = await sandbox.execute(
-			`const value = load("obj"); value.a = 2; const kept = { b: 1 }; store("kept", kept); kept.b = 2;
+	it(
+		"returns copies, so mutating a loaded " +
+			"value does not change the store",
+		async () => {
+			const sandbox = createSandbox();
+			const result = await sandbox.execute(
+				`const value = load("obj"); value.a = 2; const kept = { b: 1 }; store("kept", kept); kept.b = 2;
 			return [load("obj").a, load("kept").b];`,
-			{ store: { obj: { a: 1 } } },
-		);
-		expect(result).toMatchObject({
-			ok: true,
-			value: [1, 1],
-			storeWrites: { set: { kept: { b: 1 } } },
-		});
-	});
+				{ store: { obj: { a: 1 } } },
+			);
+			expect(result).toMatchObject({
+				ok: true,
+				value: [1, 1],
+				storeWrites: { set: { kept: { b: 1 } } },
+			});
+		},
+	);
 
-	it("rejects invalid keys, values, and oversized writes inside the script", async () => {
-		const sandbox = createSandbox();
-		const result = await sandbox.execute(`
+	it(
+		"rejects invalid keys, values, and " +
+			"oversized writes inside the script",
+		async () => {
+			const sandbox = createSandbox();
+			const result = await sandbox.execute(`
 			const attempt = (fn) => {
 				try {
 					fn();
@@ -449,104 +544,157 @@ describe("store and load", () => {
 				}),
 			];
 		`);
-		expect(result).toMatchObject({
-			ok: true,
-			value: ["TypeError", "TypeError", "TypeError", "RangeError", "RangeError"],
-		});
-	});
+			expect(result).toMatchObject({
+				ok: true,
+				value: [
+					"TypeError",
+					"TypeError",
+					"TypeError",
+					"RangeError",
+					"RangeError",
+				],
+			});
+		},
+	);
 
 	it("explains oversized writes", async () => {
 		const sandbox = createSandbox();
-		const result = await sandbox.execute(`store("img", "x".repeat(300 * 1024));`);
+		const result = await sandbox.execute(
+			`store("img", "x".repeat(300 * 1024));`,
+		);
 		expect(result.ok).toBe(false);
 		if (result.ok) return;
-		expect(result.error.message).toContain('store("img") value has 307202 characters of JSON');
+		expect(result.error.message).toContain(
+			'store("img") value has 307202 characters of JSON',
+		);
 		expect(result.error.message).toContain("Show images with image()");
 	});
 
-	it("rejects oversized initial stores before starting the worker", async () => {
-		const sandbox = createSandbox();
-		await expect(
-			sandbox.execute("return 1;", { store: { big: "x".repeat(300 * 1024) } }),
-		).rejects.toThrow(/value has .* more than the limit/);
-		const store = Object.fromEntries(
-			Array.from({ length: 5 }, (_, index) => [`k${index}`, "x".repeat(250 * 1024)]),
-		);
-		await expect(sandbox.execute("return 1;", { store })).rejects.toThrow("store is full");
-	});
+	it(
+		"rejects oversized initial stores " + "before starting the worker",
+		async () => {
+			const sandbox = createSandbox();
+			await expect(
+				sandbox.execute("return 1;", {
+					store: { big: "x".repeat(300 * 1024) },
+				}),
+			).rejects.toThrow(/value has .* more than the limit/);
+			const store = Object.fromEntries(
+				Array.from({ length: 5 }, (_, index) => [
+					`k${index}`,
+					"x".repeat(250 * 1024),
+				]),
+			);
+			await expect(sandbox.execute("return 1;", { store })).rejects.toThrow(
+				"store is full",
+			);
+		},
+	);
 
 	it("reserves the store and load names", () => {
 		const execute = () => undefined;
-		expect(() => new CodemodeSandbox({ globals: [{ name: "store", execute }] })).toThrow(
-			/Bad global/,
-		);
-		expect(() => new CodemodeSandbox({ globals: [{ name: "load", execute }] })).toThrow(
-			/Bad global/,
-		);
+		expect(
+			() => new CodemodeSandbox({ globals: [{ name: "store", execute }] }),
+		).toThrow(/Bad global/);
+		expect(
+			() => new CodemodeSandbox({ globals: [{ name: "load", execute }] }),
+		).toThrow(/Bad global/);
 	});
 });
 
 describe("globals", () => {
-	it("exposes globals as top-level functions without recording them as calls", async () => {
-		const seen: unknown[] = [];
-		const sandbox = new CodemodeSandbox({
-			tools: [echo],
-			globals: [{ name: "attach", execute: (args) => void seen.push(args) }],
-		});
-		sandboxes.push(sandbox);
-		const result = await sandbox.execute(`
+	it(
+		"exposes globals as top-level functions " +
+			"without recording them as calls",
+		async () => {
+			const seen: unknown[] = [];
+			const sandbox = new CodemodeSandbox({
+				tools: [echo],
+				globals: [
+					{ name: "attach", execute: (args) => void seen.push(args) },
+				],
+			});
+			sandboxes.push(sandbox);
+			const result = await sandbox.execute(`
 			await attach({ ref: 1 });
 			attach("not awaited");
 			return [typeof attach, typeof globalThis.attach, await tools.echo(2)];
 		`);
-		expect(result).toMatchObject({ ok: true, value: ["function", "function", 2] });
-		expect(result.calls.map((call) => call.name)).toEqual(["echo"]);
-		expect(seen).toEqual([{ ref: 1 }, "not awaited"]);
-	});
+			expect(result).toMatchObject({
+				ok: true,
+				value: ["function", "function", 2],
+			});
+			expect(result.calls.map((call) => call.name)).toEqual(["echo"]);
+			expect(seen).toEqual([{ ref: 1 }, "not awaited"]);
+		},
+	);
 
-	it("groups namespaced globals and spreads arguments on request", async () => {
-		const seen: unknown[] = [];
-		const sandbox = new CodemodeSandbox({
-			globals: [
-				{ name: "models.list", spread: true, execute: (args) => void seen.push(args) },
-				{ name: "models.first", execute: (args) => args },
-			],
-		});
-		sandboxes.push(sandbox);
-		const result = await sandbox.execute(`
+	it(
+		"groups namespaced globals and " + "spreads arguments on request",
+		async () => {
+			const seen: unknown[] = [];
+			const sandbox = new CodemodeSandbox({
+				globals: [
+					{
+						name: "models.list",
+						spread: true,
+						execute: (args) => void seen.push(args),
+					},
+					{ name: "models.first", execute: (args) => args },
+				],
+			});
+			sandboxes.push(sandbox);
+			const result = await sandbox.execute(`
 			await models.list("classifier", undefined, 3);
 			await models.list();
-			try { models.extra = 1; } catch {}
+			try { models.extra = 1; } catch { /* probe */ }
 			return [Object.keys(models), await models.first("a", "ignored"), "extra" in models];
 		`);
-		expect(result).toMatchObject({ ok: true, value: [["list", "first"], "a", false] });
-		expect(seen).toEqual([["classifier", null, 3], []]);
-	});
+			expect(result).toMatchObject({
+				ok: true,
+				value: [["list", "first"], "a", false],
+			});
+			expect(seen).toEqual([["classifier", null, 3], []]);
+		},
+	);
 
-	it("names the members of a namespace when a script reads one that does not exist", async () => {
-		const execute = () => undefined;
-		const sandbox = new CodemodeSandbox({
-			globals: [
-				{ name: "models.classify", execute },
-				{ name: "models.generateImages", execute },
-			],
-		});
-		sandboxes.push(sandbox);
-		const result = await sandbox.execute("await models.generateImage();");
-		expect(result.ok).toBe(false);
-		if (result.ok) return;
-		expect(result.error.message).toBe(
-			"models.generateImage does not exist. Did you mean models.generateImages? " +
-				'Check for a member with "generateImage" in models.',
-		);
-	});
+	it(
+		"names the members of a namespace when a script reads one that does not " +
+			"exist",
+		async () => {
+			const execute = () => undefined;
+			const sandbox = new CodemodeSandbox({
+				globals: [
+					{ name: "models.classify", execute },
+					{ name: "models.generateImages", execute },
+				],
+			});
+			sandboxes.push(sandbox);
+			const result = await sandbox.execute("await models.generateImage();");
+			expect(result.ok).toBe(false);
+			if (result.ok) return;
+			expect(result.error.message).toBe(
+				"models.generateImage does not exist. Did you mean " +
+					"models.generateImages? " +
+					'Check for a member with "generateImage" in models.',
+			);
+		},
+	);
 
 	it("rejects invalid and reserved global names", () => {
 		const execute = () => undefined;
-		for (const name of ["a.b.c", "a.", ".a", "tools.x", "store.x", "a.not-valid"]) {
-			expect(() => new CodemodeSandbox({ globals: [{ name, execute }] }), name).toThrow(
-				/Bad global/,
-			);
+		for (const name of [
+			"a.b.c",
+			"a.",
+			".a",
+			"tools.x",
+			"store.x",
+			"a.not-valid",
+		]) {
+			expect(
+				() => new CodemodeSandbox({ globals: [{ name, execute }] }),
+				name,
+			).toThrow(/Bad global/);
 		}
 		expect(
 			() =>
@@ -557,15 +705,16 @@ describe("globals", () => {
 					],
 				}),
 		).toThrow(/Name conflict/);
-		expect(() => new CodemodeSandbox({ globals: [{ name: "not-valid", execute }] })).toThrow(
-			/Bad global/,
-		);
-		expect(() => new CodemodeSandbox({ globals: [{ name: "tools", execute }] })).toThrow(
-			/Bad global/,
-		);
-		expect(() => new CodemodeSandbox({ globals: [{ name: "console", execute }] })).toThrow(
-			/Bad global/,
-		);
+		expect(
+			() =>
+				new CodemodeSandbox({ globals: [{ name: "not-valid", execute }] }),
+		).toThrow(/Bad global/);
+		expect(
+			() => new CodemodeSandbox({ globals: [{ name: "tools", execute }] }),
+		).toThrow(/Bad global/);
+		expect(
+			() => new CodemodeSandbox({ globals: [{ name: "console", execute }] }),
+		).toThrow(/Bad global/);
 	});
 });
 
@@ -573,25 +722,39 @@ describe("limits and lifetime", () => {
 	it("terminates a synchronous infinite loop on timeout", async () => {
 		const sandbox = createSandbox();
 		const started = performance.now();
-		const result = await sandbox.execute("while (true) {}", { timeoutMs: 200 });
+		const result = await sandbox.execute("while (true) {}", {
+			timeoutMs: 200,
+		});
 		expect(result).toMatchObject({ ok: false, error: { kind: "timeout" } });
 		expect(performance.now() - started).toBeLessThan(5_000);
 	});
 
-	it("starts the deadline when the worker starts, not while wasm loads", async () => {
-		const wasm = await loadQuickJSWasm();
-		const slowWasm = new Promise<typeof wasm>((resolve) =>
-			setTimeout(() => resolve(wasm), 1_500),
-		);
-		const sandbox = new CodemodeSandbox({ wasm: slowWasm, timeoutMs: 1_000 });
-		sandboxes.push(sandbox);
+	it(
+		"starts the deadline when the worker " + "starts, not while wasm loads",
+		async () => {
+			const wasm = await loadQuickJSWasm();
+			const slowWasm = new Promise<typeof wasm>((resolve) =>
+				setTimeout(() => resolve(wasm), 1_500),
+			);
+			const sandbox = new CodemodeSandbox({
+				wasm: slowWasm,
+				timeoutMs: 1_000,
+			});
+			sandboxes.push(sandbox);
 
-		expect(await sandbox.execute("return 1")).toMatchObject({ ok: true, value: 1 });
-	});
+			expect(await sandbox.execute("return 1")).toMatchObject({
+				ok: true,
+				value: 1,
+			});
+		},
+	);
 
 	it("runs without a deadline when timeoutMs is Infinity", async () => {
 		const sandbox = createSandbox([
-			{ name: "wait", execute: () => new Promise((r) => setTimeout(() => r("late"), 50)) },
+			{
+				name: "wait",
+				execute: () => new Promise((r) => setTimeout(() => r("late"), 50)),
+			},
 		]);
 		const result = await sandbox.execute("return await tools.wait()", {
 			timeoutMs: Number.POSITIVE_INFINITY,
@@ -600,7 +763,9 @@ describe("limits and lifetime", () => {
 	});
 
 	it("fails a script that waits on a promise nothing can settle", async () => {
-		const sandbox = createSandbox([{ name: "echo", execute: (args) => args }]);
+		const sandbox = createSandbox([
+			{ name: "echo", execute: (args) => args },
+		]);
 		const result = await sandbox.execute(
 			"await tools.echo(1); await new Promise(() => {}); return 'never'",
 			{
@@ -609,7 +774,10 @@ describe("limits and lifetime", () => {
 		);
 		expect(result).toMatchObject({
 			ok: false,
-			error: { kind: "script", message: expect.stringContaining("can never settle") },
+			error: {
+				kind: "script",
+				message: expect.stringContaining("can never settle"),
+			},
 		});
 		const returned = await sandbox.execute("tools.echo(2); return 'early'", {
 			timeoutMs: Number.POSITIVE_INFINITY,
@@ -619,7 +787,9 @@ describe("limits and lifetime", () => {
 
 	it("terminates a microtask-spinning loop on timeout", async () => {
 		const sandbox = createSandbox();
-		const result = await sandbox.execute("while (true) await null", { timeoutMs: 200 });
+		const result = await sandbox.execute("while (true) await null", {
+			timeoutMs: 200,
+		});
 		expect(result).toMatchObject({ ok: false, error: { kind: "timeout" } });
 	});
 
@@ -646,7 +816,9 @@ describe("limits and lifetime", () => {
 		await firstCall;
 		controller.abort(new Error("user cancelled"));
 		expect(toolSignal?.aborted).toBe(false);
-		const result = await sandbox.execute("await tools.hang()", { signal: controller.signal });
+		const result = await sandbox.execute("await tools.hang()", {
+			signal: controller.signal,
+		});
 		expect(result).toMatchObject({
 			ok: false,
 			error: { kind: "aborted", message: "user cancelled" },
@@ -661,7 +833,9 @@ describe("limits and lifetime", () => {
 		second.abort();
 		const aborted = await pending;
 		expect(aborted).toMatchObject({ ok: false, error: { kind: "aborted" } });
-		expect(aborted.calls).toMatchObject([{ name: "hang", status: "cancelled" }]);
+		expect(aborted.calls).toMatchObject([
+			{ name: "hang", status: "cancelled" },
+		]);
 		expect(toolSignal?.aborted).toBe(true);
 
 		await sandbox.close();
@@ -671,34 +845,97 @@ describe("limits and lifetime", () => {
 		});
 	});
 
-	it("fails a script whose output passes the limits, even if it catches the error", async () => {
-		const sandbox = createSandbox();
-		for (const print of ["text(s)", "console.log(s)", 'image("data:image/png;base64," + p)']) {
-			const result = await sandbox.execute(`
+	it("enforces custom quotas and keeps defaults", async () => {
+		const sandbox = new CodemodeSandbox({
+			storeValueMaxBytes: 10,
+			storeTotalMaxBytes: 10,
+			maxOutputBytes: 4,
+			maxOutputItems: 1,
+		});
+		sandboxes.push(sandbox);
+
+		expect(
+			await sandbox.execute('store("k", "x".repeat(20));'),
+		).toMatchObject({
+			ok: false,
+			error: { kind: "script", name: "RangeError" },
+		});
+		expect(
+			await sandbox.execute(
+				'store("a", "x".repeat(6)); store("b", "x".repeat(6));',
+			),
+		).toMatchObject({
+			ok: false,
+			error: { kind: "script", name: "RangeError" },
+		});
+		expect(await sandbox.execute('text("hello")')).toMatchObject({
+			ok: false,
+			error: { kind: "script", name: "RangeError" },
+		});
+		expect(await sandbox.execute('text("a"); text("b")')).toMatchObject({
+			ok: false,
+			error: { kind: "script", name: "RangeError" },
+		});
+		await expect(
+			sandbox.execute("return 1;", { store: { big: "x".repeat(20) } }),
+		).rejects.toThrow(/limit of 10/);
+		expect(
+			await sandbox.execute(
+				'store("k", "x".repeat(20)); return load("k").length;',
+				{
+					storeValueMaxBytes: 100,
+					storeTotalMaxBytes: 100,
+				},
+			),
+		).toMatchObject({ ok: true, value: 20 });
+		expect(
+			await createSandbox().execute(
+				'store("k", "x".repeat(20)); return load("k").length;',
+			),
+		).toMatchObject({ ok: true, value: 20 });
+	});
+
+	it(
+		"fails a script whose output passes the limits, even if it catches the " +
+			"error",
+		async () => {
+			const sandbox = createSandbox();
+			for (const print of [
+				"text(s)",
+				"console.log(s)",
+				'image("data:image/png;base64," + p)',
+			]) {
+				const result = await sandbox.execute(`
 				const s = "x".repeat(1 << 20);
 				const p = "iVBORw0KGgoA" + "A".repeat(1 << 20);
-				for (;;) { try { ${print}; } catch {} }
+				for (;;) { try { ${print}; } catch { /* probe */ } }
 			`);
-			expect(result).toMatchObject({
-				ok: false,
-				error: {
-					kind: "script",
-					name: "RangeError",
-					message: expect.stringContaining("script output exceeded"),
-				},
-			});
-			const chars = result.output.reduce(
-				(sum, item) => sum + (item.type === "text" ? item.text.length : item.data.length),
-				0,
-			);
-			expect(chars).toBeLessThanOrEqual(MAX_OUTPUT_CHARS);
-			expect(chars).toBeGreaterThan(MAX_OUTPUT_CHARS - (2 << 20));
-		}
+				expect(result).toMatchObject({
+					ok: false,
+					error: {
+						kind: "script",
+						name: "RangeError",
+						message: expect.stringContaining("script output exceeded"),
+					},
+				});
+				const chars = result.output.reduce(
+					(sum, item) =>
+						sum +
+						(item.type === "text" ? item.text.length : item.data.length),
+					0,
+				);
+				expect(chars).toBeLessThanOrEqual(MAX_OUTPUT_CHARS);
+				expect(chars).toBeGreaterThan(MAX_OUTPUT_CHARS - (2 << 20));
+			}
 
-		const empty = await sandbox.execute(`for (;;) text("");`);
-		expect(empty).toMatchObject({ ok: false, error: { name: "RangeError" } });
-		expect(empty.output).toHaveLength(MAX_OUTPUT_ITEMS);
-	});
+			const empty = await sandbox.execute(`for (;;) text("");`);
+			expect(empty).toMatchObject({
+				ok: false,
+				error: { name: "RangeError" },
+			});
+			expect(empty.output).toHaveLength(MAX_OUTPUT_ITEMS);
+		},
+	);
 
 	it("rejects execute after close", async () => {
 		const sandbox = createSandbox();
@@ -709,15 +946,17 @@ describe("limits and lifetime", () => {
 	it("runs executions in parallel without sharing state", async () => {
 		const sandbox = createSandbox();
 		const results = await Promise.all([
-			sandbox.execute("globalThis.shared = 'a'; await null; return globalThis.shared"),
-			sandbox.execute("globalThis.shared = 'b'; await null; return globalThis.shared"),
+			sandbox.execute(
+				"globalThis.shared = 'a'; await null; return globalThis.shared",
+			),
+			sandbox.execute(
+				"globalThis.shared = 'b'; await null; return globalThis.shared",
+			),
 			sandbox.execute("return typeof globalThis.shared"),
 		]);
-		expect(results.map((result) => (result.ok ? result.value : result.error))).toEqual([
-			"a",
-			"b",
-			"undefined",
-		]);
+		expect(
+			results.map((result) => (result.ok ? result.value : result.error)),
+		).toEqual(["a", "b", "undefined"]);
 	});
 
 	it("turns deep recursion into a catchable RangeError", async () => {
@@ -734,10 +973,15 @@ describe("limits and lifetime", () => {
 	});
 
 	it("accepts a worker path string", async () => {
-		const workerPath = fileURLToPath(new URL("../src/sandbox/worker.ts", import.meta.url));
+		const workerPath = fileURLToPath(
+			new URL("../src/sandbox/worker.ts", import.meta.url),
+		);
 		const sandbox = new CodemodeSandbox({ workerUrl: workerPath });
 		sandboxes.push(sandbox);
-		expect(await sandbox.execute("return 1")).toMatchObject({ ok: true, value: 1 });
+		expect(await sandbox.execute("return 1")).toMatchObject({
+			ok: true,
+			value: 1,
+		});
 	});
 
 	it("reports a missing worker file as a sandbox error", async () => {
@@ -752,7 +996,9 @@ describe("limits and lifetime", () => {
 	});
 
 	it("reports a failing wasm module as a sandbox error", async () => {
-		const sandbox = new CodemodeSandbox({ wasm: Promise.reject(new Error("no wasm")) });
+		const sandbox = new CodemodeSandbox({
+			wasm: Promise.reject(new Error("no wasm")),
+		});
 		sandboxes.push(sandbox);
 		expect(await sandbox.execute("return 1")).toMatchObject({
 			ok: false,
@@ -793,7 +1039,8 @@ describe("escape hatches", () => {
 				eval("typeof process"),
 				new Function("return typeof process")(),
 				tools.echo.constructor("return typeof require")(),
-				(async () => {}).constructor("return typeof setTimeout")() instanceof Promise,
+				(async () => {}).constructor("return typeof " +
+					"setTimeout")() instanceof Promise,
 			];
 		`);
 		expect(result).toMatchObject({
@@ -820,9 +1067,9 @@ describe("escape hatches", () => {
 	it("keeps tools and console frozen", async () => {
 		const sandbox = createSandbox([echo]);
 		const result = await sandbox.execute(`
-			try { tools.echo = () => 'nope'; } catch {}
-			try { tools.extra = () => 'nope'; } catch {}
-			try { globalThis.tools = null; } catch {}
+			try { tools.echo = () => 'nope'; } catch { /* probe */ }
+			try { tools.extra = () => 'nope'; } catch { /* probe */ }
+			try { globalThis.tools = null; } catch { /* probe */ }
 			return ["extra" in tools, await tools.echo('still')];
 		`);
 		expect(result).toMatchObject({ ok: true, value: [false, "still"] });

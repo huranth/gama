@@ -1,3 +1,5 @@
+// DECLARATIONS ----------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import {
 	mcpStructuredContentSchema,
@@ -7,7 +9,11 @@ import {
 	schemaToType,
 } from "../src/index.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const execute = () => undefined;
+
+// result schema
 
 function mcpResultSchema(structuredContent?: unknown) {
 	return {
@@ -29,13 +35,16 @@ describe("schemaToType", () => {
 		expect(schemaToType({ type: ["string", "null"] })).toBe("string | null");
 		expect(schemaToType({ const: "a" })).toBe('"a"');
 		expect(schemaToType({ enum: ["a", 1, null] })).toBe('"a" | 1 | null');
-		expect(schemaToType({ anyOf: [{ type: "string" }, { type: "number" }] })).toBe(
-			"string | number",
-		);
+		expect(
+			schemaToType({ anyOf: [{ type: "string" }, { type: "number" }] }),
+		).toBe("string | number");
 		expect(schemaToType({ anyOf: [{ type: "string" }, {}] })).toBe("unknown");
 		expect(
 			schemaToType({
-				allOf: [{ anyOf: [{ type: "string" }, { type: "number" }] }, { const: 1 }],
+				allOf: [
+					{ anyOf: [{ type: "string" }, { type: "number" }] },
+					{ const: 1 },
+				],
 			}),
 		).toBe("(string | number) & 1");
 		expect(schemaToType({ $ref: "#/defs/x" })).toBe("unknown");
@@ -47,18 +56,30 @@ describe("schemaToType", () => {
 		expect(
 			schemaToType({
 				type: "object",
-				properties: { city: { type: "string" }, "max-lines": { type: "number" } },
+				properties: {
+					city: { type: "string" },
+					"max-lines": { type: "number" },
+				},
 				required: ["city"],
 				additionalProperties: false,
 			}),
 		).toBe('{ city: string; "max-lines"?: number; }');
-		expect(schemaToType({ type: "object", additionalProperties: { type: "number" } })).toBe(
-			"{ [key: string]: number; }",
+		expect(
+			schemaToType({
+				type: "object",
+				additionalProperties: { type: "number" },
+			}),
+		).toBe("{ [key: string]: number; }");
+		expect(schemaToType({ type: "object" })).toBe(
+			"{ [key: string]: unknown; }",
 		);
-		expect(schemaToType({ type: "object" })).toBe("{ [key: string]: unknown; }");
-		expect(schemaToType({ type: "object", properties: {}, additionalProperties: false })).toBe(
-			"{}",
-		);
+		expect(
+			schemaToType({
+				type: "object",
+				properties: {},
+				additionalProperties: false,
+			}),
+		).toBe("{}");
 	});
 
 	it("puts property descriptions on comment lines", () => {
@@ -89,11 +110,16 @@ describe("schemaToType", () => {
 					outer: {
 						type: "object",
 						description: "Outer",
-						properties: { inner: { type: "string", description: "Inner" } },
+						properties: {
+							inner: { type: "string", description: "Inner" },
+						},
 					},
 				},
 			}),
-		).toBe("{\n  // Outer\n  outer?: {\n    // Inner\n    inner?: string;\n  };\n}");
+		).toBe(
+			"{\n  // Outer\n  outer?: {\n    // Inner\n    inner?: string;\n  " +
+				"};\n}",
+		);
 	});
 
 	it("resolves local references and stops at recursive ones", () => {
@@ -108,28 +134,40 @@ describe("schemaToType", () => {
 			$defs: {
 				Item: {
 					type: "object",
-					properties: { id: { type: "string" }, parent: { $ref: "#/$defs/Item" } },
+					properties: {
+						id: { type: "string" },
+						parent: { $ref: "#/$defs/Item" },
+					},
 					required: ["id"],
 				},
 			},
 			definitions: { Legacy: { enum: ["a", "b"] } },
 		};
 		expect(schemaToType(schema)).toBe(
-			'{ item: { id: string; parent?: unknown; }; legacy?: "a" | "b"; remote?: unknown; }',
+			'{ item: { id: string; parent?: unknown; }; legacy?: "a" | "b"; ' +
+				"remote?: unknown; }",
 		);
 	});
 
 	it("renders arrays and tuples", () => {
-		expect(schemaToType({ type: "array", items: { type: "string" } })).toBe("Array<string>");
+		expect(schemaToType({ type: "array", items: { type: "string" } })).toBe(
+			"Array<string>",
+		);
 		expect(
-			schemaToType({ type: "array", prefixItems: [{ type: "string" }, { type: "number" }] }),
+			schemaToType({
+				type: "array",
+				prefixItems: [{ type: "string" }, { type: "number" }],
+			}),
 		).toBe("[string, number]");
 		expect(schemaToType({ type: "array" })).toBe("unknown[]");
 	});
 
 	it("renders types over the budget as unknown", () => {
 		const properties = Object.fromEntries(
-			Array.from({ length: 50 }, (_, i) => [`field${i}`, { type: "string" }]),
+			Array.from({ length: 50 }, (_, i) => [
+				`field${i}`,
+				{ type: "string" },
+			]),
 		);
 		const schema = { type: "object", properties };
 		expect(schemaToType(schema, { maxChars: 100 })).toBe("unknown");
@@ -154,12 +192,21 @@ describe("tool declarations", () => {
 					required: ["ok"],
 				},
 			}),
-		).toBe("hidden_dynamic_tool(args: { city: string; }): Promise<{ ok: boolean; }>;");
-		expect(renderToolSignature({ name: "free" })).toBe("free(args: unknown): Promise<unknown>;");
+		).toBe(
+			"hidden_dynamic_tool(args: { city: string; }): Promise<{ ok: " +
+				"boolean; }>;",
+		);
+		expect(renderToolSignature({ name: "free" })).toBe(
+			"free(args: unknown): Promise<unknown>;",
+		);
 	});
 
 	it("renders MCP CallToolResult output schemas as CallToolResult<T>", () => {
-		const inputSchema = { type: "object", properties: {}, additionalProperties: false };
+		const inputSchema = {
+			type: "object",
+			properties: {},
+			additionalProperties: false,
+		};
 		expect(
 			renderToolSignature({
 				name: "mcp__sample__search",
@@ -167,14 +214,20 @@ describe("tool declarations", () => {
 				outputSchema: mcpResultSchema({
 					type: "object",
 					properties: {
-						results: { type: "array", items: { $ref: "#/definitions/Result~1item~0v1" } },
+						results: {
+							type: "array",
+							items: { $ref: "#/definitions/Result~1item~0v1" },
+						},
 					},
 					required: ["results"],
 					additionalProperties: false,
 					definitions: {
 						"Result/item~v1": {
 							type: "object",
-							properties: { id: { type: "string" }, score: { type: "number" } },
+							properties: {
+								id: { type: "string" },
+								score: { type: "number" },
+							},
 							required: ["id", "score"],
 							additionalProperties: false,
 						},
@@ -182,23 +235,36 @@ describe("tool declarations", () => {
 				}),
 			}),
 		).toBe(
-			"mcp__sample__search(args: {}): Promise<CallToolResult<{ results: Array<" +
+			"mcp__sample__search(args: {}): Promise<CallToolResult<{ results: " +
+				"Array<" +
 				"{ id: string; score: number; }>; }>>;",
 		);
 		expect(
-			renderToolSignature({ name: "plain", inputSchema, outputSchema: mcpResultSchema() }),
+			renderToolSignature({
+				name: "plain",
+				inputSchema,
+				outputSchema: mcpResultSchema(),
+			}),
 		).toBe("plain(args: {}): Promise<CallToolResult>;");
 		expect(
-			mcpStructuredContentSchema({ type: "object", properties: { content: { type: "array" } } }),
+			mcpStructuredContentSchema({
+				type: "object",
+				properties: { content: { type: "array" } },
+			}),
 		).toBeUndefined();
 	});
 
 	it("renders the per-tool sample", () => {
 		expect(
-			renderToolSample({ name: "foo", description: "bar", inputSchema: { type: "string" } }),
+			renderToolSample({
+				name: "foo",
+				description: "bar",
+				inputSchema: { type: "string" },
+			}),
 		).toBe(
 			"bar\n\ncodemode tool declaration:\n```ts\n" +
-				"declare const tools: { foo(args: string): Promise<unknown>; };\n```",
+				"declare const tools: { foo(args: string): Promise<unknown>; " +
+				"};\n```",
 		);
 	});
 });
@@ -221,7 +287,12 @@ describe("renderDeclarations", () => {
 				{ name: "remote-api", execute },
 			],
 			globals: [
-				{ name: "attach", description: "Attach it.", inputSchema: { type: "string" }, execute },
+				{
+					name: "attach",
+					description: "Attach it.",
+					inputSchema: { type: "string" },
+					execute,
+				},
 			],
 		});
 		expect(text).toBe(
@@ -268,7 +339,9 @@ describe("renderDeclarations", () => {
 	});
 
 	it("escapes comment terminators in descriptions", () => {
-		const text = renderDeclarations({ tools: [{ name: "x", description: "a */ b", execute }] });
+		const text = renderDeclarations({
+			tools: [{ name: "x", description: "a */ b", execute }],
+		});
 		expect(text).toContain("/** a *\\/ b */");
 	});
 });
