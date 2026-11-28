@@ -1,11 +1,39 @@
+// TOOLS -----------------------------------------------------------------------
+
 import type { AgentTool } from "@huranth/gama-agent-core";
 import type { ToolDefinition } from "../ext/types.ts";
-import { type BashToolOptions, createBashTool, createBashToolDefinition } from "./bash.ts";
-import { createEditTool, createEditToolDefinition, type EditToolOptions } from "./edit.ts";
+import {
+	type BashToolOptions,
+	createBashTool,
+	createBashToolDefinition,
+} from "./bash.ts";
+import {
+	createEditTool,
+	createEditToolDefinition,
+	type EditToolOptions,
+} from "./edit.ts";
 import type { FileReadTracker } from "./file-read-tracker.ts";
-import { createFindTool, createFindToolDefinition, type FindToolOptions } from "./find.ts";
-import { createGrepTool, createGrepToolDefinition, type GrepToolOptions } from "./grep.ts";
-import { createLsTool, createLsToolDefinition, type LsToolOptions } from "./ls.ts";
+import {
+	createFindTool,
+	createFindToolDefinition,
+	type FindToolOptions,
+} from "./find.ts";
+import {
+	createGrepTool,
+	createGrepToolDefinition,
+	type GrepToolOptions,
+} from "./grep.ts";
+import {
+	createLsTool,
+	createLsToolDefinition,
+	type LsToolOptions,
+} from "./ls.ts";
+import {
+	type BuiltinToolName,
+	builtinToolNames,
+	codingToolNames,
+	readOnlyToolNames,
+} from "./meta.ts";
 import {
 	createOutlineTool,
 	createOutlineToolDefinition,
@@ -16,25 +44,34 @@ import {
 	createPowerShellToolDefinition,
 	type PowerShellToolOptions,
 } from "./powershell.ts";
-import { createReadTool, createReadToolDefinition, type ReadToolOptions } from "./read.ts";
-import { createWebFetchTool, createWebFetchToolDefinition } from "./webfetch.ts";
-import { createWriteTool, createWriteToolDefinition, type WriteToolOptions } from "./write.ts";
+import {
+	createReadTool,
+	createReadToolDefinition,
+	type ReadToolOptions,
+} from "./read.ts";
+import {
+	createWebFetchTool,
+	createWebFetchToolDefinition,
+} from "./webfetch.ts";
+import {
+	createWriteTool,
+	createWriteToolDefinition,
+	type WriteToolOptions,
+} from "./write.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 export type Tool = AgentTool<any>;
 
+// tool def
+
 export type ToolDef = ToolDefinition<any, any>;
 
-export type ToolName =
-	| "read"
-	| "bash"
-	| "powershell"
-	| "edit"
-	| "write"
-	| "grep"
-	| "find"
-	| "ls"
-	| "outline"
-	| "fetch";
+// tool name
+
+export type ToolName = BuiltinToolName;
+
+// tools options
 
 export interface ToolsOptions {
 	files?: FileReadTracker;
@@ -49,78 +86,94 @@ export interface ToolsOptions {
 	outline?: OutlineToolOptions;
 }
 
-// Tool groups
-const CODING_TOOL_NAMES: ToolName[] = ["read", "bash", "edit", "write"];
+// CONSTANTS -------------------------------------------------------------------
 
-const READ_ONLY_TOOL_NAMES: ToolName[] = ["read", "grep", "find", "ls", "outline", "fetch"];
+const CODING_TOOL_NAMES = codingToolNames() as ToolName[];
 
-const ALL_TOOL_NAMES: ToolName[] = [
-	"read",
-	"bash",
-	"powershell",
-	"edit",
-	"write",
-	"grep",
-	"find",
-	"ls",
-	"outline",
-	"fetch",
-];
+const READ_ONLY_TOOL_NAMES = readOnlyToolNames() as ToolName[];
+
+const ALL_TOOL_NAMES = builtinToolNames() as ToolName[];
 
 export const allToolNames: Set<ToolName> = new Set(ALL_TOOL_NAMES);
 
+// FACTORIES -------------------------------------------------------------------
+
 type DefinitionFn = (cwd: string, options?: ToolsOptions) => ToolDef;
 
+// tool fn
+
 type ToolFn = (cwd: string, options?: ToolsOptions) => Tool;
+
+// factories
 
 interface Factories {
 	definition: DefinitionFn;
 	tool: ToolFn;
 }
 
-function withTracker<T>(options: T | undefined, tracker: FileReadTracker | undefined): T {
+// with tracker
+
+function withTracker<T>(
+	options: T | undefined,
+	tracker: FileReadTracker | undefined,
+): T {
 	return { ...(options as T), tracker } as T;
 }
+
+// read options
 
 function readOptions(options?: ToolsOptions): ReadToolOptions {
 	return withTracker(options?.read, options?.files);
 }
 
+// edit options
+
 function editOptions(options?: ToolsOptions): EditToolOptions {
 	return withTracker(options?.edit, options?.files);
 }
+
+// write options
 
 function writeOptions(options?: ToolsOptions): WriteToolOptions {
 	return withTracker(options?.write, options?.files);
 }
 
+// REGISTRY --------------------------------------------------------------------
+
 const factories: Record<ToolName, Factories> = {
 	read: {
-		definition: (cwd, options) => createReadToolDefinition(cwd, readOptions(options)),
+		definition: (cwd, options) =>
+			createReadToolDefinition(cwd, readOptions(options)),
 		tool: (cwd, options) => createReadTool(cwd, readOptions(options)),
 	},
 	bash: {
-		definition: (cwd, options) => createBashToolDefinition(cwd, options?.bash),
+		definition: (cwd, options) =>
+			createBashToolDefinition(cwd, options?.bash),
 		tool: (cwd, options) => createBashTool(cwd, options?.bash),
 	},
 	powershell: {
-		definition: (cwd, options) => createPowerShellToolDefinition(cwd, options?.powershell),
+		definition: (cwd, options) =>
+			createPowerShellToolDefinition(cwd, options?.powershell),
 		tool: (cwd, options) => createPowerShellTool(cwd, options?.powershell),
 	},
 	edit: {
-		definition: (cwd, options) => createEditToolDefinition(cwd, editOptions(options)),
+		definition: (cwd, options) =>
+			createEditToolDefinition(cwd, editOptions(options)),
 		tool: (cwd, options) => createEditTool(cwd, editOptions(options)),
 	},
 	write: {
-		definition: (cwd, options) => createWriteToolDefinition(cwd, writeOptions(options)),
+		definition: (cwd, options) =>
+			createWriteToolDefinition(cwd, writeOptions(options)),
 		tool: (cwd, options) => createWriteTool(cwd, writeOptions(options)),
 	},
 	grep: {
-		definition: (cwd, options) => createGrepToolDefinition(cwd, options?.grep),
+		definition: (cwd, options) =>
+			createGrepToolDefinition(cwd, options?.grep),
 		tool: (cwd, options) => createGrepTool(cwd, options?.grep),
 	},
 	find: {
-		definition: (cwd, options) => createFindToolDefinition(cwd, options?.find),
+		definition: (cwd, options) =>
+			createFindToolDefinition(cwd, options?.find),
 		tool: (cwd, options) => createFindTool(cwd, options?.find),
 	},
 	ls: {
@@ -128,7 +181,8 @@ const factories: Record<ToolName, Factories> = {
 		tool: (cwd, options) => createLsTool(cwd, options?.ls),
 	},
 	outline: {
-		definition: (cwd, options) => createOutlineToolDefinition(cwd, options?.outline),
+		definition: (cwd, options) =>
+			createOutlineToolDefinition(cwd, options?.outline),
 		tool: (cwd, options) => createOutlineTool(cwd, options?.outline),
 	},
 	fetch: {
@@ -137,6 +191,8 @@ const factories: Record<ToolName, Factories> = {
 	},
 };
 
+// HELPERS ---------------------------------------------------------------------
+
 function pick(toolName: ToolName): Factories {
 	const entry = factories[toolName];
 	if (!entry) throw new Error(`Unknown tool ${toolName}`);
@@ -144,9 +200,17 @@ function pick(toolName: ToolName): Factories {
 	return entry;
 }
 
-function buildTools(names: ToolName[], cwd: string, options?: ToolsOptions): Tool[] {
+// BUILD -----------------------------------------------------------------------
+
+function buildTools(
+	names: ToolName[],
+	cwd: string,
+	options?: ToolsOptions,
+): Tool[] {
 	return names.map((name) => pick(name).tool(cwd, options));
 }
+
+// build record
 
 function buildRecord<T>(
 	names: ToolName[],
@@ -160,6 +224,8 @@ function buildRecord<T>(
 	return record;
 }
 
+// FACTORIES -------------------------------------------------------------------
+
 export function createAllToolDefinitions(
 	cwd: string,
 	options?: ToolsOptions,
@@ -169,22 +235,30 @@ export function createAllToolDefinitions(
 	);
 }
 
+// coding tools
+
 export function createCodingTools(cwd: string, options?: ToolsOptions): Tool[] {
 	return buildTools(CODING_TOOL_NAMES, cwd, options);
 }
 
-export function createReadOnlyTools(cwd: string, options?: ToolsOptions): Tool[] {
+// only tools
+
+export function createReadOnlyTools(
+	cwd: string,
+	options?: ToolsOptions,
+): Tool[] {
 	return buildTools(READ_ONLY_TOOL_NAMES, cwd, options);
 }
 
-export function createAllTools(cwd: string, options?: ToolsOptions): Record<ToolName, Tool> {
+// all tools
+
+export function createAllTools(
+	cwd: string,
+	options?: ToolsOptions,
+): Record<ToolName, Tool> {
 	return buildRecord(ALL_TOOL_NAMES, cwd, options, (name, dir, opts) =>
 		pick(name).tool(dir, opts),
 	);
-}
-
-export function createTool(toolName: ToolName, cwd: string, options?: ToolsOptions): Tool {
-	return pick(toolName).tool(cwd, options);
 }
 
 export {
