@@ -1,4 +1,11 @@
-import { type Color, colorToOkhsl, mixColors, okhslColor } from "@huranth/gama-tui";
+// HAND COLORS -----------------------------------------------------------------
+
+import {
+	type Color,
+	colorToOkhsl,
+	mixColors,
+	okhslColor,
+} from "@huranth/gama-tui";
 import { type ThemeColor, theme } from "../theme/theme.ts";
 
 const STATUS_LIGHTNESS = { dark: 0.7, light: 0.46 };
@@ -11,10 +18,20 @@ const SPOTLIGHT_RADIUS_Y = 2.4;
 
 const SPOTLIGHT_STRENGTH = 0.3;
 
+const SPOTLIGHT_FALLOFF = 1.5;
+
+// HELPERS ---------------------------------------------------------------------
+
 function statusColor(color: ThemeColor): Color {
 	const { h, s } = colorToOkhsl(theme.colors[color]);
-	return okhslColor(h, Math.max(s, STATUS_MIN_SATURATION), STATUS_LIGHTNESS[theme.appearance]);
+	return okhslColor(
+		h,
+		Math.max(s, STATUS_MIN_SATURATION),
+		STATUS_LIGHTNESS[theme.appearance],
+	);
 }
+
+// kind color
 
 export function handKindColor(kind: string | undefined): ThemeColor {
 	switch (kind) {
@@ -33,7 +50,11 @@ export function handKindColor(kind: string | undefined): ThemeColor {
 	}
 }
 
-export function handSpotlightColor(status: string | undefined): Color | undefined {
+// spotlight color
+
+export function handSpotlightColor(
+	status: string | undefined,
+): Color | undefined {
 	switch (status) {
 		case "running":
 			return statusColor("success");
@@ -43,6 +64,8 @@ export function handSpotlightColor(status: string | undefined): Color | undefine
 			return undefined;
 	}
 }
+
+// spotlight bg
 
 export function handSpotlightBg(
 	base: Color,
@@ -56,10 +79,19 @@ export function handSpotlightBg(
 	const distance = Math.sqrt(dx * dx + dy * dy);
 	const falloff = Math.max(0, 1 - distance);
 	if (falloff <= 0) return base;
-	return mixColors(base, accent, SPOTLIGHT_STRENGTH * falloff ** 1.5, "srgb");
+	return mixColors(
+		base,
+		accent,
+		SPOTLIGHT_STRENGTH * falloff ** SPOTLIGHT_FALLOFF,
+		"srgb",
+	);
 }
 
-export function handStatusColor(status: string | undefined): ThemeColor | Color {
+// status color
+
+export function handStatusColor(
+	status: string | undefined,
+): ThemeColor | Color {
 	switch (status) {
 		case "running":
 			return statusColor("success");
@@ -74,7 +106,14 @@ export function handStatusColor(status: string | undefined): ThemeColor | Color 
 	}
 }
 
-export function handStatusPaint(status: string | undefined, text: string): string {
+// status paint
+
+export function handStatusPaint(
+	status: string | undefined,
+	text: string,
+): string {
 	const color = handStatusColor(status);
-	return typeof color === "string" ? theme.fg(color, text) : theme.style(text, { fg: color });
+	return typeof color === "string"
+		? theme.fg(color, text)
+		: theme.style(text, { fg: color });
 }

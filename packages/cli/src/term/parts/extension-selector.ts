@@ -1,8 +1,18 @@
-import { Container, getKeybindings, Spacer, Text, type TUI } from "@huranth/gama-tui";
+// EXTENSION SELECTOR ----------------------------------------------------------
+
+import {
+	Container,
+	getKeybindings,
+	Spacer,
+	Text,
+	type TUI,
+} from "@huranth/gama-tui";
 import { theme } from "../theme/theme.ts";
 import { CountdownTimer } from "./countdown-timer.ts";
 import { DynamicBorder } from "./dynamic-border.ts";
 import { keyHint, rawKeyHint } from "./keybinding-hints.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 export interface ExtensionSelectorOptions {
 	tui?: TUI;
@@ -10,6 +20,8 @@ export interface ExtensionSelectorOptions {
 	onToggleToolsExpanded?: () => void;
 	description?: string;
 }
+
+// SELECTOR --------------------------------------------------------------------
 
 export class ExtensionSelectorComponent extends Container {
 	private options: string[];
@@ -53,7 +65,9 @@ export class ExtensionSelectorComponent extends Container {
 				opts.timeout,
 				opts.tui,
 				(s) =>
-					this.titleText.setText(theme.fg("accent", theme.bold(`${this.baseTitle} (${s}s)`))),
+					this.titleText.setText(
+						theme.fg("accent", theme.bold(`${this.baseTitle} (${s}s)`)),
+					),
 				() => this.onCancelCallback(),
 			);
 		}
@@ -78,6 +92,8 @@ export class ExtensionSelectorComponent extends Container {
 		this.updateList();
 	}
 
+	// writer ---------------------------------------------------------------------
+
 	private updateList(): void {
 		this.listContainer.clear();
 
@@ -91,6 +107,8 @@ export class ExtensionSelectorComponent extends Container {
 		}
 	}
 
+	// helpers --------------------------------------------------------------------
+
 	handleInput(keyData: string): void {
 		const kb = getKeybindings();
 
@@ -100,9 +118,15 @@ export class ExtensionSelectorComponent extends Container {
 			this.selectedIndex = Math.max(0, this.selectedIndex - 1);
 			this.updateList();
 		} else if (kb.matches(keyData, "tui.select.down") || keyData === "j") {
-			this.selectedIndex = Math.min(this.options.length - 1, this.selectedIndex + 1);
+			this.selectedIndex = Math.min(
+				this.options.length - 1,
+				this.selectedIndex + 1,
+			);
 			this.updateList();
-		} else if (kb.matches(keyData, "tui.select.confirm") || keyData === "\n") {
+		} else if (
+			kb.matches(keyData, "tui.select.confirm") ||
+			keyData === "\n"
+		) {
 			const selected = this.options[this.selectedIndex];
 			if (selected) this.onSelectCallback(selected);
 		} else if (kb.matches(keyData, "tui.select.cancel")) {

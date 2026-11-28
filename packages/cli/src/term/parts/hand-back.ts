@@ -1,3 +1,5 @@
+// HAND BACK -------------------------------------------------------------------
+
 import {
 	Container,
 	padLine,
@@ -14,6 +16,8 @@ const BACK_CARD_HEIGHT = 3;
 
 const BACK_LABEL = "Back";
 
+// back component
+
 export class HandBackComponent extends Container {
 	private readonly onBack: () => void;
 
@@ -22,10 +26,17 @@ export class HandBackComponent extends Container {
 		this.onBack = onBack;
 	}
 
-	override handleMouse(event: TuiMouseEvent): ReturnType<Container["handleMouse"]> {
+	override handleMouse(
+		event: TuiMouseEvent,
+	): ReturnType<Container["handleMouse"]> {
 		if (event.type !== "click" || event.button !== "left") return undefined;
 		const width = Math.min(BACK_CARD_WIDTH, event.width);
-		if (event.x < 0 || event.x >= width || event.y < 0 || event.y >= BACK_CARD_HEIGHT) {
+		if (
+			event.x < 0 ||
+			event.x >= width ||
+			event.y < 0 ||
+			event.y >= BACK_CARD_HEIGHT
+		) {
 			return undefined;
 		}
 		this.onBack();
@@ -55,6 +66,10 @@ export class HandBackComponent extends Container {
 		const blank = fillHandLine("", cardWidth, "selectedBg");
 		const textLine = fillHandLine(text, cardWidth, "selectedBg");
 
-		return [padLine(blank, width), padLine(textLine, width), padLine(blank, width)];
+		return [
+			padLine(blank, width),
+			padLine(textLine, width),
+			padLine(blank, width),
+		];
 	}
 }

@@ -1,22 +1,34 @@
+// FOOTER ----------------------------------------------------------------------
+
+import { createEmptyUsage } from "@huranth/gama-ai";
 import type { Usage } from "@huranth/gama-ai/compat";
-import { type Component, padLine, truncateToWidth, visibleWidth } from "@huranth/gama-tui";
+import {
+	type Component,
+	padLine,
+	truncateToWidth,
+	visibleWidth,
+} from "@huranth/gama-tui";
 import type { CacheSnapshot } from "../../core/cache/index.ts";
 import { formatMoney, formatPercent, hitTone } from "../../core/cache/view.ts";
 import { reasoningLevelName } from "../../core/defaults.ts";
 import { areExperimentalFeaturesEnabled } from "../../core/experimental.ts";
-import type { ContextUsage } from "../../core/ext/types.ts";
 import type { ReadonlyFooterDataProvider } from "../../core/footer-data-provider.ts";
 import type { RunSession } from "../../core/session/session.ts";
-import { addUsageToTotals, createUsageTotals, type UsageTotals } from "../../core/usage.ts";
-import { ANSI_RESET, theme } from "../theme/theme.ts";
+import {
+	addUsageToTotals,
+	createUsageTotals,
+	type UsageTotals,
+} from "../../core/usage.ts";
+import { theme } from "../theme/theme.ts";
+import { chip } from "./chip.ts";
 
-const CTX_WARN = 70;
-
-const CTX_ERROR = 90;
+// CONSTANTS -------------------------------------------------------------------
 
 const MIN_PADDING = 2;
 
 const CHIP_BG = "userMessageBg";
+
+// TYPES -----------------------------------------------------------------------
 
 interface StreamingUsage {
 	usage?: Usage;
@@ -24,6 +36,8 @@ interface StreamingUsage {
 	baseEntryCount: number;
 	seed: Usage;
 }
+
+// session stats
 
 interface SessionStats {
 	session: RunSession;
@@ -34,8 +48,9 @@ interface SessionStats {
 	streaming?: StreamingUsage;
 	usageTotals: UsageTotals;
 	cache: CacheSnapshot;
-	contextUsage?: ContextUsage;
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 function sanitizeStatusText(text: string): string {
 	return text
@@ -43,6 +58,8 @@ function sanitizeStatusText(text: string): string {
 		.replace(/ +/g, " ")
 		.trim();
 }
+
+// FORMATTING ------------------------------------------------------------------
 
 export function formatTokens(count: number): string {
 	if (count < 1000) return count.toString();
@@ -52,6 +69,8 @@ export function formatTokens(count: number): string {
 	return `${Math.round(count / 1000000)}M`;
 }
 
+// for footer
+
 export function formatCwdForFooter(cwd: string): string {
 	const normalized = cwd.replace(/\\/g, "/").replace(/\/+$/, "");
 	const index = normalized.lastIndexOf("/");
@@ -59,16 +78,7 @@ export function formatCwdForFooter(cwd: string): string {
 	return normalized.slice(index + 1) || normalized;
 }
 
-function zeroUsage(): Usage {
-	return {
-		input: 0,
-		output: 0,
-		cacheRead: 0,
-		cacheWrite: 0,
-		totalTokens: 0,
-		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-	};
-}
+// blend usage
 
 function blendUsage(streaming: StreamingUsage): Usage {
 	const real = streaming.usage;
@@ -85,8 +95,9 @@ function blendUsage(streaming: StreamingUsage): Usage {
 	};
 }
 
+// DISPLAY ---------------------------------------------------------------------
+
 export class FooterComponent implements Component {
-	private autoCompactEnabled = true;
 	private session: RunSession;
 	private footerData: ReadonlyFooterDataProvider;
 	private sessionStats?: SessionStats;
@@ -97,12 +108,10 @@ export class FooterComponent implements Component {
 		this.footerData = footerData;
 	}
 
+	// writer ---------------------------------------------------------------------
+
 	setSession(session: RunSession): void {
 		this.session = session;
-	}
-
-	setAutoCompactEnabled(enabled: boolean): void {
-		this.autoCompactEnabled = enabled;
 	}
 
 	setStreamingUsage(usage?: Usage, estimatedOutputTokens = 0): void {
@@ -127,6 +136,8 @@ export class FooterComponent implements Component {
 
 	dispose(): void {}
 
+	// reader ---------------------------------------------------------------------
+
 	private getLastRequestUsage(): Usage {
 		const entries = this.session.sessionManager.getEntries();
 
@@ -146,8 +157,12 @@ export class FooterComponent implements Component {
 			if (entry.type === "usage") return entry.usage;
 		}
 
-		return zeroUsage();
+		return createEmptyUsage();
 	}
+
+	// ----------------------------------------------------------------------------
+	// READERS
+	// ----------------------------------------------------------------------------
 
 	private getSessionStats(): SessionStats {
 		const sessionManager = this.session.sessionManager;
@@ -156,7 +171,9 @@ export class FooterComponent implements Component {
 		const leafId = sessionManager.getLeafId();
 		const limitsModel = this.session.routedModel?.model ?? this.session.model;
 		const streaming =
-			this.streaming && this.streaming.baseEntryCount < entryCount ? undefined : this.streaming;
+			this.streaming && this.streaming.baseEntryCount < entryCount
+				? undefined
+				: this.streaming;
 		const cached = this.sessionStats;
 
 		if (
@@ -176,7 +193,10 @@ export class FooterComponent implements Component {
 		for (const entry of sessionManager.getEntries()) {
 			if (entry.type === "usage") {
 				addUsageToTotals(usageTotals, entry.usage);
-			} else if (entry.type === "message" && entry.message.role === "assistant") {
+			} else if (
+				entry.type === "message" &&
+				entry.message.role === "assistant"
+			) {
 				addUsageToTotals(usageTotals, entry.message.usage);
 			} else if (
 				entry.type === "message" &&
@@ -203,13 +223,12 @@ export class FooterComponent implements Component {
 			streaming,
 			usageTotals,
 			cache: this.session.cacheSnapshot(),
-			contextUsage: this.session.getContextUsage(),
 		};
 		return this.sessionStats;
 	}
 
 	render(width: number): string[] {
-		const { usageTotals, cache, contextUsage } = this.getSessionStats();
+		const { usageTotals, cache } = this.getSessionStats();
 		const dim = (text: string) => theme.fg("dim", text);
 
 		const hitValue =
@@ -218,20 +237,14 @@ export class FooterComponent implements Component {
 				: theme.fg(hitTone(cache.latest), formatPercent(cache.latest));
 		const costSegment = theme.fg("muted", formatMoney(usageTotals.cost));
 
-		// Context chip
-		const percent = contextUsage?.percent;
-		const hot = percent !== null && percent !== undefined && percent > CTX_WARN;
-		const auto = this.autoCompactEnabled ? " auto" : "";
-		const contextChip = hot
-			? theme.fg(percent > CTX_ERROR ? "error" : "warning", `ctx ${percent.toFixed(0)}%${auto}`)
+		const experimental = areExperimentalFeaturesEnabled()
+			? theme.fg("warning", "xp")
 			: undefined;
-		const experimental = areExperimentalFeaturesEnabled() ? theme.fg("warning", "xp") : undefined;
 		const rightSide = this.modelLabel();
 
 		const buildLeft = (options: { cost: boolean }) => {
 			const stats = options.cost ? `${hitValue}  ${costSegment}` : hitValue;
-			let left = `${dim("cache")} ${this.chip(stats)}`;
-			if (contextChip) left += `  ${contextChip}`;
+			let left = `${dim("cache")} ${chip(stats, CHIP_BG)}`;
 			if (experimental) left += `  ${experimental}`;
 			return left;
 		};
@@ -252,8 +265,13 @@ export class FooterComponent implements Component {
 
 		if (availableForRight > 0) {
 			const visibleRight = truncateToWidth(rightSide, availableForRight, "");
-			const gap = Math.max(0, width - statsLeftWidth - visibleWidth(visibleRight));
-			statsLine = padLine(statsLeft, statsLeftWidth + gap) + theme.fg("muted", visibleRight);
+			const gap = Math.max(
+				0,
+				width - statsLeftWidth - visibleWidth(visibleRight),
+			);
+			statsLine =
+				padLine(statsLeft, statsLeftWidth + gap) +
+				theme.fg("muted", visibleRight);
 		}
 
 		const lines = [statsLine];
@@ -270,23 +288,18 @@ export class FooterComponent implements Component {
 		return lines;
 	}
 
-	private chip(content: string): string {
-		const bgAnsi = theme.getBgAnsi(CHIP_BG);
-		return theme.bg(CHIP_BG, ` ${content.split(ANSI_RESET).join(`${ANSI_RESET}${bgAnsi}`)} `);
-	}
-
 	private modelLabel(): string {
 		const state = this.session.state;
 		const model = state.model;
-		const modelName = model && model.api !== "unknown" ? model.id : "no-model";
-		// Keep level
+		const modelName =
+			model && model.api !== "unknown" ? model.id : "no-model";
 		const thinkingLevel = state.thinkingLevel || "off";
-		let label = `${modelName} ${this.chip(reasoningLevelName(thinkingLevel))}`;
+		let label = `${modelName} ${chip(reasoningLevelName(thinkingLevel), CHIP_BG)}`;
 
 		const routed = this.session.routedModel;
 		if (routed) {
 			const level = routed.thinkingLevel
-				? ` ${this.chip(reasoningLevelName(routed.thinkingLevel))}`
+				? ` ${chip(reasoningLevelName(routed.thinkingLevel), CHIP_BG)}`
 				: "";
 			label += ` on ${routed.model.id}${level}`;
 		}

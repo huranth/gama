@@ -1,9 +1,21 @@
+// CUSTOM MESSAGE --------------------------------------------------------------
+
 import type { TextContent } from "@huranth/gama-ai";
 import type { Component } from "@huranth/gama-tui";
-import { Box, Container, Markdown, type MarkdownTheme, Spacer, Text } from "@huranth/gama-tui";
+import {
+	Box,
+	Container,
+	Markdown,
+	type MarkdownTheme,
+	Spacer,
+	Text,
+} from "@huranth/gama-tui";
 import type { MessageRenderer } from "../../core/ext/types.ts";
 import type { CustomMessage } from "../../core/msg.ts";
 import { getMarkdownTheme, theme } from "../theme/theme.ts";
+import { rendererErrorBox } from "./render-error.ts";
+
+// MESSAGE ---------------------------------------------------------------------
 
 export class CustomMessageComponent extends Container {
 	private message: CustomMessage<unknown>;
@@ -33,6 +45,8 @@ export class CustomMessageComponent extends Container {
 		this.rebuild();
 	}
 
+	// writer ---------------------------------------------------------------------
+
 	setExpanded(expanded: boolean): void {
 		if (this.expanded === expanded) {
 			return;
@@ -48,6 +62,8 @@ export class CustomMessageComponent extends Container {
 			this.rebuild();
 		}
 	}
+
+	// helpers --------------------------------------------------------------------
 
 	override invalidate(): void {
 		super.invalidate();
@@ -81,8 +97,8 @@ export class CustomMessageComponent extends Container {
 				{ expanded: this.expanded, outputPad: this.outputPad },
 				theme,
 			);
-		} catch {
-			return undefined;
+		} catch (error) {
+			return rendererErrorBox(this.message.customType, error);
 		}
 	}
 
@@ -90,7 +106,10 @@ export class CustomMessageComponent extends Container {
 		this.addChild(this.box);
 		this.box.clear();
 
-		const label = theme.fg("customMessageLabel", theme.bold(`[${this.message.customType}]`));
+		const label = theme.fg(
+			"customMessageLabel",
+			theme.bold(`[${this.message.customType}]`),
+		);
 
 		this.box.addChild(new Text(label, 0, 0));
 		this.box.addChild(new Spacer(1));

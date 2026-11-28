@@ -1,6 +1,14 @@
-import type { Component, TUI } from "@huranth/gama-tui";
-import { parseColor } from "@huranth/gama-tui";
+// GAMA ASCII ------------------------------------------------------------------
+
+import {
+	type Color,
+	type Component,
+	mixColors,
+	type TUI,
+} from "@huranth/gama-tui";
 import { ANSI_NO_BACKGROUND, theme } from "../theme/theme.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const GAMA_MARK_ROWS = [
 	" ▄███████████",
@@ -21,17 +29,29 @@ export const GAMA_ASCII_SKY_ROWS = 4;
 
 export const GAMA_BAND_ROWS = 2;
 
+// GEOMETRY --------------------------------------------------------------------
+
 export const GAMA_ASCII_ROWS = GAMA_MARK_ROWS;
 
 export const GAMA_ASCII_HEIGHT = GAMA_ASCII_ROWS.length;
 
 export const GAMA_ASCII_TOTAL_ROWS = GAMA_ASCII_SKY_ROWS + GAMA_ASCII_HEIGHT;
 
-export const GAMA_ASCII_WIDTH = Math.max(0, ...GAMA_ASCII_ROWS.map((row) => [...row].length));
+export const GAMA_ASCII_WIDTH = Math.max(
+	0,
+	...GAMA_ASCII_ROWS.map((row) => [...row].length),
+);
 
-export const GAMA_BAND_HEX = ["#4B5263", "#5E6577", "#767E93", "#9298AD", "#B6BBC9", "#E4E7EE"];
+const GAMA_BAND_STEPS = [0, 0.2, 0.4, 0.6, 0.8, 1] as const;
 
-const GAMA_BAND_COLORS = GAMA_BAND_HEX.map((hex) => parseColor(hex));
+export const GAMA_BAND_COUNT = GAMA_BAND_STEPS.length;
+
+// band colors
+
+export function gamaBandColors(): Color[] {
+	const { dim, text } = theme.colors;
+	return GAMA_BAND_STEPS.map((amount) => mixColors(dim, text, amount));
+}
 
 const INTERVAL_MS = 60;
 
@@ -41,30 +61,43 @@ const DROP_STAGGER = DROP_TICKS;
 
 const DROP_HEIGHT = GAMA_ASCII_TOTAL_ROWS;
 
-const SWEEP_SPAN = GAMA_ASCII_WIDTH + 12;
+const SWEEP_MARGIN = 12;
 
-const DROP_END = (GAMA_BAND_HEX.length - 1) * DROP_STAGGER + DROP_TICKS;
+const SWEEP_LEAD = 6;
+
+const SWEEP_SPAN = GAMA_ASCII_WIDTH + SWEEP_MARGIN;
+
+const DROP_END = (GAMA_BAND_COUNT - 1) * DROP_STAGGER + DROP_TICKS;
 
 const OUTRO_TICKS = 5;
 
 const OUTRO_STAGGER = 3;
 
-const OUTRO_TOTAL = (GAMA_BAND_HEX.length - 1) * OUTRO_STAGGER + OUTRO_TICKS;
+const OUTRO_TOTAL = (GAMA_BAND_COUNT - 1) * OUTRO_STAGGER + OUTRO_TICKS;
+
+// API -------------------------------------------------------------------------
 
 export function gamaAsciiBandOfRow(gridRow: number): number {
 	return Math.min(
-		GAMA_BAND_HEX.length - 1,
+		GAMA_BAND_COUNT - 1,
 		Math.floor((GAMA_ASCII_HEIGHT - 1 - gridRow) / GAMA_BAND_ROWS),
 	);
 }
 
+// band offset
+
 export function gamaAsciiBandOffset(band: number, tick: number): number {
-	const progress = Math.min(1, Math.max(0, (tick - band * DROP_STAGGER) / DROP_TICKS));
+	const progress = Math.min(
+		1,
+		Math.max(0, (tick - band * DROP_STAGGER) / DROP_TICKS),
+	);
 	if (progress >= 1) return 0;
 
 	const remaining = 1 - progress;
 	return -Math.round(DROP_HEIGHT * remaining * remaining);
 }
+
+// DISPLAY ---------------------------------------------------------------------
 
 export class GamaAsciiLogo implements Component {
 	private readonly ui: TUI;
@@ -81,6 +114,8 @@ export class GamaAsciiLogo implements Component {
 		this.ui = ui;
 		this.timer = setInterval(() => this.advance(), INTERVAL_MS);
 	}
+
+	// helpers --------------------------------------------------------------------
 
 	private advance(): void {
 		if (this.dismissing) {
@@ -112,7 +147,9 @@ export class GamaAsciiLogo implements Component {
 	beginDismiss(onDone?: () => void): void {
 		if (this.dismissing || this.dismissed) return;
 
-		this.startOffsets = GAMA_BAND_HEX.map((_, band) => this.courseOffset(band));
+		this.startOffsets = gamaBandColors().map((_, band) =>
+			this.courseOffset(band),
+		);
 		this.onDismissed = onDone;
 		this.dismissing = true;
 		this.outroTick = 0;
@@ -124,6 +161,8 @@ export class GamaAsciiLogo implements Component {
 		this.ui.requestRender();
 	}
 
+	// lifecycle ------------------------------------------------------------------
+
 	stop(): void {
 		if (this.timer) {
 			clearInterval(this.timer);
@@ -134,6 +173,8 @@ export class GamaAsciiLogo implements Component {
 	dispose(): void {
 		this.stop();
 	}
+
+	// guards ---------------------------------------------------------------------
 
 	get isSettled(): boolean {
 		return this.settled;
@@ -153,8 +194,11 @@ export class GamaAsciiLogo implements Component {
 			return gamaAsciiBandOffset(band, this.tick);
 		}
 		const start = this.startOffsets[band] ?? 0;
-		const bandTick = (GAMA_BAND_HEX.length - 1 - band) * OUTRO_STAGGER;
-		const progress = Math.min(1, Math.max(0, (this.outroTick - bandTick) / OUTRO_TICKS));
+		const bandTick = (GAMA_BAND_COUNT - 1 - band) * OUTRO_STAGGER;
+		const progress = Math.min(
+			1,
+			Math.max(0, (this.outroTick - bandTick) / OUTRO_TICKS),
+		);
 		if (progress >= 1) return -DROP_HEIGHT;
 
 		return Math.round(start + (-DROP_HEIGHT - start) * progress * progress);
@@ -164,23 +208,24 @@ export class GamaAsciiLogo implements Component {
 		const safeWidth = Math.max(0, Math.floor(width));
 		if (safeWidth < GAMA_ASCII_WIDTH) return [];
 
-		const centerPad = " ".repeat(Math.max(0, Math.floor((safeWidth - GAMA_ASCII_WIDTH) / 2)));
+		const centerPad = " ".repeat(
+			Math.max(0, Math.floor((safeWidth - GAMA_ASCII_WIDTH) / 2)),
+		);
+		const bandColors = gamaBandColors();
 		const dropping = !this.settled && this.tick < DROP_END;
 		const sweepTick = this.tick - DROP_END;
-		const band = this.settled || dropping ? Number.NaN : sweepTick - 6;
+		const band =
+			this.settled || dropping ? Number.NaN : sweepTick - SWEEP_LEAD;
 
-		// Reset background
-		const NO_BACKGROUND = ANSI_NO_BACKGROUND;
 		const lines: string[] = [];
 
 		for (let row = 0; row < GAMA_ASCII_TOTAL_ROWS; row++) {
 			let line = "";
-			// Grid row
 			const gridRow = row - GAMA_ASCII_SKY_ROWS;
 			for (let x = 0; x < GAMA_ASCII_WIDTH; x++) {
 				let cell = " ";
 				let course = -1;
-				for (let candidate = 0; candidate < GAMA_BAND_HEX.length; candidate++) {
+				for (let candidate = 0; candidate < GAMA_BAND_COUNT; candidate++) {
 					const offset = this.courseOffset(candidate);
 					const source = gridRow - offset;
 					if (
@@ -201,7 +246,7 @@ export class GamaAsciiLogo implements Component {
 					line += " ";
 					continue;
 				}
-				const courseColor = course === -1 ? undefined : GAMA_BAND_COLORS[course];
+				const courseColor = course === -1 ? undefined : bandColors[course];
 				const paint =
 					courseColor === undefined
 						? theme.fg("text", cell)
@@ -210,7 +255,9 @@ export class GamaAsciiLogo implements Component {
 				const highlighted = !Number.isNaN(band) && Math.abs(x - band) <= 1;
 				line += highlighted ? theme.fg("dim", cell) : paint;
 			}
-			lines.push(line.trim() === "" ? "" : NO_BACKGROUND + centerPad + line);
+			lines.push(
+				line.trim() === "" ? "" : ANSI_NO_BACKGROUND + centerPad + line,
+			);
 		}
 
 		return lines;

@@ -1,3 +1,5 @@
+// EXTENSION INPUT -------------------------------------------------------------
+
 import {
 	Container,
 	type Focusable,
@@ -11,12 +13,16 @@ import { theme } from "../theme/theme.ts";
 import { CountdownTimer } from "./countdown-timer.ts";
 import { DynamicBorder } from "./dynamic-border.ts";
 
+// input options
+
 export interface ExtensionInputOptions {
 	tui?: TUI;
 	timeout?: number;
 	initialValue?: string;
 	description?: string;
 }
+
+// INPUT -----------------------------------------------------------------------
 
 export class ExtensionInputComponent extends Container implements Focusable {
 	private input: Input;
@@ -38,7 +44,7 @@ export class ExtensionInputComponent extends Container implements Focusable {
 
 	constructor(
 		title: string,
-		_placeholder: string | undefined,
+		placeholder: string | undefined,
 		onSubmit: (value: string) => void,
 		onCancel: () => void,
 		opts?: ExtensionInputOptions,
@@ -64,12 +70,15 @@ export class ExtensionInputComponent extends Container implements Focusable {
 			this.countdown = new CountdownTimer(
 				opts.timeout,
 				opts.tui,
-				(s) => this.titleText.setText(theme.fg("accent", `${this.baseTitle} (${s}s)`)),
+				(s) =>
+					this.titleText.setText(
+						theme.fg("accent", `${this.baseTitle} (${s}s)`),
+					),
 				() => this.onCancelCallback(),
 			);
 		}
 
-		this.input = new Input();
+		this.input = new Input({ placeholder });
 		if (opts?.initialValue) this.input.setValue(opts.initialValue);
 		this.addChild(this.input);
 		this.addChild(new Spacer(1));

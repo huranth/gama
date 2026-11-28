@@ -1,3 +1,5 @@
+// EXTENSION EDITOR ------------------------------------------------------------
+
 import {
 	Container,
 	Editor,
@@ -9,14 +11,19 @@ import {
 	type TUI,
 } from "@huranth/gama-tui";
 import type { Keymap } from "../../core/hotkeys.ts";
+import { getDefaultExternalEditorCommand } from "../../core/settings.ts";
 import { editInExternalEditor } from "../editor.ts";
 import { getEditorTheme, theme } from "../theme/theme.ts";
 import { DynamicBorder } from "./dynamic-border.ts";
 import { keyHint } from "./keybinding-hints.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 export interface ExtensionEditorOptions extends EditorOptions {
 	description?: string;
 }
+
+// EDITOR ----------------------------------------------------------------------
 
 export class ExtensionEditorComponent extends Container implements Focusable {
 	private editor: Editor;
@@ -30,6 +37,8 @@ export class ExtensionEditorComponent extends Container implements Focusable {
 	get focused(): boolean {
 		return this._focused;
 	}
+
+	// helpers --------------------------------------------------------------------
 
 	set focused(value: boolean) {
 		this._focused = value;
@@ -51,10 +60,7 @@ export class ExtensionEditorComponent extends Container implements Focusable {
 		this.tui = tui;
 		this.keybindings = keybindings;
 		this.externalEditorCommand =
-			externalEditorCommand ||
-			process.env.VISUAL ||
-			process.env.EDITOR ||
-			(process.platform === "win32" ? "notepad" : "nano");
+			externalEditorCommand || getDefaultExternalEditorCommand();
 		this.onSubmitCallback = onSubmit;
 		this.onCancelCallback = onCancel;
 		const { description, ...editorOptions } = options ?? {};

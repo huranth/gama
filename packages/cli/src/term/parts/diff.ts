@@ -1,28 +1,54 @@
+// DIFF ------------------------------------------------------------------------
+
 import * as Diff from "diff";
+import { stripAnsi } from "../../utils/ansi.ts";
+import { sanitizeBinaryOutput } from "../../utils/shell.ts";
 import { theme } from "../theme/theme.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 export interface RenderDiffOptions {
 	filePath?: string;
 }
 
+// diff line
+
 type DiffLine = { lineNum: string; content: string };
 
+// GUARDS ----------------------------------------------------------------------
+
 function isDiffHeader(line: string): boolean {
-	return line.startsWith("--- ") || line.startsWith("+++ ") || line.startsWith("@@");
+	return (
+		line.startsWith("--- ") ||
+		line.startsWith("+++ ") ||
+		line.startsWith("@@")
+	);
 }
 
-function parseDiffLine(line: string): { prefix: string; lineNum: string; content: string } | null {
+// PARSE -----------------------------------------------------------------------
+
+function parseDiffLine(
+	line: string,
+): { prefix: string; lineNum: string; content: string } | null {
 	const match = line.match(/^([+-\s])(\s*\d*)\s(.*)$/);
 	if (!match) return null;
 
 	return { prefix: match[1]!, lineNum: match[2]!, content: match[3]! };
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function replaceTabs(text: string): string {
 	return text.replace(/\t/g, "   ");
 }
 
-function takeDiffLines(lines: string[], start: number, prefix: string): [DiffLine[], number] {
+// diff lines
+
+function takeDiffLines(
+	lines: string[],
+	start: number,
+	prefix: string,
+): [DiffLine[], number] {
 	const collected: DiffLine[] = [];
 	let index = start;
 
@@ -37,14 +63,25 @@ function takeDiffLines(lines: string[], start: number, prefix: string): [DiffLin
 	return [collected, index];
 }
 
-function renderChangedBlock(removedLines: DiffLine[], addedLines: DiffLine[]): string[] {
+// RENDER ----------------------------------------------------------------------
+
+function renderChangedBlock(
+	removedLines: DiffLine[],
+	addedLines: DiffLine[],
+): string[] {
 	if (removedLines.length === 1 && addedLines.length === 1) {
 		const removed = removedLines[0]!;
 		const added = addedLines[0]!;
-		const intra = renderIntraLineDiff(replaceTabs(removed.content), replaceTabs(added.content));
+		const intra = renderIntraLineDiff(
+			replaceTabs(removed.content),
+			replaceTabs(added.content),
+		);
 
 		return [
-			theme.fg("toolDiffRemoved", `-${removed.lineNum} ${intra.removedLine}`),
+			theme.fg(
+				"toolDiffRemoved",
+				`-${removed.lineNum} ${intra.removedLine}`,
+			),
 			theme.fg("toolDiffAdded", `+${added.lineNum} ${intra.addedLine}`),
 		];
 	}
@@ -65,6 +102,8 @@ function renderChangedBlock(removedLines: DiffLine[], addedLines: DiffLine[]): s
 
 	return output;
 }
+
+// line diff
 
 function renderIntraLineDiff(
 	oldContent: string,
@@ -101,6 +140,8 @@ function renderIntraLineDiff(
 	return { removedLine, addedLine };
 }
 
+// append changed
+
 function appendChanged(
 	line: string,
 	value: string,
@@ -119,8 +160,13 @@ function appendChanged(
 	return { line: line + leadingWhitespace + highlighted, isFirst: false };
 }
 
-export function renderDiff(diffText: string, _options: RenderDiffOptions = {}): string {
-	const lines = diffText.split("\n");
+// render diff
+
+export function renderDiff(
+	diffText: string,
+	_options: RenderDiffOptions = {},
+): string {
+	const lines = sanitizeBinaryOutput(stripAnsi(diffText)).split("\n");
 	const result: string[] = [];
 	let index = 0;
 

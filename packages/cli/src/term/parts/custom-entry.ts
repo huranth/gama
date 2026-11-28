@@ -1,8 +1,13 @@
+// CUSTOM ENTRY ----------------------------------------------------------------
+
 import type { Component } from "@huranth/gama-tui";
-import { Box, Container, Spacer, Text } from "@huranth/gama-tui";
+import { Container, Spacer } from "@huranth/gama-tui";
 import type { EntryRenderer } from "../../core/ext/types.ts";
 import type { CustomEntry } from "../../core/sessions.ts";
 import { theme } from "../theme/theme.ts";
+import { rendererErrorBox } from "./render-error.ts";
+
+// entry component
 
 export class CustomEntryComponent extends Container {
 	private entry: CustomEntry<unknown>;
@@ -39,18 +44,13 @@ export class CustomEntryComponent extends Container {
 
 		let component: Component | undefined;
 		try {
-			component = this.renderer(this.entry, { expanded: this._expanded }, theme);
-		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
-			const box = new Box(1, 1, (text) => theme.bg("customMessageBg", text));
-			box.addChild(
-				new Text(
-					theme.fg("error", `[${this.entry.customType}] renderer failed: ${message}`),
-					0,
-					0,
-				),
+			component = this.renderer(
+				this.entry,
+				{ expanded: this._expanded },
+				theme,
 			);
-			component = box;
+		} catch (error) {
+			component = rendererErrorBox(this.entry.customType, error);
 		}
 
 		if (!component) {
