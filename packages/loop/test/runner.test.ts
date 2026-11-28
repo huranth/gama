@@ -1,3 +1,6 @@
+// RUNNER ----------------------------------------------------------------------
+
+import { fauxAssistantMessage } from "@huranth/gama-ai";
 import {
 	type AssistantMessage,
 	type AssistantMessageEvent,
@@ -18,6 +21,8 @@ import {
 	setDefaultStreamFn,
 } from "../src/index.ts";
 
+// test model
+
 function makeTestModel(id: string): Model<"openai-completions"> {
 	return {
 		id,
@@ -33,7 +38,12 @@ function makeTestModel(id: string): Model<"openai-completions"> {
 	};
 }
 
-class MockAssistantStream extends EventStream<AssistantMessageEvent, AssistantMessage> {
+// assistant stream
+
+class MockAssistantStream extends EventStream<
+	AssistantMessageEvent,
+	AssistantMessage
+> {
 	constructor() {
 		super(
 			(event) => event.type === "done" || event.type === "error",
@@ -46,31 +56,31 @@ class MockAssistantStream extends EventStream<AssistantMessageEvent, AssistantMe
 	}
 }
 
+// user message
+
 function createUserMessage(text: string): UserMessage {
 	return { role: "user", content: text, timestamp: Date.now() };
 }
 
+// assistant message
+
 function createAssistantMessage(text: string): AssistantMessage {
 	return {
-		role: "assistant",
-		content: [{ type: "text", text }],
+		...fauxAssistantMessage(text),
 		api: "openai-responses",
 		provider: "openai",
 		model: "mock",
-		usage: {
-			input: 0,
-			output: 0,
-			cacheRead: 0,
-			cacheWrite: 0,
-			totalTokens: 0,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-		},
-		stopReason: "stop",
-		timestamp: Date.now(),
 	};
 }
 
-type ToolCallContent = Extract<AssistantMessage["content"][number], { type: "toolCall" }>;
+// TYPES -----------------------------------------------------------------------
+
+type ToolCallContent = Extract<
+	AssistantMessage["content"][number],
+	{ type: "toolCall" }
+>;
+
+// create tool
 
 function createTool(name: string): AgentTool {
 	return {
@@ -78,11 +88,18 @@ function createTool(name: string): AgentTool {
 		label: name,
 		description: `${name} tool`,
 		parameters: Type.Object({}),
-		execute: async () => ({ content: [{ type: "text", text: name }], details: {} }),
+		execute: async () => ({
+			content: [{ type: "text", text: name }],
+			details: {},
+		}),
 	};
 }
 
-function createAssistantToolUseMessage(content: ToolCallContent[]): AssistantMessage {
+// tool message
+
+function createAssistantToolUseMessage(
+	content: ToolCallContent[],
+): AssistantMessage {
 	return {
 		role: "assistant",
 		content,
@@ -102,9 +119,13 @@ function createAssistantToolUseMessage(content: ToolCallContent[]): AssistantMes
 	};
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 const unusedStreamFunction: StreamFn = () => {
 	throw new Error("Unexpected stream call");
 };
+
+// create deferred
 
 function createDeferred(): {
 	promise: Promise<void>;
@@ -118,26 +139,29 @@ function createDeferred(): {
 }
 
 describe("Runner", () => {
-	it("uses the configured default when a legacy caller omits streamFn", async () => {
-		let calls = 0;
-		setDefaultStreamFn(() => {
-			calls++;
-			const stream = new MockAssistantStream();
-			queueMicrotask(() => {
-				const message = createAssistantMessage("fallback");
-				stream.push({ type: "done", reason: "stop", message });
+	it(
+		"uses the configured default when " + "a legacy caller omits streamFn",
+		async () => {
+			let calls = 0;
+			setDefaultStreamFn(() => {
+				calls++;
+				const stream = new MockAssistantStream();
+				queueMicrotask(() => {
+					const message = createAssistantMessage("fallback");
+					stream.push({ type: "done", reason: "stop", message });
+				});
+				return stream;
 			});
-			return stream;
-		});
 
-		try {
-			const agent = Reflect.construct(Runner, [{}]) as Runner;
-			await agent.prompt("Hello");
-			expect(calls).toBe(1);
-		} finally {
-			setDefaultStreamFn(undefined);
-		}
-	});
+			try {
+				const agent = Reflect.construct(Runner, [{}]) as Runner;
+				await agent.prompt("Hello");
+				expect(calls).toBe(1);
+			} finally {
+				setDefaultStreamFn(undefined);
+			}
+		},
+	);
 
 	it("create an agent instance with default state", () => {
 		const agent = new Runner({ streamFn: unusedStreamFunction });
@@ -165,7 +189,11 @@ describe("Runner", () => {
 		});
 
 		expect(agent.state.messages).toEqual([
-			{ role: "system", content: "You are a helpful assistant.", timestamp: 0 },
+			{
+				role: "system",
+				content: "You are a helpful assistant.",
+				timestamp: 0,
+			},
 		]);
 		expect(agent.state.model).toBe(customModel);
 		expect(agent.state.thinkingLevel).toBe("low");
@@ -177,7 +205,10 @@ describe("Runner", () => {
 			label: "Echo",
 			description: "Echo input",
 			parameters: Type.Object({}),
-			execute: async () => ({ content: [{ type: "text", text: "echo" }], details: {} }),
+			execute: async () => ({
+				content: [{ type: "text", text: "echo" }],
+				details: {},
+			}),
 		};
 		const agent = new Runner({
 			initialState: { systemPrompt: "You are helpful.", tools: [tool] },
@@ -186,64 +217,75 @@ describe("Runner", () => {
 
 		const initial = agent.state.messages[0];
 		expect(initial?.role).toBe("system");
-		if (initial?.role !== "system") throw new Error("expected initial system message");
+		if (initial?.role !== "system")
+			throw new Error("expected initial system message");
 		expect(initial.content).toBe("You are helpful.");
 		expect(initial.toolsAdded?.map((value) => value.name)).toEqual(["echo"]);
 	});
 
-	it("declares tool loadout changes to the model before the next request", async () => {
-		const first = createTool("first");
-		const second = createTool("second");
-		const requests: string[][] = [];
-		const agent = new Runner({
-			initialState: { systemPrompt: "You are helpful.", tools: [first] },
-			streamFn: (_model, context) => {
-				requests.push(
-					context.messages.flatMap((message) =>
-						message.role === "system"
-							? [
-									`+${(message.toolsAdded ?? []).map((tool) => tool.name).join(",")}`,
-									`-${(message.toolsRemoved ?? []).map((tool) => tool.name).join(",")}`,
-								]
-							: [],
-					),
-				);
-				const stream = new MockAssistantStream();
-				queueMicrotask(() => {
-					stream.push({
-						type: "done",
-						reason: "stop",
-						message: createAssistantMessage("done"),
+	it(
+		"declares tool loadout changes to " + "the model before the next request",
+		async () => {
+			const first = createTool("first");
+			const second = createTool("second");
+			const requests: string[][] = [];
+			const agent = new Runner({
+				initialState: { systemPrompt: "You are helpful.", tools: [first] },
+				streamFn: (_model, context) => {
+					requests.push(
+						context.messages.flatMap((message) =>
+							message.role === "system"
+								? [
+										`+${(message.toolsAdded ?? []).map((tool) => tool.name).join(",")}`,
+										`-${(message.toolsRemoved ?? []).map((tool) => tool.name).join(",")}`,
+									]
+								: [],
+						),
+					);
+					const stream = new MockAssistantStream();
+					queueMicrotask(() => {
+						stream.push({
+							type: "done",
+							reason: "stop",
+							message: createAssistantMessage("done"),
+						});
 					});
-				});
-				return stream;
-			},
-		});
+					return stream;
+				},
+			});
 
-		await agent.prompt("one");
-		agent.state.tools = [second];
-		await agent.prompt("two");
-		await agent.prompt("three");
+			await agent.prompt("one");
+			agent.state.tools = [second];
+			await agent.prompt("two");
+			await agent.prompt("three");
 
-		expect(requests).toEqual([
-			["+first", "-"],
-			["+first", "-", "+second", "-first"],
-			["+first", "-", "+second", "-first"],
-		]);
-		const update = agent.state.messages.find(
-			(message) => message.role === "system" && message.toolsRemoved,
-		);
-		expect(update).toEqual({
-			role: "system",
-			content: "",
-			toolsAdded: [{ name: "second", description: "second tool", parameters: Type.Object({}) }],
-			toolsRemoved: [{ name: "first" }],
-			timestamp: expect.any(Number),
-		});
-		const initial = agent.state.messages[0];
-		if (initial?.role !== "system") throw new Error("expected initial system message");
-		expect(initial.toolsAdded?.[0]).not.toHaveProperty("execute");
-	});
+			expect(requests).toEqual([
+				["+first", "-"],
+				["+first", "-", "+second", "-first"],
+				["+first", "-", "+second", "-first"],
+			]);
+			const update = agent.state.messages.find(
+				(message) => message.role === "system" && message.toolsRemoved,
+			);
+			expect(update).toEqual({
+				role: "system",
+				content: "",
+				toolsAdded: [
+					{
+						name: "second",
+						description: "second tool",
+						parameters: Type.Object({}),
+					},
+				],
+				toolsRemoved: [{ name: "first" }],
+				timestamp: expect.any(Number),
+			});
+			const initial = agent.state.messages[0];
+			if (initial?.role !== "system")
+				throw new Error("expected initial system message");
+			expect(initial.toolsAdded?.[0]).not.toHaveProperty("execute");
+		},
+	);
 
 	it("merges tool changes into a pending system message", async () => {
 		const tool: AgentTool = {
@@ -251,12 +293,17 @@ describe("Runner", () => {
 			label: "Echo",
 			description: "Echo input",
 			parameters: Type.Object({}),
-			execute: async () => ({ content: [{ type: "text", text: "echo" }], details: {} }),
+			execute: async () => ({
+				content: [{ type: "text", text: "echo" }],
+				details: {},
+			}),
 		};
 		const agent = new Runner({
 			initialState: { systemPrompt: "You are helpful." },
 			streamFn: (_model, context) => {
-				expect(context.messages.filter((message) => message.role === "system")).toHaveLength(2);
+				expect(
+					context.messages.filter((message) => message.role === "system"),
+				).toHaveLength(2);
 				const stream = new MockAssistantStream();
 				queueMicrotask(() => {
 					stream.push({
@@ -271,42 +318,10 @@ describe("Runner", () => {
 
 		agent.state.tools = [tool];
 		await agent.prompt([
-			{ role: "system", content: "", sections: { skills: "<skills>x</skills>" }, timestamp: 1 },
-			{ role: "user", content: "hi", timestamp: 2 },
-		]);
-
-		expect(agent.state.messages[1]).toEqual({
-			role: "system",
-			content: "",
-			sections: { skills: "<skills>x</skills>" },
-			toolsAdded: [{ name: "echo", description: "Echo input", parameters: Type.Object({}) }],
-			timestamp: 1,
-		});
-	});
-
-	it("rewrites pending tool declarations to match the executable set", async () => {
-		const agent = new Runner({
-			initialState: { systemPrompt: "You are helpful.", tools: [createTool("first")] },
-			streamFn: () => {
-				const stream = new MockAssistantStream();
-				queueMicrotask(() => {
-					stream.push({
-						type: "done",
-						reason: "stop",
-						message: createAssistantMessage("done"),
-					});
-				});
-				return stream;
-			},
-		});
-
-		await agent.prompt([
 			{
 				role: "system",
 				content: "",
-				sections: { note: "<note>x</note>" },
-				toolsAdded: [toToolDeclaration(createTool("second"))],
-				toolsRemoved: [{ name: "first" }],
+				sections: { skills: "<skills>x</skills>" },
 				timestamp: 1,
 			},
 			{ role: "user", content: "hi", timestamp: 2 },
@@ -315,13 +330,64 @@ describe("Runner", () => {
 		expect(agent.state.messages[1]).toEqual({
 			role: "system",
 			content: "",
-			sections: { note: "<note>x</note>" },
+			sections: { skills: "<skills>x</skills>" },
+			toolsAdded: [
+				{
+					name: "echo",
+					description: "Echo input",
+					parameters: Type.Object({}),
+				},
+			],
 			timestamp: 1,
 		});
-		expect(
-			getCurrentSystemMessage(agent.state.messages)?.toolsAdded?.map((tool) => tool.name),
-		).toEqual(["first"]);
 	});
+
+	it(
+		"rewrites pending tool declarations " + "to match the executable set",
+		async () => {
+			const agent = new Runner({
+				initialState: {
+					systemPrompt: "You are helpful.",
+					tools: [createTool("first")],
+				},
+				streamFn: () => {
+					const stream = new MockAssistantStream();
+					queueMicrotask(() => {
+						stream.push({
+							type: "done",
+							reason: "stop",
+							message: createAssistantMessage("done"),
+						});
+					});
+					return stream;
+				},
+			});
+
+			await agent.prompt([
+				{
+					role: "system",
+					content: "",
+					sections: { note: "<note>x</note>" },
+					toolsAdded: [toToolDeclaration(createTool("second"))],
+					toolsRemoved: [{ name: "first" }],
+					timestamp: 1,
+				},
+				{ role: "user", content: "hi", timestamp: 2 },
+			]);
+
+			expect(agent.state.messages[1]).toEqual({
+				role: "system",
+				content: "",
+				sections: { note: "<note>x</note>" },
+				timestamp: 1,
+			});
+			expect(
+				getCurrentSystemMessage(agent.state.messages)?.toolsAdded?.map(
+					(tool) => tool.name,
+				),
+			).toEqual(["first"]);
+		},
+	);
 
 	it("restores the transcript baseline when reset", () => {
 		const tool: AgentTool = {
@@ -329,7 +395,10 @@ describe("Runner", () => {
 			label: "Echo",
 			description: "Echo input",
 			parameters: Type.Object({}),
-			execute: async () => ({ content: [{ type: "text", text: "echo" }], details: {} }),
+			execute: async () => ({
+				content: [{ type: "text", text: "echo" }],
+				details: {},
+			}),
 		};
 		const agent = new Runner({
 			initialState: {
@@ -345,7 +414,8 @@ describe("Runner", () => {
 		expect(agent.state.messages).toHaveLength(1);
 		const initial = agent.state.messages[0];
 		expect(initial?.role).toBe("system");
-		if (initial?.role !== "system") throw new Error("expected initial system message");
+		if (initial?.role !== "system")
+			throw new Error("expected initial system message");
 		expect(initial.content).toBe("You are helpful.");
 		expect(initial.toolsAdded?.map((value) => value.name)).toEqual(["echo"]);
 	});
@@ -394,7 +464,8 @@ describe("Runner", () => {
 		]);
 		const lastMessage = agent.state.messages[agent.state.messages.length - 1];
 		expect(lastMessage?.role).toBe("assistant");
-		if (lastMessage?.role !== "assistant") throw new Error("Expected assistant message");
+		if (lastMessage?.role !== "assistant")
+			throw new Error("Expected assistant message");
 		expect(lastMessage.stopReason).toBe("error");
 		expect(lastMessage.errorMessage).toBe("provider exploded");
 		expect(lastMessage.content).toEqual([]);
@@ -429,7 +500,12 @@ describe("Runner", () => {
 									type: "done",
 									reason: "toolUse",
 									message: createAssistantToolUseMessage([
-										{ type: "toolCall", id: "call-1", name: "echo", arguments: {} },
+										{
+											type: "toolCall",
+											id: "call-1",
+											name: "echo",
+											arguments: {},
+										},
 									]),
 								}
 							: {
@@ -464,54 +540,76 @@ describe("Runner", () => {
 		}
 	});
 
-	it("fails orphaned tool calls from the current run when the run throws", async () => {
-		const agent = new Runner({
-			streamFn: () => {
-				throw new Error("provider exploded");
-			},
-		});
-		const turnEnds: Array<Extract<AgentEvent, { type: "turn_end" }>> = [];
-		agent.subscribe((event) => {
-			if (event.type === "turn_end") turnEnds.push(event);
-		});
+	it(
+		"fails orphaned tool calls from the " + "current run when the run throws",
+		async () => {
+			const agent = new Runner({
+				streamFn: () => {
+					throw new Error("provider exploded");
+				},
+			});
+			const turnEnds: Array<Extract<AgentEvent, { type: "turn_end" }>> = [];
+			agent.subscribe((event) => {
+				if (event.type === "turn_end") turnEnds.push(event);
+			});
 
-		await agent.prompt([
-			createAssistantToolUseMessage([
-				{ type: "toolCall", id: "call-orphan", name: "echo", arguments: {} },
-			]),
-		]);
+			await agent.prompt([
+				createAssistantToolUseMessage([
+					{
+						type: "toolCall",
+						id: "call-orphan",
+						name: "echo",
+						arguments: {},
+					},
+				]),
+			]);
 
-		const tail = agent.state.messages.slice(-2);
-		expect(tail[0]).toMatchObject({
-			role: "toolResult",
-			toolCallId: "call-orphan",
-			isError: true,
-		});
-		expect(tail[1]).toMatchObject({ role: "assistant", stopReason: "error" });
-		expect(turnEnds[0]?.toolResults).toMatchObject([
-			{ role: "toolResult", toolCallId: "call-orphan", isError: true },
-		]);
-	});
+			const tail = agent.state.messages.slice(-2);
+			expect(tail[0]).toMatchObject({
+				role: "toolResult",
+				toolCallId: "call-orphan",
+				isError: true,
+			});
+			expect(tail[1]).toMatchObject({
+				role: "assistant",
+				stopReason: "error",
+			});
+			expect(turnEnds[0]?.toolResults).toMatchObject([
+				{ role: "toolResult", toolCallId: "call-orphan", isError: true },
+			]);
+		},
+	);
 
-	it("leaves tool calls from an earlier run alone when a later run throws", async () => {
-		const agent = new Runner({
-			initialState: {
-				messages: [
-					createAssistantToolUseMessage([
-						{ type: "toolCall", id: "call-old", name: "echo", arguments: {} },
-					]),
-				],
-			},
-			streamFn: () => {
-				throw new Error("provider exploded");
-			},
-		});
+	it(
+		"leaves tool calls from an earlier " +
+			"run alone when a later run throws",
+		async () => {
+			const agent = new Runner({
+				initialState: {
+					messages: [
+						createAssistantToolUseMessage([
+							{
+								type: "toolCall",
+								id: "call-old",
+								name: "echo",
+								arguments: {},
+							},
+						]),
+					],
+				},
+				streamFn: () => {
+					throw new Error("provider exploded");
+				},
+			});
 
-		await agent.prompt("hello");
+			await agent.prompt("hello");
 
-		const toolResults = agent.state.messages.filter((message) => message.role === "toolResult");
-		expect(toolResults).toHaveLength(0);
-	});
+			const toolResults = agent.state.messages.filter(
+				(message) => message.role === "toolResult",
+			);
+			expect(toolResults).toHaveLength(0);
+		},
+	);
 
 	it("await async subscribers before prompt resolves", async () => {
 		const barrier = createDeferred();
@@ -519,7 +617,11 @@ describe("Runner", () => {
 			streamFn: () => {
 				const stream = new MockAssistantStream();
 				queueMicrotask(() => {
-					stream.push({ type: "done", reason: "stop", message: createAssistantMessage("ok") });
+					stream.push({
+						type: "done",
+						reason: "stop",
+						message: createAssistantMessage("ok"),
+					});
 				});
 				return stream;
 			},
@@ -557,14 +659,21 @@ describe("Runner", () => {
 			streamFn: () => {
 				const stream = new MockAssistantStream();
 				queueMicrotask(() => {
-					stream.push({ type: "done", reason: "stop", message: createAssistantMessage("ok") });
+					stream.push({
+						type: "done",
+						reason: "stop",
+						message: createAssistantMessage("ok"),
+					});
 				});
 				return stream;
 			},
 		});
 
 		agent.subscribe(async (event) => {
-			if (event.type === "message_end" && event.message.role === "assistant") {
+			if (
+				event.type === "message_end" &&
+				event.message.role === "assistant"
+			) {
 				await barrier.promise;
 			}
 		});
@@ -592,7 +701,10 @@ describe("Runner", () => {
 			streamFn: (_model, _context, options) => {
 				const stream = new MockAssistantStream();
 				queueMicrotask(() => {
-					stream.push({ type: "start", partial: createAssistantMessage("") });
+					stream.push({
+						type: "start",
+						partial: createAssistantMessage(""),
+					});
 					const checkAbort = () => {
 						if (options?.signal?.aborted) {
 							stream.push({
@@ -630,7 +742,9 @@ describe("Runner", () => {
 
 	it("ignore tool updates after the tool execution settles", async () => {
 		const toolSchema = Type.Object({});
-		let delayedUpdate: AgentToolUpdateCallback<{ status: string }> | undefined;
+		let delayedUpdate:
+			| AgentToolUpdateCallback<{ status: string }>
+			| undefined;
 		const events: AgentEvent[] = [];
 		const unhandledRejections: unknown[] = [];
 		const onUnhandledRejection = (error: unknown) => {
@@ -663,7 +777,12 @@ describe("Runner", () => {
 						type: "done",
 						reason: "toolUse",
 						message: createAssistantToolUseMessage([
-							{ type: "toolCall", id: "call-1", name: "delayed_tool", arguments: {} },
+							{
+								type: "toolCall",
+								id: "call-1",
+								name: "delayed_tool",
+								arguments: {},
+							},
 						]),
 					});
 				});
@@ -685,7 +804,9 @@ describe("Runner", () => {
 			});
 			await new Promise((resolve) => setTimeout(resolve, 0));
 
-			expect(events.filter((event) => event.type === "tool_execution_update")).toHaveLength(1);
+			expect(
+				events.filter((event) => event.type === "tool_execution_update"),
+			).toHaveLength(1);
 			expect(events).toHaveLength(eventCountAfterPrompt);
 			expect(unhandledRejections).toEqual([]);
 		} finally {
@@ -693,81 +814,101 @@ describe("Runner", () => {
 		}
 	});
 
-	it("ignores a settled parallel tool update while another tool runs", async () => {
-		const toolSchema = Type.Object({});
-		const slowStarted = createDeferred();
-		const settledToolEnded = createDeferred();
-		const releaseSlow = createDeferred();
-		let settledToolUpdate: AgentToolUpdateCallback<{ status: string }> | undefined;
-		const events: AgentEvent[] = [];
-		const settledTool: AgentTool<typeof toolSchema, { status: string }> = {
-			name: "settled_tool",
-			label: "Settled Tool",
-			description: "Captures progress callbacks",
-			parameters: toolSchema,
-			async execute(_toolCallId, _params, _signal, onUpdate) {
-				settledToolUpdate = onUpdate;
-				return {
-					content: [{ type: "text", text: "done" }],
-					details: { status: "done" },
-					terminate: true,
-				};
-			},
-		};
-		const slowTool: AgentTool<typeof toolSchema, { status: string }> = {
-			name: "slow_tool",
-			label: "Slow Tool",
-			description: "Keeps the agent run active",
-			parameters: toolSchema,
-			async execute() {
-				slowStarted.resolve();
-				await releaseSlow.promise;
-				return {
-					content: [{ type: "text", text: "done" }],
-					details: { status: "done" },
-					terminate: true,
-				};
-			},
-		};
-		const agent = new Runner({
-			initialState: { tools: [settledTool, slowTool] },
-			streamFn: () => {
-				const stream = new MockAssistantStream();
-				queueMicrotask(() => {
-					stream.push({
-						type: "done",
-						reason: "toolUse",
-						message: createAssistantToolUseMessage([
-							{ type: "toolCall", id: "call-1", name: "settled_tool", arguments: {} },
-							{ type: "toolCall", id: "call-2", name: "slow_tool", arguments: {} },
-						]),
+	it(
+		"ignores a settled parallel tool " + "update while another tool runs",
+		async () => {
+			const toolSchema = Type.Object({});
+			const slowStarted = createDeferred();
+			const settledToolEnded = createDeferred();
+			const releaseSlow = createDeferred();
+			let settledToolUpdate:
+				| AgentToolUpdateCallback<{ status: string }>
+				| undefined;
+			const events: AgentEvent[] = [];
+			const settledTool: AgentTool<typeof toolSchema, { status: string }> = {
+				name: "settled_tool",
+				label: "Settled Tool",
+				description: "Captures progress callbacks",
+				parameters: toolSchema,
+				async execute(_toolCallId, _params, _signal, onUpdate) {
+					settledToolUpdate = onUpdate;
+					return {
+						content: [{ type: "text", text: "done" }],
+						details: { status: "done" },
+						terminate: true,
+					};
+				},
+			};
+			const slowTool: AgentTool<typeof toolSchema, { status: string }> = {
+				name: "slow_tool",
+				label: "Slow Tool",
+				description: "Keeps the agent run active",
+				parameters: toolSchema,
+				async execute() {
+					slowStarted.resolve();
+					await releaseSlow.promise;
+					return {
+						content: [{ type: "text", text: "done" }],
+						details: { status: "done" },
+						terminate: true,
+					};
+				},
+			};
+			const agent = new Runner({
+				initialState: { tools: [settledTool, slowTool] },
+				streamFn: () => {
+					const stream = new MockAssistantStream();
+					queueMicrotask(() => {
+						stream.push({
+							type: "done",
+							reason: "toolUse",
+							message: createAssistantToolUseMessage([
+								{
+									type: "toolCall",
+									id: "call-1",
+									name: "settled_tool",
+									arguments: {},
+								},
+								{
+									type: "toolCall",
+									id: "call-2",
+									name: "slow_tool",
+									arguments: {},
+								},
+							]),
+						});
 					});
-				});
-				return stream;
-			},
-		});
-		agent.subscribe((event) => {
-			events.push(event);
-			if (event.type === "tool_execution_end" && event.toolCallId === "call-1") {
-				settledToolEnded.resolve();
-			}
-		});
+					return stream;
+				},
+			});
+			agent.subscribe((event) => {
+				events.push(event);
+				if (
+					event.type === "tool_execution_end" &&
+					event.toolCallId === "call-1"
+				) {
+					settledToolEnded.resolve();
+				}
+			});
 
-		const promptPromise = agent.prompt("run tools");
-		await Promise.all([slowStarted.promise, settledToolEnded.promise]);
-		const eventCountBeforeLateUpdate = events.length;
+			const promptPromise = agent.prompt("run tools");
+			await Promise.all([slowStarted.promise, settledToolEnded.promise]);
+			const eventCountBeforeLateUpdate = events.length;
 
-		settledToolUpdate?.({
-			content: [{ type: "text", text: "late" }],
-			details: { status: "late" },
-		});
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		expect(events).toHaveLength(eventCountBeforeLateUpdate);
+			settledToolUpdate?.({
+				content: [{ type: "text", text: "late" }],
+				details: { status: "late" },
+			});
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(events).toHaveLength(eventCountBeforeLateUpdate);
 
-		releaseSlow.resolve();
-		await promptPromise;
-		expect(events.filter((event) => event.type === "tool_execution_update")).toHaveLength(0);
-	});
+			releaseSlow.resolve();
+			await promptPromise;
+			expect(
+				events.filter((event) => event.type === "tool_execution_update"),
+			).toHaveLength(0);
+		},
+	);
 
 	it("update state with mutators", () => {
 		const agent = new Runner({ streamFn: unusedStreamFunction });
@@ -784,7 +925,9 @@ describe("Runner", () => {
 		expect(agent.state.tools).toEqual(tools);
 		expect(agent.state.tools).not.toBe(tools);
 
-		const messages = [{ role: "user" as const, content: "Hello", timestamp: Date.now() }];
+		const messages = [
+			{ role: "user" as const, content: "Hello", timestamp: Date.now() },
+		];
 		agent.state.messages = messages;
 		expect(agent.state.messages).toEqual(messages);
 		expect(agent.state.messages).not.toBe(messages);
@@ -804,7 +947,11 @@ describe("Runner", () => {
 	it("support steering message queue", async () => {
 		const agent = new Runner({ streamFn: unusedStreamFunction });
 
-		const message = { role: "user" as const, content: "Steering message", timestamp: Date.now() };
+		const message = {
+			role: "user" as const,
+			content: "Steering message",
+			timestamp: Date.now(),
+		};
 		agent.steer(message);
 
 		expect(agent.state.messages).not.toContainEqual(message);
@@ -829,43 +976,56 @@ describe("Runner", () => {
 		expect(() => agent.abort()).not.toThrow();
 	});
 
-	it("reject reset while processing without corrupting the transcript", async () => {
-		const streamStarted = createDeferred();
-		const releaseResponse = createDeferred();
-		const agent = new Runner({
-			streamFn: () => {
-				const stream = new MockAssistantStream();
-				queueMicrotask(async () => {
-					stream.push({ type: "start", partial: createAssistantMessage("") });
-					streamStarted.resolve();
-					await releaseResponse.promise;
-					stream.push({
-						type: "done",
-						reason: "stop",
-						message: createAssistantMessage("Done"),
+	it(
+		"reject reset while processing " + "without corrupting the transcript",
+		async () => {
+			const streamStarted = createDeferred();
+			const releaseResponse = createDeferred();
+			const agent = new Runner({
+				streamFn: () => {
+					const stream = new MockAssistantStream();
+					queueMicrotask(async () => {
+						stream.push({
+							type: "start",
+							partial: createAssistantMessage(""),
+						});
+						streamStarted.resolve();
+						await releaseResponse.promise;
+						stream.push({
+							type: "done",
+							reason: "stop",
+							message: createAssistantMessage("Done"),
+						});
 					});
-				});
-				return stream;
-			},
-		});
+					return stream;
+				},
+			});
 
-		const promptPromise = agent.prompt("Hello");
-		await streamStarted.promise;
+			const promptPromise = agent.prompt("Hello");
+			await streamStarted.promise;
 
-		try {
-			expect(agent.state.isStreaming).toBe(true);
-			expect(agent.state.messages.map((message) => message.role)).toEqual(["user"]);
-			expect(() => agent.reset()).toThrow("Agent is busy");
-			expect(agent.state.isStreaming).toBe(true);
-			expect(agent.state.messages.map((message) => message.role)).toEqual(["user"]);
-		} finally {
-			releaseResponse.resolve();
-			await promptPromise;
-		}
+			try {
+				expect(agent.state.isStreaming).toBe(true);
+				expect(agent.state.messages.map((message) => message.role)).toEqual(
+					["user"],
+				);
+				expect(() => agent.reset()).toThrow("Agent is busy");
+				expect(agent.state.isStreaming).toBe(true);
+				expect(agent.state.messages.map((message) => message.role)).toEqual(
+					["user"],
+				);
+			} finally {
+				releaseResponse.resolve();
+				await promptPromise;
+			}
 
-		expect(agent.state.isStreaming).toBe(false);
-		expect(agent.state.messages.map((message) => message.role)).toEqual(["user", "assistant"]);
-	});
+			expect(agent.state.isStreaming).toBe(false);
+			expect(agent.state.messages.map((message) => message.role)).toEqual([
+				"user",
+				"assistant",
+			]);
+		},
+	);
 
 	it("throw when prompt() called while streaming", async () => {
 		let abortSignal: AbortSignal | undefined;
@@ -874,7 +1034,10 @@ describe("Runner", () => {
 				abortSignal = options?.signal;
 				const stream = new MockAssistantStream();
 				queueMicrotask(() => {
-					stream.push({ type: "start", partial: createAssistantMessage("") });
+					stream.push({
+						type: "start",
+						partial: createAssistantMessage(""),
+					});
 					const checkAbort = () => {
 						if (abortSignal?.aborted) {
 							stream.push({
@@ -897,7 +1060,9 @@ describe("Runner", () => {
 		await new Promise((resolve) => setTimeout(resolve, 10));
 		expect(agent.state.isStreaming).toBe(true);
 
-		await expect(agent.prompt("Second message")).rejects.toThrow("Agent is busy");
+		await expect(agent.prompt("Second message")).rejects.toThrow(
+			"Agent is busy",
+		);
 
 		agent.abort();
 		await firstPrompt.catch(() => {});
@@ -910,7 +1075,10 @@ describe("Runner", () => {
 				abortSignal = options?.signal;
 				const stream = new MockAssistantStream();
 				queueMicrotask(() => {
-					stream.push({ type: "start", partial: createAssistantMessage("") });
+					stream.push({
+						type: "start",
+						partial: createAssistantMessage(""),
+					});
 					const checkAbort = () => {
 						if (abortSignal?.aborted) {
 							stream.push({
@@ -938,49 +1106,56 @@ describe("Runner", () => {
 		await firstPrompt.catch(() => {});
 	});
 
-	it("continue() processes queued follow-ups after an assistant turn", async () => {
-		const agent = new Runner({
-			streamFn: () => {
-				const stream = new MockAssistantStream();
-				queueMicrotask(() => {
-					stream.push({
-						type: "done",
-						reason: "stop",
-						message: createAssistantMessage("Processed"),
+	it(
+		"continue() processes queued " + "follow-ups after an assistant turn",
+		async () => {
+			const agent = new Runner({
+				streamFn: () => {
+					const stream = new MockAssistantStream();
+					queueMicrotask(() => {
+						stream.push({
+							type: "done",
+							reason: "stop",
+							message: createAssistantMessage("Processed"),
+						});
 					});
-				});
-				return stream;
-			},
-		});
+					return stream;
+				},
+			});
 
-		agent.state.messages = [
-			{
+			agent.state.messages = [
+				{
+					role: "user",
+					content: [{ type: "text", text: "Initial" }],
+					timestamp: Date.now() - 10,
+				},
+				createAssistantMessage("Initial response"),
+			];
+
+			agent.followUp({
 				role: "user",
-				content: [{ type: "text", text: "Initial" }],
-				timestamp: Date.now() - 10,
-			},
-			createAssistantMessage("Initial response"),
-		];
+				content: [{ type: "text", text: "Queued follow-up" }],
+				timestamp: Date.now(),
+			});
 
-		agent.followUp({
-			role: "user",
-			content: [{ type: "text", text: "Queued follow-up" }],
-			timestamp: Date.now(),
-		});
+			await expect(agent.continue()).resolves.toBeUndefined();
 
-		await expect(agent.continue()).resolves.toBeUndefined();
+			const hasQueuedFollowUp = agent.state.messages.some((message) => {
+				if (message.role !== "user") return false;
+				if (typeof message.content === "string")
+					return message.content === "Queued follow-up";
+				return message.content.some(
+					(part) =>
+						part.type === "text" && part.text === "Queued follow-up",
+				);
+			});
 
-		const hasQueuedFollowUp = agent.state.messages.some((message) => {
-			if (message.role !== "user") return false;
-			if (typeof message.content === "string") return message.content === "Queued follow-up";
-			return message.content.some(
-				(part) => part.type === "text" && part.text === "Queued follow-up",
-			);
-		});
-
-		expect(hasQueuedFollowUp).toBe(true);
-		expect(agent.state.messages[agent.state.messages.length - 1].role).toBe("assistant");
-	});
+			expect(hasQueuedFollowUp).toBe(true);
+			expect(
+				agent.state.messages[agent.state.messages.length - 1].role,
+			).toBe("assistant");
+		},
+	);
 
 	it.each([
 		{ mode: "one-at-a-time" as const, expectedRequests: 2 },
@@ -994,7 +1169,8 @@ describe("Runner", () => {
 				streamFn: (_model, context) => {
 					requests.push(
 						context.messages.flatMap((message) =>
-							message.role === "user" && typeof message.content === "string"
+							message.role === "user" &&
+							typeof message.content === "string"
 								? [message.content]
 								: [],
 						),
@@ -1037,7 +1213,10 @@ describe("Runner", () => {
 			label: "Noop",
 			description: "Noop tool",
 			parameters: schema,
-			execute: async () => ({ content: [{ type: "text", text: "ok" }], details: {} }),
+			execute: async () => ({
+				content: [{ type: "text", text: "ok" }],
+				details: {},
+			}),
 		};
 		let requestCount = 0;
 		let sawAbortSignal = false;
@@ -1053,7 +1232,12 @@ describe("Runner", () => {
 				queueMicrotask(() => {
 					if (requestCount === 1) {
 						const message = createAssistantToolUseMessage([
-							{ type: "toolCall", id: "tool-1", name: "noop", arguments: {} },
+							{
+								type: "toolCall",
+								id: "tool-1",
+								name: "noop",
+								arguments: {},
+							},
 						]);
 						stream.push({ type: "done", reason: "toolUse", message });
 						return;
@@ -1071,92 +1255,125 @@ describe("Runner", () => {
 		expect(sawAbortSignal).toBe(true);
 	});
 
-	it("reports a throwing finishTurn once and still emits turn_end and agent_end", async () => {
-		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-		let finishCalls = 0;
-		const events: string[] = [];
-		const agent = new Runner({
-			finishTurn: () => {
-				finishCalls++;
-				throw new Error("finish exploded");
-			},
-			streamFn: () => {
-				const stream = new MockAssistantStream();
-				queueMicrotask(() => {
-					stream.push({ type: "done", reason: "stop", message: createAssistantMessage("ok") });
-				});
-				return stream;
-			},
-		});
-		agent.subscribe((event) => {
-			events.push(event.type);
-		});
+	it(
+		"reports a throwing finishTurn once and still emits turn_end and " +
+			"agent_end",
+		async () => {
+			const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+			let finishCalls = 0;
+			const events: string[] = [];
+			const agent = new Runner({
+				finishTurn: () => {
+					finishCalls++;
+					throw new Error("finish exploded");
+				},
+				streamFn: () => {
+					const stream = new MockAssistantStream();
+					queueMicrotask(() => {
+						stream.push({
+							type: "done",
+							reason: "stop",
+							message: createAssistantMessage("ok"),
+						});
+					});
+					return stream;
+				},
+			});
+			agent.subscribe((event) => {
+				events.push(event.type);
+			});
 
-		try {
-			await agent.prompt("hello");
+			try {
+				await agent.prompt("hello");
 
-			expect(finishCalls).toBe(1);
-			expect(events.slice(-2)).toEqual(["turn_end", "agent_end"]);
-			expect(warn).toHaveBeenCalledTimes(1);
-		} finally {
-			warn.mockRestore();
-		}
-	});
+				expect(finishCalls).toBe(1);
+				expect(events.slice(-2)).toEqual(["turn_end", "agent_end"]);
+				expect(warn).toHaveBeenCalledTimes(1);
+			} finally {
+				warn.mockRestore();
+			}
+		},
+	);
 
-	it("forwards finishTurn through RunnerOptions with the active abort signal", async () => {
-		const schema = Type.Object({});
-		const tool: AgentTool<typeof schema> = {
-			name: "noop",
-			label: "Noop",
-			description: "Noop tool",
-			parameters: schema,
-			execute: async () => ({ content: [{ type: "text", text: "tool complete" }], details: {} }),
-		};
-		let requestCount = 0;
-		let sawAbortSignal = false;
-		let callbackContextRoles: string[] = [];
-		const agent = new Runner({
-			initialState: { tools: [tool] },
-			finishTurn: (context, signal) => {
-				sawAbortSignal = signal instanceof AbortSignal;
-				callbackContextRoles = context.context.messages.map((message) => message.role);
-				return { action: "end" };
-			},
-			streamFn: () => {
-				requestCount++;
-				const stream = new MockAssistantStream();
-				queueMicrotask(() => {
-					if (requestCount === 1) {
-						const message = createAssistantToolUseMessage([
-							{ type: "toolCall", id: "tool-1", name: "noop", arguments: {} },
-						]);
-						stream.push({ type: "done", reason: "toolUse", message });
-						return;
-					}
-					const message = createAssistantMessage("should not run");
-					stream.push({ type: "done", reason: "stop", message });
-				});
-				return stream;
-			},
-		});
+	it(
+		"forwards finishTurn through RunnerOptions " +
+			"with the active abort signal",
+		async () => {
+			const schema = Type.Object({});
+			const tool: AgentTool<typeof schema> = {
+				name: "noop",
+				label: "Noop",
+				description: "Noop tool",
+				parameters: schema,
+				execute: async () => ({
+					content: [{ type: "text", text: "tool complete" }],
+					details: {},
+				}),
+			};
+			let requestCount = 0;
+			let sawAbortSignal = false;
+			let callbackContextRoles: string[] = [];
+			const agent = new Runner({
+				initialState: { tools: [tool] },
+				finishTurn: (context, signal) => {
+					sawAbortSignal = signal instanceof AbortSignal;
+					callbackContextRoles = context.context.messages.map(
+						(message) => message.role,
+					);
+					return { action: "end" };
+				},
+				streamFn: () => {
+					requestCount++;
+					const stream = new MockAssistantStream();
+					queueMicrotask(() => {
+						if (requestCount === 1) {
+							const message = createAssistantToolUseMessage([
+								{
+									type: "toolCall",
+									id: "tool-1",
+									name: "noop",
+									arguments: {},
+								},
+							]);
+							stream.push({ type: "done", reason: "toolUse", message });
+							return;
+						}
+						const message = createAssistantMessage("should not run");
+						stream.push({ type: "done", reason: "stop", message });
+					});
+					return stream;
+				},
+			});
 
-		await agent.prompt("start");
+			await agent.prompt("start");
 
-		expect(requestCount).toBe(1);
-		expect(sawAbortSignal).toBe(true);
-		expect(callbackContextRoles).toEqual(["system", "user", "assistant", "toolResult"]);
-	});
+			expect(requestCount).toBe(1);
+			expect(sawAbortSignal).toBe(true);
+			expect(callbackContextRoles).toEqual([
+				"system",
+				"user",
+				"assistant",
+				"toolResult",
+			]);
+		},
+	);
 
 	it.each([
 		{ name: "empty", messages: [] },
 		{
 			name: "system-only",
-			messages: [{ role: "system" as const, content: "system only", timestamp: 1 }],
+			messages: [
+				{ role: "system" as const, content: "system only", timestamp: 1 },
+			],
 		},
 	])(
-		"rejects a queued continuation from $name context without draining queues",
+		"rejects a queued continuation from $name context without draining " +
+			"queues",
 		async ({ messages }) => {
-			const agent = new Runner({ initialState: { messages }, streamFn: unusedStreamFunction });
+			const agent = new Runner({
+				initialState: { messages },
+				streamFn: unusedStreamFunction,
+			});
 			const steering = createUserMessage("steering");
 			const followUp = createUserMessage("follow-up");
 			agent.steer(steering);
@@ -1192,7 +1409,8 @@ describe("Runner", () => {
 			],
 		},
 	])(
-		"defers follow-up input on the first continuation request from a $name tail",
+		"defers follow-up input on the first continuation request from a $name " +
+			"tail",
 		async ({ messages }) => {
 			const requests: string[][] = [];
 			const agent = new Runner({
@@ -1200,7 +1418,8 @@ describe("Runner", () => {
 				streamFn: (_model, context) => {
 					requests.push(
 						context.messages.flatMap((message) =>
-							message.role === "user" && typeof message.content === "string"
+							message.role === "user" &&
+							typeof message.content === "string"
 								? [message.content]
 								: [],
 						),
@@ -1229,81 +1448,91 @@ describe("Runner", () => {
 	it.each([
 		{ mode: "one-at-a-time" as const, expectedRequests: 2 },
 		{ mode: "all" as const, expectedRequests: 1 },
-	])("polls $mode steering at continuation startup", async ({ mode, expectedRequests }) => {
-		const requests: string[][] = [];
-		const agent = new Runner({
-			initialState: { messages: [createUserMessage("existing")] },
-			steeringMode: mode,
-			streamFn: (_model, context) => {
-				requests.push(
-					context.messages.flatMap((message) =>
-						message.role === "user" && typeof message.content === "string"
-							? [message.content]
-							: [],
-					),
-				);
-				const stream = new MockAssistantStream();
-				queueMicrotask(() =>
-					stream.push({
-						type: "done",
-						reason: "stop",
-						message: createAssistantMessage("done"),
-					}),
-				);
-				return stream;
-			},
-		});
-		agent.steer(createUserMessage("first"));
-		agent.steer(createUserMessage("second"));
+	])(
+		"polls $mode steering at continuation startup",
+		async ({ mode, expectedRequests }) => {
+			const requests: string[][] = [];
+			const agent = new Runner({
+				initialState: { messages: [createUserMessage("existing")] },
+				steeringMode: mode,
+				streamFn: (_model, context) => {
+					requests.push(
+						context.messages.flatMap((message) =>
+							message.role === "user" &&
+							typeof message.content === "string"
+								? [message.content]
+								: [],
+						),
+					);
+					const stream = new MockAssistantStream();
+					queueMicrotask(() =>
+						stream.push({
+							type: "done",
+							reason: "stop",
+							message: createAssistantMessage("done"),
+						}),
+					);
+					return stream;
+				},
+			});
+			agent.steer(createUserMessage("first"));
+			agent.steer(createUserMessage("second"));
 
-		await agent.continue();
+			await agent.continue();
 
-		expect(requests).toHaveLength(expectedRequests);
-		expect(requests[0]).toContain("first");
-		if (mode === "one-at-a-time") {
-			expect(requests[0]).not.toContain("second");
-			expect(requests[1]).toContain("second");
-		} else {
-			expect(requests[0]).toContain("second");
-		}
-	});
+			expect(requests).toHaveLength(expectedRequests);
+			expect(requests[0]).toContain("first");
+			if (mode === "one-at-a-time") {
+				expect(requests[0]).not.toContain("second");
+				expect(requests[1]).toContain("second");
+			} else {
+				expect(requests[0]).toContain("second");
+			}
+		},
+	);
 
-	it("keeps steering ahead of follow-up from a non-assistant continuation tail", async () => {
-		const requests: string[][] = [];
-		const agent = new Runner({
-			initialState: { messages: [createUserMessage("existing")] },
-			streamFn: (_model, context) => {
-				requests.push(
-					context.messages.flatMap((message) =>
-						message.role === "user" && typeof message.content === "string"
-							? [message.content]
-							: [],
-					),
-				);
-				const stream = new MockAssistantStream();
-				queueMicrotask(() =>
-					stream.push({
-						type: "done",
-						reason: "stop",
-						message: createAssistantMessage("done"),
-					}),
-				);
-				return stream;
-			},
-		});
-		agent.steer(createUserMessage("steering"));
-		agent.followUp(createUserMessage("follow-up"));
+	it(
+		"keeps steering ahead of follow-up from a non-assistant continuation " +
+			"tail",
+		async () => {
+			const requests: string[][] = [];
+			const agent = new Runner({
+				initialState: { messages: [createUserMessage("existing")] },
+				streamFn: (_model, context) => {
+					requests.push(
+						context.messages.flatMap((message) =>
+							message.role === "user" &&
+							typeof message.content === "string"
+								? [message.content]
+								: [],
+						),
+					);
+					const stream = new MockAssistantStream();
+					queueMicrotask(() =>
+						stream.push({
+							type: "done",
+							reason: "stop",
+							message: createAssistantMessage("done"),
+						}),
+					);
+					return stream;
+				},
+			});
+			agent.steer(createUserMessage("steering"));
+			agent.followUp(createUserMessage("follow-up"));
 
-		await agent.continue();
+			await agent.continue();
 
-		expect(requests).toHaveLength(2);
-		expect(requests[0]).toContain("steering");
-		expect(requests[0]).not.toContain("follow-up");
-		expect(requests[1]).toContain("follow-up");
-	});
+			expect(requests).toHaveLength(2);
+			expect(requests[0]).toContain("steering");
+			expect(requests[0]).not.toContain("follow-up");
+			expect(requests[1]).toContain("follow-up");
+		},
+	);
 
 	it.each(["error", "aborted"] as const)(
-		"keeps queues on a %s response even when finishTurn requests continuation",
+		"keeps queues on a %s response even when finishTurn requests " +
+			"continuation",
 		async (stopReason) => {
 			const queuedDuringResponse = createUserMessage("steering");
 			const followUp = createUserMessage("follow-up");
@@ -1327,7 +1556,10 @@ describe("Runner", () => {
 			});
 			agent.followUp(followUp);
 			agent.subscribe((event) => {
-				if (event.type === "message_end" && event.message.role === "assistant") {
+				if (
+					event.type === "message_end" &&
+					event.message.role === "assistant"
+				) {
 					agent.steer(queuedDuringResponse);
 				}
 			});
@@ -1359,7 +1591,10 @@ describe("Runner", () => {
 		});
 		agent.followUp(followUp);
 		agent.subscribe((event) => {
-			if (event.type === "message_end" && event.message.role === "assistant") {
+			if (
+				event.type === "message_end" &&
+				event.message.role === "assistant"
+			) {
 				agent.steer(queuedDuringResponse);
 			}
 		});
@@ -1371,24 +1606,27 @@ describe("Runner", () => {
 		expect(agent.peekQueuedMessages()).toEqual([followUp]);
 	});
 
-	it("previews the next selected queued messages without consuming them", () => {
-		const agent = new Runner({
-			steeringMode: "one-at-a-time",
-			followUpMode: "all",
-			streamFn: () => new MockAssistantStream(),
-		});
-		const first = createUserMessage("first steering");
-		const second = createUserMessage("second steering");
-		const followUp = createUserMessage("follow-up");
-		agent.steer(first);
-		agent.steer(second);
-		agent.followUp(followUp);
+	it(
+		"previews the next selected queued " + "messages without consuming them",
+		() => {
+			const agent = new Runner({
+				steeringMode: "one-at-a-time",
+				followUpMode: "all",
+				streamFn: () => new MockAssistantStream(),
+			});
+			const first = createUserMessage("first steering");
+			const second = createUserMessage("second steering");
+			const followUp = createUserMessage("follow-up");
+			agent.steer(first);
+			agent.steer(second);
+			agent.followUp(followUp);
 
-		expect(agent.peekQueuedMessages()).toEqual([first]);
-		expect(agent.peekQueuedMessages()).toEqual([first]);
-		agent.clearSteeringQueue();
-		expect(agent.peekQueuedMessages()).toEqual([followUp]);
-	});
+			expect(agent.peekQueuedMessages()).toEqual([first]);
+			expect(agent.peekQueuedMessages()).toEqual([first]);
+			agent.clearSteeringQueue();
+			expect(agent.peekQueuedMessages()).toEqual([followUp]);
+		},
+	);
 
 	it("coalesces queued steering messages into one request", async () => {
 		const requests: string[][] = [];
@@ -1403,7 +1641,9 @@ describe("Runner", () => {
 						if (!Array.isArray(content)) return [];
 						return content.flatMap((part) => {
 							const item = part as { type?: string; text?: string };
-							return item.type === "text" && item.text ? [item.text] : [];
+							return item.type === "text" && item.text
+								? [item.text]
+								: [];
 						});
 					}),
 				);
@@ -1441,7 +1681,9 @@ describe("Runner", () => {
 						if (!Array.isArray(content)) return [];
 						return content.flatMap((part) => {
 							const item = part as { type?: string; text?: string };
-							return item.type === "text" && item.text ? [item.text] : [];
+							return item.type === "text" && item.text
+								? [item.text]
+								: [];
 						});
 					}),
 				);
@@ -1456,7 +1698,10 @@ describe("Runner", () => {
 				return stream;
 			},
 		});
-		agent.state.messages = [createUserMessage("existing"), createAssistantMessage("Initial")];
+		agent.state.messages = [
+			createUserMessage("existing"),
+			createAssistantMessage("Initial"),
+		];
 		agent.steer(createUserMessage("first"));
 		agent.steer(createUserMessage("second"));
 
@@ -1466,27 +1711,33 @@ describe("Runner", () => {
 		expect(requests[0]).toContain("first\n\nsecond");
 	});
 
-	it("forwards provider stream event observers through RunnerOptions", async () => {
-		const providerEvents: unknown[] = [];
-		const agent = new Runner({
-			onProviderStreamEvent: (data) => {
-				providerEvents.push(data);
-			},
-			streamFn: (model, _context, options) => {
-				const stream = new MockAssistantStream();
-				queueMicrotask(async () => {
-					await options?.onProviderStreamEvent?.({ request_cost: 0.01 }, model);
-					const message = createAssistantMessage("ok");
-					stream.push({ type: "done", reason: "stop", message });
-				});
-				return stream;
-			},
-		});
+	it(
+		"forwards provider stream event " + "observers through RunnerOptions",
+		async () => {
+			const providerEvents: unknown[] = [];
+			const agent = new Runner({
+				onProviderStreamEvent: (data) => {
+					providerEvents.push(data);
+				},
+				streamFn: (model, _context, options) => {
+					const stream = new MockAssistantStream();
+					queueMicrotask(async () => {
+						await options?.onProviderStreamEvent?.(
+							{ request_cost: 0.01 },
+							model,
+						);
+						const message = createAssistantMessage("ok");
+						stream.push({ type: "done", reason: "stop", message });
+					});
+					return stream;
+				},
+			});
 
-		await agent.prompt("hello");
+			await agent.prompt("hello");
 
-		expect(providerEvents).toEqual([{ request_cost: 0.01 }]);
-	});
+			expect(providerEvents).toEqual([{ request_cost: 0.01 }]);
+		},
+	);
 
 	it("forwards sessionId to streamFunction options", async () => {
 		let receivedSessionId: string | undefined;

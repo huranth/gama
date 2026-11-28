@@ -1,3 +1,5 @@
+// E2E -------------------------------------------------------------------------
+
 import {
 	type AssistantMessage,
 	type FauxProviderRegistration,
@@ -15,7 +17,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { type AgentEvent, Runner } from "../src/index.ts";
 import { calculateTool } from "./utils/calculate.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const registrations: FauxProviderRegistration[] = [];
+
+// faux registration
 
 function createFauxRegistration(
 	options: Parameters<typeof registerFauxProvider>[0] = {},
@@ -24,6 +30,8 @@ function createFauxRegistration(
 	registrations.push(registration);
 	return registration;
 }
+
+// text content
 
 function getTextContent(message: AssistantMessage | ToolResultMessage): string {
 	return message.content
@@ -38,11 +46,14 @@ afterEach(() => {
 	}
 });
 
+// basic prompt
+
 async function basicPrompt(model: Model<string>) {
 	const agent = new Runner({
 		streamFn: streamSimple,
 		initialState: {
-			systemPrompt: "You are a helpful assistant. Keep your responses concise.",
+			systemPrompt:
+				"You are a helpful assistant. Keep your responses concise.",
 			model,
 			thinkingLevel: "off",
 			tools: [],
@@ -58,24 +69,35 @@ async function basicPrompt(model: Model<string>) {
 	expect(agent.state.messages[2].role).toBe("assistant");
 
 	const assistantMessage = agent.state.messages[2];
-	if (assistantMessage.role !== "assistant") throw new Error("Expected assistant message");
+	if (assistantMessage.role !== "assistant")
+		throw new Error("Expected assistant message");
 	expect(getTextContent(assistantMessage)).toContain("4");
 }
+
+// tool execution
 
 async function toolExecution(model: Model<string>) {
 	const agent = new Runner({
 		streamFn: streamSimple,
 		initialState: {
-			systemPrompt: "You are a helpful assistant. Always use the calculator tool for math.",
+			systemPrompt:
+				"You are a helpful assistant. Always use the calculator tool for " +
+				"math.",
 			model,
 			thinkingLevel: "off",
 			tools: [calculateTool],
 		},
 	});
 
-	const pendingToolCallsDuringEvents: Array<{ type: AgentEvent["type"]; ids: string[] }> = [];
+	const pendingToolCallsDuringEvents: Array<{
+		type: AgentEvent["type"];
+		ids: string[];
+	}> = [];
 	agent.subscribe((event) => {
-		if (event.type === "tool_execution_start" || event.type === "tool_execution_end") {
+		if (
+			event.type === "tool_execution_start" ||
+			event.type === "tool_execution_end"
+		) {
 			pendingToolCallsDuringEvents.push({
 				type: event.type,
 				ids: [...agent.state.pendingToolCalls],
@@ -87,13 +109,17 @@ async function toolExecution(model: Model<string>) {
 
 	expect(agent.state.isStreaming).toBe(false);
 	expect(agent.state.messages.length).toBeGreaterThanOrEqual(4);
-	const toolResultMsg = agent.state.messages.find((message) => message.role === "toolResult");
+	const toolResultMsg = agent.state.messages.find(
+		(message) => message.role === "toolResult",
+	);
 	expect(toolResultMsg).toBeDefined();
-	if (toolResultMsg?.role !== "toolResult") throw new Error("Expected tool result message");
+	if (toolResultMsg?.role !== "toolResult")
+		throw new Error("Expected tool result message");
 	expect(getTextContent(toolResultMsg)).toContain("123 * 456 = 56088");
 
 	const finalMessage = agent.state.messages[agent.state.messages.length - 1];
-	if (finalMessage.role !== "assistant") throw new Error("Expected final assistant message");
+	if (finalMessage.role !== "assistant")
+		throw new Error("Expected final assistant message");
 	expect(getTextContent(finalMessage)).toContain("56088");
 	expect(agent.state.pendingToolCalls.size).toBe(0);
 	expect(pendingToolCallsDuringEvents).toEqual([
@@ -101,6 +127,8 @@ async function toolExecution(model: Model<string>) {
 		{ type: "tool_execution_end", ids: [] },
 	]);
 }
+
+// abort execution
 
 async function abortExecution(model: Model<string>) {
 	const agent = new Runner({
@@ -130,11 +158,14 @@ async function abortExecution(model: Model<string>) {
 	expect(agent.state.messages.length).toBeGreaterThanOrEqual(2);
 
 	const lastMessage = agent.state.messages[agent.state.messages.length - 1];
-	if (lastMessage.role !== "assistant") throw new Error("Expected assistant message");
+	if (lastMessage.role !== "assistant")
+		throw new Error("Expected assistant message");
 	expect(lastMessage.stopReason).toBe("aborted");
 	expect(lastMessage.errorMessage).toBeDefined();
 	expect(agent.state.errorMessage).toBe(lastMessage.errorMessage);
 }
+
+// state updates
 
 async function stateUpdates(model: Model<string>) {
 	const agent = new Runner({
@@ -161,13 +192,21 @@ async function stateUpdates(model: Model<string>) {
 	expect(events).toContain("message_end");
 	expect(events).toContain("turn_end");
 	expect(events).toContain("agent_end");
-	expect(events.indexOf("agent_start")).toBeLessThan(events.indexOf("message_start"));
-	expect(events.indexOf("message_start")).toBeLessThan(events.indexOf("message_end"));
-	expect(events.indexOf("message_end")).toBeLessThan(events.lastIndexOf("agent_end"));
+	expect(events.indexOf("agent_start")).toBeLessThan(
+		events.indexOf("message_start"),
+	);
+	expect(events.indexOf("message_start")).toBeLessThan(
+		events.indexOf("message_end"),
+	);
+	expect(events.indexOf("message_end")).toBeLessThan(
+		events.lastIndexOf("agent_end"),
+	);
 
 	expect(agent.state.isStreaming).toBe(false);
 	expect(agent.state.messages.length).toBe(3);
 }
+
+// turn conversation
 
 async function multiTurnConversation(model: Model<string>) {
 	const agent = new Runner({
@@ -187,7 +226,8 @@ async function multiTurnConversation(model: Model<string>) {
 	expect(agent.state.messages.length).toBe(5);
 
 	const lastMessage = agent.state.messages[4];
-	if (lastMessage.role !== "assistant") throw new Error("Expected assistant message");
+	if (lastMessage.role !== "assistant")
+		throw new Error("Expected assistant message");
 	expect(getTextContent(lastMessage).toLowerCase()).toContain("alice");
 }
 
@@ -204,7 +244,11 @@ describe("Runner integration with faux provider", () => {
 			fauxAssistantMessage(
 				[
 					fauxText("Let me calculate that."),
-					fauxToolCall("calculate", { expression: "123 * 456" }, { id: "calc-1" }),
+					fauxToolCall(
+						"calculate",
+						{ expression: "123 * 456" },
+						{ id: "calc-1" },
+					),
 				],
 				{ stopReason: "toolUse" },
 			),
@@ -220,7 +264,8 @@ describe("Runner integration with faux provider", () => {
 		});
 		faux.setResponses([
 			fauxAssistantMessage(
-				"one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen",
+				"one two three four five six seven eight nine ten eleven twelve " +
+					"thirteen fourteen fifteen",
 			),
 		]);
 		await abortExecution(faux.getModel());
@@ -239,9 +284,11 @@ describe("Runner integration with faux provider", () => {
 			(context) => {
 				const hasAlice = context.messages.some((message) => {
 					if (message.role !== "user") return false;
-					if (typeof message.content === "string") return message.content.includes("Alice");
+					if (typeof message.content === "string")
+						return message.content.includes("Alice");
 					return message.content.some(
-						(block) => block.type === "text" && block.text.includes("Alice"),
+						(block) =>
+							block.type === "text" && block.text.includes("Alice"),
 					);
 				});
 				return fauxAssistantMessage(
@@ -253,8 +300,12 @@ describe("Runner integration with faux provider", () => {
 	});
 
 	it("preserves thinking content blocks", async () => {
-		const faux = createFauxRegistration({ models: [{ id: "faux-reasoning", reasoning: true }] });
-		faux.setResponses([fauxAssistantMessage([fauxThinking("step by step"), fauxText("4")])]);
+		const faux = createFauxRegistration({
+			models: [{ id: "faux-reasoning", reasoning: true }],
+		});
+		faux.setResponses([
+			fauxAssistantMessage([fauxThinking("step by step"), fauxText("4")]),
+		]);
 
 		const agent = new Runner({
 			streamFn: streamSimple,
@@ -269,7 +320,8 @@ describe("Runner integration with faux provider", () => {
 		await agent.prompt("What is 2+2?");
 
 		const assistantMessage = agent.state.messages[2];
-		if (assistantMessage?.role !== "assistant") throw new Error("Expected assistant message");
+		if (assistantMessage?.role !== "assistant")
+			throw new Error("Expected assistant message");
 		expect(assistantMessage.content).toEqual([
 			{ type: "thinking", thinking: "step by step" },
 			{ type: "text", text: "4" },
@@ -315,7 +367,13 @@ describe("Runner.continue() with faux provider", () => {
 					cacheRead: 0,
 					cacheWrite: 0,
 					totalTokens: 0,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					cost: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						total: 0,
+					},
 				},
 				stopReason: "stop",
 				timestamp: Date.now(),
@@ -327,37 +385,44 @@ describe("Runner.continue() with faux provider", () => {
 	});
 
 	describe("continue from user message", () => {
-		it("continues and gets a response when last message is user", async () => {
-			const faux = createFauxRegistration();
-			faux.setResponses([fauxAssistantMessage("HELLO WORLD")]);
-			const agent = new Runner({
-				streamFn: streamSimple,
-				initialState: {
-					systemPrompt: "You are a helpful assistant. Follow instructions exactly.",
-					model: faux.getModel(),
-					thinkingLevel: "off",
-					tools: [],
-				},
-			});
+		it(
+			"continues and gets a response " + "when last message is user",
+			async () => {
+				const faux = createFauxRegistration();
+				faux.setResponses([fauxAssistantMessage("HELLO WORLD")]);
+				const agent = new Runner({
+					streamFn: streamSimple,
+					initialState: {
+						systemPrompt:
+							"You are a helpful assistant. Follow instructions exactly.",
+						model: faux.getModel(),
+						thinkingLevel: "off",
+						tools: [],
+					},
+				});
 
-			const userMessage: UserMessage = {
-				role: "user",
-				content: [{ type: "text", text: "Say exactly: HELLO WORLD" }],
-				timestamp: Date.now(),
-			};
-			agent.state.messages = [userMessage];
+				const userMessage: UserMessage = {
+					role: "user",
+					content: [{ type: "text", text: "Say exactly: HELLO WORLD" }],
+					timestamp: Date.now(),
+				};
+				agent.state.messages = [userMessage];
 
-			await agent.continue();
+				await agent.continue();
 
-			expect(agent.state.isStreaming).toBe(false);
-			expect(agent.state.messages.length).toBe(2);
-			expect(agent.state.messages[0].role).toBe("user");
-			expect(agent.state.messages[1].role).toBe("assistant");
+				expect(agent.state.isStreaming).toBe(false);
+				expect(agent.state.messages.length).toBe(2);
+				expect(agent.state.messages[0].role).toBe("user");
+				expect(agent.state.messages[1].role).toBe("assistant");
 
-			const assistantMsg = agent.state.messages[1];
-			if (assistantMsg.role !== "assistant") throw new Error("Expected assistant message");
-			expect(getTextContent(assistantMsg).toUpperCase()).toContain("HELLO WORLD");
-		});
+				const assistantMsg = agent.state.messages[1];
+				if (assistantMsg.role !== "assistant")
+					throw new Error("Expected assistant message");
+				expect(getTextContent(assistantMsg).toUpperCase()).toContain(
+					"HELLO WORLD",
+				);
+			},
+		);
 	});
 
 	describe("continue from tool result", () => {
@@ -369,7 +434,8 @@ describe("Runner.continue() with faux provider", () => {
 				streamFn: streamSimple,
 				initialState: {
 					systemPrompt:
-						"You are a helpful assistant. After getting a calculation result, state the answer clearly.",
+						"You are a helpful assistant. After getting a calculation " +
+						"result, state the answer clearly.",
 					model,
 					thinkingLevel: "off",
 					tools: [calculateTool],
@@ -402,7 +468,13 @@ describe("Runner.continue() with faux provider", () => {
 					cacheRead: 0,
 					cacheWrite: 0,
 					totalTokens: 0,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					cost: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						total: 0,
+					},
 				},
 				stopReason: "toolUse",
 				timestamp: Date.now(),
@@ -424,9 +496,11 @@ describe("Runner.continue() with faux provider", () => {
 			expect(agent.state.isStreaming).toBe(false);
 			expect(agent.state.messages.length).toBeGreaterThanOrEqual(4);
 
-			const lastMessage = agent.state.messages[agent.state.messages.length - 1];
+			const lastMessage =
+				agent.state.messages[agent.state.messages.length - 1];
 			expect(lastMessage.role).toBe("assistant");
-			if (lastMessage.role !== "assistant") throw new Error("Expected assistant message");
+			if (lastMessage.role !== "assistant")
+				throw new Error("Expected assistant message");
 			expect(getTextContent(lastMessage)).toContain("8");
 		});
 	});
