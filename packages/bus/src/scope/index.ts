@@ -1,16 +1,31 @@
+// SCOPE -----------------------------------------------------------------------
+
 import type { Context, ContextKey } from "../types.ts";
 
-const ABORT_SIGNAL_CONTEXT_KEY: ContextKey<AbortSignal | undefined> = Object.freeze({
-	token: Symbol("chord.abortSignal"),
-});
+// STATE KEYS ------------------------------------------------------------------
+
+const ABORT_SIGNAL_CONTEXT_KEY: ContextKey<AbortSignal | undefined> =
+	Object.freeze({
+		token: Symbol("bus.abortSignal"),
+	});
+
+// VALUES ----------------------------------------------------------------------
 
 export function createContextKey<T>(description: string): ContextKey<T> {
 	return Object.freeze({ token: Symbol(description) });
 }
 
-export function withContextValue<T>(key: ContextKey<T>, value: T, parent: Context): Context {
+// context value
+
+export function withContextValue<T>(
+	key: ContextKey<T>,
+	value: T,
+	parent: Context,
+): Context {
 	return new ContextValue(parent, key, value);
 }
+
+// CANCELLATION ----------------------------------------------------------------
 
 function abortError(signal: AbortSignal): Error {
 	const reason: unknown = signal.reason;
@@ -19,7 +34,12 @@ function abortError(signal: AbortSignal): Error {
 		: new DOMException("The operation was aborted", "AbortError");
 }
 
-export function awaitWithContext<T>(promise: Promise<T>, context: Context): Promise<T> {
+// AWAITING --------------------------------------------------------------------
+
+export function awaitWithContext<T>(
+	promise: Promise<T>,
+	context: Context,
+): Promise<T> {
 	const signal = context.abortSignal;
 	if (signal === undefined) return promise;
 	if (signal.aborted) return Promise.reject(abortError(signal));
@@ -39,15 +59,27 @@ export function awaitWithContext<T>(promise: Promise<T>, context: Context): Prom
 	});
 }
 
-export function withAbortSignal(signal: AbortSignal, context: Context): Context {
+// abort signal
+
+export function withAbortSignal(
+	signal: AbortSignal,
+	context: Context,
+): Context {
 	const parentSignal = context.abortSignal;
-	const combined = parentSignal === undefined ? signal : AbortSignal.any([parentSignal, signal]);
+	const combined =
+		parentSignal === undefined
+			? signal
+			: AbortSignal.any([parentSignal, signal]);
 	return withContextValue(ABORT_SIGNAL_CONTEXT_KEY, combined, context);
 }
+
+// abort signal
 
 export function withoutAbortSignal(context: Context): Context {
 	return withContextValue(ABORT_SIGNAL_CONTEXT_KEY, undefined, context);
 }
+
+// with cancel
 
 export function withCancel(context: Context): {
 	readonly context: Context;
@@ -60,6 +92,8 @@ export function withCancel(context: Context): {
 	};
 }
 
+// CONTEXT CLASSES -------------------------------------------------------------
+
 abstract class BaseContext implements Context {
 	abstract value<T>(key: ContextKey<T>): T | undefined;
 	abstract toString(): string;
@@ -68,6 +102,8 @@ abstract class BaseContext implements Context {
 		return this.value(ABORT_SIGNAL_CONTEXT_KEY);
 	}
 }
+
+// empty context
 
 class EmptyContext extends BaseContext {
 	readonly #name: string;
@@ -85,6 +121,8 @@ class EmptyContext extends BaseContext {
 		return this.#name;
 	}
 }
+
+// context value
 
 class ContextValue<T> extends BaseContext {
 	readonly #parent: Context;
@@ -104,10 +142,13 @@ class ContextValue<T> extends BaseContext {
 	}
 
 	toString(): string {
-		return `${this.#parent}.WithValue(${this.#key.token.description ?? "anonymous"})`;
+		const description = this.#key.token.description ?? "anonymous";
+		return `${this.#parent}.WithValue(${description})`;
 	}
 }
 
-export const BACKGROUND_CONTEXT: Context = new EmptyContext("[Context BACKGROUND_CONTEXT]");
+// ROOTS -----------------------------------------------------------------------
 
-export const TODO_CONTEXT: Context = new EmptyContext("[Context TODO_CONTEXT]");
+export const BACKGROUND_CONTEXT: Context = new EmptyContext(
+	"[Context BACKGROUND_CONTEXT]",
+);

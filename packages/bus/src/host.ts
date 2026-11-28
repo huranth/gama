@@ -1,3 +1,5 @@
+// HOST ------------------------------------------------------------------------
+
 export type {
 	FacetBundleArtifactLoaderOptions,
 	FacetBundleExternalResolver,

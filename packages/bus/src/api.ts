@@ -1,5 +1,11 @@
+// BUS API ---------------------------------------------------------------------
+
 import { RemoteServiceBindingImpl } from "./peers/consumer.ts";
-import { attachReplicatedStateSource, MutableReplicatedStateImpl } from "./peers/state.ts";
+import { throwCollectedErrors } from "./peers/errors.ts";
+import {
+	attachReplicatedStateSource,
+	MutableReplicatedStateImpl,
+} from "./peers/state.ts";
 import { FacetKernel } from "./plugins/host.ts";
 import { disposeLoadedFacets } from "./plugins/loader.ts";
 import type {
@@ -18,7 +24,11 @@ import type {
 	Service,
 } from "./types.ts";
 
-export async function createFacetHost(options: FacetOptions): Promise<FacetHost> {
+// FACTORIES -------------------------------------------------------------------
+
+export async function createFacetHost(
+	options: FacetOptions,
+): Promise<FacetHost> {
 	const kernel = new FacetKernel(options);
 	await kernel.activate();
 
@@ -29,6 +39,8 @@ export async function createFacetHost(options: FacetOptions): Promise<FacetHost>
 	});
 }
 
+// FACETS ----------------------------------------------------------------------
+
 export function createStaticFacetLoader(facets: readonly Facet[]): FacetLoader {
 	const loadedFacets = Object.freeze([...facets]);
 	return {
@@ -38,11 +50,18 @@ export function createStaticFacetLoader(facets: readonly Facet[]): FacetLoader {
 	};
 }
 
+// define facet
+
 export function defineFacet(facet: Facet): Facet {
 	return facet;
 }
 
-export function defineService<T>(id: string, options: { readonly local: true }): Service<T>;
+// SERVICES --------------------------------------------------------------------
+
+export function defineService<T>(
+	id: string,
+	options: { readonly local: true },
+): Service<T>;
 
 export function defineService<T>(
 	id: string,
@@ -66,15 +85,23 @@ export function defineService(
 	return Object.freeze({ id, local: options?.local ?? false });
 }
 
+// BINDINGS AND STATE ----------------------------------------------------------
+
 export function createRemoteServiceBinding(
 	options: RemoteServiceBindingOptions,
 ): RemoteServiceBinding {
 	return new RemoteServiceBindingImpl(options);
 }
 
-function isReplicatedStateSource(value: object): value is ReplicatedStateSource<unknown> {
+// state source
+
+function isReplicatedStateSource(
+	value: object,
+): value is ReplicatedStateSource<unknown> {
 	return typeof (value as { readonly attach?: unknown }).attach === "function";
 }
+
+// replicated state
 
 export function replicatedState<T>(
 	source: ReplicatedStateSource<T>,
@@ -97,7 +124,11 @@ export function replicatedState(
 	return new MutableReplicatedStateImpl(initialOrSource, options?.onError);
 }
 
-export function combineFacetLoaders(loaders: readonly FacetLoader[]): FacetLoader {
+// LOADERS ---------------------------------------------------------------------
+
+export function combineFacetLoaders(
+	loaders: readonly FacetLoader[],
+): FacetLoader {
 	return {
 		async load() {
 			const loaded: LoadedFacets[] = [];
@@ -108,13 +139,10 @@ export function combineFacetLoaders(loaders: readonly FacetLoader[]): FacetLoade
 				}
 			} catch (error) {
 				const cleanupErrors = await disposeLoadedFacets(loaded.reverse());
-				if (cleanupErrors.length > 0) {
-					throw new AggregateError(
-						[error, ...cleanupErrors],
-						"Facet loading and cleanup failed",
-					);
-				}
-				throw error;
+				throwCollectedErrors(
+					[error, ...cleanupErrors],
+					"Facet loading and cleanup failed",
+				);
 			}
 
 			let disposed = false;
@@ -126,10 +154,7 @@ export function combineFacetLoaders(loaders: readonly FacetLoader[]): FacetLoade
 					disposed = true;
 
 					const errors = await disposeLoadedFacets([...loaded].reverse());
-					if (errors.length === 1) throw errors[0];
-					if (errors.length > 1) {
-						throw new AggregateError(errors, "Failed to dispose loaded facets");
-					}
+					throwCollectedErrors(errors, "Failed to dispose loaded facets");
 				},
 			};
 		},

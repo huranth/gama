@@ -1,4 +1,8 @@
+// JSON ------------------------------------------------------------------------
+
 import type { JsonValue } from "./types.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const DATA_DESCRIPTOR: PropertyDescriptor = {
 	value: undefined,
@@ -7,39 +11,71 @@ const DATA_DESCRIPTOR: PropertyDescriptor = {
 	configurable: true,
 };
 
+// TYPES -----------------------------------------------------------------------
+
 export type CopyJsonOptions = {
 	readonly omitUndefinedProperties?: boolean;
 };
+
+// API -------------------------------------------------------------------------
 
 export function copyJson(value: unknown, options?: CopyJsonOptions): JsonValue {
 	return copy(value, undefined, options?.omitUndefinedProperties === true);
 }
 
+// json value
+
 export function isJsonValue(value: unknown): value is JsonValue {
 	return check(value, new Set<object>());
 }
 
-function defineData(target: object, key: PropertyKey, value: JsonValue): void {
+// json container
+
+export function isJsonContainer(
+	value: unknown,
+): value is JsonValue[] | Record<string, JsonValue> {
+	return value !== null && typeof value === "object";
+}
+
+// HELPERS ---------------------------------------------------------------------
+
+export function defineData(
+	target: object,
+	key: PropertyKey,
+	value: JsonValue,
+): void {
 	DATA_DESCRIPTOR.value = value;
 	Object.defineProperty(target, key, DATA_DESCRIPTOR);
 	DATA_DESCRIPTOR.value = undefined;
 }
+
+// COPY ------------------------------------------------------------------------
 
 function copy(
 	value: unknown,
 	ancestors: Set<object> | undefined,
 	omitUndefinedProperties: boolean,
 ): JsonValue {
-	if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+	if (
+		value === null ||
+		typeof value === "string" ||
+		typeof value === "boolean"
+	)
+		return value;
 	if (typeof value === "number") {
 		if (Number.isFinite(value)) return value;
-		throw new TypeError("Value contains a non-finite number and is not strict JSON");
+		throw new TypeError(
+			"Value contains a non-finite number and is not strict JSON",
+		);
 	}
 	if (typeof value !== "object")
-		throw new TypeError(`Value contains a non-JSON ${typeof value}; expected strict JSON`);
+		throw new TypeError(
+			`Value contains a non-JSON ${typeof value}; expected strict JSON`,
+		);
 
 	const active = ancestors ?? new Set<object>();
-	if (active.has(value)) throw new TypeError("Value contains cycles and is not strict JSON");
+	if (active.has(value))
+		throw new TypeError("Value contains cycles and is not strict JSON");
 	active.add(value);
 
 	try {
@@ -48,15 +84,22 @@ function copy(
 				Object.getPrototypeOf(value) !== Array.prototype ||
 				Reflect.ownKeys(value).length !== value.length + 1
 			) {
-				throw new TypeError("Value must contain strict JSON dense plain arrays");
+				throw new TypeError(
+					"Value must contain strict JSON dense plain arrays",
+				);
 			}
 
 			const result = new Array<JsonValue>(value.length);
 			for (let index = 0; index < value.length; index++) {
 				const descriptor = Object.getOwnPropertyDescriptor(value, index);
-				if (descriptor === undefined || !descriptor.enumerable || !("value" in descriptor)) {
+				if (
+					descriptor === undefined ||
+					!descriptor.enumerable ||
+					!("value" in descriptor)
+				) {
 					throw new TypeError(
-						"Value must contain strict JSON enumerable indexed data properties",
+						"Value must contain strict JSON enumerable indexed data " +
+							"properties",
 					);
 				}
 				defineData(
@@ -70,19 +113,30 @@ function copy(
 
 		const prototype = Object.getPrototypeOf(value);
 		if (prototype !== Object.prototype && prototype !== null) {
-			throw new TypeError("Value must contain strict JSON plain objects or arrays");
+			throw new TypeError(
+				"Value must contain strict JSON plain objects or arrays",
+			);
 		}
 		const result = Object.create(prototype) as Record<string, JsonValue>;
 
 		for (const key of Reflect.ownKeys(value)) {
 			if (typeof key === "symbol")
-				throw new TypeError("Value contains a symbol key and is not strict JSON");
+				throw new TypeError(
+					"Value contains a symbol key and is not strict JSON",
+				);
 			const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
 			if (!descriptor.enumerable || !("value" in descriptor)) {
-				throw new TypeError("Value must contain strict JSON enumerable data properties");
+				throw new TypeError(
+					"Value must contain strict JSON enumerable data properties",
+				);
 			}
-			if (descriptor.value === undefined && omitUndefinedProperties) continue;
-			defineData(result, key, copy(descriptor.value, active, omitUndefinedProperties));
+			if (descriptor.value === undefined && omitUndefinedProperties)
+				continue;
+			defineData(
+				result,
+				key,
+				copy(descriptor.value, active, omitUndefinedProperties),
+			);
 		}
 		return result;
 	} finally {
@@ -90,21 +144,34 @@ function copy(
 	}
 }
 
+// CHECK -----------------------------------------------------------------------
+
 function check(value: unknown, ancestors: Set<object>): boolean {
-	if (value === null || typeof value === "string" || typeof value === "boolean") return true;
+	if (
+		value === null ||
+		typeof value === "string" ||
+		typeof value === "boolean"
+	)
+		return true;
 	if (typeof value === "number") return Number.isFinite(value);
 
 	if (Array.isArray(value)) {
 		if (Object.getPrototypeOf(value) !== Array.prototype) return false;
 		const keys = Reflect.ownKeys(value);
-		if (keys.length !== value.length + 1 || keys.some((key) => typeof key !== "string"))
+		if (
+			keys.length !== value.length + 1 ||
+			keys.some((key) => typeof key !== "string")
+		)
 			return false;
 
 		if (ancestors.has(value)) return false;
 		ancestors.add(value);
 		try {
 			for (let index = 0; index < value.length; index++) {
-				const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+				const descriptor = Object.getOwnPropertyDescriptor(
+					value,
+					String(index),
+				);
 				if (
 					descriptor === undefined ||
 					!descriptor.enumerable ||
@@ -124,12 +191,15 @@ function check(value: unknown, ancestors: Set<object>): boolean {
 
 	const prototype = Object.getPrototypeOf(value);
 	if (prototype !== Object.prototype && prototype !== null) return false;
-	if (Reflect.ownKeys(value).some((key) => typeof key !== "string")) return false;
+	if (Reflect.ownKeys(value).some((key) => typeof key !== "string"))
+		return false;
 
 	if (ancestors.has(value)) return false;
 	ancestors.add(value);
 	try {
-		for (const descriptor of Object.values(Object.getOwnPropertyDescriptors(value))) {
+		for (const descriptor of Object.values(
+			Object.getOwnPropertyDescriptors(value),
+		)) {
 			if (
 				!descriptor.enumerable ||
 				!("value" in descriptor) ||

@@ -1,3 +1,5 @@
+// FACETS ----------------------------------------------------------------------
+
 export {
 	combineFacetLoaders,
 	createFacetHost,
@@ -9,6 +11,8 @@ export {
 } from "./api.ts";
 export { type CopyJsonOptions, copyJson, isJsonValue } from "./json.ts";
 export type { Draft } from "./patch/index.ts";
+
+// PEER ERRORS -----------------------------------------------------------------
 
 export {
 	isRemoteServiceErrorCode,

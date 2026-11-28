@@ -1,3 +1,5 @@
+// BUS TYPES -------------------------------------------------------------------
+
 import type { Draft, Op } from "./patch/index.ts";
 import type { RemoteServiceProvider } from "./peers/provider.ts";
 
@@ -5,16 +7,22 @@ export type { RemoteServiceError } from "./peers/errors.ts";
 
 export type { RemoteServiceProvider } from "./peers/provider.ts";
 
+// CONTEXT ---------------------------------------------------------------------
+
 export interface ContextKey<T> {
 	readonly token: symbol;
 	readonly valueType?: (value: T) => T;
 }
+
+// CONTEXT AND STATE -----------------------------------------------------------
 
 export interface Context {
 	readonly abortSignal: AbortSignal | undefined;
 	value<T>(key: ContextKey<T>): T | undefined;
 	toString(): string;
 }
+
+// JSON ------------------------------------------------------------------------
 
 export type JsonValue =
 	| null
@@ -24,7 +32,11 @@ export type JsonValue =
 	| JsonValue[]
 	| { [key: string]: JsonValue };
 
+// is any
+
 type IsAny<T> = 0 extends 1 & T ? true : false;
+
+// json representation
 
 export type JsonRepresentation<T> = IsAny<T> extends true
 	? JsonValue
@@ -38,26 +50,43 @@ export type JsonRepresentation<T> = IsAny<T> extends true
 					? { [TKey in keyof T]: JsonRepresentation<T[TKey]> }
 					: never;
 
+// STATE -----------------------------------------------------------------------
+
 export interface ReplicatedStateDelivery {
 	readonly kind: "hydrate" | "update";
 	readonly sequence: number;
 }
 
+// state
+
 export interface ReplicatedState<T> {
 	readonly value: T | undefined;
 	subscribe(
-		listener: (value: T, context: Context, delivery: ReplicatedStateDelivery) => Promise<void>,
+		listener: (
+			value: T,
+			context: Context,
+			delivery: ReplicatedStateDelivery,
+		) => Promise<void>,
 	): () => void;
 	subscribe(
-		listener: (value: T, context: Context, delivery: ReplicatedStateDelivery) => void,
+		listener: (
+			value: T,
+			context: Context,
+			delivery: ReplicatedStateDelivery,
+		) => void,
 	): () => void;
 }
 
-export interface MutableReplicatedState<T extends object> extends ReplicatedState<T> {
+// mutable state
+
+export interface MutableReplicatedState<T extends object>
+	extends ReplicatedState<T> {
 	readonly value: T;
 	change(context: Context, mutate: (draft: Draft<T>) => void): void;
 	replace(context: Context, value: T): void;
 }
+
+// source frame
 
 export interface ReplicatedStateSourceFrame<T> {
 	readonly cursor: number;
@@ -66,32 +95,46 @@ export interface ReplicatedStateSourceFrame<T> {
 	readonly context: Context;
 }
 
+// source attachment
+
 export interface ReplicatedStateSourceAttachment<T> {
 	readonly snapshot: { readonly value: T; readonly cursor: number };
 	activate(listener: (frame: ReplicatedStateSourceFrame<T>) => void): void;
 	dispose(): void;
 }
 
+// state source
+
 export interface ReplicatedStateSource<T> {
 	attach(): ReplicatedStateSourceAttachment<T>;
 }
 
+// source options
+
 export interface ReplicatedStateSourceOptions {
 	readonly onError?: (error: Error) => void;
 }
+
+// attached state
 
 export interface AttachedReplicatedState<T> extends ReplicatedState<T> {
 	readonly value: T;
 	dispose(): void;
 }
 
+// SERVICE TYPES ---------------------------------------------------------------
+
 export type ServiceMode = "singleton" | "keyed";
+
+// SERVICE SHAPE ---------------------------------------------------------------
 
 export interface Service<T> {
 	readonly id: string;
 	readonly local: boolean;
 	readonly [SERVICE_TYPE]?: (value: T) => T;
 }
+
+// JSON CHECKS -----------------------------------------------------------------
 
 type ReadonlyJsonValue =
 	| null
@@ -101,6 +144,8 @@ type ReadonlyJsonValue =
 	| readonly ReadonlyJsonValue[]
 	| { readonly [key: string]: ReadonlyJsonValue };
 
+// json part
+
 type InvalidJsonPart<T> = IsAny<T> extends true
 	? T
 	: unknown extends T
@@ -109,9 +154,13 @@ type InvalidJsonPart<T> = IsAny<T> extends true
 			? never
 			: InvalidJsonStructure<T>;
 
+// json property
+
 type InvalidJsonProperty<T> = [Exclude<T, undefined>] extends [never]
 	? T
 	: InvalidJsonPart<Exclude<T, undefined>>;
+
+// json structure
 
 type InvalidJsonStructure<T> = T extends null | boolean | number | string
 	? never
@@ -122,6 +171,8 @@ type InvalidJsonStructure<T> = T extends null | boolean | number | string
 			: T extends object
 				? { [TKey in keyof T]-?: InvalidJsonProperty<T[TKey]> }[keyof T]
 				: T;
+
+// remote member
 
 type InvalidRemoteMember<T> = T extends ReplicatedState<infer TValue>
 	? InvalidJsonPart<TValue> extends never
@@ -137,15 +188,27 @@ type InvalidRemoteMember<T> = T extends ReplicatedState<infer TValue>
 			: "method argument is not JSON"
 		: "member is not a remote method or ReplicatedState";
 
+// member names
+
 type InvalidRemoteMemberNames<T> = {
-	[TKey in keyof T]-?: InvalidRemoteMember<T[TKey]> extends never ? never : TKey;
+	[TKey in keyof T]-?: InvalidRemoteMember<T[TKey]> extends never
+		? never
+		: TKey;
 }[keyof T];
 
-export type RemoteServiceContract<T> = InvalidRemoteMemberNames<T> extends never ? T : never;
+// service contract
+
+export type RemoteServiceContract<T> = InvalidRemoteMemberNames<T> extends never
+	? T
+	: never;
+
+// SERVICE SURFACES ------------------------------------------------------------
 
 export interface ServiceSpawner<T> {
 	spawn(key: string, implementation: T): () => void;
 }
+
+// remote services
 
 export interface RemoteServices {
 	use<T>(service: Service<T>): T;
@@ -157,15 +220,21 @@ export interface RemoteServices {
 	dispose(context: Context): Promise<void>;
 }
 
+// SNAPSHOTS -------------------------------------------------------------------
+
 export type ServiceCatalogueEntry = {
 	readonly serviceId: string;
 	readonly mode: ServiceMode;
 };
 
+// instance address
+
 export type ServiceInstanceAddress = {
 	readonly key: string;
 	readonly generation: number;
 };
+
+// member snapshot
 
 export type ServiceMemberSnapshot =
 	| { readonly name: string; readonly kind: "method" }
@@ -176,16 +245,22 @@ export type ServiceMemberSnapshot =
 			readonly ops: readonly Op[];
 	  };
 
+// instance snapshot
+
 export type ServiceInstanceSnapshot = {
 	readonly instance?: ServiceInstanceAddress;
 	readonly members: readonly ServiceMemberSnapshot[];
 };
+
+// subscription snapshot
 
 export type ServiceSubscriptionSnapshot = {
 	readonly serviceId: string;
 	readonly mode: ServiceMode;
 	readonly instances: readonly ServiceInstanceSnapshot[];
 };
+
+// provider update
 
 export type ServiceProviderUpdate =
 	| {
@@ -201,6 +276,8 @@ export type ServiceProviderUpdate =
 	| { readonly type: "spawned"; readonly instance: ServiceInstanceSnapshot }
 	| { readonly type: "closed"; readonly instance: ServiceInstanceAddress };
 
+// service call
+
 export type ServiceCall = {
 	readonly serviceId: string;
 	readonly instance?: ServiceInstanceAddress;
@@ -208,11 +285,15 @@ export type ServiceCall = {
 	readonly args: readonly JsonValue[];
 };
 
+// service subscription
+
 export interface ServiceSubscription {
 	readonly snapshot: ServiceSubscriptionSnapshot;
 	activate(): void;
 	close(context?: Context): void | Promise<void>;
 }
+
+// service transport
 
 export interface RemoteServiceTransport {
 	invoke(call: ServiceCall, context: Context): Promise<JsonValue | undefined>;
@@ -224,6 +305,8 @@ export interface RemoteServiceTransport {
 	): Promise<ServiceSubscription>;
 }
 
+// binding options
+
 export interface RemoteServiceBindingOptions {
 	readonly services: readonly { readonly id: string }[];
 	readonly transport: RemoteServiceTransport;
@@ -232,9 +315,13 @@ export interface RemoteServiceBindingOptions {
 	readonly assertAccess?: () => void;
 }
 
+// service binding
+
 export interface RemoteServiceBinding extends RemoteServices {
 	rebind(bound: boolean, context: Context): Promise<void>;
 }
+
+// ENVIRONMENT -----------------------------------------------------------------
 
 export interface FacetEnvironment {
 	use<T>(service: Service<T>): T;
@@ -250,10 +337,14 @@ export interface FacetEnvironment {
 	onDeactivate(callback: () => void | Promise<void>): void;
 }
 
+// FACET SHAPE -----------------------------------------------------------------
+
 export interface Facet {
 	readonly id: string;
 	setup(env: FacetEnvironment): void;
 }
+
+// service source
 
 export interface RemoteServiceSource {
 	readonly acceptsUnavailableServices: boolean;
@@ -265,11 +356,15 @@ export interface RemoteServiceSource {
 	}): RemoteServices;
 }
 
+// HOST TYPES ------------------------------------------------------------------
+
 export interface FacetOptions {
 	readonly facets: readonly Facet[];
 	readonly serviceSources?: readonly RemoteServiceSource[];
 	readonly onError?: (error: Error) => void;
 }
+
+// facet host
 
 export interface FacetHost {
 	readonly services: RemoteServiceProvider;
@@ -277,13 +372,19 @@ export interface FacetHost {
 	dispose(): Promise<void>;
 }
 
+// loaded facets
+
 export interface LoadedFacets {
 	readonly facets: readonly Facet[];
 	dispose(): Promise<void>;
 }
 
+// facet loader
+
 export interface FacetLoader {
 	load(): Promise<LoadedFacets>;
 }
+
+// SYMBOLS ---------------------------------------------------------------------
 
 declare const SERVICE_TYPE: unique symbol;
