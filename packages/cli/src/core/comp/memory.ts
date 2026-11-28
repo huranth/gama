@@ -1,6 +1,10 @@
+// MEMORY ----------------------------------------------------------------------
+
 import type { AgentMessage } from "@huranth/gama-agent-core";
 import { contentText } from "@huranth/gama-ai";
 import type { FileOperations } from "./utils.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const MEMORY_MAX_CHARS = 6000;
 
@@ -22,7 +26,11 @@ const ANSWER_MAX_CHARS = 400;
 
 const MAX_ANSWERS = 3;
 
-const READ_STATUS_PREFIXES = ["[FILE_DOES_NOT_EXIST]", "[FILE_TOO_LARGE]", "[IMAGE]"];
+const READ_STATUS_PREFIXES = [
+	"[FILE_DOES_NOT_EXIST]",
+	"[FILE_TOO_LARGE]",
+	"[IMAGE]",
+];
 
 const OUTLINE_LINE_CHARS = 70;
 
@@ -30,12 +38,14 @@ const MIN_FENCE = 3;
 
 const HEAD_FRACTION = 0.7;
 
-// Declaration pattern
+// PATTERNS --------------------------------------------------------------------
+
 const DECL_HEAD = "(?:export\\s+)?(?:default\\s+)?(?:declare\\s+)?";
 
 const DECL_TAIL = "(?:abstract\\s+)?(?:async\\s+)?";
 
-const DECL_BODY = "(?:function\\b|class\\b|interface\\b|type\\s+\\w|enum\\b|namespace\\b)";
+const DECL_BODY =
+	"(?:function\\b|class\\b|interface\\b|type\\s+\\w|enum\\b|namespace\\b)";
 
 const DECLARATION_PATTERNS = [
 	new RegExp(`^${DECL_HEAD}${DECL_TAIL}${DECL_BODY}`),
@@ -48,6 +58,8 @@ const DECLARATION_PATTERNS = [
 	/^#{1,3}\s+\S/,
 ];
 
+// TYPES -----------------------------------------------------------------------
+
 interface ReadRecord {
 	path: string;
 	content: string;
@@ -55,20 +67,28 @@ interface ReadRecord {
 	offset: number;
 }
 
+// command record
+
 interface CommandRecord {
 	command: string;
 	failed: boolean;
 	error?: string;
 }
 
+// answer record
+
 interface AnswerRecord {
 	text: string;
 }
+
+// call info
 
 interface CallInfo {
 	name: string;
 	arguments: Record<string, unknown>;
 }
+
+// facts
 
 interface Facts {
 	requests: string[];
@@ -79,6 +99,8 @@ interface Facts {
 	commands: CommandRecord[];
 	answers: AnswerRecord[];
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 function stringArg(
 	args: Record<string, unknown> | undefined,
@@ -91,18 +113,28 @@ function stringArg(
 	return undefined;
 }
 
+// path of
+
 function pathOf(args: Record<string, unknown> | undefined): string | undefined {
 	return stringArg(args, "path", "file_path", "filePath");
 }
 
-function isImageResult(message: Extract<AgentMessage, { role: "toolResult" }>): boolean {
+// image result
+
+function isImageResult(
+	message: Extract<AgentMessage, { role: "toolResult" }>,
+): boolean {
 	return message.content.some((part) => part.type === "image");
 }
+
+// line label
 
 function lineLabel(content: string): string {
 	const count = content === "" ? 0 : content.split("\n").length;
 	return `${count} line${count === 1 ? "" : "s"}`;
 }
+
+// truncate middle
 
 function truncateMiddle(text: string, maxChars: number): string {
 	const chars = Array.from(text);
@@ -117,6 +149,8 @@ function truncateMiddle(text: string, maxChars: number): string {
 	return `${chars.slice(0, head).join("")}${notice}${rest}`;
 }
 
+// truncate end
+
 function truncateEnd(text: string, maxChars: number): string {
 	const chars = Array.from(text);
 	if (chars.length <= maxChars) return text;
@@ -124,7 +158,8 @@ function truncateEnd(text: string, maxChars: number): string {
 	return `${chars.slice(0, Math.max(0, maxChars - 3)).join("")}...`;
 }
 
-// Top-level
+// OUTLINE ---------------------------------------------------------------------
+
 export function outlineOf(content: string, offset = 0): string {
 	const lines = content.split("\n");
 	const entries: string[] = [];
@@ -137,11 +172,15 @@ export function outlineOf(content: string, offset = 0): string {
 			continue;
 		}
 		const text = line.trim().replace(/\s*\{$/, "");
-		entries.push(`L${offset + i + 1} ${truncateEnd(text, OUTLINE_LINE_CHARS)}`);
+		entries.push(
+			`L${offset + i + 1} ${truncateEnd(text, OUTLINE_LINE_CHARS)}`,
+		);
 	}
 	if (more > 0) entries.push(`... ${more} more`);
 	return entries.join("; ");
 }
+
+// error line
 
 function errorLine(text: string): string | undefined {
 	const lines = text
@@ -149,9 +188,13 @@ function errorLine(text: string): string | undefined {
 		.map((line) => line.trim())
 		.filter(Boolean);
 	if (lines.length === 0) return undefined;
-	const explicit = lines.findLast((line) => /error|failed|fatal|cannot|not found/i.test(line));
+	const explicit = lines.findLast((line) =>
+		/error|failed|fatal|cannot|not found/i.test(line),
+	);
 	return truncateEnd(explicit ?? lines[lines.length - 1], COMMAND_MAX_CHARS);
 }
+
+// fence for
 
 function fenceFor(content: string): string {
 	const runs = content.match(/`+/g) ?? [];
@@ -160,19 +203,32 @@ function fenceFor(content: string): string {
 	return "`".repeat(Math.max(MIN_FENCE, longest + 1));
 }
 
+// file block
+
 function formatFileBlock(path: string, content: string, label: string): string {
 	const fence = fenceFor(content);
 	const body = truncateMiddle(content, FILE_MAX_CHARS);
 	return `- ${path} (${label})\n${fence}\n${body}\n${fence}\n`;
 }
 
-function formatOutlineBlock(path: string, read: ReadRecord, reason: string): string {
+// outline block
+
+function formatOutlineBlock(
+	path: string,
+	read: ReadRecord,
+	reason: string,
+): string {
 	const outline = outlineOf(read.content, read.offset - 1);
 	const label = `read, ${lineLabel(read.content)}; ${reason}`;
 	if (!outline) return `- ${path} (${label})\n`;
 
-	return `- ${path} (${label})\n  Outline: ${truncateEnd(outline, OUTLINE_MAX_CHARS)}\n`;
+	return (
+		`- ${path} (${label})\n  Outline: ` +
+		`${truncateEnd(outline, OUTLINE_MAX_CHARS)}\n`
+	);
 }
+
+// IMPLEMENTATION --------------------------------------------------------------
 
 function collect(messages: AgentMessage[]): Facts {
 	const facts: Facts = {
@@ -212,6 +268,8 @@ function collect(messages: AgentMessage[]): Facts {
 	return facts;
 }
 
+// collect result
+
 function collectResult(
 	message: Extract<AgentMessage, { role: "toolResult" }>,
 	calls: Map<string, CallInfo>,
@@ -225,7 +283,8 @@ function collectResult(
 
 	for (const nested of message.nestedCalls?.calls ?? []) {
 		const nestedPath = pathOf(nested.arguments);
-		if (!nestedPath || (nested.name !== "write" && nested.name !== "edit")) continue;
+		if (!nestedPath || (nested.name !== "write" && nested.name !== "edit"))
+			continue;
 		if (nested.status === "ok") {
 			facts.edits.set(nestedPath, order);
 			facts.failedEdits.delete(nestedPath);
@@ -235,8 +294,15 @@ function collectResult(
 		}
 	}
 
-	if (name === "read" && path && !message.isError && !isImageResult(message) && text) {
-		if (READ_STATUS_PREFIXES.some((prefix) => text.startsWith(prefix))) return;
+	if (
+		name === "read" &&
+		path &&
+		!message.isError &&
+		!isImageResult(message) &&
+		text
+	) {
+		if (READ_STATUS_PREFIXES.some((prefix) => text.startsWith(prefix)))
+			return;
 		const offset = Number(call?.arguments.offset) || 1;
 		facts.reads.push({ path, content: text, order, offset });
 		return;
@@ -271,11 +337,22 @@ function collectResult(
 	}
 }
 
+// last edit
+
 function lastEdit(facts: Facts, path: string): number {
-	return Math.max(facts.edits.get(path) ?? -1, facts.attemptedEdits.get(path) ?? -1);
+	return Math.max(
+		facts.edits.get(path) ?? -1,
+		facts.attemptedEdits.get(path) ?? -1,
+	);
 }
 
-function render(facts: Facts, fileOps: FileOperations, maxChars: number): string {
+// RENDER ----------------------------------------------------------------------
+
+function render(
+	facts: Facts,
+	fileOps: FileOperations,
+	maxChars: number,
+): string {
 	const sections: string[] = [];
 	let used = 0;
 	const append = (section: string): boolean => {
@@ -288,20 +365,30 @@ function render(facts: Facts, fileOps: FileOperations, maxChars: number): string
 	if (facts.requests.length > 0) {
 		const lines = facts.requests
 			.slice(-MAX_REQUESTS)
-			.map((request) => `- ${truncateEnd(request.replace(/\s+/g, " "), REQUEST_MAX_CHARS)}`);
+			.map(
+				(request) =>
+					`- ` +
+					`${truncateEnd(request.replace(/\s+/g, " "), REQUEST_MAX_CHARS)}`,
+			);
 		append(`\n## Requests\n${lines.join("\n")}\n`);
 	}
 
-	const modified = [...new Set([...fileOps.edited, ...fileOps.written])].sort();
+	const modified = [
+		...new Set([...fileOps.edited, ...fileOps.written]),
+	].sort();
 	const latest = new Map<string, ReadRecord>();
 	for (const read of facts.reads) latest.set(read.path, read);
 	const candidates = [...latest.values()].sort((a, b) => b.order - a.order);
 	const fresh = new Set(
-		candidates.filter((read) => lastEdit(facts, read.path) < read.order).map((read) => read.path),
+		candidates
+			.filter((read) => lastEdit(facts, read.path) < read.order)
+			.map((read) => read.path),
 	);
 
 	if (modified.length > 0 || candidates.length > 0) {
-		let files = "\n## Files\nSnapshot from the compaction point; re-read before editing.\n";
+		let files =
+			"\n## Files\nSnapshot from the compaction point; re-read before " +
+			"editing.\n";
 		for (const path of modified) {
 			if (fresh.has(path)) continue;
 			if (facts.failedEdits.has(path) && !facts.edits.has(path)) continue;
@@ -319,11 +406,16 @@ function render(facts: Facts, fileOps: FileOperations, maxChars: number): string
 					continue;
 				}
 			}
-			const reason = editedAfter ? "edited after this read" : "excerpt omitted for space";
+			const reason = editedAfter
+				? "edited after this read"
+				: "excerpt omitted for space";
 			const outline = formatOutlineBlock(read.path, read, reason);
 			if (used + files.length + outline.length <= maxChars) {
 				files += outline;
-			} else if (used + files.length + `- ${read.path}\n`.length <= maxChars) {
+			} else if (
+				used + files.length + `- ${read.path}\n`.length <=
+				maxChars
+			) {
 				files += `- ${read.path}\n`;
 			}
 		}
@@ -332,9 +424,13 @@ function render(facts: Facts, fileOps: FileOperations, maxChars: number): string
 
 	if (facts.commands.length > 0) {
 		const lines = facts.commands.slice(-MAX_COMMANDS).map((command) => {
-			const short = truncateEnd(command.command.replace(/\s+/g, " "), COMMAND_MAX_CHARS);
+			const short = truncateEnd(
+				command.command.replace(/\s+/g, " "),
+				COMMAND_MAX_CHARS,
+			);
 			return command.failed
-				? `- \`${short}\` failed${command.error ? `: ${command.error}` : ""}`
+				? `- \`${short}\` ` +
+						`failed${command.error ? `: ${command.error}` : ""}`
 				: `- \`${short}\` ok`;
 		});
 		append(`\n## Commands\n${lines.join("\n")}\n`);
@@ -344,13 +440,17 @@ function render(facts: Facts, fileOps: FileOperations, maxChars: number): string
 		const lines = facts.answers
 			.slice(-MAX_ANSWERS)
 			.map(
-				(answer) => `- ${truncateMiddle(answer.text.replace(/\s+/g, " "), ANSWER_MAX_CHARS)}`,
+				(answer) =>
+					`- ` +
+					`${truncateMiddle(answer.text.replace(/\s+/g, " "), ANSWER_MAX_CHARS)}`,
 			);
 		append(`\n## Answers\n${lines.join("\n")}\n`);
 	}
 
 	return sections.join("");
 }
+
+// compaction memory
 
 export function buildCompactionMemory(input: {
 	messages: AgentMessage[];

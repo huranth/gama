@@ -1,7 +1,13 @@
+// COMP UTILS ------------------------------------------------------------------
+
 import type { AgentMessage } from "@huranth/gama-agent-core";
 import { contentText, type Message } from "@huranth/gama-ai";
 
-const TOOL_RESULT_MAX_CHARS = 1000;
+// CONSTANTS -------------------------------------------------------------------
+
+const TOOL_RESULT_MAX_CHARS = 1_000;
+
+// TYPES -----------------------------------------------------------------------
 
 export interface FileOperations {
 	read: Set<string>;
@@ -9,13 +15,12 @@ export interface FileOperations {
 	edited: Set<string>;
 }
 
-export const SUMMARIZATION_SYSTEM_PROMPT =
-	`You are a context summarization assistant.
-Read a conversation between a user and an AI assistant, then ` +
-	`produce a structured summary following the exact format specified.
+export const SUMMARIZATION_SYSTEM_PROMPT = `You summarize context for a coding agent.
+Read the chat, then write a compact handoff in a format like the one below.
 
-Do NOT continue the conversation. Do NOT ` +
-	`respond to any questions in the conversation. ONLY output the structured summary.`;
+Don't continue the chat or answer anything in it. Just the handoff`;
+
+// FILE OPERATIONS -------------------------------------------------------------
 
 export function createFileOps(): FileOperations {
 	return {
@@ -24,6 +29,8 @@ export function createFileOps(): FileOperations {
 		edited: new Set(),
 	};
 }
+
+// file lists
 
 export function computeFileLists(fileOps: FileOperations): {
 	readFiles: string[];
@@ -36,12 +43,18 @@ export function computeFileLists(fileOps: FileOperations): {
 	return { readFiles: readOnly, modifiedFiles };
 }
 
-function filePathOf(args: Record<string, unknown> | undefined): string | undefined {
+// HELPERS ---------------------------------------------------------------------
+
+function filePathOf(
+	args: Record<string, unknown> | undefined,
+): string | undefined {
 	if (typeof args?.path === "string") return args.path;
 	if (typeof args?.file_path === "string") return args.file_path;
 
 	return undefined;
 }
+
+// file op
 
 function addFileOp(
 	toolName: string,
@@ -64,6 +77,8 @@ function addFileOp(
 	}
 }
 
+// for summary
+
 function truncateForSummary(text: string, maxChars: number): string {
 	if (text.length <= maxChars) return text;
 
@@ -72,10 +87,18 @@ function truncateForSummary(text: string, maxChars: number): string {
 	if (end > 0 && last >= 0xd800 && last <= 0xdbff) end -= 1;
 
 	const truncatedChars = text.length - end;
-	return `${text.slice(0, end)}\n\n[... ${truncatedChars} more characters truncated]`;
+	return (
+		`${text.slice(0, end)}\n\n[... ${truncatedChars} more characters ` +
+		`truncated]`
+	);
 }
 
-export function formatFileOperations(readFiles: string[], modifiedFiles: string[]): string {
+// FORMAT ----------------------------------------------------------------------
+
+export function formatFileOperations(
+	readFiles: string[],
+	modifiedFiles: string[],
+): string {
 	const lines = [
 		...modifiedFiles.map((file) => `- ${file} (edited)`),
 		...readFiles.map((file) => `- ${file} (read)`),
@@ -85,7 +108,12 @@ export function formatFileOperations(readFiles: string[], modifiedFiles: string[
 	return `\n\n## Files\n${lines.join("\n")}`;
 }
 
-export function extractFileOpsFromMessage(message: AgentMessage, fileOps: FileOperations): void {
+// ops message
+
+export function extractFileOpsFromMessage(
+	message: AgentMessage,
+	fileOps: FileOperations,
+): void {
 	if (message.role === "toolResult") {
 		for (const call of message.nestedCalls?.calls ?? []) {
 			addFileOp(call.name, call.arguments, fileOps);
@@ -100,11 +128,17 @@ export function extractFileOpsFromMessage(message: AgentMessage, fileOps: FileOp
 		if (typeof block !== "object" || block === null) continue;
 		if (!("type" in block) || block.type !== "toolCall") continue;
 		if (!("arguments" in block) || !("name" in block)) continue;
-		addFileOp(block.name, block.arguments as Record<string, unknown> | undefined, fileOps);
+		addFileOp(
+			block.name,
+			block.arguments as Record<string, unknown> | undefined,
+			fileOps,
+		);
 	}
 }
 
 type AssistantContent = Extract<Message, { role: "assistant" }>["content"];
+
+// assistant parts
 
 function assistantParts(content: AssistantContent): string[] {
 	const parts: string[] = [];
@@ -124,10 +158,13 @@ function assistantParts(content: AssistantContent): string[] {
 		parts.push(`[Assistant]: ${contentText(content)}`);
 	}
 
-	if (toolCalls.length > 0) parts.push(`[Assistant tool calls]: ${toolCalls.join("; ")}`);
+	if (toolCalls.length > 0)
+		parts.push(`[Assistant tool calls]: ${toolCalls.join("; ")}`);
 
 	return parts;
 }
+
+// SERIALIZATION ---------------------------------------------------------------
 
 export function serializeConversation(messages: Message[]): string {
 	const parts: string[] = [];
@@ -147,7 +184,10 @@ export function serializeConversation(messages: Message[]): string {
 		if (message.role === "toolResult") {
 			const content = contentText(message.content, "");
 			if (content) {
-				parts.push(`[Tool result]: ${truncateForSummary(content, TOOL_RESULT_MAX_CHARS)}`);
+				parts.push(
+					`[Tool result]: ` +
+						`${truncateForSummary(content, TOOL_RESULT_MAX_CHARS)}`,
+				);
 			}
 		}
 	}

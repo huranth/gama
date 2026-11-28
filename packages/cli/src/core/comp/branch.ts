@@ -1,7 +1,18 @@
-import type { AgentMessage, StreamFn, ThinkingLevel } from "@huranth/gama-agent-core";
+// BRANCH ----------------------------------------------------------------------
+
+import type {
+	AgentMessage,
+	StreamFn,
+	ThinkingLevel,
+} from "@huranth/gama-agent-core";
 import type { RetryCallbacks, RetryPolicy } from "@huranth/gama-ai";
 import { contentText, normalizeContext } from "@huranth/gama-ai";
-import type { Api, Model, SimpleStreamOptions, Usage } from "@huranth/gama-ai/compat";
+import type {
+	Api,
+	Model,
+	SimpleStreamOptions,
+	Usage,
+} from "@huranth/gama-ai/compat";
 import { DEFAULT_CONTEXT_WINDOW } from "../custom-provider.ts";
 import {
 	convertToLlm,
@@ -29,6 +40,8 @@ import {
 
 export type { FileOperations } from "./utils.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const BRANCH_SUMMARY_PREAMBLE =
 	`The user explored a different conversation branch ` +
 	`before returning here.
@@ -36,16 +49,22 @@ Summary of that exploration:
 
 `;
 
+const BRANCH_SUMMARY_MAX_TOKENS = 1200;
+
+const CONTEXT_BUDGET_SHARE = 0.9;
+
 const BRANCH_SUMMARY_PROMPT =
 	`Create a checkpoint of this conversation branch for context ` +
 	`when returning later.
 
-Use this exact format. Leave out any section that has nothing to say:
+Use this shape. Leave out any section that has nothing to say:
 
 ${SUMMARY_FORMAT}
 
-Keep each item to one line. Preserve exact paths, names, commands, and error text.
-Do not describe the branch or this summary.`;
+Keep every item short and concrete. Preserve paths, names, commands, and error text.
+Don't describe the branch or this summary`;
+
+// ENTRY HELPERS ---------------------------------------------------------------
 
 function getMessageFromEntry(entry: SessionEntry): AgentMessage | undefined {
 	switch (entry.type) {
@@ -63,10 +82,18 @@ function getMessageFromEntry(entry: SessionEntry): AgentMessage | undefined {
 			);
 
 		case "branch_summary":
-			return createBranchSummaryMessage(entry.summary, entry.fromId, entry.timestamp);
+			return createBranchSummaryMessage(
+				entry.summary,
+				entry.fromId,
+				entry.timestamp,
+			);
 
 		case "compaction":
-			return createCompactionSummaryMessage(entry.summary, entry.tokensBefore, entry.timestamp);
+			return createCompactionSummaryMessage(
+				entry.summary,
+				entry.tokensBefore,
+				entry.timestamp,
+			);
 
 		case "thinking_level_change":
 		case "model_change":
@@ -77,6 +104,8 @@ function getMessageFromEntry(entry: SessionEntry): AgentMessage | undefined {
 	}
 }
 
+// TYPES -----------------------------------------------------------------------
+
 export interface BranchSummaryResult {
 	summary?: string;
 	usage?: Usage;
@@ -86,10 +115,14 @@ export interface BranchSummaryResult {
 	error?: string;
 }
 
+// summary details
+
 export interface BranchSummaryDetails {
 	readFiles: string[];
 	modifiedFiles: string[];
 }
+
+// branch preparation
 
 export interface BranchPreparation {
 	messages: AgentMessage[];
@@ -97,10 +130,14 @@ export interface BranchPreparation {
 	totalTokens: number;
 }
 
+// entries result
+
 export interface CollectEntriesResult {
 	entries: SessionEntry[];
 	commonAncestorId: string | null;
 }
+
+// summary options
 
 export interface GenerateBranchSummaryOptions {
 	model: Model<Api>;
@@ -117,6 +154,8 @@ export interface GenerateBranchSummaryOptions {
 	sessionId?: string;
 	thinkingLevel?: ThinkingLevel;
 }
+
+// BRANCH ENTRIES --------------------------------------------------------------
 
 export function collectEntriesForBranchSummary(
 	session: ReadonlySessionManager,
@@ -153,6 +192,8 @@ export function collectEntriesForBranchSummary(
 	return { entries, commonAncestorId };
 }
 
+// SUMMARY ---------------------------------------------------------------------
+
 export async function generateBranchSummary(
 	entries: SessionEntry[],
 	options: GenerateBranchSummaryOptions,
@@ -177,7 +218,10 @@ export async function generateBranchSummary(
 
 	const contextWindow = model.contextWindow || DEFAULT_CONTEXT_WINDOW;
 
-	const reserve = Math.max(0, Math.min(reserveTokens, Math.floor(contextWindow * 0.9)));
+	const reserve = Math.max(
+		0,
+		Math.min(reserveTokens, Math.floor(contextWindow * CONTEXT_BUDGET_SHARE)),
+	);
 	const tokenBudget = contextWindow - reserve;
 
 	const { messages, fileOps } = prepareBranchEntries(entries, tokenBudget);
@@ -193,11 +237,14 @@ export async function generateBranchSummary(
 	if (replaceInstructions && customInstructions) {
 		instructions = customInstructions;
 	} else if (customInstructions) {
-		instructions = `${BRANCH_SUMMARY_PROMPT}\n\nAdditional focus: ${customInstructions}`;
+		instructions =
+			`${BRANCH_SUMMARY_PROMPT}\n\nAdditional focus: ` +
+			`${customInstructions}`;
 	} else {
 		instructions = BRANCH_SUMMARY_PROMPT;
 	}
-	const promptText = `<conversation>\n${conversationText}\n</conversation>\n\n${instructions}`;
+	const body = `<conversation>\n${conversationText}\n</conversation>`;
+	const promptText = `${body}\n\n${instructions}`;
 
 	const summarizationMessages = [
 		{
@@ -208,7 +255,7 @@ export async function generateBranchSummary(
 	];
 
 	const maxTokens = Math.min(
-		1200,
+		BRANCH_SUMMARY_MAX_TOKENS,
 		model.maxTokens > 0 ? model.maxTokens : Number.POSITIVE_INFINITY,
 	);
 
@@ -249,7 +296,6 @@ export async function generateBranchSummary(
 		return { error: "Tool call blocked" };
 	}
 
-	// Stale guard
 	if (signal.aborted) return { aborted: true };
 
 	const text = contentText(response.content);
@@ -268,6 +314,8 @@ export async function generateBranchSummary(
 		modifiedFiles,
 	};
 }
+
+// PREPARATION -----------------------------------------------------------------
 
 export function prepareBranchEntries(
 	entries: SessionEntry[],
@@ -302,7 +350,7 @@ export function prepareBranchEntries(
 
 		if (tokenBudget > 0 && totalTokens + tokens > tokenBudget) {
 			if (entry.type === "compaction" || entry.type === "branch_summary") {
-				if (totalTokens < tokenBudget * 0.9) {
+				if (totalTokens < tokenBudget * CONTEXT_BUDGET_SHARE) {
 					messages.unshift(message);
 					extractFileOpsFromMessage(message, fileOps);
 					totalTokens += tokens;

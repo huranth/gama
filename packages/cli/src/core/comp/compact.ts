@@ -1,4 +1,10 @@
-import type { AgentMessage, StreamFn, ThinkingLevel } from "@huranth/gama-agent-core";
+// COMPACT ---------------------------------------------------------------------
+
+import type {
+	AgentMessage,
+	StreamFn,
+	ThinkingLevel,
+} from "@huranth/gama-agent-core";
 import {
 	contentText,
 	getCurrentSystemMessage,
@@ -14,11 +20,11 @@ import type {
 	AssistantMessage,
 	Model,
 	SimpleStreamOptions,
-	SystemMessage,
 	TranscriptContext,
 	Usage,
 } from "@huranth/gama-ai/compat";
-import { completeSimple } from "@huranth/gama-ai/compat";
+import { completeSimple, isContextOverflow } from "@huranth/gama-ai/compat";
+import { calculateContextTokens } from "@huranth/gama-ai/utils/estimate";
 import { convertToLlm } from "../msg.ts";
 import {
 	buildSessionProjection,
@@ -31,6 +37,12 @@ import {
 import { combineUsage } from "../usage.ts";
 import { buildCompactionMemory } from "./memory.ts";
 import {
+	estimateMessagesTokens,
+	estimateTokens,
+	type TokenProfile,
+	tokenProfileOf,
+} from "./tokens.ts";
+import {
 	computeFileLists,
 	createFileOps,
 	extractFileOpsFromMessage,
@@ -39,15 +51,30 @@ import {
 	serializeConversation,
 } from "./utils.ts";
 
-const CHARS_PER_TOKEN = 4;
+export {
+	estimateTokens,
+	type TokenEstimateHints,
+	type TokenModel,
+	type TokenProfile,
+} from "./tokens.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const MIN_SUMMARY_TOKENS = 1024;
 
 const MAX_SUMMARY_TOKENS = 2000;
 
-const MAX_RESERVE_RATIO = 0.9;
+const DEFAULT_RESERVE_TOKENS = 16_384;
 
-const ESTIMATED_IMAGE_CHARS = 4800;
+const DEFAULT_KEEP_RECENT_TOKENS = 20_000;
+
+const SUMMARY_BUDGET_RATIO = 0.8;
+
+const TURN_PREFIX_BUDGET_RATIO = 0.5;
+
+const AUTO_COMPACT_TRIGGER_RATIO = 0.8;
+
+const MAX_SUMMARY_RESERVE_RATIO = 0.9;
 
 const MAX_MEMORY_CHARS = 6000;
 
@@ -55,10 +82,14 @@ const MIN_MEMORY_CHARS = 1200;
 
 const MEMORY_RESERVE_RATIO = 0.75;
 
+// TYPES -----------------------------------------------------------------------
+
 export interface CompactionDetails {
 	readFiles: string[];
 	modifiedFiles: string[];
 }
+
+// compaction result
 
 export interface CompactionResult<T = unknown> {
 	summary: string;
@@ -69,11 +100,25 @@ export interface CompactionResult<T = unknown> {
 	details?: T;
 }
 
+// overflow error
+
+export class SummarizationContextOverflowError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "SummarizationContextOverflowError";
+	}
+}
+
+// compaction settings
+
 export interface CompactionSettings {
 	enabled: boolean;
 	reserveTokens: number;
 	keepRecentTokens: number;
+	limitTokens?: number;
 }
+
+// usage estimate
 
 export interface ContextUsageEstimate {
 	tokens: number;
@@ -82,16 +127,22 @@ export interface ContextUsageEstimate {
 	lastUsageIndex: number | null;
 }
 
+// point result
+
 export interface CutPointResult {
 	firstKeptEntryIndex: number;
 	turnStartIndex: number;
 	isSplitTurn: boolean;
 }
 
+// summarization lineage
+
 export interface SummarizationLineage {
 	messages: AgentMessage[];
 	tools?: Parameters<typeof normalizeContext>[0]["tools"];
 }
+
+// compaction preparation
 
 export interface CompactionPreparation {
 	firstKeptEntryId: string;
@@ -103,6 +154,8 @@ export interface CompactionPreparation {
 	fileOps: FileOperations;
 	settings: CompactionSettings;
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 function extractFileOperations(
 	messages: AgentMessage[],
@@ -130,25 +183,33 @@ function extractFileOperations(
 	return fileOps;
 }
 
-function getMessagesFromProjectedEntryForCompaction(entry: ProjectedSessionEntry): AgentMessage[] {
+// for compaction
+
+function getMessagesFromProjectedEntryForCompaction(
+	entry: ProjectedSessionEntry,
+): AgentMessage[] {
 	if (entry.sourceEntry.type === "compaction") return [];
 	return entry.messages.filter((message) => message.role !== "system");
 }
 
 export const DEFAULT_COMPACTION_SETTINGS: CompactionSettings = {
 	enabled: true,
-	reserveTokens: 16384,
-	keepRecentTokens: 20000,
+	reserveTokens: DEFAULT_RESERVE_TOKENS,
+	keepRecentTokens: DEFAULT_KEEP_RECENT_TOKENS,
 };
+
+// memory budget
 
 function memoryBudget(reserveTokens: number): number {
 	const scaled = Math.floor(reserveTokens * MEMORY_RESERVE_RATIO);
 	return Math.min(MAX_MEMORY_CHARS, Math.max(MIN_MEMORY_CHARS, scaled));
 }
 
-export function calculateContextTokens(usage: Usage): number {
-	return usage.totalTokens || usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
-}
+// context tokens
+
+export { calculateContextTokens };
+
+// assistant usage
 
 function getAssistantUsage(msg: AgentMessage): Usage | undefined {
 	if (msg.role === "assistant" && "usage" in msg) {
@@ -165,7 +226,11 @@ function getAssistantUsage(msg: AgentMessage): Usage | undefined {
 	return undefined;
 }
 
-export function getLastAssistantUsage(entries: SessionEntry[]): Usage | undefined {
+// assistant usage
+
+export function getLastAssistantUsage(
+	entries: SessionEntry[],
+): Usage | undefined {
 	for (let i = entries.length - 1; i >= 0; i--) {
 		const entry = entries[i];
 		if (entry.type === "message") {
@@ -175,6 +240,8 @@ export function getLastAssistantUsage(entries: SessionEntry[]): Usage | undefine
 	}
 	return undefined;
 }
+
+// usage info
 
 function getLastAssistantUsageInfo(
 	messages: AgentMessage[],
@@ -186,19 +253,16 @@ function getLastAssistantUsageInfo(
 	return undefined;
 }
 
-function estimateMessagesTokens(messages: AgentMessage[]): number {
-	let tokens = 0;
-	for (const message of messages) {
-		tokens += estimateTokens(message);
-	}
-	return tokens;
-}
+// context tokens
 
-export function estimateContextTokens(messages: AgentMessage[]): ContextUsageEstimate {
+export function estimateContextTokens(
+	messages: AgentMessage[],
+	profile: TokenProfile = tokenProfileOf(undefined),
+): ContextUsageEstimate {
 	const usageInfo = getLastAssistantUsageInfo(messages);
 
 	if (!usageInfo) {
-		const estimated = estimateMessagesTokens(messages);
+		const estimated = estimateMessagesTokens(messages, profile);
 		return {
 			tokens: estimated,
 			usageTokens: 0,
@@ -210,7 +274,7 @@ export function estimateContextTokens(messages: AgentMessage[]): ContextUsageEst
 	const usageTokens = calculateContextTokens(usageInfo.usage);
 	let trailingTokens = 0;
 	for (let i = usageInfo.index + 1; i < messages.length; i++) {
-		trailingTokens += estimateTokens(messages[i]);
+		trailingTokens += estimateTokens(messages[i], profile);
 	}
 
 	return {
@@ -221,11 +285,14 @@ export function estimateContextTokens(messages: AgentMessage[]): ContextUsageEst
 	};
 }
 
+// context tokens
+
 export function estimateProjectedContextTokens(
 	projection: SessionProjection,
 	branchEntries: SessionEntry[],
+	profile: TokenProfile = tokenProfileOf(undefined),
 ): ContextUsageEstimate {
-	const estimate = estimateContextTokens(projection.messages);
+	const estimate = estimateContextTokens(projection.messages, profile);
 	if (estimate.lastUsageIndex !== null) {
 		let projectedMessageIndex = 0;
 		let usageEntryId: string | undefined;
@@ -253,17 +320,55 @@ export function estimateProjectedContextTokens(
 	}
 
 	const currentSystem = getCurrentSystemMessage(projection.messages);
-	let tokens = currentSystem ? estimateTokens(currentSystem) : 0;
+	let tokens = currentSystem ? estimateTokens(currentSystem, profile) : 0;
 	for (const message of projection.messages) {
-		if (message.role !== "system") tokens += estimateTokens(message);
+		if (message.role !== "system") tokens += estimateTokens(message, profile);
 	}
-	return { tokens, usageTokens: 0, trailingTokens: tokens, lastUsageIndex: null };
+	return {
+		tokens,
+		usageTokens: 0,
+		trailingTokens: tokens,
+		lastUsageIndex: null,
+	};
 }
+
+// reserve tokens
 
 function clampReserveTokens(configured: number, contextWindow: number): number {
 	const wanted = Math.max(0, configured);
-	return Math.min(wanted, Math.floor(contextWindow * MAX_RESERVE_RATIO));
+	return Math.min(
+		wanted,
+		Math.floor(contextWindow * MAX_SUMMARY_RESERVE_RATIO),
+	);
 }
+
+// limit tokens
+
+export function getCompactionLimitTokens(
+	contextWindow: number,
+	settings: CompactionSettings,
+): number {
+	const configured = settings.limitTokens;
+	if (configured === undefined) return Math.max(0, Math.floor(contextWindow));
+	const limit = Math.max(0, Math.floor(configured));
+	return contextWindow > 0
+		? Math.min(limit, Math.floor(contextWindow))
+		: limit;
+}
+
+// trigger tokens
+
+export function getCompactionTriggerTokens(
+	contextWindow: number,
+	settings: CompactionSettings,
+): number {
+	const limit = getCompactionLimitTokens(contextWindow, settings);
+	return limit > 0
+		? Math.max(1, Math.floor(limit * AUTO_COMPACT_TRIGGER_RATIO))
+		: 0;
+}
+
+// BUDGETS AND CUT -------------------------------------------------------------
 
 export function shouldCompact(
 	contextTokens: number,
@@ -272,80 +377,10 @@ export function shouldCompact(
 ): boolean {
 	if (!settings.enabled) return false;
 	if (contextWindow <= 0) return false;
-	const reserve = clampReserveTokens(settings.reserveTokens, contextWindow);
-	return contextTokens > contextWindow - reserve;
+	return contextTokens >= getCompactionTriggerTokens(contextWindow, settings);
 }
 
-function estimateTextAndImageContentChars(
-	content: string | Array<{ type: string; text?: string }>,
-): number {
-	if (typeof content === "string") {
-		return content.length;
-	}
-
-	let chars = 0;
-	for (const block of content) {
-		if (block.type === "text" && block.text) {
-			chars += block.text.length;
-		} else if (block.type === "image") {
-			chars += ESTIMATED_IMAGE_CHARS;
-		}
-	}
-	return chars;
-}
-
-export function estimateTokens(message: AgentMessage): number {
-	let chars = 0;
-
-	switch (message.role) {
-		case "system": {
-			const system = message as SystemMessage;
-			chars = estimateTextAndImageContentChars(system.content);
-			if (system.sections) {
-				for (const section of Object.values(system.sections)) {
-					if (section) chars += section.length;
-				}
-			}
-			if (system.toolsAdded) chars += JSON.stringify(system.toolsAdded).length;
-			return Math.ceil(chars / CHARS_PER_TOKEN);
-		}
-		case "user": {
-			chars = estimateTextAndImageContentChars(
-				(message as { content: string | Array<{ type: string; text?: string }> }).content,
-			);
-			return Math.ceil(chars / CHARS_PER_TOKEN);
-		}
-		case "assistant": {
-			const assistant = message as AssistantMessage;
-			for (const block of assistant.content) {
-				if (block.type === "text") {
-					chars += block.text.length;
-				} else if (block.type === "thinking") {
-					chars += block.thinking.length;
-				} else if (block.type === "toolCall") {
-					chars += block.name.length + JSON.stringify(block.arguments).length;
-				}
-			}
-			return Math.ceil(chars / CHARS_PER_TOKEN);
-		}
-		case "custom":
-		case "toolResult": {
-			chars = estimateTextAndImageContentChars(message.content);
-			return Math.ceil(chars / CHARS_PER_TOKEN);
-		}
-		case "bashExecution": {
-			chars = message.command.length + message.output.length;
-			return Math.ceil(chars / CHARS_PER_TOKEN);
-		}
-		case "branchSummary":
-		case "compactionSummary": {
-			chars = message.summary.length;
-			return Math.ceil(chars / CHARS_PER_TOKEN);
-		}
-	}
-
-	return 0;
-}
+// cut-points ------------------------------------------------------------------
 
 function isCutPointMessage(message: AgentMessage): boolean {
 	switch (message.role) {
@@ -362,6 +397,8 @@ function isCutPointMessage(message: AgentMessage): boolean {
 	return false;
 }
 
+// turn message
+
 function isTurnStartMessage(message: AgentMessage): boolean {
 	switch (message.role) {
 		case "user":
@@ -377,12 +414,16 @@ function isTurnStartMessage(message: AgentMessage): boolean {
 	return false;
 }
 
+// turn entry
+
 function isTurnStartEntry(entry: SessionEntry): boolean {
 	if (entry.type === "compaction") {
 		return false;
 	}
 	return sessionEntryToContextMessages(entry).some(isTurnStartMessage);
 }
+
+// cut points
 
 function collectCutPoints<T>(
 	entries: T[],
@@ -399,6 +440,8 @@ function collectCutPoints<T>(
 	}
 	return cutPoints;
 }
+
+// cut index
 
 function scanBackForCutIndex<T>(
 	entries: T[],
@@ -423,6 +466,8 @@ function scanBackForCutIndex<T>(
 	return { cutIndex, exceededBudget: false };
 }
 
+// empty prefix
+
 function trimEmptyPrefix<T>(
 	entries: T[],
 	cutIndex: number,
@@ -436,6 +481,8 @@ function trimEmptyPrefix<T>(
 	return cutIndex;
 }
 
+// find turn
+
 function findTurnStart<T>(
 	entries: T[],
 	entryIndex: number,
@@ -447,6 +494,8 @@ function findTurnStart<T>(
 	}
 	return -1;
 }
+
+// cut points
 
 function findValidCutPoints(
 	entries: SessionEntry[],
@@ -462,6 +511,8 @@ function findValidCutPoints(
 	);
 }
 
+// turn index
+
 export function findTurnStartIndex(
 	entries: SessionEntry[],
 	entryIndex: number,
@@ -470,16 +521,23 @@ export function findTurnStartIndex(
 	return findTurnStart(entries, entryIndex, startIndex, isTurnStartEntry);
 }
 
+// cut point
+
 export function findCutPoint(
 	entries: SessionEntry[],
 	startIndex: number,
 	endIndex: number,
 	keepRecentTokens: number,
+	profile: TokenProfile = tokenProfileOf(undefined),
 ): CutPointResult {
 	const cutPoints = findValidCutPoints(entries, startIndex, endIndex);
 
 	if (cutPoints.length === 0) {
-		return { firstKeptEntryIndex: startIndex, turnStartIndex: -1, isSplitTurn: false };
+		return {
+			firstKeptEntryIndex: startIndex,
+			turnStartIndex: -1,
+			isSplitTurn: false,
+		};
 	}
 
 	const scan = scanBackForCutIndex(
@@ -488,18 +546,23 @@ export function findCutPoint(
 		endIndex,
 		keepRecentTokens,
 		cutPoints,
-		(entry) => estimateMessagesTokens(sessionEntryToContextMessages(entry)),
+		(entry) =>
+			estimateMessagesTokens(sessionEntryToContextMessages(entry), profile),
 	);
 	const cutIndex = trimEmptyPrefix(
 		entries,
 		scan.cutIndex,
 		startIndex,
-		(entry) => entry.type === "compaction" || sessionEntryToContextMessages(entry).length > 0,
+		(entry) =>
+			entry.type === "compaction" ||
+			sessionEntryToContextMessages(entry).length > 0,
 	);
 
 	const cutEntry = entries[cutIndex];
 	const startsTurn = isTurnStartEntry(cutEntry);
-	const turnStartIndex = startsTurn ? -1 : findTurnStartIndex(entries, cutIndex, startIndex);
+	const turnStartIndex = startsTurn
+		? -1
+		: findTurnStartIndex(entries, cutIndex, startIndex);
 
 	return {
 		firstKeptEntryIndex: cutIndex,
@@ -507,6 +570,8 @@ export function findCutPoint(
 		isSplitTurn: !startsTurn && turnStartIndex !== -1,
 	};
 }
+
+// PROMPTS ---------------------------------------------------------------------
 
 export const SUMMARY_FORMAT = `## Goal
 [What the user wants, in one or two sentences. Keep their wording where it defines scope.]
@@ -529,34 +594,31 @@ export const SUMMARY_FORMAT = `## Goal
 - [Command or check and its result. Say what has not been run yet.]`;
 
 const CHECKPOINT_RULES = `Checkpoint rules:
-- One line per item, 20 words or less. No nested lists, no code blocks, no file contents.
+- Keep every item short and concrete.
 - Preserve exact paths, names, commands, numbers, and error text.
-- Write only what the next agent cannot recover by reading the files or running the code.
-- Do not describe the conversation, this checkpoint, or that context was compacted.
-- Newer information wins. Drop anything the work has moved past.
-- An exact appendix (requests, file excerpts, commands, answers) is added after your checkpoint.
-  Do not repeat it; add meaning, not inventory.
-- Aim for 400 tokens. Stop at 800.`;
+- Write only what the next agent cannot recover from the files or the code.
+- Don't describe the conversation or the checkpoint itself.
+- Newer information wins. Drop what the work has moved past.
+- An exact appendix follows your checkpoint. Don't repeat it; add meaning`;
 
 const SUMMARIZATION_PROMPT =
 	`The messages above are a conversation to summarize.
 Write a handoff checkpoint that another agent will read instead ` +
 	`of this history when it resumes the work.
 
-Use this exact format. Leave out any section that has nothing to say:
+Use this shape. Leave out any section that has nothing to say:
 
 ${SUMMARY_FORMAT}
 
 ${CHECKPOINT_RULES}`;
 
 const UPDATE_SUMMARIZATION_INSTRUCTIONS = `Rewrite the existing checkpoint as one current state.
-Rules:
-- Merge the new messages into the existing sections.
-- Move finished work into Done and drop stale or resolved items.
-- Keep unresolved requests and their exact wording.
-- Newer information wins over older information.
+- Merge the new messages into the sections.
+- Move finished work into Done and drop stale items.
+- Keep unresolved requests in the user's words.
+- Newer information wins.
 
-Use this exact format. Leave out any section that has nothing to say:
+Use this shape. Leave out any section that has nothing to say:
 
 ${SUMMARY_FORMAT}
 
@@ -568,6 +630,18 @@ const UPDATE_SUMMARIZATION_PROMPT =
 
 ${UPDATE_SUMMARIZATION_INSTRUCTIONS}`;
 
+// summary text
+
+function readSummaryText(response: AssistantMessage): string {
+	const text = contentText(response.content);
+	if (text.trim() !== "") return text;
+
+	const usedTool = response.content.some((block) => block.type === "toolCall");
+	throw new Error(usedTool ? "Summary used tool" : "Empty summary");
+}
+
+// summarization failure
+
 export function getSummarizationFailure(
 	response: AssistantMessage,
 	label: string,
@@ -576,13 +650,18 @@ export function getSummarizationFailure(
 		return `${label} failed: ${response.errorMessage || "Unknown error"}`;
 	}
 	if (response.stopReason === "length") {
-		return `${label} failed: generation hit the token cap and the summary is incomplete`;
+		return (
+			`${label} failed: generation hit the token cap and the summary ` +
+			`is incomplete`
+		);
 	}
 	if (response.stopReason === "aborted") {
 		return `${label} was aborted`;
 	}
 	return undefined;
 }
+
+// summarization options
 
 function createSummarizationOptions(
 	model: Model<Api>,
@@ -594,12 +673,22 @@ function createSummarizationOptions(
 	thinkingLevel: ThinkingLevel | undefined,
 	sessionId: string | undefined,
 ): SimpleStreamOptions {
-	const options: SimpleStreamOptions = { maxTokens, signal, apiKey, headers, env, sessionId };
+	const options: SimpleStreamOptions = {
+		maxTokens,
+		signal,
+		apiKey,
+		headers,
+		env,
+		sessionId,
+		toolChoice: "none",
+	};
 	if (model.reasoning && thinkingLevel && thinkingLevel !== "off") {
 		options.reasoning = thinkingLevel;
 	}
 	return options;
 }
+
+// SUMMARIES -------------------------------------------------------------------
 
 export async function completeSummarization(
 	model: Model<Api>,
@@ -611,24 +700,32 @@ export async function completeSummarization(
 ): Promise<AssistantMessage> {
 	const requestOptions: SimpleStreamOptions = {
 		...options,
-		cacheRetention: "none",
+		cacheRetention: options.cacheRetention === "short" ? "short" : "none",
 		sessionId: options.sessionId ?? uuidv7(),
 	};
-	// Abort guard
 	requestOptions.signal?.throwIfAborted();
 	const produce = async (): Promise<AssistantMessage> =>
 		streamFn
 			? (await streamFn(model, context, requestOptions)).result()
 			: completeSimple(model, context, requestOptions);
-	const response = await retryAssistantCall(produce, retry, requestOptions.signal, callbacks);
+	const response = await retryAssistantCall(
+		produce,
+		retry,
+		requestOptions.signal,
+		callbacks,
+	);
 	requestOptions.signal?.throwIfAborted();
 	return response;
 }
+
+// summary input
 
 export interface SummaryInput {
 	currentMessages: AgentMessage[];
 	model: Model<Api>;
 	reserveTokens: number;
+	prompt?: string;
+	maxTokens?: number;
 	apiKey: string | undefined;
 	headers?: Record<string, string>;
 	signal?: AbortSignal;
@@ -643,9 +740,13 @@ export interface SummaryInput {
 	lineage?: SummarizationLineage;
 }
 
+// GENERATION ------------------------------------------------------------------
+
 export async function generateSummary(input: SummaryInput): Promise<string> {
 	return (await generateSummaryWithUsage(input)).text;
 }
+
+// summarization context
 
 function buildSummarizationContext(promptText: string): TranscriptContext {
 	return normalizeContext({
@@ -660,6 +761,8 @@ function buildSummarizationContext(promptText: string): TranscriptContext {
 	});
 }
 
+// summary usage
+
 export async function generateSummaryWithUsage(
 	input: SummaryInput,
 ): Promise<{ text: string; usage: Usage }> {
@@ -667,6 +770,8 @@ export async function generateSummaryWithUsage(
 		currentMessages,
 		model,
 		reserveTokens,
+		prompt,
+		maxTokens: requestedMaxTokens,
 		apiKey,
 		headers,
 		signal,
@@ -681,16 +786,22 @@ export async function generateSummaryWithUsage(
 		lineage,
 	} = input;
 	signal?.throwIfAborted();
-	const contextWindow = model.contextWindow > 0 ? model.contextWindow : Number.POSITIVE_INFINITY;
+	const contextWindow =
+		model.contextWindow > 0 ? model.contextWindow : Number.POSITIVE_INFINITY;
 	const reserve = clampReserveTokens(reserveTokens, contextWindow);
-	const budget = Math.max(MIN_SUMMARY_TOKENS, Math.floor(0.8 * reserve));
+	const budget = Math.max(
+		MIN_SUMMARY_TOKENS,
+		Math.floor(SUMMARY_BUDGET_RATIO * reserve),
+	);
 	const maxTokens = Math.min(
-		budget,
+		requestedMaxTokens ?? budget,
 		model.maxTokens > 0 ? model.maxTokens : Number.POSITIVE_INFINITY,
-		MAX_SUMMARY_TOKENS,
+		Math.max(MAX_SUMMARY_TOKENS, requestedMaxTokens ?? 0),
 	);
 
-	let basePrompt = previousSummary ? UPDATE_SUMMARIZATION_PROMPT : SUMMARIZATION_PROMPT;
+	let basePrompt =
+		prompt ??
+		(previousSummary ? UPDATE_SUMMARIZATION_PROMPT : SUMMARIZATION_PROMPT);
 	if (customInstructions) {
 		basePrompt = `${basePrompt}\n\nAdditional focus: ${customInstructions}`;
 	}
@@ -698,7 +809,9 @@ export async function generateSummaryWithUsage(
 	const lineageMessages = lineage ? convertToLlm(lineage.messages) : undefined;
 	let promptText = "";
 	if (!lineageMessages) {
-		const conversationText = serializeConversation(convertToLlm(currentMessages));
+		const conversationText = serializeConversation(
+			convertToLlm(currentMessages),
+		);
 		promptText = `<conversation>\n${conversationText}\n</conversation>\n\n`;
 	}
 	if (previousSummary) {
@@ -718,10 +831,13 @@ export async function generateSummaryWithUsage(
 	);
 	if (lineage) completionOptions.cacheRetention = "short";
 
-	const systemHead = lineageMessages?.[0]?.role === "system" ? lineageMessages[0] : undefined;
+	const systemHead =
+		lineageMessages?.[0]?.role === "system" ? lineageMessages[0] : undefined;
 	const context = lineageMessages
 		? normalizeContext({
-				...(systemHead ? { systemPrompt: getSystemMessageText(systemHead) } : {}),
+				...(systemHead
+					? { systemPrompt: getSystemMessageText(systemHead) }
+					: {}),
 				...(lineage?.tools ? { tools: lineage.tools } : {}),
 				messages: [
 					...(systemHead ? lineageMessages.slice(1) : lineageMessages),
@@ -744,25 +860,23 @@ export async function generateSummaryWithUsage(
 	);
 
 	const failure = getSummarizationFailure(response, "Summarization");
+	if (failure && isContextOverflow(response, model.contextWindow)) {
+		throw new SummarizationContextOverflowError(failure);
+	}
 	if (failure) {
 		throw new Error(failure);
 	}
-	if (response.content.some((block) => block.type === "toolCall")) {
-		throw new Error("Summary used tool");
-	}
-
-	const textContent = contentText(response.content);
-	if (textContent.trim() === "") {
-		throw new Error("Empty summary");
-	}
-
-	return { text: textContent, usage: response.usage };
+	return { text: readSummaryText(response), usage: response.usage };
 }
+
+// PROJECTED -------------------------------------------------------------------
 
 function isProjectedTurnStart(entry: ProjectedSessionEntry): boolean {
 	if (entry.sourceEntry.type === "compaction") return false;
 	return entry.messages.some(isTurnStartMessage);
 }
+
+// turn index
 
 function findProjectedTurnStartIndex(
 	entries: ProjectedSessionEntry[],
@@ -772,11 +886,14 @@ function findProjectedTurnStartIndex(
 	return findTurnStart(entries, entryIndex, startIndex, isProjectedTurnStart);
 }
 
+// cut point
+
 function findProjectedCutPoint(
 	entries: ProjectedSessionEntry[],
 	startIndex: number,
 	endIndex: number,
 	keepRecentTokens: number,
+	profile: TokenProfile,
 ): CutPointResult {
 	const cutPoints = collectCutPoints(
 		entries,
@@ -786,7 +903,11 @@ function findProjectedCutPoint(
 		(entry) => entry.messages.some(isCutPointMessage),
 	);
 	if (cutPoints.length === 0) {
-		return { firstKeptEntryIndex: startIndex, turnStartIndex: -1, isSplitTurn: false };
+		return {
+			firstKeptEntryIndex: startIndex,
+			turnStartIndex: -1,
+			isSplitTurn: false,
+		};
 	}
 
 	const scan = scanBackForCutIndex(
@@ -795,7 +916,7 @@ function findProjectedCutPoint(
 		endIndex,
 		keepRecentTokens,
 		cutPoints,
-		(entry) => estimateMessagesTokens(entry.messages),
+		(entry) => estimateMessagesTokens(entry.messages, profile),
 	);
 	const exceededBudget = scan.exceededBudget;
 	let cutIndex = scan.cutIndex;
@@ -806,7 +927,9 @@ function findProjectedCutPoint(
 		sessionEntryToContextMessages(entry.sourceEntry).length > 0;
 	const isOmitted = (entry: ProjectedSessionEntry): boolean =>
 		isIntrinsicallyVisible(entry) && entry.messages.length === 0;
-	const omittedSuffixIds = new Set(suffix.filter(isOmitted).map((entry) => entry.sourceEntry.id));
+	const omittedSuffixIds = new Set(
+		suffix.filter(isOmitted).map((entry) => entry.sourceEntry.id),
+	);
 	const hasExternalReplacement = suffix.some(
 		(entry) =>
 			entry.sourceEntry.type === "context_edit" &&
@@ -833,7 +956,8 @@ function findProjectedCutPoint(
 		entries,
 		cutIndex,
 		startIndex,
-		(entry) => entry.sourceEntry.type === "compaction" || entry.messages.length > 0,
+		(entry) =>
+			entry.sourceEntry.type === "compaction" || entry.messages.length > 0,
 	);
 	const startsTurn = isProjectedTurnStart(entries[cutIndex]);
 	const turnStartIndex = startsTurn
@@ -846,11 +970,15 @@ function findProjectedCutPoint(
 	};
 }
 
+// PREPARATION -----------------------------------------------------------------
+
 export function prepareCompaction(
 	pathEntries: SessionEntry[],
 	settings: CompactionSettings,
+	profile: TokenProfile = tokenProfileOf(undefined),
 ): CompactionPreparation | undefined {
-	if (pathEntries.length > 0 && pathEntries[pathEntries.length - 1].type === "compaction") {
+	const lastEntry = pathEntries[pathEntries.length - 1];
+	if (lastEntry?.type === "compaction" && lastEntry.pending !== true) {
 		return undefined;
 	}
 
@@ -858,29 +986,39 @@ export function prepareCompaction(
 	const projectedEntries = projection.entries;
 	const sourceEntries = projectedEntries.map((entry) => entry.sourceEntry);
 	const prevCompactionIndex = projectedEntries.findIndex(
-		(entry) => entry.sourceEntry.type === "compaction" && entry.messages.length > 0,
+		(entry) =>
+			entry.sourceEntry.type === "compaction" && entry.messages.length > 0,
 	);
 
 	let previousSummary: string | undefined;
 	let boundaryStart = 0;
 	if (prevCompactionIndex >= 0) {
-		previousSummary = (projectedEntries[prevCompactionIndex].sourceEntry as CompactionEntry)
-			.summary;
+		previousSummary = (
+			projectedEntries[prevCompactionIndex].sourceEntry as CompactionEntry
+		).summary;
 		boundaryStart = prevCompactionIndex + 1;
 	}
 	const boundaryEnd = projectedEntries.length;
-	const tokensBefore = estimateProjectedContextTokens(projection, pathEntries).tokens;
+	const tokensBefore = estimateProjectedContextTokens(
+		projection,
+		pathEntries,
+		profile,
+	).tokens;
 	const cutPoint = findProjectedCutPoint(
 		projectedEntries,
 		boundaryStart,
 		boundaryEnd,
 		settings.keepRecentTokens,
+		profile,
 	);
 
-	const firstKeptEntry = projectedEntries[cutPoint.firstKeptEntryIndex]?.sourceEntry;
+	const firstKeptEntry =
+		projectedEntries[cutPoint.firstKeptEntryIndex]?.sourceEntry;
 	if (!firstKeptEntry?.id) return undefined;
 	const firstKeptEntryId = firstKeptEntry.id;
-	const historyEnd = cutPoint.isSplitTurn ? cutPoint.turnStartIndex : cutPoint.firstKeptEntryIndex;
+	const historyEnd = cutPoint.isSplitTurn
+		? cutPoint.turnStartIndex
+		: cutPoint.firstKeptEntryIndex;
 
 	const messagesToSummarize = projectedEntries
 		.slice(boundaryStart, historyEnd)
@@ -891,9 +1029,14 @@ export function prepareCompaction(
 				.flatMap(getMessagesFromProjectedEntryForCompaction)
 		: [];
 
-	if (messagesToSummarize.length === 0 && turnPrefixMessages.length === 0) return undefined;
+	if (messagesToSummarize.length === 0 && turnPrefixMessages.length === 0)
+		return undefined;
 
-	const fileOps = extractFileOperations(messagesToSummarize, sourceEntries, prevCompactionIndex);
+	const fileOps = extractFileOperations(
+		messagesToSummarize,
+		sourceEntries,
+		prevCompactionIndex,
+	);
 
 	if (cutPoint.isSplitTurn) {
 		for (const msg of turnPrefixMessages) {
@@ -914,11 +1057,13 @@ export function prepareCompaction(
 }
 
 const TURN_PREFIX_SUMMARIZATION_PROMPT =
-	"The messages above are earlier context from an ongoing conversation. Later messages " +
+	"The messages above are earlier context from an ongoing conversation. " +
+	"Later messages " +
 	`are stored separately and do not need to be reconstructed.
 
 Create a concise checkpoint of the user's request and the progress shown above. This ` +
-	`checkpoint will be placed before the later messages so the conversation can continue ` +
+	`checkpoint will be placed before the later messages so the conversation ` +
+	`can continue ` +
 	`with the necessary context.
 
 Return 2 to 5 bullets, one line each, with no headings:
@@ -926,10 +1071,13 @@ Return 2 to 5 bullets, one line each, with no headings:
 - Decisions and work completed
 - Facts needed to understand the later messages
 
-Only summarize information explicitly present above. Do not infer or recreate later messages.`;
+Only summarize information explicitly present above. Do not infer or recreate later messages`;
+
+// COMPACTION ------------------------------------------------------------------
 
 export interface CompactInput {
 	preparation: CompactionPreparation;
+	allowOverflowFallback?: boolean;
 	model: Model<Api>;
 	apiKey: string | undefined;
 	headers?: Record<string, string>;
@@ -944,9 +1092,49 @@ export interface CompactInput {
 	lineage?: SummarizationLineage;
 }
 
+// mechanical compaction
+
+export function buildMechanicalCompaction(
+	preparation: CompactionPreparation,
+): CompactionResult {
+	const {
+		firstKeptEntryId,
+		messagesToSummarize,
+		turnPrefixMessages,
+		isSplitTurn,
+		tokensBefore,
+		fileOps,
+		settings,
+	} = preparation;
+	const { readFiles, modifiedFiles } = computeFileLists(fileOps);
+	const memory = buildCompactionMemory({
+		messages: isSplitTurn
+			? [...messagesToSummarize, ...turnPrefixMessages]
+			: messagesToSummarize,
+		fileOps,
+		maxChars: memoryBudget(settings.reserveTokens),
+	});
+	const summary =
+		"## History Compacted\n" +
+		"Earlier conversation was condensed because it no longer fit the " +
+		"model's context window. " +
+		"Continue from the retained messages and the checkpoint below.\n" +
+		memory;
+
+	return {
+		summary,
+		firstKeptEntryId,
+		tokensBefore,
+		details: { readFiles, modifiedFiles } as CompactionDetails,
+	};
+}
+
+// COMPACTION ------------------------------------------------------------------
+
 export async function compact(input: CompactInput): Promise<CompactionResult> {
 	const {
 		preparation,
+		allowOverflowFallback,
 		model,
 		apiKey,
 		headers,
@@ -972,13 +1160,56 @@ export async function compact(input: CompactInput): Promise<CompactionResult> {
 	} = preparation;
 
 	let summary: string;
-	let summaryUsage: Usage;
+	let summaryUsage: Usage | undefined;
 
-	if (isSplitTurn && turnPrefixMessages.length > 0) {
-		let historyText = previousSummary ?? "No prior history.";
-		let historyUsage: Usage | undefined;
-		if (messagesToSummarize.length > 0) {
-			const historyResult = await generateSummaryWithUsage({
+	try {
+		if (isSplitTurn && turnPrefixMessages.length > 0) {
+			let historyText = previousSummary ?? "No prior history";
+			let historyUsage: Usage | undefined;
+			if (messagesToSummarize.length > 0) {
+				const historyResult = await generateSummaryWithUsage({
+					currentMessages: messagesToSummarize,
+					model,
+					reserveTokens: settings.reserveTokens,
+					apiKey,
+					headers,
+					signal,
+					customInstructions,
+					previousSummary,
+					thinkingLevel,
+					streamFn,
+					env,
+					retry,
+					callbacks,
+					sessionId,
+					lineage,
+				});
+				historyText = historyResult.text;
+				historyUsage = historyResult.usage;
+			}
+			signal?.throwIfAborted();
+			const turnPrefixResult = await generateTurnPrefixSummary(
+				turnPrefixMessages,
+				model,
+				settings.reserveTokens,
+				apiKey,
+				headers,
+				env,
+				signal,
+				thinkingLevel,
+				streamFn,
+				retry,
+				callbacks,
+				sessionId,
+			);
+			summary =
+				`${historyText}\n\n## Earlier In This ` +
+				`Turn\n\n${turnPrefixResult.text}`;
+			summaryUsage = historyUsage
+				? combineUsage(historyUsage, turnPrefixResult.usage)
+				: turnPrefixResult.usage;
+		} else {
+			const result = await generateSummaryWithUsage({
 				currentMessages: messagesToSummarize,
 				model,
 				reserveTokens: settings.reserveTokens,
@@ -995,54 +1226,25 @@ export async function compact(input: CompactInput): Promise<CompactionResult> {
 				sessionId,
 				lineage,
 			});
-			historyText = historyResult.text;
-			historyUsage = historyResult.usage;
+			summary = result.text;
+			summaryUsage = result.usage;
 		}
-		// Cancel guard
-		signal?.throwIfAborted();
-		const turnPrefixResult = await generateTurnPrefixSummary(
-			turnPrefixMessages,
-			model,
-			settings.reserveTokens,
-			apiKey,
-			headers,
-			env,
-			signal,
-			thinkingLevel,
-			streamFn,
-			retry,
-			callbacks,
-			sessionId,
-		);
-		summary = `${historyText}\n\n## Earlier In This Turn\n\n${turnPrefixResult.text}`;
-		summaryUsage = historyUsage
-			? combineUsage(historyUsage, turnPrefixResult.usage)
-			: turnPrefixResult.usage;
-	} else {
-		const result = await generateSummaryWithUsage({
-			currentMessages: messagesToSummarize,
-			model,
-			reserveTokens: settings.reserveTokens,
-			apiKey,
-			headers,
-			signal,
-			customInstructions,
-			previousSummary,
-			thinkingLevel,
-			streamFn,
-			env,
-			retry,
-			callbacks,
-			sessionId,
-			lineage,
-		});
-		summary = result.text;
-		summaryUsage = result.usage;
+	} catch (error) {
+		if (
+			allowOverflowFallback &&
+			error instanceof SummarizationContextOverflowError
+		) {
+			signal?.throwIfAborted();
+			return buildMechanicalCompaction(preparation);
+		}
+		throw error;
 	}
 
 	const { readFiles, modifiedFiles } = computeFileLists(fileOps);
 	summary += buildCompactionMemory({
-		messages: isSplitTurn ? [...messagesToSummarize, ...turnPrefixMessages] : messagesToSummarize,
+		messages: isSplitTurn
+			? [...messagesToSummarize, ...turnPrefixMessages]
+			: messagesToSummarize,
 		fileOps,
 		maxChars: memoryBudget(settings.reserveTokens),
 	});
@@ -1051,7 +1253,6 @@ export async function compact(input: CompactInput): Promise<CompactionResult> {
 		throw new Error("Entry missing UUID");
 	}
 
-	// Abort guard
 	signal?.throwIfAborted();
 
 	return {
@@ -1062,6 +1263,8 @@ export async function compact(input: CompactInput): Promise<CompactionResult> {
 		details: { readFiles, modifiedFiles } as CompactionDetails,
 	};
 }
+
+// turn-prefix -----------------------------------------------------------------
 
 async function generateTurnPrefixSummary(
 	messages: AgentMessage[],
@@ -1078,9 +1281,13 @@ async function generateTurnPrefixSummary(
 	sessionId?: string,
 ): Promise<{ text: string; usage: Usage }> {
 	signal?.throwIfAborted();
-	const contextWindow = model.contextWindow > 0 ? model.contextWindow : Number.POSITIVE_INFINITY;
+	const contextWindow =
+		model.contextWindow > 0 ? model.contextWindow : Number.POSITIVE_INFINITY;
 	const reserve = clampReserveTokens(reserveTokens, contextWindow);
-	const budget = Math.max(MIN_SUMMARY_TOKENS, Math.floor(0.5 * reserve));
+	const budget = Math.max(
+		MIN_SUMMARY_TOKENS,
+		Math.floor(TURN_PREFIX_BUDGET_RATIO * reserve),
+	);
 	const maxTokens = Math.min(
 		budget,
 		model.maxTokens > 0 ? model.maxTokens : Number.POSITIVE_INFINITY,
@@ -1114,18 +1321,15 @@ async function generateTurnPrefixSummary(
 		callbacks,
 	);
 
-	const failure = getSummarizationFailure(response, "Turn prefix summarization");
+	const failure = getSummarizationFailure(
+		response,
+		"Turn prefix summarization",
+	);
+	if (failure && isContextOverflow(response, model.contextWindow)) {
+		throw new SummarizationContextOverflowError(failure);
+	}
 	if (failure) {
 		throw new Error(failure);
 	}
-	if (response.content.some((block) => block.type === "toolCall")) {
-		throw new Error("Summary used tool");
-	}
-
-	const text = contentText(response.content).trim();
-	if (!text) {
-		throw new Error("Empty summary");
-	}
-
-	return { text, usage: response.usage };
+	return { text: readSummaryText(response).trim(), usage: response.usage };
 }
