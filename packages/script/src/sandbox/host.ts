@@ -1,5 +1,8 @@
+// HOST ------------------------------------------------------------------------
+
 import { Worker } from "node:worker_threads";
 import { IDENTIFIER, toCodemodeIdentifier } from "../identifier.ts";
+import { MAX_TIMEOUT_MS } from "../tools.ts";
 import type {
 	CodemodeCall,
 	CodemodeCallStatus,
@@ -12,7 +15,7 @@ import type {
 	CodemodeTool,
 } from "../types.ts";
 import { type CodemodeWasmModule, loadQuickJSWasm } from "../wasm.ts";
-import { MAX_STORE_TOTAL_CHARS, MAX_STORE_VALUE_CHARS } from "./prelude-source.ts";
+import { DEFAULT_LIMITS, type PreludeLimits } from "./prelude-source.ts";
 import {
 	type HostToWorkerMessage,
 	isWorkerToHostMessage,
@@ -20,11 +23,15 @@ import {
 	type WorkerToHostMessage,
 } from "./protocol.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 interface PendingCall {
 	record: CodemodeCall | undefined;
 	startedAt: number;
 	controller: AbortController;
 }
+
+// execution options
 
 interface ExecutionOptions {
 	code: string;
@@ -33,22 +40,50 @@ interface ExecutionOptions {
 	timeoutMs: number;
 	signal: AbortSignal | undefined;
 	memoryLimitBytes: number | undefined;
+	limits: PreludeLimits;
 	store: Record<string, string>;
 	wasm: Promise<CodemodeWasmModule>;
 	workerUrl: string | URL;
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 const DEFAULT_TIMEOUT_MS = 300_000;
 
+// GUARDS ----------------------------------------------------------------------
+
 function validateTimeout(value: number): number {
-	if (value !== Number.POSITIVE_INFINITY && (!Number.isFinite(value) || value < 0)) {
-		throw new RangeError("timeoutMs must be a non-negative finite number or Infinity");
+	if (
+		value !== Number.POSITIVE_INFINITY &&
+		(!Number.isFinite(value) || value < 0)
+	) {
+		throw new RangeError(
+			"timeoutMs must be a non-negative finite number or Infinity",
+		);
 	}
-	if (value !== Number.POSITIVE_INFINITY && value > 2_147_483_647) {
-		throw new RangeError("timeoutMs must not exceed 2147483647");
+	if (value !== Number.POSITIVE_INFINITY && value > MAX_TIMEOUT_MS) {
+		throw new RangeError(`timeoutMs must not exceed ${MAX_TIMEOUT_MS}`);
 	}
 	return value;
 }
+
+// pick limits
+
+function pickLimits(
+	base: PreludeLimits,
+	overrides: Partial<PreludeLimits>,
+): PreludeLimits {
+	return {
+		storeValueMaxBytes:
+			overrides.storeValueMaxBytes ?? base.storeValueMaxBytes,
+		storeTotalMaxBytes:
+			overrides.storeTotalMaxBytes ?? base.storeTotalMaxBytes,
+		maxOutputBytes: overrides.maxOutputBytes ?? base.maxOutputBytes,
+		maxOutputItems: overrides.maxOutputItems ?? base.maxOutputItems,
+	};
+}
+
+// RESERVED --------------------------------------------------------------------
 
 const RESERVED_GLOBALS: ReadonlySet<string> = new Set([
 	"tools",
@@ -60,14 +95,40 @@ const RESERVED_GLOBALS: ReadonlySet<string> = new Set([
 	"globalThis",
 	"store",
 	"load",
+	"undefined",
+	"NaN",
+	"Infinity",
+	"Object",
+	"Array",
+	"Function",
+	"String",
+	"Number",
+	"Boolean",
+	"Symbol",
+	"Math",
+	"JSON",
+	"Date",
+	"RegExp",
+	"Promise",
+	"Map",
+	"Set",
+	"WeakMap",
+	"WeakSet",
+	"Proxy",
+	"Reflect",
 ]);
+
+// ERRORS ----------------------------------------------------------------------
 
 function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
+// STORE -----------------------------------------------------------------------
+
 function serializeStore(
 	store: Readonly<Record<string, unknown>> | undefined,
+	limits: PreludeLimits,
 ): Record<string, string> {
 	const serialized = Object.create(null) as Record<string, string>;
 	let totalChars = 0;
@@ -75,17 +136,19 @@ function serializeStore(
 	for (const [key, value] of Object.entries(store ?? {})) {
 		const json = JSON.stringify(value);
 		if (json === undefined) continue;
-		if (json.length > MAX_STORE_VALUE_CHARS) {
+		if (json.length > limits.storeValueMaxBytes) {
 			throw new RangeError(
-				`store(${JSON.stringify(key)}) value has ${json.length} characters of JSON, ` +
-					`more than the limit of ${MAX_STORE_VALUE_CHARS}.`,
+				`store(${JSON.stringify(key)}) value has ${json.length} ` +
+					`characters of JSON, ` +
+					`more than the limit of ${limits.storeValueMaxBytes}`,
 			);
 		}
 		totalChars += key.length + json.length;
-		if (totalChars > MAX_STORE_TOTAL_CHARS) {
+		if (totalChars > limits.storeTotalMaxBytes) {
 			throw new RangeError(
-				`store is full: stored values would exceed ${MAX_STORE_TOTAL_CHARS} ` +
-					"characters of JSON. Delete keys with store(key, undefined).",
+				`store is full: stored values would exceed ` +
+					`${limits.storeTotalMaxBytes} ` +
+					"characters of JSON. Delete keys with store(key, undefined)",
 			);
 		}
 		serialized[key] = json;
@@ -93,6 +156,8 @@ function serializeStore(
 
 	return serialized;
 }
+
+// store writes
 
 function parseStoreWrites(json: string): CodemodeStoreWrites {
 	const writes: CodemodeStoreWrites = {
@@ -109,15 +174,19 @@ function parseStoreWrites(json: string): CodemodeStoreWrites {
 			enumerable: true,
 			configurable: true,
 			writable: true,
-		}); // proto guard
+		});
 	}
 	return writes;
 }
+
+// WORKER ----------------------------------------------------------------------
 
 function defaultWorkerUrl(): URL {
 	const file = import.meta.url.endsWith(".ts") ? "./worker.ts" : "./worker.js";
 	return new URL(file, import.meta.url);
 }
+
+// EXECUTION -------------------------------------------------------------------
 
 class Execution {
 	readonly promise: Promise<CodemodeResult>;
@@ -145,7 +214,9 @@ class Execution {
 			if (options.signal.aborted) {
 				this.onAbort();
 			} else {
-				options.signal.addEventListener("abort", this.onAbort, { once: true });
+				options.signal.addEventListener("abort", this.onAbort, {
+					once: true,
+				});
 			}
 		}
 
@@ -180,6 +251,7 @@ class Execution {
 			})),
 			wasm,
 			memoryLimitBytes: options.memoryLimitBytes,
+			limits: options.limits,
 			store: options.store,
 			interrupt: this.interrupt,
 		};
@@ -195,7 +267,6 @@ class Execution {
 		}
 		this.worker = worker;
 
-		// Start deadline
 		if (Number.isFinite(options.timeoutMs)) {
 			this.timer = setTimeout(() => {
 				this.finish({
@@ -216,7 +287,7 @@ class Execution {
 		worker.on("exit", (code) => {
 			this.finish({
 				kind: "sandbox",
-				message: `Worker exited with code ${code} before the script settled`,
+				message: `Worker exited with code ${code} before it settled`,
 			});
 		});
 	}
@@ -225,7 +296,12 @@ class Execution {
 		const reason: unknown = this.signal?.reason;
 		this.finish({
 			kind: "aborted",
-			message: reason instanceof Error ? reason.message : "Execution aborted",
+			message:
+				reason === undefined
+					? "Execution aborted"
+					: reason instanceof Error
+						? reason.message
+						: String(reason),
 		});
 	};
 
@@ -236,7 +312,6 @@ class Execution {
 	private handleMessage(message: unknown): void {
 		if (this.finished) return;
 		if (!isWorkerToHostMessage(message)) {
-			// Unknown shape
 			this.finish({ kind: "sandbox", message: "Invalid worker message" });
 			return;
 		}
@@ -257,10 +332,15 @@ class Execution {
 		}
 	}
 
-	private handleDone(message: Extract<WorkerToHostMessage, { type: "done" }>): void {
+	private handleDone(
+		message: Extract<WorkerToHostMessage, { type: "done" }>,
+	): void {
 		try {
 			if (!message.ok) {
-				const parsed = JSON.parse(message.error) as Omit<CodemodeError, "kind">;
+				const parsed = JSON.parse(message.error) as Omit<
+					CodemodeError,
+					"kind"
+				>;
 				this.finish({ kind: "script", ...parsed });
 				return;
 			}
@@ -298,8 +378,11 @@ class Execution {
 		try {
 			const tool = (isTool ? this.tools : this.globals).get(name);
 			if (!tool) throw new Error(`Unknown name: ${name}`);
-			const args: unknown = message.args === undefined ? undefined : JSON.parse(message.args);
-			const value = await tool.execute(args, { signal: pending.controller.signal });
+			const args: unknown =
+				message.args === undefined ? undefined : JSON.parse(message.args);
+			const value = await tool.execute(args, {
+				signal: pending.controller.signal,
+			});
 			reply = {
 				type: "result",
 				id,
@@ -308,7 +391,12 @@ class Execution {
 			};
 			status = "ok";
 		} catch (error) {
-			reply = { type: "result", id, ok: false, payload: errorMessage(error) };
+			reply = {
+				type: "result",
+				id,
+				ok: false,
+				payload: errorMessage(error),
+			};
 			status = "error";
 		}
 
@@ -322,7 +410,11 @@ class Execution {
 		this.post(reply);
 	}
 
-	private finish(error: CodemodeError | undefined, value?: unknown, writes?: string): void {
+	private finish(
+		error: CodemodeError | undefined,
+		value?: unknown,
+		writes?: string,
+	): void {
 		if (this.finished) return;
 		this.finished = true;
 		clearTimeout(this.timer);
@@ -330,7 +422,8 @@ class Execution {
 
 		const now = performance.now();
 		for (const pending of this.pending.values()) {
-			if (pending.record) pending.record.durationMs = now - pending.startedAt;
+			if (pending.record)
+				pending.record.durationMs = now - pending.startedAt;
 			pending.controller.abort();
 		}
 		this.pending.clear();
@@ -342,7 +435,9 @@ class Execution {
 			} catch (parseError) {
 				error = {
 					kind: "sandbox",
-					message: `Invalid worker store writes: ${errorMessage(parseError)}`,
+					message:
+						`Invalid worker store writes: ` +
+						`${errorMessage(parseError)}`,
 				};
 			}
 		}
@@ -368,12 +463,19 @@ class Execution {
 	}
 }
 
+// SANDBOX ---------------------------------------------------------------------
+// PUBLIC ----------------------------------------------------------------------
+
 export class CodemodeSandbox {
 	private readonly toolsByName = new Map<string, CodemodeTool>();
 	private readonly globalsByName = new Map<string, CodemodeTool>();
 	private readonly timeoutMs: number;
 	private readonly memoryLimitBytes: number | undefined;
-	private readonly wasm: CodemodeWasmModule | Promise<CodemodeWasmModule> | undefined;
+	private readonly limits: PreludeLimits;
+	private readonly wasm:
+		| CodemodeWasmModule
+		| Promise<CodemodeWasmModule>
+		| undefined;
 	private readonly workerUrl: string | URL;
 	private readonly running = new Set<Execution>();
 	private closed = false;
@@ -381,6 +483,7 @@ export class CodemodeSandbox {
 	constructor(options: CodemodeSandboxOptions = {}) {
 		this.timeoutMs = validateTimeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
 		this.memoryLimitBytes = options.memoryLimitBytes;
+		this.limits = pickLimits(DEFAULT_LIMITS, options);
 		this.wasm = options.wasm;
 		this.workerUrl = options.workerUrl ?? defaultWorkerUrl();
 		for (const tool of options.tools ?? []) {
@@ -440,18 +543,30 @@ export class CodemodeSandbox {
 
 	async close(): Promise<void> {
 		this.closed = true;
-		await Promise.all([...this.running].map((execution) => execution.abort("Sandbox closed")));
+		await Promise.all(
+			[...this.running].map((execution) =>
+				execution.abort("Sandbox closed"),
+			),
+		);
 	}
 
-	execute(code: string, options: CodemodeExecuteOptions = {}): Promise<CodemodeResult> {
+	execute(
+		code: string,
+		options: CodemodeExecuteOptions = {},
+	): Promise<CodemodeResult> {
 		if (this.closed) return Promise.reject(new Error("Sandbox is closed"));
 		let store: Record<string, string>;
 		let timeoutMs: number;
+		let limits: PreludeLimits;
 		let wasm: Promise<CodemodeWasmModule>;
 		try {
-			store = serializeStore(options.store);
+			limits = pickLimits(this.limits, options);
+			store = serializeStore(options.store, limits);
 			timeoutMs = validateTimeout(options.timeoutMs ?? this.timeoutMs);
-			wasm = this.wasm === undefined ? loadQuickJSWasm() : Promise.resolve(this.wasm);
+			wasm =
+				this.wasm === undefined
+					? loadQuickJSWasm()
+					: Promise.resolve(this.wasm);
 		} catch (error) {
 			return Promise.reject(error);
 		}
@@ -462,6 +577,7 @@ export class CodemodeSandbox {
 			timeoutMs,
 			signal: options.signal,
 			memoryLimitBytes: this.memoryLimitBytes,
+			limits,
 			store,
 			wasm,
 			workerUrl: this.workerUrl,

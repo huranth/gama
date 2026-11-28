@@ -1,10 +1,19 @@
+// SCRIPT TYPES ----------------------------------------------------------------
+
+import { IDENTIFIER, toCodemodeIdentifier } from "./identifier.ts";
 import type { CodemodeWasmModule } from "./wasm.ts";
+
+// SHAPES ----------------------------------------------------------------------
 
 export interface CodemodeToolContext {
 	signal: AbortSignal;
 }
 
+// json schema
+
 export type CodemodeJsonSchema = { [key: string]: unknown } | boolean;
+
+// TOOLS -----------------------------------------------------------------------
 
 export interface CodemodeTool {
 	name: string;
@@ -13,14 +22,23 @@ export interface CodemodeTool {
 	outputSchema?: CodemodeJsonSchema;
 	spread?: boolean;
 	signature?: string;
-	execute(args: unknown, context: CodemodeToolContext): Promise<unknown> | unknown;
+	execute(
+		args: unknown,
+		context: CodemodeToolContext,
+	): Promise<unknown> | unknown;
 }
+
+// output item
 
 export type CodemodeOutputItem =
 	| { type: "text"; text: string }
 	| { type: "image"; data: string; mimeType: string };
 
+// call status
+
 export type CodemodeCallStatus = "ok" | "error" | "cancelled";
+
+// codemode call
 
 export interface CodemodeCall {
 	name: string;
@@ -28,7 +46,11 @@ export interface CodemodeCall {
 	durationMs: number;
 }
 
+// error kind
+
 export type CodemodeErrorKind = "script" | "timeout" | "aborted" | "sandbox";
+
+// codemode error
 
 export interface CodemodeError {
 	kind: CodemodeErrorKind;
@@ -37,10 +59,14 @@ export interface CodemodeError {
 	stack?: string;
 }
 
+// store writes
+
 export interface CodemodeStoreWrites {
 	set: Record<string, unknown>;
 	delete: string[];
 }
+
+// codemode result
 
 export type CodemodeResult =
 	| {
@@ -50,31 +76,50 @@ export type CodemodeResult =
 			calls: CodemodeCall[];
 			storeWrites: CodemodeStoreWrites;
 	  }
-	| { ok: false; error: CodemodeError; output: CodemodeOutputItem[]; calls: CodemodeCall[] };
+	| {
+			ok: false;
+			error: CodemodeError;
+			output: CodemodeOutputItem[];
+			calls: CodemodeCall[];
+	  };
+
+// sandbox options
 
 export interface CodemodeSandboxOptions {
 	tools?: CodemodeTool[];
 	globals?: CodemodeTool[];
 	timeoutMs?: number;
 	memoryLimitBytes?: number;
+	storeValueMaxBytes?: number;
+	storeTotalMaxBytes?: number;
+	maxOutputBytes?: number;
+	maxOutputItems?: number;
 	wasm?: CodemodeWasmModule | Promise<CodemodeWasmModule>;
 	workerUrl?: string | URL;
 }
+
+// execute options
 
 export interface CodemodeExecuteOptions {
 	signal?: AbortSignal;
 	timeoutMs?: number;
 	store?: Readonly<Record<string, unknown>>;
+	storeValueMaxBytes?: number;
+	storeTotalMaxBytes?: number;
+	maxOutputBytes?: number;
+	maxOutputItems?: number;
 }
 
-import { IDENTIFIER, toCodemodeIdentifier } from "./identifier.ts";
-
 export { toCodemodeIdentifier };
+
+// declarations options
 
 export interface RenderDeclarationsOptions {
 	tools?: readonly CodemodeTool[];
 	globals?: readonly CodemodeTool[];
 }
+
+// schema context
 
 interface SchemaContext {
 	root: CodemodeJsonSchema;
@@ -82,22 +127,29 @@ interface SchemaContext {
 	expansions: number;
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 const INDENT = "  ";
 
 export const DEFAULT_INPUT_SCHEMA_MAX_CHARS = 16_000;
 
 const MAX_REF_EXPANSIONS = 32;
 
+// PREAMBLE --------------------------------------------------------------------
+
 export const MCP_TYPESCRIPT_PREAMBLE = `type Role = "user" | "assistant";
 
+// meta object
 type MetaObject = Record<string, unknown>;
 
+// annotations
 type Annotations = {
   audience?: Role[];
   priority?: number;
   lastModified?: string;
 };
 
+// icon
 type Icon = {
   src: string;
   mimeType?: string;
@@ -105,6 +157,7 @@ type Icon = {
   theme?: "light" | "dark";
 };
 
+// resource contents
 type TextResourceContents = {
   uri: string;
   mimeType?: string;
@@ -112,6 +165,7 @@ type TextResourceContents = {
   text: string;
 };
 
+// resource contents
 type BlobResourceContents = {
   uri: string;
   mimeType?: string;
@@ -119,6 +173,7 @@ type BlobResourceContents = {
   blob: string;
 };
 
+// text content
 type TextContent = {
   type: "text";
   text: string;
@@ -126,6 +181,7 @@ type TextContent = {
   _meta?: MetaObject;
 };
 
+// image content
 type ImageContent = {
   type: "image";
   data: string;
@@ -134,6 +190,7 @@ type ImageContent = {
   _meta?: MetaObject;
 };
 
+// audio content
 type AudioContent = {
   type: "audio";
   data: string;
@@ -142,6 +199,7 @@ type AudioContent = {
   _meta?: MetaObject;
 };
 
+// resource link
 type ResourceLink = {
   icons?: Icon[];
   name: string;
@@ -155,6 +213,7 @@ type ResourceLink = {
   type: "resource_link";
 };
 
+// embedded resource
 type EmbeddedResource = {
   type: "resource";
   resource: TextResourceContents | BlobResourceContents;
@@ -162,6 +221,7 @@ type EmbeddedResource = {
   _meta?: MetaObject;
 };
 
+// content block
 type ContentBlock =
   | TextContent
   | ImageContent
@@ -169,6 +229,7 @@ type ContentBlock =
   | ResourceLink
   | EmbeddedResource;
 
+// tool result
 type CallToolResult<TStructured = { [key: string]: unknown }> = {
   _meta?: MetaObject;
   content: ContentBlock[];
@@ -177,13 +238,19 @@ type CallToolResult<TStructured = { [key: string]: unknown }> = {
   [key: string]: unknown;
 };`;
 
-function isObject(value: unknown): value is Record<string, unknown> {
+// HELPERS ---------------------------------------------------------------------
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+
+// property key
 
 function propertyKey(name: string): string {
 	return IDENTIFIER.test(name) ? name : JSON.stringify(name);
 }
+
+// pick variants
 
 function pickVariants(schema: Record<string, unknown>): unknown[] | undefined {
 	if (Array.isArray(schema.anyOf)) {
@@ -197,6 +264,8 @@ function pickVariants(schema: Record<string, unknown>): unknown[] | undefined {
 	return undefined;
 }
 
+// union
+
 function union(types: string[]): string {
 	const unique = [...new Set(types)];
 
@@ -207,11 +276,15 @@ function union(types: string[]): string {
 	return unique.length === 0 ? "never" : unique.join(" | ");
 }
 
+// description of
+
 function descriptionOf(property: unknown): string {
-	return isObject(property) && typeof property.description === "string"
+	return isRecord(property) && typeof property.description === "string"
 		? property.description.trim()
 		: "";
 }
+
+// literal type
 
 function literalType(value: unknown): string {
 	if (
@@ -225,6 +298,8 @@ function literalType(value: unknown): string {
 	return "unknown";
 }
 
+// RENDERING -------------------------------------------------------------------
+
 export function renderToolSignature(
 	tool: Pick<CodemodeTool, "name" | "inputSchema" | "outputSchema">,
 	options: { inputMaxChars?: number } = {},
@@ -233,14 +308,23 @@ export function renderToolSignature(
 		tool.inputSchema === undefined
 			? "unknown"
 			: schemaToType(tool.inputSchema, {
-					maxChars: options.inputMaxChars ?? DEFAULT_INPUT_SCHEMA_MAX_CHARS,
+					maxChars:
+						options.inputMaxChars ?? DEFAULT_INPUT_SCHEMA_MAX_CHARS,
 				});
 	const output = renderToolOutputType(tool.outputSchema);
-	return `${toCodemodeIdentifier(tool.name)}(args: ${input}): Promise<${output}>;`;
+	return (
+		`${toCodemodeIdentifier(tool.name)}(args: ${input}): ` +
+		`Promise<${output}>;`
+	);
 }
 
+// tool sample
+
 export function renderToolSample(
-	tool: Pick<CodemodeTool, "name" | "description" | "inputSchema" | "outputSchema">,
+	tool: Pick<
+		CodemodeTool,
+		"name" | "description" | "inputSchema" | "outputSchema"
+	>,
 	options: { inputMaxChars?: number } = {},
 ): string {
 	const declaration = `declare const tools: { ${renderToolSignature(tool, options)} };`;
@@ -249,15 +333,27 @@ export function renderToolSample(
 	return `${heading}\`\`\`ts\n${declaration}\n\`\`\``;
 }
 
+// schema type
+
 export function schemaToType(
 	schema: CodemodeJsonSchema,
 	options: { maxChars?: number } = {},
 ): string {
-	const type = toType(schema, { root: schema, resolving: new Set(), expansions: 0 });
-	return options.maxChars !== undefined && type.length > options.maxChars ? "unknown" : type;
+	const type = toType(schema, {
+		root: schema,
+		resolving: new Set(),
+		expansions: 0,
+	});
+	return options.maxChars !== undefined && type.length > options.maxChars
+		? "unknown"
+		: type;
 }
 
-export function renderToolOutputType(schema: CodemodeJsonSchema | undefined): string {
+// output type
+
+export function renderToolOutputType(
+	schema: CodemodeJsonSchema | undefined,
+): string {
 	const structured = mcpStructuredContentSchema(schema);
 	if (structured !== undefined) {
 		const type = schemaToType(structured);
@@ -266,24 +362,43 @@ export function renderToolOutputType(schema: CodemodeJsonSchema | undefined): st
 	return schema === undefined ? "unknown" : schemaToType(schema);
 }
 
-function renderGlobal(head: string, global: CodemodeTool, indent: string): string {
+// SCHEMAS ---------------------------------------------------------------------
+
+function renderGlobal(
+	head: string,
+	global: CodemodeTool,
+	indent: string,
+): string {
 	if (global.signature !== undefined) {
-		return `${docComment(global.description, indent)}${indent}${head}${global.signature};`;
+		const comment = docComment(global.description, indent);
+		return `${comment}${indent}${head}${global.signature};`;
 	}
-	const input = global.inputSchema === undefined ? "unknown" : schemaToType(global.inputSchema);
-	const output = global.outputSchema === undefined ? "unknown" : schemaToType(global.outputSchema);
+	const input =
+		global.inputSchema === undefined
+			? "unknown"
+			: schemaToType(global.inputSchema);
+	const output =
+		global.outputSchema === undefined
+			? "unknown"
+			: schemaToType(global.outputSchema);
 	const comment = docComment(global.description, indent);
 	return `${comment}${indent}${head}(args: ${input}): Promise<${output}>;`;
 }
+
+// doc comment
 
 function docComment(description: string | undefined, indent: string): string {
 	const text = description?.trim();
 	if (!text) return "";
 	const lines = text.replaceAll("*/", "*\\/").split(/\r?\n/);
 	if (lines.length === 1) return `${indent}/** ${lines[0]} */\n`;
-	const body = lines.map((line) => `${indent} *${line ? ` ${line}` : ""}`).join("\n");
+	const body = lines
+		.map((line) => `${indent} *${line ? ` ${line}` : ""}`)
+		.join("\n");
 	return `${indent}/**\n${body}\n${indent} */\n`;
 }
+
+// tuple items
 
 function tupleItems(schema: Record<string, unknown>): unknown[] {
 	if (Array.isArray(schema.prefixItems)) {
@@ -297,7 +412,12 @@ function tupleItems(schema: Record<string, unknown>): unknown[] {
 	return [];
 }
 
-function arrayType(schema: Record<string, unknown>, context: SchemaContext): string {
+// array type
+
+function arrayType(
+	schema: Record<string, unknown>,
+	context: SchemaContext,
+): string {
 	if (schema.items !== undefined && !Array.isArray(schema.items)) {
 		return `Array<${toType(schema.items as CodemodeJsonSchema, context)}>`;
 	}
@@ -305,13 +425,21 @@ function arrayType(schema: Record<string, unknown>, context: SchemaContext): str
 	const tuple = tupleItems(schema);
 
 	if (tuple.length > 0) {
-		return `[${tuple.map((item) => toType(item as CodemodeJsonSchema, context)).join(", ")}]`;
+		const items = tuple.map((item) =>
+			toType(item as CodemodeJsonSchema, context),
+		);
+		return `[${items.join(", ")}]`;
 	}
 
 	return "unknown[]";
 }
 
-function resolveRef(ref: string, root: CodemodeJsonSchema): CodemodeJsonSchema | undefined {
+// resolve ref
+
+function resolveRef(
+	ref: string,
+	root: CodemodeJsonSchema,
+): CodemodeJsonSchema | undefined {
 	if (ref !== "#" && !ref.startsWith("#/")) return undefined;
 	let current: unknown = root;
 	for (const segment of ref.slice(2).split("/").filter(Boolean)) {
@@ -322,11 +450,15 @@ function resolveRef(ref: string, root: CodemodeJsonSchema): CodemodeJsonSchema |
 			return undefined;
 		}
 		const key = decoded.replaceAll("~1", "/").replaceAll("~0", "~");
-		if (!isObject(current) || !(key in current)) return undefined;
+		if (!isRecord(current) || !(key in current)) return undefined;
 		current = current[key];
 	}
-	return typeof current === "boolean" || isObject(current) ? current : undefined;
+	return typeof current === "boolean" || isRecord(current)
+		? current
+		: undefined;
 }
+
+// DECLARATIONS ----------------------------------------------------------------
 
 export function renderDeclarations(options: RenderDeclarationsOptions): string {
 	const sections: string[] = [];
@@ -342,7 +474,9 @@ export function renderDeclarations(options: RenderDeclarationsOptions): string {
 	for (const global of options.globals ?? []) {
 		const dot = global.name.indexOf(".");
 		if (dot === -1) {
-			sections.push(renderGlobal(`declare function ${global.name}`, global, ""));
+			sections.push(
+				renderGlobal(`declare function ${global.name}`, global, ""),
+			);
 			continue;
 		}
 		const namespace = global.name.slice(0, dot);
@@ -356,36 +490,47 @@ export function renderDeclarations(options: RenderDeclarationsOptions): string {
 	return sections.join("\n\n");
 }
 
+// SCHEMA ----------------------------------------------------------------------
+
 export function mcpStructuredContentSchema(
 	schema: CodemodeJsonSchema | undefined,
 ): CodemodeJsonSchema | undefined {
-	if (!isObject(schema) || !isObject(schema.properties)) return undefined;
+	if (!isRecord(schema) || !isRecord(schema.properties)) return undefined;
 	const { content, isError, _meta, structuredContent } = schema.properties;
 	if (
-		!isObject(content) ||
+		!isRecord(content) ||
 		content.type !== "array" ||
-		!isObject(content.items) ||
+		!isRecord(content.items) ||
 		content.items.type !== "object"
 	) {
 		return undefined;
 	}
 	if (
-		!isObject(isError) ||
+		!isRecord(isError) ||
 		isError.type !== "boolean" ||
-		!isObject(_meta) ||
+		!isRecord(_meta) ||
 		_meta.type !== "object"
 	)
 		return undefined;
-	return isObject(structuredContent) || typeof structuredContent === "boolean"
+	return isRecord(structuredContent) || typeof structuredContent === "boolean"
 		? structuredContent
 		: true;
 }
 
-function objectType(schema: Record<string, unknown>, context: SchemaContext): string {
-	const properties = isObject(schema.properties) ? schema.properties : {};
-	const required = new Set(Array.isArray(schema.required) ? schema.required : []);
+// object type
+
+function objectType(
+	schema: Record<string, unknown>,
+	context: SchemaContext,
+): string {
+	const properties = isRecord(schema.properties) ? schema.properties : {};
+	const required = new Set(
+		Array.isArray(schema.required) ? schema.required : [],
+	);
 	const names = Object.keys(properties).sort();
-	const types = names.map((name) => toType(properties[name] as CodemodeJsonSchema, context));
+	const types = names.map((name) =>
+		toType(properties[name] as CodemodeJsonSchema, context),
+	);
 	const members = names.map((name, index) => {
 		const optional = required.has(name) ? "" : "?";
 		return `${propertyKey(name)}${optional}: ${types[index]};`;
@@ -393,10 +538,13 @@ function objectType(schema: Record<string, unknown>, context: SchemaContext): st
 	const additional = schema.additionalProperties;
 	if (additional !== undefined && additional !== false) {
 		const additionalType =
-			additional === true ? "unknown" : toType(additional as CodemodeJsonSchema, context);
-		// Index signature
+			additional === true
+				? "unknown"
+				: toType(additional as CodemodeJsonSchema, context);
 		const indexType =
-			additionalType === "unknown" ? "unknown" : union([...types, additionalType]);
+			additionalType === "unknown"
+				? "unknown"
+				: union([...types, additionalType]);
 		members.push(`[key: string]: ${indexType};`);
 	} else if (additional === undefined && names.length === 0) {
 		members.push("[key: string]: unknown;");
@@ -405,7 +553,8 @@ function objectType(schema: Record<string, unknown>, context: SchemaContext): st
 		return "{}";
 	}
 
-	if (!names.some((name) => descriptionOf(properties[name]))) return `{ ${members.join(" ")} }`;
+	if (!names.some((name) => descriptionOf(properties[name])))
+		return `{ ${members.join(" ")} }`;
 
 	const lines = ["{"];
 	names.forEach((name, index) => {
@@ -421,13 +570,19 @@ function objectType(schema: Record<string, unknown>, context: SchemaContext): st
 	return lines.join("\n");
 }
 
+// to type
+
 function toType(schema: CodemodeJsonSchema, context: SchemaContext): string {
 	if (schema === true) return "unknown";
 	if (schema === false) return "never";
-	if (!isObject(schema)) return "unknown";
+	if (!isRecord(schema)) return "unknown";
 	if (typeof schema.$ref === "string") {
 		const ref = schema.$ref;
-		if (context.resolving.has(ref) || context.expansions >= MAX_REF_EXPANSIONS) return "unknown";
+		if (
+			context.resolving.has(ref) ||
+			context.expansions >= MAX_REF_EXPANSIONS
+		)
+			return "unknown";
 		const target = resolveRef(ref, context.root);
 		if (target === undefined) return "unknown";
 		context.expansions++;
@@ -445,19 +600,27 @@ function toType(schema: CodemodeJsonSchema, context: SchemaContext): string {
 	const variants = pickVariants(schema);
 
 	if (variants)
-		return union(variants.map((variant) => toType(variant as CodemodeJsonSchema, context)));
+		return union(
+			variants.map((variant) =>
+				toType(variant as CodemodeJsonSchema, context),
+			),
+		);
 	if (Array.isArray(schema.allOf)) {
 		const parts = schema.allOf
 			.map((part) => toType(part as CodemodeJsonSchema, context))
 			.filter((part) => part !== "unknown");
 		return parts.length === 0
 			? "unknown"
-			: parts.map((part) => (part.includes(" | ") ? `(${part})` : part)).join(" & ");
+			: parts
+					.map((part) => (part.includes(" | ") ? `(${part})` : part))
+					.join(" & ");
 	}
 
 	const type = schema.type;
 	if (Array.isArray(type))
-		return union(type.map((entry) => toType({ ...schema, type: entry }, context)));
+		return union(
+			type.map((entry) => toType({ ...schema, type: entry }, context)),
+		);
 	switch (type) {
 		case "string":
 			return "string";
@@ -473,10 +636,15 @@ function toType(schema: CodemodeJsonSchema, context: SchemaContext): string {
 		case "object":
 			return objectType(schema, context);
 		case undefined:
-			if ("properties" in schema || "additionalProperties" in schema || "required" in schema) {
+			if (
+				"properties" in schema ||
+				"additionalProperties" in schema ||
+				"required" in schema
+			) {
 				return objectType(schema, context);
 			}
-			if ("items" in schema || "prefixItems" in schema) return arrayType(schema, context);
+			if ("items" in schema || "prefixItems" in schema)
+				return arrayType(schema, context);
 			return "unknown";
 		default:
 			return "unknown";

@@ -1,25 +1,52 @@
+// WORKER ----------------------------------------------------------------------
+
 import { parentPort, workerData } from "node:worker_threads";
-import { JSException, type JSValueHandle, MAX_STACK_SIZE, QuickJS } from "quickjs-wasi";
-import { PRELUDE_SOURCE } from "./prelude-source.ts";
-import { isHostToWorkerMessage, type WorkerData, type WorkerToHostMessage } from "./protocol.ts";
+import {
+	JSException,
+	type JSValueHandle,
+	MAX_STACK_SIZE,
+	QuickJS,
+} from "quickjs-wasi";
+import { preludeSource } from "./prelude-source.ts";
+import {
+	isHostToWorkerMessage,
+	type WorkerData,
+	type WorkerToHostMessage,
+} from "./protocol.ts";
+
+// MESSAGING -------------------------------------------------------------------
 
 function post(message: WorkerToHostMessage): void {
 	parentPort?.postMessage(message);
 }
 
+// crash
+
 function crash(error: unknown): void {
-	const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+	const message =
+		error instanceof Error
+			? `${error.name}: ${error.message}`
+			: String(error);
 
 	post({ type: "crash", message });
 }
+
+// CONSTANTS -------------------------------------------------------------------
 
 const IOVEC_SIZE = 8;
 
 const IOVEC_LENGTH_OFFSET = 4;
 
+// HELPERS ---------------------------------------------------------------------
+
 function discardOutput(memory: { readonly buffer: ArrayBufferLike }) {
 	return {
-		fd_write(_fd: number, iovsPtr: number, iovsLen: number, nwrittenPtr: number): number {
+		fd_write(
+			_fd: number,
+			iovsPtr: number,
+			iovsLen: number,
+			nwrittenPtr: number,
+		): number {
 			const view = new DataView(memory.buffer);
 			let written = 0;
 
@@ -34,6 +61,8 @@ function discardOutput(memory: { readonly buffer: ArrayBufferLike }) {
 	};
 }
 
+// BRIDGE ----------------------------------------------------------------------
+
 function describeException(error: JSException): string {
 	const head = error.message ? `${error.name}: ${error.message}` : error.name;
 	const stack = error.stack?.trimEnd();
@@ -44,6 +73,8 @@ function describeException(error: JSException): string {
 		stack: stack ? `${head}\n${stack}` : head,
 	});
 }
+
+// STARTUP ---------------------------------------------------------------------
 
 async function main(data: WorkerData): Promise<void> {
 	const interrupt = new Int32Array(data.interrupt);
@@ -64,7 +95,8 @@ async function main(data: WorkerData): Promise<void> {
 					id: a.toNumber(),
 					target: kind.toString() === "call" ? "tool" : "global",
 					name: b.toString(),
-					args: c === undefined || c.isUndefined ? undefined : c.toString(),
+					args:
+						c === undefined || c.isUndefined ? undefined : c.toString(),
 				});
 				break;
 			case "output":
@@ -72,7 +104,11 @@ async function main(data: WorkerData): Promise<void> {
 					type: "output",
 					item:
 						a.toString() === "image"
-							? { type: "image", data: b.toString(), mimeType: c.toString() }
+							? {
+									type: "image",
+									data: b.toString(),
+									mimeType: c.toString(),
+								}
 							: { type: "text", text: b.toString() },
 				});
 				break;
@@ -81,7 +117,10 @@ async function main(data: WorkerData): Promise<void> {
 					post({
 						type: "done",
 						ok: true,
-						value: b === undefined || b.isUndefined ? undefined : b.toString(),
+						value:
+							b === undefined || b.isUndefined
+								? undefined
+								: b.toString(),
 						writes: c.toString(),
 					});
 				} else {
@@ -95,7 +134,7 @@ async function main(data: WorkerData): Promise<void> {
 	const api = vm.withScope((scope) =>
 		scope.escape(
 			vm.callFunction(
-				vm.evalCode(PRELUDE_SOURCE, "codemode-prelude.js"),
+				vm.evalCode(preludeSource(data.limits), "codemode-prelude.js"),
 				vm.undefined,
 				bridge,
 				vm.newString(JSON.stringify(data.tools)),
@@ -123,7 +162,9 @@ async function main(data: WorkerData): Promise<void> {
 					api,
 					vm.newNumber(message.id),
 					message.ok ? vm.true : vm.false,
-					message.payload === undefined ? vm.undefined : vm.newString(message.payload),
+					message.payload === undefined
+						? vm.undefined
+						: vm.newString(message.payload),
 				).dispose();
 			});
 			drain();
@@ -134,7 +175,10 @@ async function main(data: WorkerData): Promise<void> {
 
 	let fn: JSValueHandle;
 	try {
-		fn = vm.evalCode(`(async (tools, console) => {${data.code}\n})`, "codemode.js");
+		fn = vm.evalCode(
+			`(async (tools, console) => {${data.code}\n})`,
+			"codemode.js",
+		);
 	} catch (error) {
 		if (!(error instanceof JSException)) throw error;
 		post({ type: "done", ok: false, error: describeException(error) });
@@ -144,6 +188,8 @@ async function main(data: WorkerData): Promise<void> {
 	fn.dispose();
 	drain();
 }
+
+// STARTUP ---------------------------------------------------------------------
 
 if (parentPort) {
 	main(workerData as WorkerData).catch(crash);

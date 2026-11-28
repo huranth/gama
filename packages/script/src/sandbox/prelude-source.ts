@@ -1,3 +1,7 @@
+// PRELUDE SOURCE --------------------------------------------------------------
+
+// CONSTANTS -------------------------------------------------------------------
+
 export const MAX_STORE_VALUE_CHARS = 256 * 1024;
 
 export const MAX_STORE_TOTAL_CHARS = 1024 * 1024;
@@ -6,11 +10,32 @@ export const MAX_OUTPUT_CHARS = 16 * 1024 * 1024;
 
 export const MAX_OUTPUT_ITEMS = 100_000;
 
+// LIMITS ----------------------------------------------------------------------
+
+export interface PreludeLimits {
+	storeValueMaxBytes: number;
+	storeTotalMaxBytes: number;
+	maxOutputBytes: number;
+	maxOutputItems: number;
+}
+
+export const DEFAULT_LIMITS: PreludeLimits = {
+	storeValueMaxBytes: MAX_STORE_VALUE_CHARS,
+	storeTotalMaxBytes: MAX_STORE_TOTAL_CHARS,
+	maxOutputBytes: MAX_OUTPUT_CHARS,
+	maxOutputItems: MAX_OUTPUT_ITEMS,
+};
+
+// MESSAGES --------------------------------------------------------------------
+
 const IMAGE_HELPER_EXPECTS =
 	"image expects a non-empty image URL string, an object with image_url, " +
 	"or a raw MCP image block";
 
-export const PRELUDE_SOURCE: string = `(function (bridge, toolsJson, globalsJson, storeJson) {
+// SOURCE ----------------------------------------------------------------------
+
+export function preludeSource(limits: PreludeLimits = DEFAULT_LIMITS): string {
+	return `(function (bridge, toolsJson, globalsJson, storeJson) {
 	"use strict";
 	const stringify = JSON.stringify;
 	const parse = JSON.parse;
@@ -34,7 +59,8 @@ export const PRELUDE_SOURCE: string = `(function (bridge, toolsJson, globalsJson
 	}
 
 	function errorText(error) {
-		const head = error.message ? error.name + ": " + error.message : String(error.name);
+		const head = error.message ? error.name + ": " +
+			error.message : String(error.name);
 		const frames =
 			typeof error.stack === "string"
 				? error.stack
@@ -123,7 +149,9 @@ export const PRELUDE_SOURCE: string = `(function (bridge, toolsJson, globalsJson
 					message += " Available: " + names.join(", ") + ".";
 				}
 				if (hint) message += " " + hint;
-				message += ' Check for a member with "' + property + '" in ' + label + ".";
+				message += ' Check for a ' +
+					'member with "' + property + '" ' +
+					'in ' + label + ".";
 				throw new TypeErrorCtor(message);
 			},
 		});
@@ -166,7 +194,8 @@ export const PRELUDE_SOURCE: string = `(function (bridge, toolsJson, globalsJson
 		"or write it to a file with a tool.";
 
 	function checkKey(name, key) {
-		if (typeof key !== "string") throw new TypeError(name + "() key must be a string");
+		if (typeof key !== "string") throw new TypeError(name + "() key must be " +
+			"a string");
 	}
 
 	function store(key, value) {
@@ -183,23 +212,27 @@ export const PRELUDE_SOURCE: string = `(function (bridge, toolsJson, globalsJson
 			json = stringify(value);
 		} catch (error) {
 			throw new TypeError(
-				"store(" + stringify(key) + ") value is not JSON-serializable: " + format(error),
+				"store(" + stringify(key) + ") value is not " +
+					"JSON-serializable: " + format(error),
 			);
 		}
 		if (json === undefined) {
-			throw new TypeError("store(" + stringify(key) + ") value is not JSON-serializable");
+			throw new TypeError("store(" + stringify(key) + ") value is not " +
+				"JSON-serializable");
 		}
-		if (json.length > ${MAX_STORE_VALUE_CHARS}) {
+		if (json.length > ${limits.storeValueMaxBytes}) {
 			throw new RangeError(
 				"store(" + stringify(key) + ") value has " + json.length +
-					" characters of JSON, more than the limit of ${MAX_STORE_VALUE_CHARS}. " +
+					" characters of JSON, more than the limit of " +
+						"${limits.storeValueMaxBytes}. " +
 					STORE_HINT,
 			);
 		}
 		const next = storedChars - previous + key.length + json.length;
-		if (next > ${MAX_STORE_TOTAL_CHARS}) {
+		if (next > ${limits.storeTotalMaxBytes}) {
 			throw new RangeError(
-				"store is full: stored values would exceed ${MAX_STORE_TOTAL_CHARS} " +
+				"store is full: stored values would exceed " +
+					"${limits.storeTotalMaxBytes} " +
 					"characters of JSON. Delete keys with store(key, undefined). " +
 					STORE_HINT,
 			);
@@ -233,11 +266,14 @@ export const PRELUDE_SOURCE: string = `(function (bridge, toolsJson, globalsJson
 		if (finished) return;
 		outputChars += data.length;
 		outputItems++;
-		if (outputChars > ${MAX_OUTPUT_CHARS} || outputItems > ${MAX_OUTPUT_ITEMS}) {
+		if (outputChars > ${limits.maxOutputBytes} || outputItems > ${limits.maxOutputItems}) {
 			const error = new RangeErrorCtor(
-				"script output exceeded the limit of ${MAX_OUTPUT_CHARS} characters " +
-					"or ${MAX_OUTPUT_ITEMS} text(), image(), and console calls. " +
-					"Print a summary instead, or write large data to a file with a tool.",
+				"script output exceeded the limit of ${limits.maxOutputBytes} " +
+					"characters " +
+					"or ${limits.maxOutputItems} text(), image(), and console " +
+						"calls. " +
+					"Print a summary instead, or write large data to a file with a " +
+						"tool.",
 			);
 			done(false, describeError(error));
 			throw error;
@@ -423,3 +459,6 @@ export const PRELUDE_SOURCE: string = `(function (bridge, toolsJson, globalsJson
 		},
 	};
 })`;
+}
+
+export const PRELUDE_SOURCE: string = preludeSource();
