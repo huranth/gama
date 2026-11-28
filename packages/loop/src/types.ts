@@ -1,3 +1,5 @@
+// LOOP TYPES ------------------------------------------------------------------
+
 import type {
 	Api,
 	AssistantMessage,
@@ -16,23 +18,38 @@ import type {
 } from "@huranth/gama-ai";
 import type { Static, TSchema } from "typebox";
 
+// STREAM AND TOOLS ------------------------------------------------------------
+
 export type StreamFn = (
 	model: Model<Api>,
 	context: TranscriptContext,
 	options?: SimpleStreamOptions,
 ) => ReplyStream | Promise<ReplyStream>;
 
+// execution mode
+
 export type ToolExecutionMode = "sequential" | "parallel";
+
+// queue mode
 
 export type QueueMode = "all" | "one-at-a-time";
 
-export type AgentToolCall = Extract<AssistantMessage["content"][number], { type: "toolCall" }>;
+// tool call
+
+export type AgentToolCall = Extract<
+	AssistantMessage["content"][number],
+	{ type: "toolCall" }
+>;
+
+// HOOKS -----------------------------------------------------------------------
 
 export interface BeforeToolCallResult {
 	block?: boolean;
 	reason?: string;
 	terminate?: boolean;
 }
+
+// call result
 
 export interface AfterToolCallResult {
 	content?: (TextContent | ImageContent)[];
@@ -43,12 +60,16 @@ export interface AfterToolCallResult {
 	terminate?: boolean;
 }
 
+// call context
+
 export interface BeforeToolCallContext {
 	assistantMessage: AssistantMessage;
 	toolCall: AgentToolCall;
 	args: unknown;
 	context: AgentContext;
 }
+
+// call context
 
 export interface AfterToolCallContext {
 	assistantMessage: AssistantMessage;
@@ -59,6 +80,8 @@ export interface AfterToolCallContext {
 	context: AgentContext;
 }
 
+// turn context
+
 export interface AgentTurnContext {
 	message: AssistantMessage;
 	toolResults: ToolResultMessage[];
@@ -66,12 +89,22 @@ export interface AgentTurnContext {
 	newMessages: AgentMessage[];
 }
 
+// turn decision
+
 export type AgentTurnDecision = { action: "continue" } | { action: "end" };
+
+// finish turn
 
 export type FinishTurn = (
 	turn: AgentTurnContext,
 	signal?: AbortSignal,
-) => AgentTurnDecision | void | Promise<AgentTurnDecision | undefined> | Promise<void>;
+) =>
+	| AgentTurnDecision
+	| void
+	| Promise<AgentTurnDecision | undefined>
+	| Promise<void>;
+
+// turn update
 
 export interface AgentLoopTurnUpdate {
 	context?: AgentContext;
@@ -80,29 +113,48 @@ export interface AgentLoopTurnUpdate {
 	thinkingLevel?: ThinkingLevel;
 }
 
+// request context
+
 export interface PrepareRequestContext {
 	context: AgentContext;
 	model: Model<any>;
 	thinkingLevel: ThinkingLevel;
 }
 
+// request update
+
 export type AgentRequestUpdate = Omit<AgentLoopTurnUpdate, "messages">;
+
+// prepare request
 
 export type PrepareRequest = (
 	request: PrepareRequestContext,
 	signal?: AbortSignal,
-) => AgentRequestUpdate | void | Promise<AgentRequestUpdate | undefined> | Promise<void>;
+) =>
+	| AgentRequestUpdate
+	| void
+	| Promise<AgentRequestUpdate | undefined>
+	| Promise<void>;
+
+// turn context
 
 export type PrepareNextTurnContext = AgentTurnContext;
+
+// FLOW AND EVENTS -------------------------------------------------------------
 
 export interface AgentLoopConfig extends SimpleStreamOptions {
 	model: Model<any>;
 
 	convertToLlm: (messages: AgentMessage[]) => Message[] | Promise<Message[]>;
 
-	transformContext?: (messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>;
+	transformContext?: (
+		messages: AgentMessage[],
+		signal?: AbortSignal,
+	) => Promise<AgentMessage[]>;
 
-	getApiKey?: (provider: string) => Promise<string | undefined> | string | undefined;
+	getApiKey?: (
+		provider: string,
+	) => Promise<string | undefined> | string | undefined;
 
 	finishTurn?: FinishTurn;
 
@@ -110,7 +162,10 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 
 	prepareNextTurn?: (
 		context: PrepareNextTurnContext,
-	) => AgentLoopTurnUpdate | undefined | Promise<AgentLoopTurnUpdate | undefined>;
+	) =>
+		| AgentLoopTurnUpdate
+		| undefined
+		| Promise<AgentLoopTurnUpdate | undefined>;
 
 	getSteeringMessages?: () => Promise<AgentMessage[]>;
 
@@ -129,11 +184,28 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 	) => Promise<AfterToolCallResult | undefined>;
 }
 
-export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+// MESSAGES --------------------------------------------------------------------
+
+export type ThinkingLevel =
+	| "off"
+	| "minimal"
+	| "low"
+	| "medium"
+	| "high"
+	| "xhigh"
+	| "max";
+
+// agent messages
 
 export interface CustomAgentMessages {}
 
-export type AgentMessage = Message | CustomAgentMessages[keyof CustomAgentMessages];
+// agent message
+
+export type AgentMessage =
+	| Message
+	| CustomAgentMessages[keyof CustomAgentMessages];
+
+// agent state
 
 export interface AgentState {
 	readonly systemPrompt: string;
@@ -149,6 +221,8 @@ export interface AgentState {
 	readonly errorMessage?: string;
 }
 
+// TOOLS -----------------------------------------------------------------------
+
 export interface AgentToolResult<T = JsonValue | undefined> {
 	content: (TextContent | ImageContent)[];
 	details: T;
@@ -158,16 +232,26 @@ export interface AgentToolResult<T = JsonValue | undefined> {
 	terminate?: boolean;
 }
 
+// call outcome
+
 export interface AgentToolCallOutcome {
 	toolCall: AgentToolCall;
 	result: AgentToolResult<any>;
 	isError: boolean;
 }
 
-export type AgentToolUpdateCallback<T = any> = (partialResult: AgentToolResult<T>) => void;
+// update callback
 
-export interface AgentTool<TParameters extends TSchema = TSchema, TDetails = any>
-	extends Tool<TParameters> {
+export type AgentToolUpdateCallback<T = any> = (
+	partialResult: AgentToolResult<T>,
+) => void;
+
+// agent tool
+
+export interface AgentTool<
+	TParameters extends TSchema = TSchema,
+	TDetails = any,
+> extends Tool<TParameters> {
 	label: string;
 	prepareArguments?: (args: unknown) => Static<TParameters>;
 	outputSchema?: TSchema;
@@ -181,20 +265,37 @@ export interface AgentTool<TParameters extends TSchema = TSchema, TDetails = any
 	executionMode?: ToolExecutionMode;
 }
 
+// agent context
+
 export interface AgentContext {
 	messages: AgentMessage[];
 	tools?: AgentTool<any>[];
 }
 
+// EVENTS ----------------------------------------------------------------------
+
 export type AgentEvent =
 	| { type: "agent_start" }
 	| { type: "agent_end"; messages: AgentMessage[] }
 	| { type: "turn_start" }
-	| { type: "turn_end"; message: AgentMessage; toolResults: ToolResultMessage[] }
+	| {
+			type: "turn_end";
+			message: AgentMessage;
+			toolResults: ToolResultMessage[];
+	  }
 	| { type: "message_start"; message: AgentMessage }
-	| { type: "message_update"; message: AgentMessage; assistantMessageEvent: AssistantMessageEvent }
+	| {
+			type: "message_update";
+			message: AgentMessage;
+			assistantMessageEvent: AssistantMessageEvent;
+	  }
 	| { type: "message_end"; message: AgentMessage }
-	| { type: "tool_execution_start"; toolCallId: string; toolName: string; args: any }
+	| {
+			type: "tool_execution_start";
+			toolCallId: string;
+			toolName: string;
+			args: any;
+	  }
 	| {
 			type: "tool_execution_update";
 			toolCallId: string;

@@ -1,5 +1,6 @@
+// RUNNER ----------------------------------------------------------------------
+
 import {
-	type AssistantMessage,
 	createInitialSystemMessage,
 	getCurrentSystemMessage,
 	getCurrentSystemPrompt,
@@ -13,6 +14,17 @@ import {
 	type Transport,
 	toToolDeclaration,
 } from "@huranth/gama-ai";
+import {
+	agentBusy,
+	invalidMessageRole,
+	noActiveRun,
+	noMessages,
+} from "./errors.ts";
+import {
+	createErrorToolResult,
+	createFailureMessage,
+	stoppedText,
+} from "./messages.ts";
 import { runAgentLoop, runAgentLoopContinue } from "./run-loop.ts";
 import { getDefaultStreamFn } from "./stream-fn.ts";
 import type {
@@ -37,6 +49,8 @@ import type {
 
 export type { QueueMode } from "./types.ts";
 
+// SHAPES ----------------------------------------------------------------------
+
 type MutableAgentState = Omit<
 	AgentState,
 	"isStreaming" | "streamingMessage" | "pendingToolCalls" | "errorMessage"
@@ -47,16 +61,28 @@ type MutableAgentState = Omit<
 	errorMessage?: string;
 };
 
+// initial state
+
 export type AgentInitialState = Partial<
-	Omit<AgentState, "pendingToolCalls" | "isStreaming" | "streamingMessage" | "errorMessage">
+	Omit<
+		AgentState,
+		"pendingToolCalls" | "isStreaming" | "streamingMessage" | "errorMessage"
+	>
 >;
+
+// runner options
 
 export interface RunnerOptions {
 	initialState?: AgentInitialState;
 	convertToLlm?: (messages: AgentMessage[]) => Message[] | Promise<Message[]>;
-	transformContext?: (messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>;
+	transformContext?: (
+		messages: AgentMessage[],
+		signal?: AbortSignal,
+	) => Promise<AgentMessage[]>;
 	streamFn: StreamFn;
-	getApiKey?: (provider: string) => Promise<string | undefined> | string | undefined;
+	getApiKey?: (
+		provider: string,
+	) => Promise<string | undefined> | string | undefined;
 	onPayload?: SimpleStreamOptions["onPayload"];
 	onResponse?: SimpleStreamOptions["onResponse"];
 	onProviderStreamEvent?: SimpleStreamOptions["onProviderStreamEvent"];
@@ -72,11 +98,17 @@ export interface RunnerOptions {
 	prepareRequest?: PrepareRequest;
 	prepareNextTurn?: (
 		signal?: AbortSignal,
-	) => Promise<AgentLoopTurnUpdate | undefined> | AgentLoopTurnUpdate | undefined;
+	) =>
+		| Promise<AgentLoopTurnUpdate | undefined>
+		| AgentLoopTurnUpdate
+		| undefined;
 	prepareNextTurnWithContext?: (
 		context: PrepareNextTurnContext,
 		signal?: AbortSignal,
-	) => Promise<AgentLoopTurnUpdate | undefined> | AgentLoopTurnUpdate | undefined;
+	) =>
+		| Promise<AgentLoopTurnUpdate | undefined>
+		| AgentLoopTurnUpdate
+		| undefined;
 	steeringMode?: QueueMode;
 	followUpMode?: QueueMode;
 	coalesceQueuedMessages?: boolean;
@@ -87,20 +119,15 @@ export interface RunnerOptions {
 	toolExecution?: ToolExecutionMode;
 }
 
+// active run
+
 type ActiveRun = {
 	promise: Promise<void>;
 	resolve: () => void;
 	abortController: AbortController;
 };
 
-const EMPTY_USAGE = {
-	input: 0,
-	output: 0,
-	cacheRead: 0,
-	cacheWrite: 0,
-	totalTokens: 0,
-	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-};
+// CONSTANTS -------------------------------------------------------------------
 
 const DEFAULT_MODEL = {
 	id: "unknown",
@@ -115,13 +142,19 @@ const DEFAULT_MODEL = {
 	maxTokens: 0,
 } satisfies Model<any>;
 
+// QUEUES ----------------------------------------------------------------------
+
 function queuedText(message: AgentMessage): string | undefined {
 	const content = (message as { content?: unknown }).content;
 	if (typeof content === "string") return content;
 	if (!Array.isArray(content) || content.length !== 1) return undefined;
 	const part = content[0] as { type?: unknown; text?: unknown };
-	return part.type === "text" && typeof part.text === "string" ? part.text : undefined;
+	return part.type === "text" && typeof part.text === "string"
+		? part.text
+		: undefined;
 }
+
+// coalesce queued
 
 function coalesceQueued(messages: AgentMessage[]): AgentMessage[] {
 	const coalesced: AgentMessage[] = [];
@@ -133,12 +166,17 @@ function coalesceQueued(messages: AgentMessage[]): AgentMessage[] {
 			coalesced.push(run[0].message);
 		} else {
 			const text = run.map((entry) => entry.text.trim()).join("\n\n");
-			const first = run[0].message as { timestamp: number; steering?: boolean };
+			const first = run[0].message as {
+				timestamp: number;
+				steering?: boolean;
+			};
 			coalesced.push({
 				role: "user",
 				content: [{ type: "text", text }],
 				timestamp: first.timestamp,
-				...(first.steering === undefined ? {} : { steering: first.steering }),
+				...(first.steering === undefined
+					? {}
+					: { steering: first.steering }),
 			});
 		}
 		run = [];
@@ -158,7 +196,11 @@ function coalesceQueued(messages: AgentMessage[]): AgentMessage[] {
 	return coalesced;
 }
 
-function orphanedToolCalls(messages: AgentMessage[]): { id: string; name: string }[] {
+// MESSAGES --------------------------------------------------------------------
+
+function orphanedToolCalls(
+	messages: AgentMessage[],
+): { id: string; name: string }[] {
 	const answered = new Set<string>();
 	for (const message of messages) {
 		if (message.role === "toolResult") answered.add(message.toolCallId);
@@ -180,6 +222,8 @@ function orphanedToolCalls(messages: AgentMessage[]): { id: string; name: string
 	return orphans;
 }
 
+// convert llm
+
 function defaultConvertToLlm(messages: AgentMessage[]): Message[] {
 	return messages.filter(
 		(message) =>
@@ -190,7 +234,11 @@ function defaultConvertToLlm(messages: AgentMessage[]): Message[] {
 	);
 }
 
-function createMutableAgentState(initialState?: AgentInitialState): MutableAgentState {
+// STATE -----------------------------------------------------------------------
+
+function createMutableAgentState(
+	initialState?: AgentInitialState,
+): MutableAgentState {
 	let tools = initialState?.tools?.slice() ?? [];
 	let messages = initialState?.messages?.slice() ?? [];
 
@@ -198,7 +246,8 @@ function createMutableAgentState(initialState?: AgentInitialState): MutableAgent
 		initialState?.systemPrompt,
 		tools.map(toToolDeclaration),
 	);
-	if (messages[0]?.role !== "system" && initialMessage) messages.unshift(initialMessage);
+	if (messages[0]?.role !== "system" && initialMessage)
+		messages.unshift(initialMessage);
 
 	return {
 		get systemPrompt() {
@@ -224,6 +273,8 @@ function createMutableAgentState(initialState?: AgentInitialState): MutableAgent
 		errorMessage: undefined,
 	};
 }
+
+// QUEUE -----------------------------------------------------------------------
 
 class PendingMessageQueue {
 	private messages: AgentMessage[] = [];
@@ -265,6 +316,8 @@ class PendingMessageQueue {
 	}
 }
 
+// PUBLIC SURFACE --------------------------------------------------------------
+
 export class Runner {
 	private _state: MutableAgentState;
 	private readonly listeners = new Set<
@@ -274,13 +327,17 @@ export class Runner {
 	private readonly followUpQueue: PendingMessageQueue;
 	private readonly coalesceQueuedMessages: boolean;
 
-	public convertToLlm: (messages: AgentMessage[]) => Message[] | Promise<Message[]>;
+	public convertToLlm: (
+		messages: AgentMessage[],
+	) => Message[] | Promise<Message[]>;
 	public transformContext?: (
 		messages: AgentMessage[],
 		signal?: AbortSignal,
 	) => Promise<AgentMessage[]>;
 	public streamFunction: StreamFn;
-	public getApiKey?: (provider: string) => Promise<string | undefined> | string | undefined;
+	public getApiKey?: (
+		provider: string,
+	) => Promise<string | undefined> | string | undefined;
 	public onPayload?: SimpleStreamOptions["onPayload"];
 	public onResponse?: SimpleStreamOptions["onResponse"];
 	public onProviderStreamEvent?: SimpleStreamOptions["onProviderStreamEvent"];
@@ -296,11 +353,17 @@ export class Runner {
 	public prepareRequest?: PrepareRequest;
 	public prepareNextTurn?: (
 		signal?: AbortSignal,
-	) => Promise<AgentLoopTurnUpdate | undefined> | AgentLoopTurnUpdate | undefined;
+	) =>
+		| Promise<AgentLoopTurnUpdate | undefined>
+		| AgentLoopTurnUpdate
+		| undefined;
 	public prepareNextTurnWithContext?: (
 		context: PrepareNextTurnContext,
 		signal?: AbortSignal,
-	) => Promise<AgentLoopTurnUpdate | undefined> | AgentLoopTurnUpdate | undefined;
+	) =>
+		| Promise<AgentLoopTurnUpdate | undefined>
+		| AgentLoopTurnUpdate
+		| undefined;
 	private activeRun?: ActiveRun;
 	public sessionId?: string;
 	public thinkingBudgets?: ThinkingBudgets;
@@ -309,41 +372,42 @@ export class Runner {
 	public toolExecution: ToolExecutionMode;
 
 	constructor(options: RunnerOptions) {
-		const runtimeOptions = options;
+		this._state = createMutableAgentState(options.initialState);
 
-		// State
-		this._state = createMutableAgentState(runtimeOptions.initialState);
+		this.convertToLlm = options.convertToLlm ?? defaultConvertToLlm;
+		this.transformContext = options.transformContext;
+		this.streamFunction = options.streamFn ?? getDefaultStreamFn();
+		this.getApiKey = options.getApiKey;
+		this.onPayload = options.onPayload;
+		this.onResponse = options.onResponse;
+		this.onProviderStreamEvent = options.onProviderStreamEvent;
+		this.beforeToolCall = options.beforeToolCall;
+		this.afterToolCall = options.afterToolCall;
+		this.finishTurn = options.finishTurn;
+		this.prepareRequest = options.prepareRequest;
+		this.prepareNextTurn = options.prepareNextTurn;
+		this.prepareNextTurnWithContext = options.prepareNextTurnWithContext;
 
-		// Hooks
-		this.convertToLlm = runtimeOptions.convertToLlm ?? defaultConvertToLlm;
-		this.transformContext = runtimeOptions.transformContext;
-		this.streamFunction = runtimeOptions.streamFn ?? getDefaultStreamFn();
-		this.getApiKey = runtimeOptions.getApiKey;
-		this.onPayload = runtimeOptions.onPayload;
-		this.onResponse = runtimeOptions.onResponse;
-		this.onProviderStreamEvent = runtimeOptions.onProviderStreamEvent;
-		this.beforeToolCall = runtimeOptions.beforeToolCall;
-		this.afterToolCall = runtimeOptions.afterToolCall;
-		this.finishTurn = runtimeOptions.finishTurn;
-		this.prepareRequest = runtimeOptions.prepareRequest;
-		this.prepareNextTurn = runtimeOptions.prepareNextTurn;
-		this.prepareNextTurnWithContext = runtimeOptions.prepareNextTurnWithContext;
+		this.steeringQueue = new PendingMessageQueue(
+			options.steeringMode ?? "one-at-a-time",
+		);
+		this.followUpQueue = new PendingMessageQueue(
+			options.followUpMode ?? "one-at-a-time",
+		);
+		this.coalesceQueuedMessages = options.coalesceQueuedMessages === true;
 
-		// Queues
-		this.steeringQueue = new PendingMessageQueue(runtimeOptions.steeringMode ?? "one-at-a-time");
-		this.followUpQueue = new PendingMessageQueue(runtimeOptions.followUpMode ?? "one-at-a-time");
-		this.coalesceQueuedMessages = runtimeOptions.coalesceQueuedMessages === true;
-
-		// Run
-		this.sessionId = runtimeOptions.sessionId;
-		this.thinkingBudgets = runtimeOptions.thinkingBudgets;
-		this.transport = runtimeOptions.transport ?? "auto";
-		this.maxRetryDelayMs = runtimeOptions.maxRetryDelayMs;
-		this.toolExecution = runtimeOptions.toolExecution ?? "parallel";
+		this.sessionId = options.sessionId;
+		this.thinkingBudgets = options.thinkingBudgets;
+		this.transport = options.transport ?? "auto";
+		this.maxRetryDelayMs = options.maxRetryDelayMs;
+		this.toolExecution = options.toolExecution ?? "parallel";
 	}
 
 	subscribe(
-		listener: (event: AgentEvent, signal: AbortSignal) => Promise<void> | void,
+		listener: (
+			event: AgentEvent,
+			signal: AbortSignal,
+		) => Promise<void> | void,
 	): () => void {
 		this.listeners.add(listener);
 		return () => this.listeners.delete(listener);
@@ -391,7 +455,10 @@ export class Runner {
 	}
 
 	removeQueuedMessages(predicate: (message: AgentMessage) => boolean): number {
-		return this.steeringQueue.remove(predicate) + this.followUpQueue.remove(predicate);
+		return (
+			this.steeringQueue.remove(predicate) +
+			this.followUpQueue.remove(predicate)
+		);
 	}
 
 	hasQueuedMessages(): boolean {
@@ -417,7 +484,7 @@ export class Runner {
 
 	reset(): void {
 		if (this.activeRun) {
-			throw new Error("Agent is busy");
+			throw agentBusy();
 		}
 
 		const baseline = getCurrentSystemMessage(this._state.messages);
@@ -437,7 +504,7 @@ export class Runner {
 		images?: ImageContent[],
 	): Promise<void> {
 		if (this.activeRun) {
-			throw new Error("Agent is busy");
+			throw agentBusy();
 		}
 
 		const messages = this.normalizePromptInput(input, images);
@@ -446,19 +513,24 @@ export class Runner {
 
 	async continue(): Promise<void> {
 		if (this.activeRun) {
-			throw new Error("Agent is busy");
+			throw agentBusy();
 		}
 
 		const lastMessage = this._state.messages[this._state.messages.length - 1];
-		if (!lastMessage || this._state.messages.every((message) => message.role === "system")) {
-			throw new Error("No messages");
+		if (
+			!lastMessage ||
+			this._state.messages.every((message) => message.role === "system")
+		) {
+			throw noMessages();
 		}
 
 		if (lastMessage.role === "assistant") {
 			const queuedSteering = this.steeringQueue.drain();
 			if (queuedSteering.length > 0) {
 				await this.runPromptMessages(
-					this.coalesceQueuedMessages ? coalesceQueued(queuedSteering) : queuedSteering,
+					this.coalesceQueuedMessages
+						? coalesceQueued(queuedSteering)
+						: queuedSteering,
 					{ skipInitialSteeringPoll: true },
 				);
 				return;
@@ -467,12 +539,14 @@ export class Runner {
 			const queuedFollowUps = this.followUpQueue.drain();
 			if (queuedFollowUps.length > 0) {
 				await this.runPromptMessages(
-					this.coalesceQueuedMessages ? coalesceQueued(queuedFollowUps) : queuedFollowUps,
+					this.coalesceQueuedMessages
+						? coalesceQueued(queuedFollowUps)
+						: queuedFollowUps,
 				);
 				return;
 			}
 
-			throw new Error("Invalid message role");
+			throw invalidMessageRole();
 		}
 
 		await this.runContinuation();
@@ -490,7 +564,9 @@ export class Runner {
 			return [input];
 		}
 
-		const content: Array<TextContent | ImageContent> = [{ type: "text", text: input }];
+		const content: Array<TextContent | ImageContent> = [
+			{ type: "text", text: input },
+		];
 		if (images && images.length > 0) {
 			content.push(...images);
 		}
@@ -532,11 +608,16 @@ export class Runner {
 		};
 	}
 
-	private createLoopConfig(options: { skipInitialSteeringPoll?: boolean } = {}): AgentLoopConfig {
+	private createLoopConfig(
+		options: { skipInitialSteeringPoll?: boolean } = {},
+	): AgentLoopConfig {
 		let skipInitialSteeringPoll = options.skipInitialSteeringPoll === true;
 		return {
 			model: this._state.model,
-			reasoning: this._state.thinkingLevel === "off" ? undefined : this._state.thinkingLevel,
+			reasoning:
+				this._state.thinkingLevel === "off"
+					? undefined
+					: this._state.thinkingLevel,
 			sessionId: this.sessionId,
 			onPayload: this.onPayload,
 			onResponse: this.onResponse,
@@ -553,7 +634,10 @@ export class Runner {
 				this.prepareNextTurnWithContext || this.prepareNextTurn
 					? async (context) => {
 							if (this.prepareNextTurnWithContext) {
-								return await this.prepareNextTurnWithContext(context, this.signal);
+								return await this.prepareNextTurnWithContext(
+									context,
+									this.signal,
+								);
 							}
 							return await this.prepareNextTurn?.(this.signal);
 						}
@@ -567,18 +651,24 @@ export class Runner {
 					return [];
 				}
 				const steering = this.steeringQueue.drain();
-				return this.coalesceQueuedMessages ? coalesceQueued(steering) : steering;
+				return this.coalesceQueuedMessages
+					? coalesceQueued(steering)
+					: steering;
 			},
 			getFollowUpMessages: async () => {
 				const followUp = this.followUpQueue.drain();
-				return this.coalesceQueuedMessages ? coalesceQueued(followUp) : followUp;
+				return this.coalesceQueuedMessages
+					? coalesceQueued(followUp)
+					: followUp;
 			},
 		};
 	}
 
-	private async runWithLifecycle(executor: (signal: AbortSignal) => Promise<void>): Promise<void> {
+	private async runWithLifecycle(
+		executor: (signal: AbortSignal) => Promise<void>,
+	): Promise<void> {
 		if (this.activeRun) {
-			throw new Error("Agent is busy");
+			throw agentBusy();
 		}
 
 		const abortController = new AbortController();
@@ -596,7 +686,11 @@ export class Runner {
 		try {
 			await executor(abortController.signal);
 		} catch (error) {
-			await this.handleRunFailure(error, abortController.signal.aborted, startIndex);
+			await this.handleRunFailure(
+				error,
+				abortController.signal.aborted,
+				startIndex,
+			);
 		} finally {
 			this.finishRun();
 		}
@@ -609,23 +703,23 @@ export class Runner {
 	): Promise<void> {
 		const errorText = error instanceof Error ? error.message : String(error);
 
-		// Close calls.
 		const toolResults = await this.failOrphanedToolCalls(startIndex, aborted);
 
-		const failureMessage: AssistantMessage = {
-			role: "assistant",
-			content: [],
-			api: this._state.model.api,
-			provider: this._state.model.provider,
-			model: this._state.model.id,
-			usage: EMPTY_USAGE,
-			stopReason: aborted ? "aborted" : "error",
-			errorMessage: aborted ? undefined : errorText,
-			timestamp: Date.now(),
-		};
+		const failureMessage = createFailureMessage(
+			this._state.model,
+			null,
+			errorText,
+			aborted,
+		);
 
-		await this.processEvents({ type: "message_start", message: failureMessage });
-		await this.processEvents({ type: "message_end", message: failureMessage });
+		await this.processEvents({
+			type: "message_start",
+			message: failureMessage,
+		});
+		await this.processEvents({
+			type: "message_end",
+			message: failureMessage,
+		});
 		const newMessages = this._state.messages.slice(startIndex);
 		try {
 			await this.finishTurn?.(
@@ -638,10 +732,13 @@ export class Runner {
 				this.activeRun?.abortController.signal,
 			);
 		} catch (hookError) {
-			// Hook error
 			console.warn("finishTurn hook failed:", hookError);
 		}
-		await this.processEvents({ type: "turn_end", message: failureMessage, toolResults });
+		await this.processEvents({
+			type: "turn_end",
+			message: failureMessage,
+			toolResults,
+		});
 		await this.processEvents({ type: "agent_end", messages: newMessages });
 	}
 
@@ -649,15 +746,15 @@ export class Runner {
 		startIndex: number,
 		aborted: boolean,
 	): Promise<ToolResultMessage[]> {
-		const stopped = aborted ? "was aborted" : "failed";
 		const results: ToolResultMessage[] = [];
 
-		for (const toolCall of orphanedToolCalls(this._state.messages.slice(startIndex))) {
-			const reason = `The run ${stopped} before ${toolCall.name} finished`;
-			const result = {
-				content: [{ type: "text" as const, text: reason }],
-				details: {},
-			};
+		for (const toolCall of orphanedToolCalls(
+			this._state.messages.slice(startIndex),
+		)) {
+			const reason =
+				`The run ${stoppedText(aborted)} before ` +
+				`${toolCall.name} finished`;
+			const result = createErrorToolResult(reason);
 
 			await this.processEvents({
 				type: "tool_execution_end",
@@ -723,7 +820,10 @@ export class Runner {
 			}
 
 			case "turn_end":
-				if (event.message.role === "assistant" && event.message.errorMessage) {
+				if (
+					event.message.role === "assistant" &&
+					event.message.errorMessage
+				) {
 					this._state.errorMessage = event.message.errorMessage;
 				}
 				break;
@@ -735,13 +835,12 @@ export class Runner {
 
 		const signal = this.activeRun?.abortController.signal;
 		if (!signal) {
-			throw new Error("No active run");
+			throw noActiveRun();
 		}
 		for (const listener of this.listeners) {
 			try {
 				await listener(event, signal);
 			} catch (error) {
-				// Listener error
 				console.warn("Agent listener failed:", error);
 			}
 		}

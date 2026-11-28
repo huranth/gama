@@ -1,3 +1,5 @@
+// RUN LOOP --------------------------------------------------------------------
+
 import {
 	type AssistantMessage,
 	EventStream,
@@ -11,6 +13,13 @@ import {
 	toToolDeclaration,
 	validateToolArguments,
 } from "@huranth/gama-ai";
+import { invalidMessageRole, noMessages } from "./errors.ts";
+import {
+	ABORTED_TEXT,
+	createErrorToolResult,
+	createFailureMessage,
+	stoppedText,
+} from "./messages.ts";
 import { getDefaultStreamFn } from "./stream-fn.ts";
 import type {
 	AgentContext,
@@ -28,12 +37,18 @@ import type {
 	ThinkingLevel,
 } from "./types.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 type AgentEventSink = (event: AgentEvent) => Promise<void> | void;
+
+// call batch
 
 type ExecutedToolCallBatch = {
 	messages: ToolResultMessage[];
 	terminate: boolean;
 };
+
+// tool call
 
 type PreparedToolCall = {
 	kind: "prepared";
@@ -42,24 +57,42 @@ type PreparedToolCall = {
 	args: unknown;
 };
 
+// call outcome
+
 type ImmediateToolCallOutcome = {
 	kind: "immediate";
 	result: AgentToolResult<any>;
 	isError: boolean;
 };
 
+// call outcome
+
 type ExecutedToolCallOutcome = {
 	result: AgentToolResult<any>;
 	isError: boolean;
 };
 
+// call outcome
+
 type FinalizedToolCallOutcome = AgentToolCallOutcome;
+
+// call hooks
 
 type ToolCallHooks = Pick<AgentLoopConfig, "beforeToolCall" | "afterToolCall">;
 
-type ToolUpdateSink = (partialResult: AgentToolResult<any>) => Promise<void> | void;
+// update sink
 
-type FinalizedToolCallEntry = FinalizedToolCallOutcome | (() => Promise<FinalizedToolCallOutcome>);
+type ToolUpdateSink = (
+	partialResult: AgentToolResult<any>,
+) => Promise<void> | void;
+
+// call entry
+
+type FinalizedToolCallEntry =
+	| FinalizedToolCallOutcome
+	| (() => Promise<FinalizedToolCallOutcome>);
+
+// call options
 
 export interface RunToolCallOptions extends ToolCallHooks {
 	tools: readonly AgentTool<any>[];
@@ -69,16 +102,11 @@ export interface RunToolCallOptions extends ToolCallHooks {
 	onUpdate?: ToolUpdateSink;
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 const NO_CHANGES: ToolStateChanges = { toolsAdded: [], toolsRemoved: [] };
 
-const EMPTY_USAGE: AssistantMessage["usage"] = {
-	input: 0,
-	output: 0,
-	cacheRead: 0,
-	cacheWrite: 0,
-	totalTokens: 0,
-	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-};
+// ENTRY POINTS ----------------------------------------------------------------
 
 export function agentLoop(
 	prompts: AgentMessage[],
@@ -93,6 +121,8 @@ export function agentLoop(
 		signal,
 	);
 }
+
+// STREAMS ---------------------------------------------------------------------
 
 function openStream(
 	start: (emit: AgentEventSink) => Promise<AgentMessage[]>,
@@ -111,7 +141,12 @@ function openStream(
 		},
 		(error) => {
 			const reason = error instanceof Error ? error.message : String(error);
-			const failure = createFailureMessage(config, null, reason, signal?.aborted === true);
+			const failure = createFailureMessage(
+				config.model,
+				null,
+				reason,
+				signal?.aborted === true,
+			);
 
 			pushFailureEvents(stream, failure, emitted);
 			stream.end([...emitted, failure]);
@@ -121,12 +156,16 @@ function openStream(
 	return stream;
 }
 
+// agent stream
+
 function createAgentStream(): EventStream<AgentEvent, AgentMessage[]> {
 	return new EventStream<AgentEvent, AgentMessage[]>(
 		(event: AgentEvent) => event.type === "agent_end",
 		(event: AgentEvent) => (event.type === "agent_end" ? event.messages : []),
 	);
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 function withToolChanges(
 	message: SystemMessage,
@@ -140,7 +179,12 @@ function withToolChanges(
 	};
 }
 
-function emitToolExecutionUpdate(toolCall: AgentToolCall, emit: AgentEventSink): ToolUpdateSink {
+// execution update
+
+function emitToolExecutionUpdate(
+	toolCall: AgentToolCall,
+	emit: AgentEventSink,
+): ToolUpdateSink {
 	return (partialResult) =>
 		emit({
 			type: "tool_execution_update",
@@ -151,24 +195,27 @@ function emitToolExecutionUpdate(toolCall: AgentToolCall, emit: AgentEventSink):
 		});
 }
 
-function createErrorToolResult(message: string): AgentToolResult<any> {
-	return {
-		content: [{ type: "text", text: message }],
-		details: {},
-	};
-}
+// abort outcome
 
 function abortOutcome(): ImmediateToolCallOutcome {
 	return {
 		kind: "immediate",
-		result: createErrorToolResult("Operation aborted"),
+		result: createErrorToolResult(ABORTED_TEXT),
 		isError: true,
 	};
 }
 
+// aborted finalized
+
 function abortedFinalized(toolCall: AgentToolCall): FinalizedToolCallOutcome {
-	return { toolCall, result: createErrorToolResult("Operation aborted"), isError: true };
+	return {
+		toolCall,
+		result: createErrorToolResult(ABORTED_TEXT),
+		isError: true,
+	};
 }
+
+// resolve reasoning
 
 function resolveReasoning(
 	level: ThinkingLevel | undefined,
@@ -185,6 +232,8 @@ function resolveReasoning(
 	return level;
 }
 
+// execution end
+
 async function emitToolExecutionEnd(
 	finalized: FinalizedToolCallOutcome,
 	emit: AgentEventSink,
@@ -198,6 +247,8 @@ async function emitToolExecutionEnd(
 	});
 }
 
+// result message
+
 async function emitToolResultMessage(
 	toolResultMessage: ToolResultMessage,
 	emit: AgentEventSink,
@@ -206,28 +257,7 @@ async function emitToolResultMessage(
 	await emit({ type: "message_end", message: toolResultMessage });
 }
 
-function createFailureMessage(
-	config: AgentLoopConfig,
-	partial: AssistantMessage | null,
-	errorMessage: string,
-	aborted: boolean,
-): AssistantMessage {
-	const base: AssistantMessage = partial ?? {
-		role: "assistant",
-		content: [],
-		api: config.model.api,
-		provider: config.model.provider,
-		model: config.model.id,
-		usage: EMPTY_USAGE,
-		stopReason: aborted ? "aborted" : "error",
-		timestamp: Date.now(),
-	};
-	return {
-		...base,
-		stopReason: aborted ? "aborted" : "error",
-		errorMessage: aborted ? undefined : errorMessage,
-	};
-}
+// failure events
 
 function pushFailureEvents(
 	stream: EventStream<AgentEvent, AgentMessage[]>,
@@ -240,14 +270,22 @@ function pushFailureEvents(
 	stream.push({ type: "agent_end", messages: [...messages, failure] });
 }
 
-function shouldTerminateToolBatch(finalizedCalls: FinalizedToolCallOutcome[]): boolean {
+// tool batch
+
+function shouldTerminateToolBatch(
+	finalizedCalls: FinalizedToolCallOutcome[],
+): boolean {
 	return (
 		finalizedCalls.length > 0 &&
 		finalizedCalls.every((finalized) => finalized.result.terminate === true)
 	);
 }
 
-function createToolResultMessage(finalized: FinalizedToolCallOutcome): ToolResultMessage {
+// result message
+
+function createToolResultMessage(
+	finalized: FinalizedToolCallOutcome,
+): ToolResultMessage {
 	return {
 		role: "toolResult",
 		toolCallId: finalized.toolCall.id,
@@ -259,6 +297,8 @@ function createToolResultMessage(finalized: FinalizedToolCallOutcome): ToolResul
 		timestamp: Date.now(),
 	};
 }
+
+// FAILURES --------------------------------------------------------------------
 
 async function failToolCalls(
 	toolCalls: AgentToolCall[],
@@ -287,6 +327,8 @@ async function failToolCalls(
 	return { messages, terminate: false };
 }
 
+// truncated message
+
 function failToolCallsFromTruncatedMessage(
 	toolCalls: AgentToolCall[],
 	emit: AgentEventSink,
@@ -294,23 +336,43 @@ function failToolCallsFromTruncatedMessage(
 	return failToolCalls(
 		toolCalls,
 		(toolCall) =>
-			`The tool call ${toolCall.name} did not run because the response hit the output ` +
-			"token limit, so its arguments may be truncated, re-issue it with complete arguments",
+			`The tool call ${toolCall.name} did not run because the response hit ` +
+			`the output ` +
+			"token limit, so its arguments may be truncated, re-issue it with " +
+			"complete arguments",
 		emit,
 	);
 }
+
+// stopped message
 
 function failToolCallsFromStoppedMessage(
 	message: AssistantMessage,
 	emit: AgentEventSink,
 ): Promise<ExecutedToolCallBatch> {
-	const stopped = message.stopReason === "aborted" ? "was aborted" : "failed";
+	const stopped = stoppedText(message.stopReason === "aborted");
 	return failToolCalls(
 		message.content.filter((content) => content.type === "toolCall"),
-		(toolCall) => `The tool call ${toolCall.name} did not run because the run ${stopped} first`,
+		(toolCall) =>
+			`The tool call ${toolCall.name} did not run because the run ` +
+			`${stopped} first`,
 		emit,
 	);
 }
+
+// CONTINUATION ----------------------------------------------------------------
+
+function assertContinuable(context: AgentContext): void {
+	if (context.messages.length === 0) {
+		throw noMessages();
+	}
+
+	if (context.messages[context.messages.length - 1].role === "assistant") {
+		throw invalidMessageRole();
+	}
+}
+
+// GUARDS ----------------------------------------------------------------------
 
 async function finishTurnSafely(
 	config: AgentLoopConfig,
@@ -321,10 +383,11 @@ async function finishTurnSafely(
 	try {
 		return await config.finishTurn?.(turn, signal);
 	} catch (error) {
-		// Hook error
 		console.warn("finishTurn hook failed:", error);
 	}
 }
+
+// TOOL CALLS ------------------------------------------------------------------
 
 async function executeToolCalls(
 	currentContext: AgentContext,
@@ -333,10 +396,14 @@ async function executeToolCalls(
 	signal: AbortSignal | undefined,
 	emit: AgentEventSink,
 ): Promise<ExecutedToolCallBatch> {
-	const toolCalls = assistantMessage.content.filter((c) => c.type === "toolCall");
+	const toolCalls = assistantMessage.content.filter(
+		(c) => c.type === "toolCall",
+	);
 
 	const hasSequentialToolCall = toolCalls.some((tc) => {
-		const tool = currentContext.tools?.find((candidate) => candidate.name === tc.name);
+		const tool = currentContext.tools?.find(
+			(candidate) => candidate.name === tc.name,
+		);
 
 		return tool?.executionMode === "sequential";
 	});
@@ -362,6 +429,8 @@ async function executeToolCalls(
 	);
 }
 
+// API -------------------------------------------------------------------------
+
 export async function runToolCall(
 	toolCall: AgentToolCall,
 	options: RunToolCallOptions,
@@ -378,7 +447,11 @@ export async function runToolCall(
 	);
 
 	if (preparation.kind === "immediate") {
-		return { toolCall, result: preparation.result, isError: preparation.isError };
+		return {
+			toolCall,
+			result: preparation.result,
+			isError: preparation.isError,
+		};
 	}
 
 	if (signal?.aborted) {
@@ -401,19 +474,15 @@ export async function runToolCall(
 	);
 }
 
+// loop continue
+
 export function agentLoopContinue(
 	context: AgentContext,
 	config: AgentLoopConfig,
 	signal: AbortSignal | undefined,
 	streamFn: StreamFn,
 ): EventStream<AgentEvent, AgentMessage[]> {
-	if (context.messages.length === 0) {
-		throw new Error("No messages");
-	}
-
-	if (context.messages[context.messages.length - 1].role === "assistant") {
-		throw new Error("Invalid message role");
-	}
+	assertContinuable(context);
 
 	return openStream(
 		(emit) => runAgentLoopContinue(context, config, emit, signal, streamFn),
@@ -421,6 +490,8 @@ export function agentLoopContinue(
 		signal,
 	);
 }
+
+// DISPATCH --------------------------------------------------------------------
 
 async function executeToolCallsSequential(
 	currentContext: AgentContext,
@@ -486,7 +557,12 @@ async function executeToolCallsSequential(
 	};
 }
 
-function prepareToolCallArguments(tool: AgentTool<any>, toolCall: AgentToolCall): AgentToolCall {
+// call arguments
+
+function prepareToolCallArguments(
+	tool: AgentTool<any>,
+	toolCall: AgentToolCall,
+): AgentToolCall {
 	if (!tool.prepareArguments) {
 		return toolCall;
 	}
@@ -501,6 +577,8 @@ function prepareToolCallArguments(tool: AgentTool<any>, toolCall: AgentToolCall)
 		arguments: preparedArguments as Record<string, any>,
 	};
 }
+
+// tool call
 
 async function executePreparedToolCall(
 	prepared: PreparedToolCall,
@@ -523,25 +601,28 @@ async function executePreparedToolCall(
 				try {
 					updateEvents.push(Promise.resolve(onUpdate(partialResult)));
 				} catch {
-					// UI failure
+					// best effort
 				}
 			},
 		);
 		acceptingUpdates = false;
-		// Keep outcome
 		await Promise.allSettled(updateEvents);
 		return { result, isError: result.isError === true };
 	} catch (error) {
 		acceptingUpdates = false;
 		await Promise.allSettled(updateEvents);
 		return {
-			result: createErrorToolResult(error instanceof Error ? error.message : String(error)),
+			result: createErrorToolResult(
+				error instanceof Error ? error.message : String(error),
+			),
 			isError: true,
 		};
 	} finally {
 		acceptingUpdates = false;
 	}
 }
+
+// CONTINUATION ----------------------------------------------------------------
 
 export async function runAgentLoopContinue(
 	context: AgentContext,
@@ -550,16 +631,13 @@ export async function runAgentLoopContinue(
 	signal: AbortSignal | undefined,
 	streamFn: StreamFn,
 ): Promise<AgentMessage[]> {
-	if (context.messages.length === 0) {
-		throw new Error("No messages");
-	}
-
-	if (context.messages[context.messages.length - 1].role === "assistant") {
-		throw new Error("Invalid message role");
-	}
+	assertContinuable(context);
 
 	const newMessages: AgentMessage[] = [];
-	const currentContext: AgentContext = { ...context, messages: [...context.messages] };
+	const currentContext: AgentContext = {
+		...context,
+		messages: [...context.messages],
+	};
 
 	await emit({ type: "agent_start" });
 	await emit({ type: "turn_start" });
@@ -574,6 +652,8 @@ export async function runAgentLoopContinue(
 	);
 	return newMessages;
 }
+
+// calls parallel
 
 async function executeToolCallsParallel(
 	currentContext: AgentContext,
@@ -655,10 +735,13 @@ async function executeToolCallsParallel(
 	};
 }
 
-// No result.
+// STREAMING -------------------------------------------------------------------
+
 function observeStreamResult(response: ReplyStream): void {
 	void response.result().catch(() => undefined);
 }
+
+// assistant response
 
 async function streamAssistantResponse(
 	context: AgentContext,
@@ -678,12 +761,15 @@ async function streamAssistantResponse(
 	const llmContext = normalizeContext({ messages: llmMessages });
 
 	const resolvedApiKey =
-		(config.getApiKey ? await config.getApiKey(config.model.provider) : undefined) ||
-		config.apiKey;
+		(config.getApiKey
+			? await config.getApiKey(config.model.provider)
+			: undefined) || config.apiKey;
 
 	let partialMessage: AssistantMessage | null = null;
 	let addedPartial = false;
-	const commitMessage = async (finalMessage: AssistantMessage): Promise<AssistantMessage> => {
+	const commitMessage = async (
+		finalMessage: AssistantMessage,
+	): Promise<AssistantMessage> => {
 		if (addedPartial) {
 			context.messages[context.messages.length - 1] = finalMessage;
 		} else {
@@ -695,7 +781,9 @@ async function streamAssistantResponse(
 	};
 
 	if (signal?.aborted && !deliverQueuedInput) {
-		return commitMessage(createFailureMessage(config, null, "Operation aborted", true));
+		return commitMessage(
+			createFailureMessage(config.model, null, ABORTED_TEXT, true),
+		);
 	}
 
 	const response = await streamFunction(config.model, llmContext, {
@@ -715,7 +803,10 @@ async function streamAssistantResponse(
 					partialMessage = event.partial;
 					context.messages.push(partialMessage);
 					addedPartial = true;
-					await emit({ type: "message_start", message: { ...partialMessage } });
+					await emit({
+						type: "message_start",
+						message: { ...partialMessage },
+					});
 					break;
 
 				case "text_start":
@@ -729,7 +820,8 @@ async function streamAssistantResponse(
 				case "toolcall_end":
 					if (partialMessage) {
 						partialMessage = event.partial;
-						context.messages[context.messages.length - 1] = partialMessage;
+						context.messages[context.messages.length - 1] =
+							partialMessage;
 						await emit({
 							type: "message_update",
 							assistantMessageEvent: event,
@@ -749,21 +841,27 @@ async function streamAssistantResponse(
 		const reason = error instanceof Error ? error.message : String(error);
 		observeStreamResult(response);
 		return commitMessage(
-			createFailureMessage(config, partialMessage, reason, signal?.aborted === true),
+			createFailureMessage(
+				config.model,
+				partialMessage,
+				reason,
+				signal?.aborted === true,
+			),
 		);
 	}
 
-	// No terminal
 	observeStreamResult(response);
 	return commitMessage(
 		createFailureMessage(
-			config,
+			config.model,
 			partialMessage,
 			"The model stream ended before the final message",
 			signal?.aborted === true,
 		),
 	);
 }
+
+// FINALIZE --------------------------------------------------------------------
 
 function declareToolChanges(
 	context: AgentContext,
@@ -780,17 +878,24 @@ function declareToolChanges(
 	const pending = pendingMessages[systemIndex] as SystemMessage | undefined;
 	const baseline = pending
 		? pendingMessages.map((message, index) =>
-				index === systemIndex ? withToolChanges(pending, NO_CHANGES) : message,
+				index === systemIndex
+					? withToolChanges(pending, NO_CHANGES)
+					: message,
 			)
 		: pendingMessages;
 	const changes = getToolStateChanges(
 		getCurrentTools([...context.messages, ...baseline]),
 		(context.tools ?? []).map(toToolDeclaration),
 	);
-	const unchanged = changes.toolsAdded.length === 0 && changes.toolsRemoved.length === 0;
+	const unchanged =
+		changes.toolsAdded.length === 0 && changes.toolsRemoved.length === 0;
 
 	if (pending) {
-		if (unchanged && !pending.toolsAdded?.length && !pending.toolsRemoved?.length)
+		if (
+			unchanged &&
+			!pending.toolsAdded?.length &&
+			!pending.toolsRemoved?.length
+		)
 			return pendingMessages;
 		return baseline.map((message, index) =>
 			index === systemIndex ? withToolChanges(pending, changes) : message,
@@ -798,11 +903,22 @@ function declareToolChanges(
 	}
 
 	if (unchanged) return pendingMessages;
-	const update = withToolChanges({ role: "system", content: "", timestamp: Date.now() }, changes);
-	const insertIndex = pendingMessages.findIndex((message) => message.role !== "system");
+	const update = withToolChanges(
+		{ role: "system", content: "", timestamp: Date.now() },
+		changes,
+	);
+	const insertIndex = pendingMessages.findIndex(
+		(message) => message.role !== "system",
+	);
 	const index = insertIndex === -1 ? pendingMessages.length : insertIndex;
-	return [...pendingMessages.slice(0, index), update, ...pendingMessages.slice(index)];
+	return [
+		...pendingMessages.slice(0, index),
+		update,
+		...pendingMessages.slice(index),
+	];
 }
+
+// tool call
 
 async function finalizeExecutedToolCall(
 	currentContext: AgentContext,
@@ -839,12 +955,15 @@ async function finalizeExecutedToolCall(
 					usage: afterResult.usage ?? result.usage,
 					terminate: afterResult.terminate ?? result.terminate,
 				};
-				if (structuredContent === undefined) delete result.structuredContent;
+				if (structuredContent === undefined)
+					delete result.structuredContent;
 				else result.structuredContent = structuredContent;
 				isError = afterResult.isError ?? isError;
 			}
 		} catch (error) {
-			result = createErrorToolResult(error instanceof Error ? error.message : String(error));
+			result = createErrorToolResult(
+				error instanceof Error ? error.message : String(error),
+			);
 			isError = true;
 		}
 	}
@@ -855,6 +974,8 @@ async function finalizeExecutedToolCall(
 		isError,
 	};
 }
+
+// tool call
 
 async function prepareToolCall(
 	currentContext: AgentContext,
@@ -868,7 +989,6 @@ async function prepareToolCall(
 		return abortOutcome();
 	}
 
-	// Match tools
 	const tool = tools.find((t) => t.name === toolCall.name);
 	if (!tool) {
 		return {
@@ -924,11 +1044,15 @@ async function prepareToolCall(
 	} catch (error) {
 		return {
 			kind: "immediate",
-			result: createErrorToolResult(error instanceof Error ? error.message : String(error)),
+			result: createErrorToolResult(
+				error instanceof Error ? error.message : String(error),
+			),
 			isError: true,
 		};
 	}
 }
+
+// INTERNALS -------------------------------------------------------------------
 
 async function runLoop(
 	initialContext: AgentContext,
@@ -942,7 +1066,8 @@ async function runLoop(
 	let config = initialConfig;
 	let lastCompletedTurn: PrepareNextTurnContext | undefined;
 	let explicitContinuation = false;
-	let pendingMessages: AgentMessage[] = (await config.getSteeringMessages?.()) || [];
+	let pendingMessages: AgentMessage[] =
+		(await config.getSteeringMessages?.()) || [];
 
 	while (true) {
 		let hasMoreToolCalls = true;
@@ -950,14 +1075,18 @@ async function runLoop(
 		while (hasMoreToolCalls || pendingMessages.length > 0) {
 			let preparedMessages: AgentMessage[] = [];
 			if (lastCompletedTurn) {
-				const nextTurnSnapshot = await config.prepareNextTurn?.(lastCompletedTurn);
+				const nextTurnSnapshot =
+					await config.prepareNextTurn?.(lastCompletedTurn);
 				if (nextTurnSnapshot) {
 					currentContext = nextTurnSnapshot.context ?? currentContext;
 					preparedMessages = nextTurnSnapshot.messages ?? [];
 					config = {
 						...config,
 						model: nextTurnSnapshot.model ?? config.model,
-						reasoning: resolveReasoning(nextTurnSnapshot.thinkingLevel, config.reasoning),
+						reasoning: resolveReasoning(
+							nextTurnSnapshot.thinkingLevel,
+							config.reasoning,
+						),
 					};
 				}
 				if (pendingMessages.length === 0) {
@@ -966,8 +1095,8 @@ async function runLoop(
 				await emit({ type: "turn_start" });
 			}
 
-			// Delivered input
-			const hasQueuedInput = preparedMessages.length > 0 || pendingMessages.length > 0;
+			const hasQueuedInput =
+				preparedMessages.length > 0 || pendingMessages.length > 0;
 
 			for (const message of declareToolChanges(currentContext, [
 				...preparedMessages,
@@ -993,13 +1122,20 @@ async function runLoop(
 				config = {
 					...config,
 					model: requestUpdate.model ?? config.model,
-					reasoning: resolveReasoning(requestUpdate.thinkingLevel, config.reasoning),
+					reasoning: resolveReasoning(
+						requestUpdate.thinkingLevel,
+						config.reasoning,
+					),
 				};
 			}
 
-			// End early
 			if (signal?.aborted && !hasQueuedInput) {
-				const message = createFailureMessage(config, null, "Operation aborted", true);
+				const message = createFailureMessage(
+					config.model,
+					null,
+					ABORTED_TEXT,
+					true,
+				);
 				await emit({ type: "message_start", message });
 				await emit({ type: "message_end", message });
 				currentContext.messages.push(message);
@@ -1026,8 +1162,14 @@ async function runLoop(
 			);
 			newMessages.push(message);
 
-			if (message.stopReason === "error" || message.stopReason === "aborted") {
-				const stoppedToolBatch = await failToolCallsFromStoppedMessage(message, emit);
+			if (
+				message.stopReason === "error" ||
+				message.stopReason === "aborted"
+			) {
+				const stoppedToolBatch = await failToolCallsFromStoppedMessage(
+					message,
+					emit,
+				);
 				for (const result of stoppedToolBatch.messages) {
 					currentContext.messages.push(result);
 					newMessages.push(result);
@@ -1039,7 +1181,11 @@ async function runLoop(
 					newMessages,
 				};
 				await finishTurnSafely(config, lastCompletedTurn, signal);
-				await emit({ type: "turn_end", message, toolResults: stoppedToolBatch.messages });
+				await emit({
+					type: "turn_end",
+					message,
+					toolResults: stoppedToolBatch.messages,
+				});
 				await emit({ type: "agent_end", messages: newMessages });
 				return;
 			}
@@ -1052,7 +1198,13 @@ async function runLoop(
 				const executedToolBatch =
 					message.stopReason === "length"
 						? await failToolCallsFromTruncatedMessage(toolCalls, emit)
-						: await executeToolCalls(currentContext, message, config, signal, emit);
+						: await executeToolCalls(
+								currentContext,
+								message,
+								config,
+								signal,
+								emit,
+							);
 				toolResults.push(...executedToolBatch.messages);
 				hasMoreToolCalls = !executedToolBatch.terminate;
 
@@ -1068,7 +1220,11 @@ async function runLoop(
 				context: currentContext,
 				newMessages,
 			};
-			const decision = await finishTurnSafely(config, lastCompletedTurn, signal);
+			const decision = await finishTurnSafely(
+				config,
+				lastCompletedTurn,
+				signal,
+			);
 			await emit({ type: "turn_end", message, toolResults });
 
 			if (decision?.action === "end") {
@@ -1100,6 +1256,8 @@ async function runLoop(
 
 	await emit({ type: "agent_end", messages: newMessages });
 }
+
+// ENTRY -----------------------------------------------------------------------
 
 export async function runAgentLoop(
 	prompts: AgentMessage[],
