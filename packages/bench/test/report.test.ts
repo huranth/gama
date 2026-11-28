@@ -1,3 +1,5 @@
+// REPORT ----------------------------------------------------------------------
+
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,10 +11,14 @@ import {
 } from "../src/output.ts";
 import type { EvalTask } from "../src/plan.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const temporaryDirectories: string[] = [];
 afterEach(async () => {
 	await Promise.all(
-		temporaryDirectories.splice(0).map((path) => rm(path, { recursive: true, force: true })),
+		temporaryDirectories
+			.splice(0)
+			.map((path) => rm(path, { recursive: true, force: true })),
 	);
 });
 
@@ -27,10 +33,14 @@ const task: EvalTask = {
 };
 const SESSION = '{"type":"session"}\n';
 
+// TYPES -----------------------------------------------------------------------
+
 type ReportAssertion = {
 	status?: "passed" | "skipped" | "pending" | "failed";
 	meta?: Record<string, unknown>;
 };
+
+// task report
 
 async function writeTaskReport(assertion: ReportAssertion = {}) {
 	const directory = await mkdtemp(join(tmpdir(), "gama-eval-report-test-"));
@@ -69,6 +79,17 @@ async function writeTaskReport(assertion: ReportAssertion = {}) {
 	return { directory, reportPath };
 }
 
+// session file
+
+async function readSessionFile(directory: string): Promise<string> {
+	const sessions = join(directory, task.variant, "sessions");
+	const hashes = await readdir(sessions);
+
+	return readFile(join(sessions, hashes[0]!, "session.jsonl"), "utf8");
+}
+
+// scored meta
+
 function scoredMeta(overrides?: {
 	avgScore?: number | null;
 	model?: string;
@@ -77,7 +98,8 @@ function scoredMeta(overrides?: {
 }): Record<string, unknown> {
 	return {
 		eval: {
-			avgScore: overrides && "avgScore" in overrides ? overrides.avgScore : 0.5,
+			avgScore:
+				overrides && "avgScore" in overrides ? overrides.avgScore : 0.5,
 			scores: [{ name: "StructuredOutputJudge", score: 0.5 }],
 			thresholdFailed: false,
 		},
@@ -85,7 +107,9 @@ function scoredMeta(overrides?: {
 			name: "without_docs",
 			run: {
 				output: { ok: true },
-				session: { events: [{ type: "message", role: "user", content: "prompt" }] },
+				session: {
+					events: [{ type: "message", role: "user", content: "prompt" }],
+				},
 				usage: {
 					provider: "fixture",
 					model: overrides?.model ?? "model",
@@ -93,7 +117,11 @@ function scoredMeta(overrides?: {
 					outputTokens: 5,
 					totalTokens: 15,
 					toolCalls: 1,
-					metadata: { cacheReadTokens: 2, cacheWriteTokens: 3, estimatedCostUsd: 0.01 },
+					metadata: {
+						cacheReadTokens: 2,
+						cacheWriteTokens: 3,
+						estimatedCostUsd: 0.01,
+					},
 				},
 				timings: { totalMs: 1234 },
 				artifacts: overrides?.artifacts ?? {
@@ -106,15 +134,23 @@ function scoredMeta(overrides?: {
 	};
 }
 
+// read observation
+
 async function readObservation(assertion?: ReportAssertion) {
 	const { directory, reportPath } = await writeTaskReport(assertion);
-	return { directory, observation: await readTaskObservation(task, reportPath, directory) };
+	return {
+		directory,
+		observation: await readTaskObservation(task, reportPath, directory),
+	};
 }
 
 describe("classifyCaseStatus", () => {
-	it.each(["skipped", "todo", "disabled"] as const)("maps %s to skipped", (status) => {
-		expect(classifyCaseStatus(status)).toBe("skipped");
-	});
+	it.each(["skipped", "todo", "disabled"] as const)(
+		"maps %s to skipped",
+		(status) => {
+			expect(classifyCaseStatus(status)).toBe("skipped");
+		},
+	);
 
 	it("maps failed infrastructure to errored", () => {
 		expect(classifyCaseStatus("failed")).toBe("errored");
@@ -132,90 +168,120 @@ describe("readTaskObservation", () => {
 		expect(observation).toMatchObject({ outcome: "pending" });
 	});
 
-	it("preserves metrics from a failed eval with a partial harness run", async () => {
-		const { directory, observation } = await readObservation({
-			status: "failed",
-			meta: scoredMeta({ errors: [{ message: "Prompt verification failed" }] }),
-		});
-		expect(observation).toEqual({
-			evalSet: task.evalSet,
-			caseId: task.caseId,
-			variant: task.variant,
-			model: task.model,
-			runNumber: task.runNumber,
-			outcome: "errored",
-			inputTokens: 10,
-			outputTokens: 5,
-			cacheReadTokens: 2,
-			cacheWriteTokens: 3,
-			totalTokens: 15,
-			toolCalls: 1,
-			totalMs: 1234,
-			estimatedCostUsd: 0.01,
-		});
-		const hashes = await readdir(join(directory, task.variant, "sessions"));
-		await expect(
-			readFile(join(directory, task.variant, "sessions", hashes[0], "session.jsonl"), "utf8"),
-		).resolves.toBe(SESSION);
-	});
+	it(
+		"preserves metrics from a failed " + "eval with a partial harness run",
+		async () => {
+			const { directory, observation } = await readObservation({
+				status: "failed",
+				meta: scoredMeta({
+					errors: [{ message: "Prompt verification failed" }],
+				}),
+			});
+			expect(observation).toEqual({
+				evalSet: task.evalSet,
+				caseId: task.caseId,
+				variant: task.variant,
+				model: task.model,
+				runNumber: task.runNumber,
+				outcome: "errored",
+				inputTokens: 10,
+				outputTokens: 5,
+				cacheReadTokens: 2,
+				cacheWriteTokens: 3,
+				totalTokens: 15,
+				toolCalls: 1,
+				totalMs: 1234,
+				estimatedCostUsd: 0.01,
+			});
+			expect(await readSessionFile(directory)).toBe(SESSION);
+		},
+	);
 
-	it("records an errored outcome when a passed eval has no harness run", async () => {
-		const { observation } = await readObservation({ status: "passed" });
-		expect(observation).toMatchObject({ outcome: "errored" });
-	});
+	it(
+		"records an errored outcome when " + "a passed eval has no harness run",
+		async () => {
+			const { observation } = await readObservation({ status: "passed" });
+			expect(observation).toMatchObject({ outcome: "errored" });
+		},
+	);
 
-	it("reads a scored harness run and persists the session artifact", async () => {
-		const { directory, observation } = await readObservation({ meta: scoredMeta() });
-		expect(observation).toEqual({
-			evalSet: task.evalSet,
-			caseId: task.caseId,
-			variant: task.variant,
-			model: task.model,
-			runNumber: task.runNumber,
-			outcome: "scored",
-			score: 0.5,
-			inputTokens: 10,
-			outputTokens: 5,
-			cacheReadTokens: 2,
-			cacheWriteTokens: 3,
-			totalTokens: 15,
-			toolCalls: 1,
-			totalMs: 1234,
-			estimatedCostUsd: 0.01,
-		});
-		const hashes = await readdir(join(directory, task.variant, "sessions"));
-		expect(hashes).toHaveLength(1);
-		await expect(
-			readFile(join(directory, task.variant, "sessions", hashes[0], "session.jsonl"), "utf8"),
-		).resolves.toBe(SESSION);
-	});
+	it(
+		"reads a scored harness run and " + "persists the session artifact",
+		async () => {
+			const { directory, observation } = await readObservation({
+				meta: scoredMeta(),
+			});
+			expect(observation).toEqual({
+				evalSet: task.evalSet,
+				caseId: task.caseId,
+				variant: task.variant,
+				model: task.model,
+				runNumber: task.runNumber,
+				outcome: "scored",
+				score: 0.5,
+				inputTokens: 10,
+				outputTokens: 5,
+				cacheReadTokens: 2,
+				cacheWriteTokens: 3,
+				totalTokens: 15,
+				toolCalls: 1,
+				totalMs: 1234,
+				estimatedCostUsd: 0.01,
+			});
+			const hashes = await readdir(
+				join(directory, task.variant, "sessions"),
+			);
+			expect(hashes).toHaveLength(1);
+			expect(await readSessionFile(directory)).toBe(SESSION);
+		},
+	);
 
 	it("treats a zero score as scored data", async () => {
-		const { observation } = await readObservation({ meta: scoredMeta({ avgScore: 0 }) });
+		const { observation } = await readObservation({
+			meta: scoredMeta({ avgScore: 0 }),
+		});
 		expect(observation).toMatchObject({ outcome: "scored", score: 0 });
 	});
 
-	it("records an unscored outcome when a completed eval has no score", async () => {
-		const { observation } = await readObservation({ meta: scoredMeta({ avgScore: null }) });
-		expect(observation).toMatchObject({ outcome: "unscored" });
-	});
+	it(
+		"records an unscored outcome when " + "a completed eval has no score",
+		async () => {
+			const { observation } = await readObservation({
+				meta: scoredMeta({ avgScore: null }),
+			});
+			expect(observation).toMatchObject({ outcome: "unscored" });
+		},
+	);
 
-	it("records an errored outcome when the reported model does not match the task", async () => {
-		const { observation } = await readObservation({ meta: scoredMeta({ model: "other" }) });
-		expect(observation).toMatchObject({ outcome: "errored" });
-	});
+	it(
+		"records an errored outcome when the reported model does not match the " +
+			"task",
+		async () => {
+			const { observation } = await readObservation({
+				meta: scoredMeta({ model: "other" }),
+			});
+			expect(observation).toMatchObject({ outcome: "errored" });
+		},
+	);
 
-	it("records an errored outcome when a completed harness run contains errors", async () => {
-		const { observation } = await readObservation({
-			meta: scoredMeta({ errors: [{ message: "boom" }] }),
-		});
-		expect(observation).toMatchObject({ outcome: "errored" });
-	});
+	it(
+		"records an errored outcome when a completed harness run contains " +
+			"errors",
+		async () => {
+			const { observation } = await readObservation({
+				meta: scoredMeta({ errors: [{ message: "boom" }] }),
+			});
+			expect(observation).toMatchObject({ outcome: "errored" });
+		},
+	);
 
-	it("still scores a completed eval when the session artifact is missing", async () => {
-		const { observation } = await readObservation({
-			meta: scoredMeta({ artifacts: { runId: "run-1" } }),
-		});
-		expect(observation).toMatchObject({ outcome: "scored", score: 0.5 });
-	});
+	it(
+		"still scores a completed eval when " + "the session artifact is missing",
+		async () => {
+			const { observation } = await readObservation({
+				meta: scoredMeta({ artifacts: { runId: "run-1" } }),
+			});
+			expect(observation).toMatchObject({ outcome: "scored", score: 0.5 });
+		},
+	);
 });

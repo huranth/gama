@@ -1,3 +1,5 @@
+// ACME SERVER -----------------------------------------------------------------
+
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
 	type AcmeServer,
@@ -9,6 +11,8 @@ import {
 	STREAM_PROBE_PROMPT,
 	STREAM_PROBE_RESPONSE,
 } from "../evals/acme-server.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 type Fixture = {
 	mode: "openai" | "stream";
@@ -22,6 +26,8 @@ type Fixture = {
 	unauthorized: string;
 	invalid: string;
 };
+
+// CONSTANTS -------------------------------------------------------------------
 
 const fixtures: Fixture[] = [
 	{
@@ -50,17 +56,27 @@ const fixtures: Fixture[] = [
 	},
 ];
 
+// body
+
 function body(model: string, prompt: string, stream = true) {
 	return { model, messages: [{ role: "user", content: prompt }], stream };
 }
 
-async function post(url: string, headers: Record<string, string>, payload: unknown) {
+// post
+
+async function post(
+	url: string,
+	headers: Record<string, string>,
+	payload: unknown,
+) {
 	return fetch(url, {
 		method: "POST",
 		headers: { "content-type": "application/json", ...headers },
 		body: JSON.stringify(payload),
 	});
 }
+
+// streamed text
 
 function streamedText(mode: Fixture["mode"], raw: string): string {
 	if (mode === "stream") {
@@ -99,32 +115,42 @@ describe.each(fixtures)("$mode fixture", (fixture) => {
 			body(fixture.model, fixture.prompt),
 		);
 		expect(response.status).toBe(200);
-		expect(response.headers.get("content-type")).toContain(fixture.contentType);
-		expect(streamedText(fixture.mode, await response.text())).toBe(fixture.response);
+		expect(response.headers.get("content-type")).toContain(
+			fixture.contentType,
+		);
+		expect(streamedText(fixture.mode, await response.text())).toBe(
+			fixture.response,
+		);
 		expect(server.validRequestReceived()).toBe(true);
 	});
 
-	it("rejects a bad credential with 401 and does not record a probe", async () => {
-		const response = await post(
-			fixture.url(server),
-			fixture.unauthorizedHeaders,
-			body(fixture.model, fixture.prompt),
-		);
-		expect(response.status).toBe(401);
-		expect(await response.text()).toBe(fixture.unauthorized);
-		expect(server.validRequestReceived()).toBe(false);
-	});
+	it(
+		"rejects a bad credential with " + "401 and does not record a probe",
+		async () => {
+			const response = await post(
+				fixture.url(server),
+				fixture.unauthorizedHeaders,
+				body(fixture.model, fixture.prompt),
+			);
+			expect(response.status).toBe(401);
+			expect(await response.text()).toBe(fixture.unauthorized);
+			expect(server.validRequestReceived()).toBe(false);
+		},
+	);
 
-	it("rejects a malformed request with 422 and does not record a probe", async () => {
-		const response = await post(
-			fixture.url(server),
-			fixture.headers,
-			body(fixture.model, fixture.prompt, false),
-		);
-		expect(response.status).toBe(422);
-		expect(await response.text()).toBe(fixture.invalid);
-		expect(server.validRequestReceived()).toBe(false);
-	});
+	it(
+		"rejects a malformed request with " + "422 and does not record a probe",
+		async () => {
+			const response = await post(
+				fixture.url(server),
+				fixture.headers,
+				body(fixture.model, fixture.prompt, false),
+			);
+			expect(response.status).toBe(422);
+			expect(await response.text()).toBe(fixture.invalid);
+			expect(server.validRequestReceived()).toBe(false);
+		},
+	);
 
 	it("does not treat a non-probe success as the probe", async () => {
 		const response = await post(
@@ -137,7 +163,11 @@ describe.each(fixtures)("$mode fixture", (fixture) => {
 	});
 
 	it("clears the probe flag on reset", async () => {
-		await post(fixture.url(server), fixture.headers, body(fixture.model, fixture.prompt));
+		await post(
+			fixture.url(server),
+			fixture.headers,
+			body(fixture.model, fixture.prompt),
+		);
 		expect(server.validRequestReceived()).toBe(true);
 		server.reset();
 		expect(server.validRequestReceived()).toBe(false);

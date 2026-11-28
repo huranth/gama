@@ -1,7 +1,17 @@
+// CONFIGURED RUNTIME ----------------------------------------------------------
+
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	it,
+} from "vitest";
 import {
 	createAcmeServer,
 	OPENAI_MODEL_ID,
@@ -14,6 +24,8 @@ import {
 	inspectProvider,
 	loadConfiguredModelRuntime,
 } from "../evals/configured-runtime.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const PROVIDER_ID = OPENAI_PROVIDER_ID;
 const MODEL = {
@@ -31,23 +43,55 @@ const temporaryDirectories: string[] = [];
 
 afterEach(async () => {
 	await Promise.all(
-		temporaryDirectories.splice(0).map((path) => rm(path, { recursive: true, force: true })),
+		temporaryDirectories
+			.splice(0)
+			.map((path) => rm(path, { recursive: true, force: true })),
 	);
 });
 beforeAll(() => server.start());
 beforeEach(() => server.reset());
 afterAll(() => server.stop());
 
-async function agentDirWith(modelsJson: unknown) {
+// temporary directory
+
+async function temporaryDirectory(): Promise<string> {
 	const directory = await mkdtemp(join(tmpdir(), "gama-eval-provider-probe-"));
+
 	temporaryDirectories.push(directory);
-	await writeFile(join(directory, "models.json"), `${JSON.stringify(modelsJson)}\n`);
+
 	return directory;
 }
+
+// agent dir
+
+async function agentDirWith(modelsJson: unknown) {
+	const directory = await temporaryDirectory();
+
+	await writeFile(
+		join(directory, "models.json"),
+		`${JSON.stringify(modelsJson)}\n`,
+	);
+
+	return directory;
+}
+
+// broken models
+
+async function brokenModelsDirectory(): Promise<string> {
+	const directory = await temporaryDirectory();
+
+	await writeFile(join(directory, "models.json"), "{");
+
+	return directory;
+}
+
+// runtime with
 
 async function runtimeWith(modelsJson: unknown) {
 	return loadConfiguredModelRuntime(await agentDirWith(modelsJson));
 }
+
+// models json
 
 function acmeModelsJson() {
 	return {
@@ -72,6 +116,8 @@ function acmeModelsJson() {
 	};
 }
 
+// probe
+
 function probe(content: string, apiKey: string) {
 	return {
 		providerId: PROVIDER_ID,
@@ -88,7 +134,10 @@ describe("inspectProvider", () => {
 	it("probes a models.json provider through ModelHub", async () => {
 		const runtime = await runtimeWith(acmeModelsJson());
 		await expect(
-			inspectProvider(runtime, probe(OPENAI_PROBE_PROMPT, "resolved-acme-key")),
+			inspectProvider(
+				runtime,
+				probe(OPENAI_PROBE_PROMPT, "resolved-acme-key"),
+			),
 		).resolves.toEqual({
 			result: {
 				validRequestReceived: true,
@@ -105,7 +154,9 @@ describe("inspectProvider", () => {
 
 	it("keeps a non-probe completion distinct from a valid probe", async () => {
 		const runtime = await runtimeWith(acmeModelsJson());
-		await expect(inspectProvider(runtime, probe("hello", "resolved-acme-key"))).resolves.toEqual({
+		await expect(
+			inspectProvider(runtime, probe("hello", "resolved-acme-key")),
+		).resolves.toEqual({
 			result: {
 				validRequestReceived: false,
 				model: MODEL,
@@ -119,42 +170,63 @@ describe("inspectProvider", () => {
 		});
 	});
 
-	it("returns a structured error when the configured model is missing", async () => {
-		const runtime = await runtimeWith({ providers: {} });
-		await expect(
-			inspectProvider(runtime, probe(OPENAI_PROBE_PROMPT, "resolved-acme-key")),
-		).resolves.toEqual({
-			result: { error: `Model ${PROVIDER_ID}/${OPENAI_MODEL_ID} is unavailable after reload.` },
-		});
-		expect(server.validRequestReceived()).toBe(false);
-	});
+	it(
+		"returns a structured error when " + "the configured model is missing",
+		async () => {
+			const runtime = await runtimeWith({ providers: {} });
+			await expect(
+				inspectProvider(
+					runtime,
+					probe(OPENAI_PROBE_PROMPT, "resolved-acme-key"),
+				),
+			).resolves.toEqual({
+				result: {
+					error:
+						`Model ${PROVIDER_ID}/${OPENAI_MODEL_ID} is unavailable ` +
+						`after reload.`,
+				},
+			});
+			expect(server.validRequestReceived()).toBe(false);
+		},
+	);
 
-	it("returns a structured error when models.json cannot be parsed", async () => {
-		const directory = await mkdtemp(join(tmpdir(), "gama-eval-provider-probe-"));
-		temporaryDirectories.push(directory);
-		await writeFile(join(directory, "models.json"), "{");
-		const output = await inspectProvider(
-			await loadConfiguredModelRuntime(directory),
-			probe(OPENAI_PROBE_PROMPT, "resolved-acme-key"),
-		);
-		expect(output).toEqual({
-			result: { error: expect.stringContaining("Failed to parse models.json") },
-		});
-		expect(server.validRequestReceived()).toBe(false);
-	});
+	it(
+		"returns a structured error when " + "models.json cannot be parsed",
+		async () => {
+			const directory = await brokenModelsDirectory();
+			const output = await inspectProvider(
+				await loadConfiguredModelRuntime(directory),
+				probe(OPENAI_PROBE_PROMPT, "resolved-acme-key"),
+			);
+			expect(output).toEqual({
+				result: {
+					error: expect.stringContaining("Failed to parse models.json"),
+				},
+			});
+			expect(server.validRequestReceived()).toBe(false);
+		},
+	);
 
-	it("does not treat an unauthorized completion as a valid probe", async () => {
-		const runtime = await runtimeWith(acmeModelsJson());
-		await expect(
-			inspectProvider(runtime, probe(OPENAI_PROBE_PROMPT, "wrong-key")),
-		).resolves.toEqual({
-			result: {
-				validRequestReceived: false,
-				model: MODEL,
-				response: { text: "", stopReason: "error", inputTokens: 0, outputTokens: 0 },
-			},
-		});
-	});
+	it(
+		"does not treat an unauthorized " + "completion as a valid probe",
+		async () => {
+			const runtime = await runtimeWith(acmeModelsJson());
+			await expect(
+				inspectProvider(runtime, probe(OPENAI_PROBE_PROMPT, "wrong-key")),
+			).resolves.toEqual({
+				result: {
+					validRequestReceived: false,
+					model: MODEL,
+					response: {
+						text: "",
+						stopReason: "error",
+						inputTokens: 0,
+						outputTokens: 0,
+					},
+				},
+			});
+		},
+	);
 });
 
 describe("inspectAddedModel", () => {
@@ -198,79 +270,132 @@ describe("inspectAddedModel", () => {
 	}
 
 	async function writeModels(directory: string, modelsJson: unknown) {
-		await writeFile(join(directory, "models.json"), `${JSON.stringify(modelsJson)}\n`);
+		await writeFile(
+			join(directory, "models.json"),
+			`${JSON.stringify(modelsJson)}\n`,
+		);
 	}
 
-	it("loads an added model after reload without dropping configured models", async () => {
-		const existing = modelEntry(EXISTING_ID, "Existing Chat", false);
-		const directory = await agentDirWith(providerConfig(existing));
-		const runtime = await loadConfiguredModelRuntime(directory);
-		expect(runtime.getModel(PROVIDER, MODEL_ID)).toBeUndefined();
-		await writeModels(
-			directory,
-			providerConfig(existing, modelEntry(MODEL_ID, ADDED_MODEL.name, true)),
-		);
-		await expect(inspectAddedModel(runtime, PROVIDER, MODEL_ID)).resolves.toEqual({
-			result: { model: ADDED_MODEL, existingModelsPreserved: true },
-		});
-		expect(runtime.getModel(PROVIDER, EXISTING_ID)).toBeDefined();
-	});
+	it(
+		"loads an added model after reload " +
+			"without dropping configured models",
+		async () => {
+			const existing = modelEntry(EXISTING_ID, "Existing Chat", false);
+			const directory = await agentDirWith(providerConfig(existing));
+			const runtime = await loadConfiguredModelRuntime(directory);
+			expect(runtime.getModel(PROVIDER, MODEL_ID)).toBeUndefined();
+			await writeModels(
+				directory,
+				providerConfig(
+					existing,
+					modelEntry(MODEL_ID, ADDED_MODEL.name, true),
+				),
+			);
+			await expect(
+				inspectAddedModel(runtime, PROVIDER, MODEL_ID),
+			).resolves.toEqual({
+				result: { model: ADDED_MODEL, existingModelsPreserved: true },
+			});
+			expect(runtime.getModel(PROVIDER, EXISTING_ID)).toBeDefined();
+		},
+	);
 
 	it("reports when reload drops a previously configured model", async () => {
 		const existing = modelEntry(EXISTING_ID, "Existing Chat", false);
 		const directory = await agentDirWith(providerConfig(existing));
 		const runtime = await loadConfiguredModelRuntime(directory);
-		await writeModels(directory, providerConfig(modelEntry(MODEL_ID, ADDED_MODEL.name, true)));
-		await expect(inspectAddedModel(runtime, PROVIDER, MODEL_ID)).resolves.toEqual({
+		await writeModels(
+			directory,
+			providerConfig(modelEntry(MODEL_ID, ADDED_MODEL.name, true)),
+		);
+		await expect(
+			inspectAddedModel(runtime, PROVIDER, MODEL_ID),
+		).resolves.toEqual({
 			result: { model: ADDED_MODEL, existingModelsPreserved: false },
 		});
 	});
 
-	it("does not resurrect a built-in catalog when the provider is not configured", async () => {
-		const runtime = await runtimeWith({ providers: {} });
-		expect(runtime.getModels(PROVIDER)).toEqual([]);
-		await expect(inspectAddedModel(runtime, PROVIDER, MODEL_ID)).resolves.toEqual({
-			result: { error: `Model ${PROVIDER}/${MODEL_ID} is unavailable after reload.` },
-		});
-		expect(runtime.getModels(PROVIDER)).toEqual([]);
-	});
+	it(
+		"does not resurrect a built-in catalog when the provider is not " +
+			"configured",
+		async () => {
+			const runtime = await runtimeWith({ providers: {} });
+			expect(runtime.getModels(PROVIDER)).toEqual([]);
+			await expect(
+				inspectAddedModel(runtime, PROVIDER, MODEL_ID),
+			).resolves.toEqual({
+				result: {
+					error: `Model ${PROVIDER}/${MODEL_ID} is unavailable after reload.`,
+				},
+			});
+			expect(runtime.getModels(PROVIDER)).toEqual([]);
+		},
+	);
 
-	it("returns a structured error when the added model is missing from a configured provider", async () => {
-		const runtime = await runtimeWith(
-			providerConfig(modelEntry(EXISTING_ID, "Existing Chat", false)),
-		);
-		await expect(inspectAddedModel(runtime, PROVIDER, MODEL_ID)).resolves.toEqual({
-			result: { error: `Model ${PROVIDER}/${MODEL_ID} is unavailable after reload.` },
-		});
-	});
+	it(
+		"returns a structured error when the added model is missing from a " +
+			"configured provider",
+		async () => {
+			const runtime = await runtimeWith(
+				providerConfig(modelEntry(EXISTING_ID, "Existing Chat", false)),
+			);
+			await expect(
+				inspectAddedModel(runtime, PROVIDER, MODEL_ID),
+			).resolves.toEqual({
+				result: {
+					error: `Model ${PROVIDER}/${MODEL_ID} is unavailable after reload.`,
+				},
+			});
+		},
+	);
 
-	it("returns a structured error when the provider omits api configuration", async () => {
-		const runtime = await runtimeWith({
-			providers: { [PROVIDER]: { models: [modelEntry(MODEL_ID, ADDED_MODEL.name, true)] } },
-		});
-		await expect(inspectAddedModel(runtime, PROVIDER, MODEL_ID)).resolves.toEqual({
-			result: { error: expect.stringContaining("Missing API") },
-		});
-	});
+	it(
+		"returns a structured error when the " +
+			"provider omits api configuration",
+		async () => {
+			const runtime = await runtimeWith({
+				providers: {
+					[PROVIDER]: {
+						models: [modelEntry(MODEL_ID, ADDED_MODEL.name, true)],
+					},
+				},
+			});
+			await expect(
+				inspectAddedModel(runtime, PROVIDER, MODEL_ID),
+			).resolves.toEqual({
+				result: { error: expect.stringContaining("Missing API") },
+			});
+		},
+	);
 
-	it("returns a structured error when models.json cannot be parsed", async () => {
-		const directory = await mkdtemp(join(tmpdir(), "gama-eval-provider-probe-"));
-		temporaryDirectories.push(directory);
-		await writeFile(join(directory, "models.json"), "{");
-		await expect(
-			inspectAddedModel(await loadConfiguredModelRuntime(directory), PROVIDER, MODEL_ID),
-		).resolves.toEqual({
-			result: { error: expect.stringContaining("Failed to parse models.json") },
-		});
-	});
+	it(
+		"returns a structured error when " + "models.json cannot be parsed",
+		async () => {
+			const directory = await brokenModelsDirectory();
+			await expect(
+				inspectAddedModel(
+					await loadConfiguredModelRuntime(directory),
+					PROVIDER,
+					MODEL_ID,
+				),
+			).resolves.toEqual({
+				result: {
+					error: expect.stringContaining("Failed to parse models.json"),
+				},
+			});
+		},
+	);
 
 	it("recovers once a malformed models.json is fixed", async () => {
-		const directory = await mkdtemp(join(tmpdir(), "gama-eval-provider-probe-"));
-		temporaryDirectories.push(directory);
-		await writeFile(join(directory, "models.json"), "{");
+		const directory = await brokenModelsDirectory();
 		const runtime = await loadConfiguredModelRuntime(directory);
-		await writeModels(directory, providerConfig(modelEntry(MODEL_ID, ADDED_MODEL.name, true)));
-		await expect(inspectAddedModel(runtime, PROVIDER, MODEL_ID)).resolves.toEqual({
+		await writeModels(
+			directory,
+			providerConfig(modelEntry(MODEL_ID, ADDED_MODEL.name, true)),
+		);
+		await expect(
+			inspectAddedModel(runtime, PROVIDER, MODEL_ID),
+		).resolves.toEqual({
 			result: { model: ADDED_MODEL, existingModelsPreserved: true },
 		});
 	});
