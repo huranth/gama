@@ -1,3 +1,7 @@
+// ANSI TO HTML ----------------------------------------------------------------
+
+// TYPES -----------------------------------------------------------------------
+
 interface TextStyle {
 	fg: string | null;
 	bg: string | null;
@@ -6,6 +10,8 @@ interface TextStyle {
 	italic: boolean;
 	underline: boolean;
 }
+
+// CONSTANTS -------------------------------------------------------------------
 
 const ANSI_COLORS = [
 	"#000000",
@@ -64,7 +70,6 @@ const HTML_ESCAPES: Record<string, string> = {
 	"'": "&#039;",
 };
 
-// Plain codes
 const SGR_SIMPLE: Record<number, (style: TextStyle) => void> = {
 	0: (style) => Object.assign(style, createEmptyStyle()),
 	1: (style) => {
@@ -97,9 +102,13 @@ const SGR_SIMPLE: Record<number, (style: TextStyle) => void> = {
 	},
 };
 
+// HELPERS ---------------------------------------------------------------------
+
 function hex2(value: number): string {
 	return value.toString(16).padStart(2, "0");
 }
+
+// color256 hex
 
 function color256ToHex(index: number): string {
 	if (index < CUBE_START) return ANSI_COLORS[index] ?? ANSI_COLORS[0];
@@ -119,9 +128,13 @@ function color256ToHex(index: number): string {
 	return `#${grayHex}${grayHex}${grayHex}`;
 }
 
+// escape html
+
 function escapeHtml(text: string): string {
 	return text.replace(/[&<>"']/g, (char) => HTML_ESCAPES[char] ?? char);
 }
+
+// empty style
 
 function createEmptyStyle(): TextStyle {
 	return {
@@ -133,6 +146,8 @@ function createEmptyStyle(): TextStyle {
 		underline: false,
 	};
 }
+
+// inline css
 
 function styleToInlineCSS(style: TextStyle): string {
 	const parts: string[] = [];
@@ -147,6 +162,8 @@ function styleToInlineCSS(style: TextStyle): string {
 	return parts.join(";");
 }
 
+// GUARDS ----------------------------------------------------------------------
+
 function hasStyle(style: TextStyle): boolean {
 	return (
 		style.fg !== null ||
@@ -158,7 +175,8 @@ function hasStyle(style: TextStyle): boolean {
 	);
 }
 
-// Extended color
+// extended color
+
 function readExtendedColor(
 	params: number[],
 	index: number,
@@ -179,6 +197,8 @@ function readExtendedColor(
 
 	return undefined;
 }
+
+// sgr code
 
 function applySgrCode(params: number[], style: TextStyle): void {
 	for (let i = 0; i < params.length; i++) {
@@ -222,6 +242,8 @@ function applySgrCode(params: number[], style: TextStyle): void {
 	}
 }
 
+// CONVERSION ------------------------------------------------------------------
+
 export function ansiToHtml(text: string): string {
 	const style = createEmptyStyle();
 	let result = "";
@@ -236,7 +258,9 @@ export function ansiToHtml(text: string): string {
 		if (beforeText) result += escapeHtml(beforeText);
 
 		const paramStr = match[1];
-		const params = paramStr ? paramStr.split(";").map((p) => parseInt(p, 10) || 0) : [0];
+		const params = paramStr
+			? paramStr.split(";").map((p) => parseInt(p, 10) || 0)
+			: [0];
 
 		if (inSpan) {
 			result += "</span>";
@@ -261,8 +285,13 @@ export function ansiToHtml(text: string): string {
 	return result;
 }
 
+// lines html
+
 export function ansiLinesToHtml(lines: string[]): string {
 	return lines
-		.map((line) => `<div class="ansi-line">${ansiToHtml(line) || "&nbsp;"}</div>`)
+		.map(
+			(line) =>
+				`<div class="ansi-line">${ansiToHtml(line) || "&nbsp;"}</div>`,
+		)
 		.join("");
 }

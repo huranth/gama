@@ -1,4 +1,6 @@
 <!DOCTYPE html>
+<!-- TEMPLATE -------------------------------------------------------------- -->
+
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -23,7 +25,9 @@
     <aside id="sidebar">
       <div class="sidebar-header">
         <div class="sidebar-controls">
-          <input type="text" class="sidebar-search" id="tree-search" placeholder="Search...">
+          <input
+            type="text" class="sidebar-search" id="tree-search"
+            placeholder="Search...">
         </div>
         <div class="sidebar-filters">
           <button class="filter-btn active" data-filter="default"
@@ -34,15 +38,18 @@
             title="Only user messages">User</button>
           <button class="filter-btn" data-filter="labeled-only"
             title="Only labeled entries">Labeled</button>
-          <button class="filter-btn" data-filter="all" title="Show everything">All</button>
-          <button class="sidebar-close" id="sidebar-close" title="Close">X</button>
+          <button class="filter-btn" data-filter="all"
+            title="Show everything">All</button>
+          <button class="sidebar-close" id="sidebar-close"
+            title="Close">X</button>
         </div>
       </div>
       <div class="tree-container" id="tree-container"></div>
       <div class="tree-status" id="tree-status"></div>
     </aside>
     <div id="sidebar-resizer" role="separator"
-      aria-orientation="vertical" aria-label="Resize session tree sidebar"></div>
+      aria-orientation="vertical"
+      aria-label="Resize session tree sidebar"></div>
     <main id="content">
       <div id="header-container"></div>
       <div id="messages"></div>
@@ -54,13 +61,10 @@
 
   <script id="session-data" type="application/json">{{SESSION_DATA}}</script>
 
-  <!-- Vendored libraries -->
   <script>{{MARKED_JS}}</script>
 
-  <!-- highlight.js -->
   <script>{{HIGHLIGHT_JS}}</script>
 
-  <!-- Main code -->
   <script>
 {{JS}}
   </script>

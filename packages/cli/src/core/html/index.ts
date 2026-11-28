@@ -1,16 +1,33 @@
+// HTML ------------------------------------------------------------------------
+
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { AgentState } from "@huranth/gama-agent-core";
 import { APP_NAME, getExportTemplateDir } from "../../config.ts";
-import { getResolvedThemeColors, getThemeExportColors } from "../../term/theme/theme.ts";
+import {
+	getResolvedThemeColors,
+	getThemeExportColors,
+} from "../../term/theme/theme.ts";
 import { normalizePath, resolvePath } from "../../utils/paths.ts";
 import type { ToolDefinition } from "../ext/types.ts";
 import type { SessionEntry } from "../sessions.ts";
-import { SESSION_DIR_MODE, SESSION_FILE_MODE, SessionStore } from "../sessions.ts";
+import {
+	SESSION_DIR_MODE,
+	SESSION_FILE_MODE,
+	SessionStore,
+} from "../sessions.ts";
 
-const TEMPLATE_RENDERED_TOOLS = new Set(["bash", "read", "write", "edit", "ls"]);
+// CONSTANTS -------------------------------------------------------------------
 
-// WCAG luminance
+const TEMPLATE_RENDERED_TOOLS = new Set([
+	"bash",
+	"read",
+	"write",
+	"edit",
+	"ls",
+]);
+
 const SRGB_THRESHOLD = 0.03928;
 
 const SRGB_DIVISOR = 12.92;
@@ -23,7 +40,6 @@ const SRGB_EXPONENT = 2.4;
 
 const LIGHT_LUMINANCE = 0.5;
 
-// Background steps
 const LIGHT_PAGE_FACTOR = 0.96;
 
 const DARK_PAGE_FACTOR = 0.7;
@@ -32,16 +48,29 @@ const DARK_CARD_FACTOR = 0.85;
 
 const BYTE_MAX = 255;
 
+// RENDERERS -------------------------------------------------------------------
+
 export interface ToolHtmlRenderer {
-	renderCall(toolCallId: string, toolName: string, args: unknown): string | undefined;
+	renderCall(
+		toolCallId: string,
+		toolName: string,
+		args: unknown,
+	): string | undefined;
 	renderResult(
 		toolCallId: string,
 		toolName: string,
-		result: Array<{ type: string; text?: string; data?: string; mimeType?: string }>,
+		result: Array<{
+			type: string;
+			text?: string;
+			data?: string;
+			mimeType?: string;
+		}>,
 		details: unknown,
 		isError: boolean,
 	): { collapsed?: string; expanded?: string } | undefined;
 }
+
+// tool html
 
 interface RenderedToolHtml {
 	callHtml?: string;
@@ -49,17 +78,23 @@ interface RenderedToolHtml {
 	resultHtmlExpanded?: string;
 }
 
+// export colors
+
 interface ExportColors {
 	pageBg: string;
 	cardBg: string;
 	infoBg: string;
 }
 
+// export options
+
 export interface ExportOptions {
 	outputPath?: string;
 	themeName?: string;
 	toolRenderer?: ToolHtmlRenderer;
 }
+
+// session data
 
 interface SessionData {
 	header: ReturnType<SessionStore["getHeader"]>;
@@ -70,8 +105,14 @@ interface SessionData {
 	renderedTools?: Record<string, RenderedToolHtml>;
 }
 
-function parseColor(color: string): { r: number; g: number; b: number } | undefined {
-	const hexMatch = color.match(/^#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$/);
+// parse color
+
+function parseColor(
+	color: string,
+): { r: number; g: number; b: number } | undefined {
+	const hexMatch = color.match(
+		/^#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$/,
+	);
 	if (hexMatch) {
 		return {
 			r: Number.parseInt(hexMatch[1], 16),
@@ -79,7 +120,9 @@ function parseColor(color: string): { r: number; g: number; b: number } | undefi
 			b: Number.parseInt(hexMatch[3], 16),
 		};
 	}
-	const rgbMatch = color.match(/^rgb\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/);
+	const rgbMatch = color.match(
+		/^rgb\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/,
+	);
 	if (rgbMatch) {
 		return {
 			r: Number.parseInt(rgbMatch[1], 10),
@@ -89,6 +132,8 @@ function parseColor(color: string): { r: number; g: number; b: number } | undefi
 	}
 	return undefined;
 }
+
+// READER ----------------------------------------------------------------------
 
 function getLuminance(r: number, g: number, b: number): number {
 	const toLinear = (channel: number): number => {
@@ -101,6 +146,8 @@ function getLuminance(r: number, g: number, b: number): number {
 	return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function adjustBrightness(color: string, factor: number): string {
 	const parsed = parseColor(color);
 	if (!parsed) return color;
@@ -111,20 +158,28 @@ function adjustBrightness(color: string, factor: number): string {
 	return `rgb(${adjust(parsed.r)}, ${adjust(parsed.g)}, ${adjust(parsed.b)})`;
 }
 
-function shiftColor(r: number, g: number, b: number, dr: number, dg: number, db: number): string {
-	const clamp = (value: number): number => Math.max(0, Math.min(BYTE_MAX, value));
+// shift color
+
+function shiftColor(
+	r: number,
+	g: number,
+	b: number,
+	dr: number,
+	dg: number,
+	db: number,
+): string {
+	const clamp = (value: number): number =>
+		Math.max(0, Math.min(BYTE_MAX, value));
 
 	return `rgb(${clamp(r + dr)}, ${clamp(g + dg)}, ${clamp(b + db)})`;
 }
 
+// export colors
+
 function deriveExportColors(baseColor: string): ExportColors {
 	const parsed = parseColor(baseColor);
 	if (!parsed) {
-		return {
-			pageBg: "rgb(24, 24, 30)",
-			cardBg: "rgb(30, 30, 36)",
-			infoBg: "rgb(60, 55, 40)",
-		};
+		return { pageBg: baseColor, cardBg: baseColor, infoBg: baseColor };
 	}
 
 	const luminance = getLuminance(parsed.r, parsed.g, parsed.b);
@@ -143,10 +198,15 @@ function deriveExportColors(baseColor: string): ExportColors {
 	};
 }
 
-// Sanitize CSS
+// css value
+
 function safeCssValue(value: string | undefined, fallback: string): string {
-	return value !== undefined && value !== "" && !/[<>"';{}\\]/.test(value) ? value : fallback;
+	return value !== undefined && value !== "" && !/[<>"';{}\\]/.test(value)
+		? value
+		: fallback;
 }
+
+// export colors
 
 function exportColorsOf(themeName?: string): ExportColors {
 	const colors = getResolvedThemeColors(themeName);
@@ -160,7 +220,12 @@ function exportColorsOf(themeName?: string): ExportColors {
 	};
 }
 
-function generateThemeVars(themeName: string | undefined, exportColors: ExportColors): string {
+// theme vars
+
+function generateThemeVars(
+	themeName: string | undefined,
+	exportColors: ExportColors,
+): string {
 	const colors = getResolvedThemeColors(themeName);
 	const lines: string[] = [];
 
@@ -177,13 +242,21 @@ function generateThemeVars(themeName: string | undefined, exportColors: ExportCo
 	return lines.join("\n      ");
 }
 
+// generate html
+
 function generateHtml(sessionData: SessionData, themeName?: string): string {
 	const templateDir = getExportTemplateDir();
 	const template = readFileSync(join(templateDir, "template.html"), "utf-8");
 	const templateCss = readFileSync(join(templateDir, "template.css"), "utf-8");
 	const templateJs = readFileSync(join(templateDir, "template.js"), "utf-8");
-	const markedJs = readFileSync(join(templateDir, "vendor", "marked.min.js"), "utf-8");
-	const hljsJs = readFileSync(join(templateDir, "vendor", "highlight.min.js"), "utf-8");
+	const markedJs = readFileSync(
+		join(templateDir, "vendor", "marked.min.js"),
+		"utf-8",
+	);
+	const hljsJs = readFileSync(
+		join(templateDir, "vendor", "highlight.min.js"),
+		"utf-8",
+	);
 
 	const exportColors = exportColorsOf(themeName);
 	const themeVars = generateThemeVars(themeName, exportColors);
@@ -191,9 +264,10 @@ function generateHtml(sessionData: SessionData, themeName?: string): string {
 	const containerBg = exportColors.cardBg;
 	const infoBg = exportColors.infoBg;
 
-	const sessionDataBase64 = Buffer.from(JSON.stringify(sessionData)).toString("base64");
+	const sessionDataBase64 = Buffer.from(
+		JSON.stringify({ ...sessionData, homeDir: homedir() }),
+	).toString("base64");
 
-	// Literal dollars
 	const css = templateCss
 		.replace("{{THEME_VARS}}", () => themeVars)
 		.replace("{{BODY_BG}}", () => bodyBg)
@@ -208,6 +282,8 @@ function generateHtml(sessionData: SessionData, themeName?: string): string {
 		.replace("{{HIGHLIGHT_JS}}", () => hljsJs);
 }
 
+// custom tools
+
 function preRenderCustomTools(
 	entries: SessionEntry[],
 	toolRenderer: ToolHtmlRenderer,
@@ -221,9 +297,17 @@ function preRenderCustomTools(
 
 		if (message.role === "assistant" && Array.isArray(message.content)) {
 			for (const block of message.content) {
-				if (block.type !== "toolCall" || TEMPLATE_RENDERED_TOOLS.has(block.name)) continue;
+				if (
+					block.type !== "toolCall" ||
+					TEMPLATE_RENDERED_TOOLS.has(block.name)
+				)
+					continue;
 
-				const callHtml = toolRenderer.renderCall(block.id, block.name, block.arguments);
+				const callHtml = toolRenderer.renderCall(
+					block.id,
+					block.name,
+					block.arguments,
+				);
 				if (callHtml) renderedTools[block.id] = { callHtml };
 			}
 		}
@@ -253,29 +337,44 @@ function preRenderCustomTools(
 	return renderedTools;
 }
 
+// export options
+
 function toExportOptions(options?: ExportOptions | string): ExportOptions {
 	if (typeof options === "string") return { outputPath: options };
 
 	return options ?? {};
 }
 
+// source stem
+
 function sourceStem(sessionPath: string): string {
-	return basename(sessionPath).replace(/\.(jsonl|gama)$/, "");
+	return basename(sessionPath).replace(/\.[^.]+$/, "");
 }
 
-function writeExport(html: string, outputPath: string | undefined, sourcePath: string): string {
+// write export
+
+function writeExport(
+	html: string,
+	outputPath: string | undefined,
+	sourcePath: string,
+): string {
 	const resolvedSource = resolvePath(sourcePath);
 	const path =
 		outputPath !== undefined
 			? normalizePath(outputPath)
-			: join(dirname(sourcePath), `${APP_NAME}-session-${sourceStem(sourcePath)}.html`);
+			: join(
+					dirname(sourcePath),
+					`${APP_NAME}-session-${sourceStem(sourcePath)}.html`,
+				);
 	const resolvedOutput = resolvePath(path);
 	const samePath =
 		process.platform === "win32"
 			? resolvedOutput.toLowerCase() === resolvedSource.toLowerCase()
 			: resolvedOutput === resolvedSource;
 	if (samePath) {
-		throw new Error("Refusing to overwrite the session file with an HTML export.");
+		throw new Error(
+			"Refusing to overwrite the session file with an HTML export.",
+		);
 	}
 
 	mkdirSync(dirname(path), { recursive: true, mode: SESSION_DIR_MODE });
@@ -283,6 +382,8 @@ function writeExport(html: string, outputPath: string | undefined, sourcePath: s
 
 	return path;
 }
+
+// EXPORT ----------------------------------------------------------------------
 
 export async function exportSessionToHtml(
 	sm: SessionStore,
@@ -326,6 +427,8 @@ export async function exportSessionToHtml(
 
 	return writeExport(html, opts.outputPath, sessionFile);
 }
+
+// export file
 
 export async function exportFromFile(
 	inputPath: string,

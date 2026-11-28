@@ -1,3 +1,5 @@
+/* TEMPLATE ----------------------------------------------------------------- */
+
     :root {
       {{THEME_VARS}}
       --body-bg: {{BODY_BG}};
@@ -8,7 +10,7 @@
     * { margin: 0; padding: 0; box-sizing: border-box; }
 
     :root {
-      --line-height: 18px; /* 1.5x */
+      --line-height: 18px;
       --sidebar-width: 400px;
       --sidebar-min-width: 240px;
       --sidebar-max-width: 840px;
@@ -105,9 +107,10 @@
       color: var(--muted);
     }
 
-    .filter-btn {
+    .filter-btn,
+    .sidebar-close,
+    #hamburger {
       padding: 3px 8px;
-      font-size: 10px;
       font-family: inherit;
       background: transparent;
       color: var(--muted);
@@ -116,9 +119,15 @@
       cursor: pointer;
     }
 
-    .filter-btn:hover {
+    .filter-btn:hover,
+    .sidebar-close:hover,
+    #hamburger:hover {
       color: var(--text);
       border-color: var(--text);
+    }
+
+    .filter-btn {
+      font-size: 10px;
     }
 
     .filter-btn.active {
@@ -129,20 +138,8 @@
 
     .sidebar-close {
       display: none;
-      padding: 3px 8px;
       font-size: 12px;
-      font-family: inherit;
-      background: transparent;
-      color: var(--muted);
-      border: 1px solid var(--dim);
-      border-radius: 3px;
-      cursor: pointer;
       margin-left: auto;
-    }
-
-    .sidebar-close:hover {
-      color: var(--text);
-      border-color: var(--text);
     }
 
     .tree-container {
@@ -955,13 +952,18 @@
     .hljs-title.function_,
     .hljs-section,
     .hljs-name { color: var(--syntaxFunction); }
-    .hljs-type, .hljs-class, .hljs-title.class_, .hljs-built_in { color: var(--syntaxType); }
+    .hljs-type,
+    .hljs-class,
+    .hljs-title.class_,
+    .hljs-built_in { color: var(--syntaxType); }
     .hljs-attr,
     .hljs-variable,
     .hljs-variable.language_,
     .hljs-params,
     .hljs-property { color: var(--syntaxVariable); }
-    .hljs-meta, .hljs-meta .hljs-keyword, .hljs-meta .hljs-string { color: var(--syntaxKeyword); }
+    .hljs-meta,
+    .hljs-meta .hljs-keyword,
+    .hljs-meta .hljs-string { color: var(--syntaxKeyword); }
     .hljs-operator { color: var(--syntaxOperator); }
     .hljs-punctuation { color: var(--syntaxPunctuation); }
     .hljs-subst { color: var(--text); }
@@ -980,19 +982,7 @@
       top: 10px;
       left: 10px;
       z-index: 100;
-      padding: 3px 8px;
       font-size: 12px;
-      font-family: inherit;
-      background: transparent;
-      color: var(--muted);
-      border: 1px solid var(--dim);
-      border-radius: 3px;
-      cursor: pointer;
-    }
-
-    #hamburger:hover {
-      color: var(--text);
-      border-color: var(--text);
     }
 
     #sidebar-overlay {

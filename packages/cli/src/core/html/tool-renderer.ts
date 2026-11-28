@@ -1,8 +1,13 @@
+// TOOL RENDERER ---------------------------------------------------------------
+
 import type { ImageContent, TextContent } from "@huranth/gama-ai";
 import type { Component } from "@huranth/gama-tui";
 import type { Theme } from "../../term/theme/theme.ts";
+import { stripAnsi } from "../../utils/ansi.ts";
 import type { ToolRenderContext, ToolRenderers } from "../ext/types.ts";
 import { ansiLinesToHtml } from "./ansi-to-html.ts";
+
+// RENDERER --------------------------------------------------------------------
 
 export interface ToolHtmlRendererDeps {
 	getToolRenderers: (name: string) => ToolRenderers | undefined;
@@ -11,16 +16,29 @@ export interface ToolHtmlRendererDeps {
 	width?: number;
 }
 
+// html renderer
+
 export interface ToolHtmlRenderer {
-	renderCall(toolCallId: string, toolName: string, args: unknown): string | undefined;
+	renderCall(
+		toolCallId: string,
+		toolName: string,
+		args: unknown,
+	): string | undefined;
 	renderResult(
 		toolCallId: string,
 		toolName: string,
-		result: Array<{ type: string; text?: string; data?: string; mimeType?: string }>,
+		result: Array<{
+			type: string;
+			text?: string;
+			data?: string;
+			mimeType?: string;
+		}>,
 		details: unknown,
 		isError: boolean,
 	): { collapsed?: string; expanded?: string } | undefined;
 }
+
+// context options
 
 interface RenderContextOptions {
 	lastComponent: Component | undefined;
@@ -29,13 +47,17 @@ interface RenderContextOptions {
 	isError: boolean;
 }
 
-const ANSI_ESCAPE_REGEX = /\x1b\[[\d;]*m/g;
+// CONSTANTS -------------------------------------------------------------------
 
 const DEFAULT_RENDER_WIDTH = 100;
 
+// rendered line
+
 function isBlankRenderedLine(line: string): boolean {
-	return line.replace(ANSI_ESCAPE_REGEX, "").trim().length === 0;
+	return stripAnsi(line).trim().length === 0;
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 function trimRenderedResultLines(lines: string[]): string[] {
 	let start = 0;
@@ -51,7 +73,11 @@ function trimRenderedResultLines(lines: string[]): string[] {
 	return lines.slice(start, end);
 }
 
-export function createToolHtmlRenderer(deps: ToolHtmlRendererDeps): ToolHtmlRenderer {
+// SETUP -----------------------------------------------------------------------
+
+export function createToolHtmlRenderer(
+	deps: ToolHtmlRendererDeps,
+): ToolHtmlRenderer {
 	const { getToolRenderers, theme, cwd, width = DEFAULT_RENDER_WIDTH } = deps;
 
 	const renderedCallComponents = new Map<string, Component>();
@@ -76,7 +102,7 @@ export function createToolHtmlRenderer(deps: ToolHtmlRendererDeps): ToolHtmlRend
 		return {
 			args: renderedArgs.get(toolCallId),
 			toolCallId,
-			invalidate: () => {},
+			invalidate: () => {}, // no cache
 			lastComponent: options.lastComponent,
 			state: getState(toolCallId),
 			cwd,
@@ -90,7 +116,11 @@ export function createToolHtmlRenderer(deps: ToolHtmlRendererDeps): ToolHtmlRend
 	};
 
 	return {
-		renderCall(toolCallId: string, toolName: string, args: unknown): string | undefined {
+		renderCall(
+			toolCallId: string,
+			toolName: string,
+			args: unknown,
+		): string | undefined {
 			try {
 				renderedArgs.set(toolCallId, args);
 				const toolDef = getToolRenderers(toolName);
@@ -110,7 +140,7 @@ export function createToolHtmlRenderer(deps: ToolHtmlRendererDeps): ToolHtmlRend
 				const lines = component.render(width);
 				return ansiLinesToHtml(lines);
 			} catch {
-				// Render failed
+				// render failed
 				return undefined;
 			}
 		},
@@ -118,7 +148,12 @@ export function createToolHtmlRenderer(deps: ToolHtmlRendererDeps): ToolHtmlRend
 		renderResult(
 			toolCallId: string,
 			toolName: string,
-			result: Array<{ type: string; text?: string; data?: string; mimeType?: string }>,
+			result: Array<{
+				type: string;
+				text?: string;
+				data?: string;
+				mimeType?: string;
+			}>,
 			details: unknown,
 			isError: boolean,
 		): { collapsed?: string; expanded?: string } | undefined {
@@ -146,7 +181,9 @@ export function createToolHtmlRenderer(deps: ToolHtmlRendererDeps): ToolHtmlRend
 					);
 					renderedResultComponents.set(toolCallId, component);
 
-					return ansiLinesToHtml(trimRenderedResultLines(component.render(width)));
+					return ansiLinesToHtml(
+						trimRenderedResultLines(component.render(width)),
+					);
 				};
 
 				const collapsed = renderAt(false);
@@ -157,7 +194,7 @@ export function createToolHtmlRenderer(deps: ToolHtmlRendererDeps): ToolHtmlRend
 					expanded,
 				};
 			} catch {
-				// Render failed
+				// render failed
 				return undefined;
 			}
 		},
