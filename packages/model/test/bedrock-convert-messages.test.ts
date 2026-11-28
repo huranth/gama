@@ -1,5 +1,9 @@
+// BEDROCK CONVERT -------------------------------------------------------------
+
 import { Type } from "typebox";
 import { describe, expect, it, vi } from "vitest";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const bedrockMock = vi.hoisted(() => ({
 	constructorCalls: [] as Array<Record<string, unknown>>,
@@ -81,7 +85,12 @@ const novaModel: Model<"bedrock-converse-stream"> = {
 	compat: undefined,
 };
 
-async function capturePayload(context: Context, model = baseModel): Promise<unknown> {
+// capture payload
+
+async function capturePayload(
+	context: Context,
+	model = baseModel,
+): Promise<unknown> {
 	let capturedPayload: unknown;
 	const s = streamBedrock(model, normalizeContext(context), {
 		cacheRetention: "none",
@@ -100,7 +109,9 @@ async function capturePayload(context: Context, model = baseModel): Promise<unkn
 describe("Bedrock constrained sampling", () => {
 	it("gates native strict tool use by model capability", async () => {
 		const context: Context = {
-			messages: [{ role: "user", content: "Use the tool", timestamp: Date.now() }],
+			messages: [
+				{ role: "user", content: "Use the tool", timestamp: Date.now() },
+			],
 			tools: [
 				{
 					name: "lookup",
@@ -112,11 +123,16 @@ describe("Bedrock constrained sampling", () => {
 		};
 		const payload = await capturePayload(context);
 		const toolConfig = (
-			payload as { toolConfig: { tools: Array<{ toolSpec: { strict?: boolean } }> } }
+			payload as {
+				toolConfig: { tools: Array<{ toolSpec: { strict?: boolean } }> };
+			}
 		).toolConfig;
 		expect(toolConfig.tools[0].toolSpec.strict).toBe(true);
 
-		context.tools![0].constrainedSampling = { type: "json_schema", strict: "prefer" };
+		context.tools![0].constrainedSampling = {
+			type: "json_schema",
+			strict: "prefer",
+		};
 		const novaPayload = await capturePayload(context, novaModel);
 		const novaToolConfig = (
 			novaPayload as {
@@ -145,7 +161,8 @@ describe("Bedrock tool arguments", () => {
 							input:
 								'{"path":"/workspace/foobar/file.js","edits":[' +
 								'{"oldText":"first","newText":"updated first"},' +
-								'{"oldText":"second","newText":"updated second","":""}]}',
+								'{"oldText":"second","newText":"updated ' +
+								'second","":""}]}',
 						},
 					},
 				},
@@ -158,7 +175,13 @@ describe("Bedrock tool arguments", () => {
 			const message = await streamBedrock(
 				baseModel,
 				normalizeContext({
-					messages: [{ role: "user", content: "Use the tool", timestamp: Date.now() }],
+					messages: [
+						{
+							role: "user",
+							content: "Use the tool",
+							timestamp: Date.now(),
+						},
+					],
 				}),
 				{ cacheRetention: "none" },
 			).result();
@@ -195,64 +218,85 @@ describe("bedrock convertMessages skips unknown content types", () => {
 		];
 		const payload = await capturePayload({ messages });
 		expect(payload).toBeDefined();
-		const p = payload as { messages: Array<{ role: string; content: unknown[] }> };
+		const p = payload as {
+			messages: Array<{ role: string; content: unknown[] }>;
+		};
 		expect(p.messages).toHaveLength(1);
 		expect(p.messages[0].content).toHaveLength(1);
 		expect(p.messages[0].content[0]).toEqual({ text: "hello" });
 	});
 
-	it("skips unknown assistant content blocks instead of throwing", async () => {
-		const messages: Message[] = [
-			{
-				role: "assistant",
-				content: [
-					{ type: "text", text: "hello" },
-					{ type: "unknown", data: "foo" },
-				] as any,
-				api: "bedrock-converse-stream",
-				provider: "amazon-bedrock",
-				model: baseModel.id,
-				usage: {
-					input: 0,
-					output: 0,
-					cacheRead: 0,
-					cacheWrite: 0,
-					totalTokens: 0,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+	it(
+		"skips unknown assistant content " + "blocks instead of throwing",
+		async () => {
+			const messages: Message[] = [
+				{
+					role: "assistant",
+					content: [
+						{ type: "text", text: "hello" },
+						{ type: "unknown", data: "foo" },
+					] as any,
+					api: "bedrock-converse-stream",
+					provider: "amazon-bedrock",
+					model: baseModel.id,
+					usage: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						totalTokens: 0,
+						cost: {
+							input: 0,
+							output: 0,
+							cacheRead: 0,
+							cacheWrite: 0,
+							total: 0,
+						},
+					},
+					stopReason: "stop",
+					timestamp: Date.now(),
 				},
-				stopReason: "stop",
-				timestamp: Date.now(),
-			},
-		];
-		const payload = await capturePayload({ messages });
-		expect(payload).toBeDefined();
-		const p = payload as { messages: Array<{ role: string; content: unknown[] }> };
-		expect(p.messages).toHaveLength(1);
-		expect(p.messages[0].content).toHaveLength(1);
-		expect(p.messages[0].content[0]).toEqual({ text: "hello" });
-	});
+			];
+			const payload = await capturePayload({ messages });
+			expect(payload).toBeDefined();
+			const p = payload as {
+				messages: Array<{ role: string; content: unknown[] }>;
+			};
+			expect(p.messages).toHaveLength(1);
+			expect(p.messages[0].content).toHaveLength(1);
+			expect(p.messages[0].content[0]).toEqual({ text: "hello" });
+		},
+	);
 
-	it("replaces user messages with only unknown content blocks with a placeholder", async () => {
-		const messages: Message[] = [
-			{
-				role: "user",
-				content: [{ type: "unknown", data: "foo" }] as any,
-				timestamp: Date.now(),
-			},
-		];
-		const payload = await capturePayload({ messages });
-		expect(payload).toBeDefined();
-		const p = payload as { messages: Array<{ role: string; content: unknown[] }> };
-		expect(p.messages).toHaveLength(1);
-		expect(p.messages[0].content).toEqual([{ text: "<empty>" }]);
-	});
+	it(
+		"replaces user messages with only unknown content blocks with a " +
+			"placeholder",
+		async () => {
+			const messages: Message[] = [
+				{
+					role: "user",
+					content: [{ type: "unknown", data: "foo" }] as any,
+					timestamp: Date.now(),
+				},
+			];
+			const payload = await capturePayload({ messages });
+			expect(payload).toBeDefined();
+			const p = payload as {
+				messages: Array<{ role: string; content: unknown[] }>;
+			};
+			expect(p.messages).toHaveLength(1);
+			expect(p.messages[0].content).toEqual([{ text: "<empty>" }]);
+		},
+	);
 
 	it("replaces blank user string content with a placeholder", async () => {
 		const payload = await capturePayload({
 			messages: [{ role: "user", content: "   ", timestamp: Date.now() }],
 		});
 		expect(payload).toBeDefined();
-		const p = payload as { messages: Array<{ role: string; content: unknown[] }> };
+		const p = payload as {
+			messages: Array<{ role: string; content: unknown[] }>;
+		};
 		expect(p.messages).toHaveLength(1);
 		expect(p.messages[0].content).toEqual([{ text: "<empty>" }]);
 	});
@@ -271,46 +315,71 @@ describe("bedrock convertMessages skips unknown content types", () => {
 			],
 		});
 		expect(payload).toBeDefined();
-		const p = payload as { messages: Array<{ role: string; content: unknown[] }> };
+		const p = payload as {
+			messages: Array<{ role: string; content: unknown[] }>;
+		};
 		expect(p.messages).toHaveLength(1);
 		expect(p.messages[0].content).toEqual([{ text: "hello" }]);
 	});
 
-	it("replaces user content emptied by surrogate sanitization with a placeholder", async () => {
-		const payload = await capturePayload({
-			messages: [{ role: "user", content: String.fromCharCode(0xd83d), timestamp: Date.now() }],
-		});
-		expect(payload).toBeDefined();
-		const p = payload as { messages: Array<{ role: string; content: unknown[] }> };
-		expect(p.messages).toHaveLength(1);
-		expect(p.messages[0].content).toEqual([{ text: "<empty>" }]);
-	});
+	it(
+		"replaces user content emptied by surrogate sanitization with a " +
+			"placeholder",
+		async () => {
+			const payload = await capturePayload({
+				messages: [
+					{
+						role: "user",
+						content: String.fromCharCode(0xd83d),
+						timestamp: Date.now(),
+					},
+				],
+			});
+			expect(payload).toBeDefined();
+			const p = payload as {
+				messages: Array<{ role: string; content: unknown[] }>;
+			};
+			expect(p.messages).toHaveLength(1);
+			expect(p.messages[0].content).toEqual([{ text: "<empty>" }]);
+		},
+	);
 
-	it("skips assistant text blocks emptied by surrogate sanitization", async () => {
-		const messages: Message[] = [
-			{
-				role: "assistant",
-				content: [{ type: "text", text: String.fromCharCode(0xd83d) }],
-				api: "bedrock-converse-stream",
-				provider: "amazon-bedrock",
-				model: baseModel.id,
-				usage: {
-					input: 0,
-					output: 0,
-					cacheRead: 0,
-					cacheWrite: 0,
-					totalTokens: 0,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+	it(
+		"skips assistant text blocks " + "emptied by surrogate sanitization",
+		async () => {
+			const messages: Message[] = [
+				{
+					role: "assistant",
+					content: [{ type: "text", text: String.fromCharCode(0xd83d) }],
+					api: "bedrock-converse-stream",
+					provider: "amazon-bedrock",
+					model: baseModel.id,
+					usage: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						totalTokens: 0,
+						cost: {
+							input: 0,
+							output: 0,
+							cacheRead: 0,
+							cacheWrite: 0,
+							total: 0,
+						},
+					},
+					stopReason: "stop",
+					timestamp: Date.now(),
 				},
-				stopReason: "stop",
-				timestamp: Date.now(),
-			},
-		];
-		const payload = await capturePayload({ messages });
-		expect(payload).toBeDefined();
-		const p = payload as { messages: Array<{ role: string; content: unknown[] }> };
-		expect(p.messages).toHaveLength(0);
-	});
+			];
+			const payload = await capturePayload({ messages });
+			expect(payload).toBeDefined();
+			const p = payload as {
+				messages: Array<{ role: string; content: unknown[] }>;
+			};
+			expect(p.messages).toHaveLength(0);
+		},
+	);
 
 	it("replaces blank tool result content with a placeholder", async () => {
 		const messages: Message[] = [
@@ -326,10 +395,15 @@ describe("bedrock convertMessages skips unknown content types", () => {
 		const payload = await capturePayload({ messages });
 		expect(payload).toBeDefined();
 		const p = payload as {
-			messages: Array<{ role: string; content: Array<{ toolResult: { content: unknown[] } }> }>;
+			messages: Array<{
+				role: string;
+				content: Array<{ toolResult: { content: unknown[] } }>;
+			}>;
 		};
 		expect(p.messages).toHaveLength(1);
-		expect(p.messages[0].content[0].toolResult.content).toEqual([{ text: "<empty>" }]);
+		expect(p.messages[0].content[0].toolResult.content).toEqual([
+			{ text: "<empty>" },
+		]);
 	});
 
 	it("skips assistant messages with only unknown content blocks", async () => {
@@ -346,7 +420,13 @@ describe("bedrock convertMessages skips unknown content types", () => {
 					cacheRead: 0,
 					cacheWrite: 0,
 					totalTokens: 0,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					cost: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						total: 0,
+					},
 				},
 				stopReason: "stop",
 				timestamp: Date.now(),
@@ -354,69 +434,85 @@ describe("bedrock convertMessages skips unknown content types", () => {
 		];
 		const payload = await capturePayload({ messages });
 		expect(payload).toBeDefined();
-		const p = payload as { messages: Array<{ role: string; content: unknown[] }> };
+		const p = payload as {
+			messages: Array<{ role: string; content: unknown[] }>;
+		};
 		expect(p.messages).toHaveLength(0);
 	});
 
-	it("removes empty property names only from replayed Bedrock input", async () => {
-		const toolArguments: { path: string; edits: Array<Record<string, string>> } = {
-			path: "/workspace/foobar/file.js",
-			edits: [
-				{ oldText: "first", newText: "updated first" },
-				{ oldText: "second", newText: "updated second", "": "" },
-			],
-		};
-		const messages: Message[] = [
-			{
-				role: "assistant",
-				content: [
-					{
-						type: "toolCall",
-						id: "tool-1",
-						name: "edit",
-						arguments: toolArguments,
-					},
+	it(
+		"removes empty property names " + "only from replayed Bedrock input",
+		async () => {
+			const toolArguments: {
+				path: string;
+				edits: Array<Record<string, string>>;
+			} = {
+				path: "/workspace/foobar/file.js",
+				edits: [
+					{ oldText: "first", newText: "updated first" },
+					{ oldText: "second", newText: "updated second", "": "" },
 				],
-				api: "bedrock-converse-stream",
-				provider: "amazon-bedrock",
-				model: baseModel.id,
-				usage: {
-					input: 0,
-					output: 0,
-					cacheRead: 0,
-					cacheWrite: 0,
-					totalTokens: 0,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			};
+			const messages: Message[] = [
+				{
+					role: "assistant",
+					content: [
+						{
+							type: "toolCall",
+							id: "tool-1",
+							name: "edit",
+							arguments: toolArguments,
+						},
+					],
+					api: "bedrock-converse-stream",
+					provider: "amazon-bedrock",
+					model: baseModel.id,
+					usage: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						totalTokens: 0,
+						cost: {
+							input: 0,
+							output: 0,
+							cacheRead: 0,
+							cacheWrite: 0,
+							total: 0,
+						},
+					},
+					stopReason: "toolUse",
+					timestamp: Date.now(),
 				},
-				stopReason: "toolUse",
-				timestamp: Date.now(),
-			},
-			{
-				role: "toolResult",
-				toolCallId: "tool-1",
-				toolName: "edit",
-				content: [{ type: "text", text: "done" }],
-				isError: false,
-				timestamp: Date.now(),
-			},
-			{ role: "user", content: "Continue", timestamp: Date.now() },
-		];
+				{
+					role: "toolResult",
+					toolCallId: "tool-1",
+					toolName: "edit",
+					content: [{ type: "text", text: "done" }],
+					isError: false,
+					timestamp: Date.now(),
+				},
+				{ role: "user", content: "Continue", timestamp: Date.now() },
+			];
 
-		const payload = await capturePayload({ messages });
-		const p = payload as {
-			messages: Array<{ content: Array<{ toolUse?: { input: unknown } }> }>;
-		};
-		expect(p.messages[0].content[0].toolUse?.input).toEqual({
-			path: "/workspace/foobar/file.js",
-			edits: [
-				{ oldText: "first", newText: "updated first" },
-				{ oldText: "second", newText: "updated second" },
-			],
-		});
-		expect(toolArguments.edits[1]).toEqual({
-			oldText: "second",
-			newText: "updated second",
-			"": "",
-		});
-	});
+			const payload = await capturePayload({ messages });
+			const p = payload as {
+				messages: Array<{
+					content: Array<{ toolUse?: { input: unknown } }>;
+				}>;
+			};
+			expect(p.messages[0].content[0].toolUse?.input).toEqual({
+				path: "/workspace/foobar/file.js",
+				edits: [
+					{ oldText: "first", newText: "updated first" },
+					{ oldText: "second", newText: "updated second" },
+				],
+			});
+			expect(toolArguments.edits[1]).toEqual({
+				oldText: "second",
+				newText: "updated second",
+				"": "",
+			});
+		},
+	);
 });

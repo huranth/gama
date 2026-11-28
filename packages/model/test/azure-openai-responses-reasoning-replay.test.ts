@@ -1,3 +1,5 @@
+// AZURE OPENAI ----------------------------------------------------------------
+
 import type {
 	ResponseReasoningItem,
 	ResponseStreamEvent,
@@ -10,6 +12,9 @@ import {
 	convertResponsesMessages,
 	processResponsesStream,
 } from "../src/wire/openai-responses-shared.ts";
+import { createOutput } from "./helpers.ts";
+
+// create model
 
 function createModel(): Model<"azure-openai-responses"> {
 	return {
@@ -26,25 +31,7 @@ function createModel(): Model<"azure-openai-responses"> {
 	};
 }
 
-function createOutput(model: Model<"azure-openai-responses">): AssistantMessage {
-	return {
-		role: "assistant",
-		content: [],
-		api: model.api,
-		provider: model.provider,
-		model: model.id,
-		usage: {
-			input: 0,
-			output: 0,
-			cacheRead: 0,
-			cacheWrite: 0,
-			totalTokens: 0,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-		},
-		stopReason: "pending",
-		timestamp: Date.now(),
-	};
-}
+// create output
 
 async function* createEvents(
 	doneItem: ResponseReasoningItem,
@@ -73,7 +60,12 @@ async function* createEvents(
 	} as ResponseStreamEvent;
 }
 
-function getReplayedReasoning(model: Model<"azure-openai-responses">, assistant: AssistantMessage) {
+// replayed reasoning
+
+function getReplayedReasoning(
+	model: Model<"azure-openai-responses">,
+	assistant: AssistantMessage,
+) {
 	const context = normalizeContext({
 		messages: [
 			{ role: "user", content: "first", timestamp: Date.now() - 1 },
@@ -81,38 +73,45 @@ function getReplayedReasoning(model: Model<"azure-openai-responses">, assistant:
 			{ role: "user", content: "follow-up", timestamp: Date.now() },
 		],
 	});
-	const input = convertResponsesMessages(model, context, new Set(["azure-openai-responses"]));
+	const input = convertResponsesMessages(
+		model,
+		context,
+		new Set(["azure-openai-responses"]),
+	);
 	return input.find((item) => item.type === "reasoning");
 }
 
 describe("Azure OpenAI Responses reasoning replay", () => {
-	it("preserves existing encrypted_content from output_item.done", async () => {
-		const model = createModel();
-		const output = createOutput(model);
-		const doneItem: ResponseReasoningItem = {
-			type: "reasoning",
-			id: "rs_done",
-			summary: [],
-			encrypted_content: "from-output-item-done",
-		};
-		const completedItem: ResponseReasoningItem = {
-			...doneItem,
-			encrypted_content: "from-response-completed",
-		};
+	it(
+		"preserves existing encrypted_content " + "from output_item.done",
+		async () => {
+			const model = createModel();
+			const output = createOutput(model);
+			const doneItem: ResponseReasoningItem = {
+				type: "reasoning",
+				id: "rs_done",
+				summary: [],
+				encrypted_content: "from-output-item-done",
+			};
+			const completedItem: ResponseReasoningItem = {
+				...doneItem,
+				encrypted_content: "from-response-completed",
+			};
 
-		await processResponsesStream(
-			createEvents(doneItem, completedItem),
-			output,
-			new ReplyStream(),
-			model,
-		);
+			await processResponsesStream(
+				createEvents(doneItem, completedItem),
+				output,
+				new ReplyStream(),
+				model,
+			);
 
-		expect(getReplayedReasoning(model, output)).toMatchObject({
-			type: "reasoning",
-			id: "rs_done",
-			encrypted_content: "from-output-item-done",
-		});
-	});
+			expect(getReplayedReasoning(model, output)).toMatchObject({
+				type: "reasoning",
+				id: "rs_done",
+				encrypted_content: "from-output-item-done",
+			});
+		},
+	);
 
 	it("replays unsigned thinking as assistant text", () => {
 		const model = createModel();
@@ -121,13 +120,19 @@ describe("Azure OpenAI Responses reasoning replay", () => {
 		assistant.content = [{ type: "thinking", thinking: "private steps" }];
 		const context = normalizeContext({ messages: [assistant] });
 
-		const input = convertResponsesMessages(model, context, new Set(["azure-openai-responses"]));
+		const input = convertResponsesMessages(
+			model,
+			context,
+			new Set(["azure-openai-responses"]),
+		);
 
 		expect(input).toEqual([
 			expect.objectContaining({
 				type: "message",
 				role: "assistant",
-				content: [{ type: "output_text", text: "private steps", annotations: [] }],
+				content: [
+					{ type: "output_text", text: "private steps", annotations: [] },
+				],
 			}),
 		]);
 	});

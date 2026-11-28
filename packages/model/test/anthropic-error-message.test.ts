@@ -1,7 +1,9 @@
+// ANTHROPIC ERROR -------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
-import type { Context, Model, TranscriptContext } from "../src/types.ts";
-import { normalizeContext } from "../src/utils/transcript.ts";
+import type { Model } from "../src/types.ts";
 import { stream } from "../src/wire/anthropic-messages.ts";
+import { makeContext } from "./helpers.ts";
 
 const model: Model<"anthropic-messages"> = {
 	id: "claude-sonnet-4-6",
@@ -16,29 +18,25 @@ const model: Model<"anthropic-messages"> = {
 	maxTokens: 8192,
 };
 
-function makeContext(): TranscriptContext {
-	const context: Context = {
-		messages: [{ role: "user", content: "Hello", timestamp: Date.now() }],
-	};
-
-	return normalizeContext(context);
-}
-
 describe("anthropic error messages", () => {
-	it("formats a thrown non-Error value instead of leaving the message empty", async () => {
-		const circular: Record<string, unknown> = {};
-		circular.self = circular;
+	it(
+		"formats a thrown non-Error value " +
+			"instead of leaving the message empty",
+		async () => {
+			const circular: Record<string, unknown> = {};
+			circular.self = circular;
 
-		const message = await stream(model, makeContext(), {
-			apiKey: "test",
-			onPayload: () => {
-				throw circular;
-			},
-		}).result();
+			const message = await stream(model, makeContext(), {
+				apiKey: "test",
+				onPayload: () => {
+					throw circular;
+				},
+			}).result();
 
-		expect(message.stopReason).toBe("error");
-		expect(message.errorMessage).toBe("[object Object]");
-	});
+			expect(message.stopReason).toBe("error");
+			expect(message.errorMessage).toBe("[object Object]");
+		},
+	);
 
 	it("keeps the SDK message and status for a real error", async () => {
 		const failure = Object.assign(new Error("blocked by gateway WAF"), {
@@ -53,6 +51,8 @@ describe("anthropic error messages", () => {
 			},
 		}).result();
 
-		expect(message.errorMessage).toBe('403: {"error":"blocked by gateway WAF"}');
+		expect(message.errorMessage).toBe(
+			'403: {"error":"blocked by gateway WAF"}',
+		);
 	});
 });

@@ -1,7 +1,11 @@
+// ANTHROPIC DATA --------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import type { FetchFunction, Model } from "../src/types.ts";
 import { normalizeContext } from "../src/utils/transcript.ts";
 import { streamSimple as streamAnthropic } from "../src/wire/anthropic-messages.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const model: Model<"anthropic-messages"> = {
 	id: "test-model",
@@ -20,7 +24,12 @@ const context = normalizeContext({
 	messages: [{ role: "user", content: "hello", timestamp: 1 }],
 });
 
-function sseResponse(events: unknown[], sentinels: string[] = []): FetchFunction {
+// sse response
+
+function sseResponse(
+	events: unknown[],
+	sentinels: string[] = [],
+): FetchFunction {
 	return async () => {
 		const text = [
 			...events.map((event) => `data: ${JSON.stringify(event)}\n\n`),
@@ -39,6 +48,8 @@ function sseResponse(events: unknown[], sentinels: string[] = []): FetchFunction
 	};
 }
 
+// text events
+
 function textEvents(text: string): unknown[] {
 	return [
 		{
@@ -52,7 +63,11 @@ function textEvents(text: string): unknown[] {
 				usage: { input_tokens: 10, output_tokens: 0 },
 			},
 		},
-		{ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+		{
+			type: "content_block_start",
+			index: 0,
+			content_block: { type: "text", text: "" },
+		},
 		{
 			type: "content_block_delta",
 			index: 0,
@@ -67,6 +82,8 @@ function textEvents(text: string): unknown[] {
 		{ type: "message_stop" },
 	];
 }
+
+// start stream
 
 function startStream(fetch: FetchFunction) {
 	return streamAnthropic(model, context, {
@@ -90,7 +107,10 @@ describe("anthropic data-only SSE events", () => {
 			sseResponse([
 				{
 					type: "error",
-					error: { type: "overloaded_error", message: "upstream overloaded" },
+					error: {
+						type: "overloaded_error",
+						message: "upstream overloaded",
+					},
 				},
 			]),
 		);
@@ -100,7 +120,9 @@ describe("anthropic data-only SSE events", () => {
 	});
 
 	it("ignores a DONE sentinel after the final event", async () => {
-		const message = await startStream(sseResponse(textEvents("hello"), ["[DONE]"]));
+		const message = await startStream(
+			sseResponse(textEvents("hello"), ["[DONE]"]),
+		);
 
 		expect(message.stopReason).toBe("stop");
 		expect(message.errorMessage).toBeUndefined();

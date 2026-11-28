@@ -1,3 +1,5 @@
+// ASSISTANT MESSAGE -----------------------------------------------------------
+
 import type { ResponseStreamEvent } from "openai/resources/responses/responses.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -10,6 +12,8 @@ import {
 } from "../src/index.ts";
 import { ReplyStream } from "../src/utils/event-stream.ts";
 import { processResponsesStream } from "../src/wire/openai-responses-shared.ts";
+
+// seed
 
 function seed(): AssistantMessage {
 	return {
@@ -31,12 +35,15 @@ function seed(): AssistantMessage {
 	};
 }
 
+// frame
+
 function frame(
 	encoder: AssistantMessageFrameEncoder,
 	event: AssistantMessageEvent,
 ): AssistantMessageFrame {
 	const converted = encoder.encode(event);
-	if (!converted) throw new Error(`Expected ${event.type} event to produce a frame`);
+	if (!converted)
+		throw new Error(`Expected ${event.type} event to produce a frame`);
 	return converted;
 }
 
@@ -44,13 +51,31 @@ describe("assistant message frames", () => {
 	it("uses authoritative text end content and signature", () => {
 		const partial = seed();
 		const encoder = new AssistantMessageFrameEncoder();
-		const frames: AssistantMessageFrame[] = [frame(encoder, { type: "start", partial })];
+		const frames: AssistantMessageFrame[] = [
+			frame(encoder, { type: "start", partial }),
+		];
 		partial.content.push({ type: "text", text: "Hello " });
-		frames.push(frame(encoder, { type: "text_start", contentIndex: 0, partial }));
-		partial.content[0] = { type: "text", text: "Hello world", textSignature: "sig-text" };
 		frames.push(
-			frame(encoder, { type: "text_delta", contentIndex: 0, delta: "incorrect", partial }),
-			frame(encoder, { type: "text_end", contentIndex: 0, content: "Hello world", partial }),
+			frame(encoder, { type: "text_start", contentIndex: 0, partial }),
+		);
+		partial.content[0] = {
+			type: "text",
+			text: "Hello world",
+			textSignature: "sig-text",
+		};
+		frames.push(
+			frame(encoder, {
+				type: "text_delta",
+				contentIndex: 0,
+				delta: "incorrect",
+				partial,
+			}),
+			frame(encoder, {
+				type: "text_end",
+				contentIndex: 0,
+				content: "Hello world",
+				partial,
+			}),
 		);
 
 		expect(frames.at(-1)).toEqual({
@@ -70,175 +95,227 @@ describe("assistant message frames", () => {
 		const encoder = new AssistantMessageFrameEncoder();
 		const start = frame(encoder, { type: "start", partial });
 
-		expect(start).toMatchObject({ type: "start", partial: { providerThinkingLevel: "high" } });
-		expect(reduceAssistantMessageFrames([start])?.providerThinkingLevel).toBe("high");
-	});
-
-	it("preserves initial and final thinking metadata, including redaction", () => {
-		const partial = seed();
-		const encoder = new AssistantMessageFrameEncoder();
-		const frames: AssistantMessageFrame[] = [frame(encoder, { type: "start", partial })];
-		partial.content.push({
-			type: "thinking",
-			thinking: "[redacted]",
-			thinkingSignature: "encrypted-start",
-			redacted: true,
+		expect(start).toMatchObject({
+			type: "start",
+			partial: { providerThinkingLevel: "high" },
 		});
-		frames.push(frame(encoder, { type: "thinking_start", contentIndex: 0, partial }));
-		partial.content[0] = {
-			type: "thinking",
-			thinking: "[redacted]",
-			thinkingSignature: "encrypted-final",
-			redacted: true,
-		};
-		frames.push(
-			frame(encoder, { type: "thinking_end", contentIndex: 0, content: "[redacted]", partial }),
+		expect(reduceAssistantMessageFrames([start])?.providerThinkingLevel).toBe(
+			"high",
 		);
-
-		expect(frames.at(-1)).toEqual({
-			type: "thinking_end",
-			contentIndex: 0,
-			content: "[redacted]",
-			thinkingSignature: "encrypted-final",
-			redacted: true,
-		});
-		expect(reduceAssistantMessageFrames(frames)?.content[0]).toEqual({
-			type: "thinking",
-			thinking: "[redacted]",
-			thinkingSignature: "encrypted-final",
-			redacted: true,
-		});
 	});
 
-	it("parses unfinished tool JSON once and uses authoritative completed arguments", () => {
-		const initialFrames: AssistantMessageFrame[] = [
-			{ type: "start", partial: seed() },
-			{
-				type: "toolcall_start",
-				contentIndex: 0,
-				toolCall: { type: "toolCall", id: "initial-id", name: "write", arguments: {} },
-			},
-			{ type: "toolcall_delta", contentIndex: 0, delta: '{"path":"READ' },
-		];
+	it(
+		"preserves initial and final thinking " + "metadata, including redaction",
+		() => {
+			const partial = seed();
+			const encoder = new AssistantMessageFrameEncoder();
+			const frames: AssistantMessageFrame[] = [
+				frame(encoder, { type: "start", partial }),
+			];
+			partial.content.push({
+				type: "thinking",
+				thinking: "[redacted]",
+				thinkingSignature: "encrypted-start",
+				redacted: true,
+			});
+			frames.push(
+				frame(encoder, {
+					type: "thinking_start",
+					contentIndex: 0,
+					partial,
+				}),
+			);
+			partial.content[0] = {
+				type: "thinking",
+				thinking: "[redacted]",
+				thinkingSignature: "encrypted-final",
+				redacted: true,
+			};
+			frames.push(
+				frame(encoder, {
+					type: "thinking_end",
+					contentIndex: 0,
+					content: "[redacted]",
+					partial,
+				}),
+			);
 
-		expect(reduceAssistantMessageFrames(initialFrames)?.content[0]).toMatchObject({
-			type: "toolCall",
-			arguments: { path: "READ" },
-		});
-
-		const completeFrames: AssistantMessageFrame[] = [
-			...initialFrames,
-			{ type: "toolcall_delta", contentIndex: 0, delta: 'ME.md","lines":[1,2]}' },
-			{
-				type: "toolcall_end",
+			expect(frames.at(-1)).toEqual({
+				type: "thinking_end",
 				contentIndex: 0,
+				content: "[redacted]",
+				thinkingSignature: "encrypted-final",
+				redacted: true,
+			});
+			expect(reduceAssistantMessageFrames(frames)?.content[0]).toEqual({
+				type: "thinking",
+				thinking: "[redacted]",
+				thinkingSignature: "encrypted-final",
+				redacted: true,
+			});
+		},
+	);
+
+	it(
+		"parses unfinished tool JSON once and uses authoritative completed " +
+			"arguments",
+		() => {
+			const initialFrames: AssistantMessageFrame[] = [
+				{ type: "start", partial: seed() },
+				{
+					type: "toolcall_start",
+					contentIndex: 0,
+					toolCall: {
+						type: "toolCall",
+						id: "initial-id",
+						name: "write",
+						arguments: {},
+					},
+				},
+				{ type: "toolcall_delta", contentIndex: 0, delta: '{"path":"READ' },
+			];
+
+			expect(
+				reduceAssistantMessageFrames(initialFrames)?.content[0],
+			).toMatchObject({
+				type: "toolCall",
+				arguments: { path: "READ" },
+			});
+
+			const completeFrames: AssistantMessageFrame[] = [
+				...initialFrames,
+				{
+					type: "toolcall_delta",
+					contentIndex: 0,
+					delta: 'ME.md","lines":[1,2]}',
+				},
+				{
+					type: "toolcall_end",
+					contentIndex: 0,
+					id: "final-id",
+					name: "write_file",
+					arguments: { path: "final.md", lines: [3] },
+					thoughtSignature: "thought",
+					namespace: "files",
+				},
+			];
+			expect(
+				reduceAssistantMessageFrames(completeFrames)?.content[0],
+			).toEqual({
+				type: "toolCall",
 				id: "final-id",
 				name: "write_file",
 				arguments: { path: "final.md", lines: [3] },
 				thoughtSignature: "thought",
 				namespace: "files",
-			},
-		];
-		expect(reduceAssistantMessageFrames(completeFrames)?.content[0]).toEqual({
-			type: "toolCall",
-			id: "final-id",
-			name: "write_file",
-			arguments: { path: "final.md", lines: [3] },
-			thoughtSignature: "thought",
-			namespace: "files",
-		});
-	});
+			});
+		},
+	);
 
-	it("round-trips OpenAI Responses content supplied only by authoritative end events", async () => {
-		const output = seed();
-		output.api = "openai-responses";
-		output.provider = "openai";
-		const model: Model<"openai-responses"> = {
-			id: output.model,
-			name: "Test",
-			api: "openai-responses",
-			provider: "openai",
-			baseUrl: "https://api.openai.com/v1",
-			reasoning: false,
-			input: ["text"],
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-			contextWindow: 1000,
-			maxTokens: 100,
-		};
-		const events: ResponseStreamEvent[] = [
-			{
-				type: "response.output_item.added",
-				sequence_number: 0,
-				output_index: 0,
-				item: {
-					type: "message",
-					id: "msg",
-					role: "assistant",
-					status: "in_progress",
-					content: [],
-				},
-			} as ResponseStreamEvent,
-			{
-				type: "response.output_item.done",
-				sequence_number: 1,
-				output_index: 0,
-				item: {
-					type: "message",
-					id: "msg",
-					role: "assistant",
-					status: "completed",
-					content: [{ type: "output_text", text: "final text", annotations: [] }],
-				},
-			} as ResponseStreamEvent,
-			{
-				type: "response.output_item.added",
-				sequence_number: 2,
-				output_index: 1,
-				item: {
-					type: "function_call",
-					id: "fc",
-					call_id: "call",
-					name: "lookup",
-					arguments: "",
-				},
-			} as ResponseStreamEvent,
-			{
-				type: "response.output_item.done",
-				sequence_number: 3,
-				output_index: 1,
-				item: {
-					type: "function_call",
-					id: "fc",
-					call_id: "call",
-					name: "lookup",
-					arguments: '{"query":"gama"}',
-				},
-			} as ResponseStreamEvent,
-			{
-				type: "response.completed",
-				sequence_number: 4,
-				response: { id: "response", status: "completed", output: [] },
-			} as unknown as ResponseStreamEvent,
-		];
-		async function* source(): AsyncGenerator<ResponseStreamEvent> {
-			for (const event of events) {
-				yield event;
+	it(
+		"round-trips OpenAI Responses content supplied only by authoritative " +
+			"end events",
+		async () => {
+			const output = seed();
+			output.api = "openai-responses";
+			output.provider = "openai";
+			const model: Model<"openai-responses"> = {
+				id: output.model,
+				name: "Test",
+				api: "openai-responses",
+				provider: "openai",
+				baseUrl: "https://api.openai.com/v1",
+				reasoning: false,
+				input: ["text"],
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+				contextWindow: 1000,
+				maxTokens: 100,
+			};
+			const events: ResponseStreamEvent[] = [
+				{
+					type: "response.output_item.added",
+					sequence_number: 0,
+					output_index: 0,
+					item: {
+						type: "message",
+						id: "msg",
+						role: "assistant",
+						status: "in_progress",
+						content: [],
+					},
+				} as ResponseStreamEvent,
+				{
+					type: "response.output_item.done",
+					sequence_number: 1,
+					output_index: 0,
+					item: {
+						type: "message",
+						id: "msg",
+						role: "assistant",
+						status: "completed",
+						content: [
+							{
+								type: "output_text",
+								text: "final text",
+								annotations: [],
+							},
+						],
+					},
+				} as ResponseStreamEvent,
+				{
+					type: "response.output_item.added",
+					sequence_number: 2,
+					output_index: 1,
+					item: {
+						type: "function_call",
+						id: "fc",
+						call_id: "call",
+						name: "lookup",
+						arguments: "",
+					},
+				} as ResponseStreamEvent,
+				{
+					type: "response.output_item.done",
+					sequence_number: 3,
+					output_index: 1,
+					item: {
+						type: "function_call",
+						id: "fc",
+						call_id: "call",
+						name: "lookup",
+						arguments: '{"query":"gama"}',
+					},
+				} as ResponseStreamEvent,
+				{
+					type: "response.completed",
+					sequence_number: 4,
+					response: { id: "response", status: "completed", output: [] },
+				} as unknown as ResponseStreamEvent,
+			];
+			async function* source(): AsyncGenerator<ResponseStreamEvent> {
+				for (const event of events) {
+					yield event;
+				}
 			}
-		}
 
-		const encoder = new AssistantMessageFrameEncoder();
-		const frames: AssistantMessageFrame[] = [frame(encoder, { type: "start", partial: output })];
-		const stream = new ReplyStream();
-		const push = stream.push.bind(stream);
-		stream.push = (event) => {
-			const converted = encoder.encode(event);
-			if (converted) frames.push(converted);
-			push(event);
-		};
-		await processResponsesStream(source(), output, stream, model);
+			const encoder = new AssistantMessageFrameEncoder();
+			const frames: AssistantMessageFrame[] = [
+				frame(encoder, { type: "start", partial: output }),
+			];
+			const stream = new ReplyStream();
+			const push = stream.push.bind(stream);
+			stream.push = (event) => {
+				const converted = encoder.encode(event);
+				if (converted) frames.push(converted);
+				push(event);
+			};
+			await processResponsesStream(source(), output, stream, model);
 
-		expect(reduceAssistantMessageFrames(frames)?.content).toEqual(output.content);
-	});
+			expect(reduceAssistantMessageFrames(frames)?.content).toEqual(
+				output.content,
+			);
+		},
+	);
 
 	it("reconciles queued text events against one advanced partial", () => {
 		const partial = seed();
@@ -267,40 +344,68 @@ describe("assistant message frames", () => {
 		]);
 	});
 
-	it("trims only the covered prefix when a start snapshot lands inside a delta", () => {
-		const partial = seed();
-		const encoder = new AssistantMessageFrameEncoder();
-		const frames: AssistantMessageFrame[] = [frame(encoder, { type: "start", partial })];
-		const text = { type: "text" as const, text: "Hel" };
-		partial.content.push(text);
-		frames.push(frame(encoder, { type: "text_start", contentIndex: 0, partial }));
-		expect(
-			encoder.encode({ type: "text_delta", contentIndex: 0, delta: "He", partial }),
-		).toBeUndefined();
-		const remainder = encoder.encode({
-			type: "text_delta",
-			contentIndex: 0,
-			delta: "llo",
-			partial,
-		});
-		if (remainder === undefined) throw new Error("Expected uncovered text delta");
-		frames.push(remainder);
+	it(
+		"trims only the covered prefix when a start snapshot lands inside a " +
+			"delta",
+		() => {
+			const partial = seed();
+			const encoder = new AssistantMessageFrameEncoder();
+			const frames: AssistantMessageFrame[] = [
+				frame(encoder, { type: "start", partial }),
+			];
+			const text = { type: "text" as const, text: "Hel" };
+			partial.content.push(text);
+			frames.push(
+				frame(encoder, { type: "text_start", contentIndex: 0, partial }),
+			);
+			expect(
+				encoder.encode({
+					type: "text_delta",
+					contentIndex: 0,
+					delta: "He",
+					partial,
+				}),
+			).toBeUndefined();
+			const remainder = encoder.encode({
+				type: "text_delta",
+				contentIndex: 0,
+				delta: "llo",
+				partial,
+			});
+			if (remainder === undefined)
+				throw new Error("Expected uncovered text delta");
+			frames.push(remainder);
 
-		expect(remainder).toEqual({ type: "text_delta", contentIndex: 0, delta: "lo" });
-		expect(reduceAssistantMessageFrames(frames)?.content).toEqual([
-			{ type: "text", text: "Hello" },
-		]);
-	});
+			expect(remainder).toEqual({
+				type: "text_delta",
+				contentIndex: 0,
+				delta: "lo",
+			});
+			expect(reduceAssistantMessageFrames(frames)?.content).toEqual([
+				{ type: "text", text: "Hello" },
+			]);
+		},
+	);
 
 	it("checkpoints queued tool JSON without replaying covered deltas", () => {
 		const partial = seed();
-		const toolCall = { type: "toolCall" as const, id: "call", name: "write", arguments: {} };
+		const toolCall = {
+			type: "toolCall" as const,
+			id: "call",
+			name: "write",
+			arguments: {},
+		};
 		const events: AssistantMessageEvent[] = [{ type: "start", partial }];
 		partial.content.push(toolCall);
 		events.push({ type: "toolcall_start", contentIndex: 0, partial });
 		toolCall.arguments = { path: "README.md" };
 		events.push(
-			{ type: "toolcall_delta", contentIndex: 0, delta: '{"path":"READ', partial },
+			{
+				type: "toolcall_delta",
+				contentIndex: 0,
+				delta: '{"path":"READ',
+				partial,
+			},
 			{ type: "toolcall_delta", contentIndex: 0, delta: 'ME.md"}', partial },
 		);
 
@@ -320,14 +425,21 @@ describe("assistant message frames", () => {
 			json: '{"path":"README.md"}',
 		});
 		expect(reduceAssistantMessageFrames(frames)?.content).toEqual([
-			{ type: "toolCall", id: "call", name: "write", arguments: { path: "README.md" } },
+			{
+				type: "toolCall",
+				id: "call",
+				name: "write",
+				arguments: { path: "README.md" },
+			},
 		]);
 	});
 
 	it("resumes legacy grammar tool JSON from initial arguments", () => {
 		const partial = seed();
 		const encoder = new AssistantMessageFrameEncoder();
-		const frames: AssistantMessageFrame[] = [frame(encoder, { type: "start", partial })];
+		const frames: AssistantMessageFrame[] = [
+			frame(encoder, { type: "start", partial }),
+		];
 		const toolCall = {
 			type: "toolCall" as const,
 			id: "call",
@@ -335,7 +447,9 @@ describe("assistant message frames", () => {
 			arguments: { input: "a" },
 		};
 		partial.content.push(toolCall);
-		frames.push(frame(encoder, { type: "toolcall_start", contentIndex: 0, partial }));
+		frames.push(
+			frame(encoder, { type: "toolcall_start", contentIndex: 0, partial }),
+		);
 		toolCall.arguments = { input: "ab" };
 		frames.push(
 			frame(encoder, {
@@ -360,17 +474,31 @@ describe("assistant message frames", () => {
 			{ type: "toolcall_delta", contentIndex: 0, delta: 'c"}' },
 		]);
 		expect(reduceAssistantMessageFrames(frames)?.content).toEqual([
-			{ type: "toolCall", id: "call", name: "bash", arguments: { input: "abc" } },
+			{
+				type: "toolCall",
+				id: "call",
+				name: "bash",
+				arguments: { input: "abc" },
+			},
 		]);
 	});
 
 	it("streams tool JSON compactly from an empty argument start", () => {
 		const partial = seed();
 		const encoder = new AssistantMessageFrameEncoder();
-		const frames: AssistantMessageFrame[] = [frame(encoder, { type: "start", partial })];
-		const toolCall = { type: "toolCall" as const, id: "call", name: "bash", arguments: {} };
+		const frames: AssistantMessageFrame[] = [
+			frame(encoder, { type: "start", partial }),
+		];
+		const toolCall = {
+			type: "toolCall" as const,
+			id: "call",
+			name: "bash",
+			arguments: {},
+		};
 		partial.content.push(toolCall);
-		frames.push(frame(encoder, { type: "toolcall_start", contentIndex: 0, partial }));
+		frames.push(
+			frame(encoder, { type: "toolcall_start", contentIndex: 0, partial }),
+		);
 		toolCall.arguments = { command: "ls -la /tmp" };
 		frames.push(
 			frame(encoder, {
@@ -392,84 +520,102 @@ describe("assistant message frames", () => {
 		});
 	});
 
-	it("accepts a pre-generation error but rejects success or updates before start", () => {
-		const failed = seed();
-		failed.stopReason = "error";
-		failed.errorMessage = "setup failed";
-		expect(
-			new AssistantMessageFrameEncoder().encode({
-				type: "error",
-				reason: "error",
-				error: failed,
-			}),
-		).toBeUndefined();
+	it(
+		"accepts a pre-generation error but rejects success or updates before " +
+			"start",
+		() => {
+			const failed = seed();
+			failed.stopReason = "error";
+			failed.errorMessage = "setup failed";
+			expect(
+				new AssistantMessageFrameEncoder().encode({
+					type: "error",
+					reason: "error",
+					error: failed,
+				}),
+			).toBeUndefined();
 
-		const completed = seed();
-		completed.stopReason = "stop";
-		expect(() =>
-			new AssistantMessageFrameEncoder().encode({
-				type: "done",
-				reason: "stop",
-				message: completed,
-			}),
-		).toThrow("Done before start");
-		expect(() =>
-			new AssistantMessageFrameEncoder().encode({
-				type: "text_delta",
-				contentIndex: 0,
-				delta: "x",
-				partial: seed(),
-			}),
-		).toThrow("Event before start");
-	});
+			const completed = seed();
+			completed.stopReason = "stop";
+			expect(() =>
+				new AssistantMessageFrameEncoder().encode({
+					type: "done",
+					reason: "stop",
+					message: completed,
+				}),
+			).toThrow("Done before start");
+			expect(() =>
+				new AssistantMessageFrameEncoder().encode({
+					type: "text_delta",
+					contentIndex: 0,
+					delta: "x",
+					partial: seed(),
+				}),
+			).toThrow("Event before start");
+		},
+	);
 
-	it("treats end signature metadata, including absence, as authoritative", () => {
-		const frames: AssistantMessageFrame[] = [
-			{ type: "start", partial: seed() },
-			{
-				type: "text_start",
-				contentIndex: 0,
-				content: { type: "text", text: "", textSignature: "stale-text" },
-			},
-			{ type: "text_end", contentIndex: 0, content: "" },
-			{
-				type: "thinking_start",
-				contentIndex: 1,
-				content: {
-					type: "thinking",
-					thinking: "",
-					thinkingSignature: "stale-thinking",
-					redacted: true,
+	it(
+		"treats end signature metadata, " + "including absence, as authoritative",
+		() => {
+			const frames: AssistantMessageFrame[] = [
+				{ type: "start", partial: seed() },
+				{
+					type: "text_start",
+					contentIndex: 0,
+					content: { type: "text", text: "", textSignature: "stale-text" },
 				},
-			},
-			{
-				type: "thinking_end",
-				contentIndex: 1,
-				content: "",
-				thinkingSignature: "",
-				redacted: false,
-			},
-			{
-				type: "toolcall_start",
-				contentIndex: 2,
-				toolCall: {
-					type: "toolCall",
+				{ type: "text_end", contentIndex: 0, content: "" },
+				{
+					type: "thinking_start",
+					contentIndex: 1,
+					content: {
+						type: "thinking",
+						thinking: "",
+						thinkingSignature: "stale-thinking",
+						redacted: true,
+					},
+				},
+				{
+					type: "thinking_end",
+					contentIndex: 1,
+					content: "",
+					thinkingSignature: "",
+					redacted: false,
+				},
+				{
+					type: "toolcall_start",
+					contentIndex: 2,
+					toolCall: {
+						type: "toolCall",
+						id: "call",
+						name: "read",
+						arguments: {},
+						thoughtSignature: "stale-tool",
+						namespace: "stale-namespace",
+					},
+				},
+				{
+					type: "toolcall_end",
+					contentIndex: 2,
 					id: "call",
 					name: "read",
 					arguments: {},
-					thoughtSignature: "stale-tool",
-					namespace: "stale-namespace",
 				},
-			},
-			{ type: "toolcall_end", contentIndex: 2, id: "call", name: "read", arguments: {} },
-		];
+			];
 
-		expect(reduceAssistantMessageFrames(frames)?.content).toEqual([
-			{ type: "text", text: "" },
-			{ type: "thinking", thinking: "", thinkingSignature: "", redacted: false },
-			{ type: "toolCall", id: "call", name: "read", arguments: {} },
-		]);
-	});
+			expect(reduceAssistantMessageFrames(frames)?.content).toEqual([
+				{ type: "text", text: "" },
+				{
+					type: "thinking",
+					thinking: "",
+					thinkingSignature: "",
+					redacted: false,
+				},
+				{ type: "toolCall", id: "call", name: "read", arguments: {} },
+			]);
+		},
+	);
 
 	it("stores authoritative final arguments in toolcall_end frames", () => {
 		const partial = seed();
@@ -486,7 +632,12 @@ describe("assistant message frames", () => {
 		const encoder = new AssistantMessageFrameEncoder();
 		frame(encoder, { type: "start", partial });
 		frame(encoder, { type: "toolcall_start", contentIndex: 0, partial });
-		const end = frame(encoder, { type: "toolcall_end", contentIndex: 0, toolCall, partial });
+		const end = frame(encoder, {
+			type: "toolcall_end",
+			contentIndex: 0,
+			toolCall,
+			partial,
+		});
 		expect(end).toEqual({
 			type: "toolcall_end",
 			contentIndex: 0,
@@ -500,7 +651,12 @@ describe("assistant message frames", () => {
 
 	it("whitelists public block fields from provider-shaped partials", () => {
 		const partial = seed();
-		const text = { type: "text" as const, text: "visible", textSignature: "text-sig", index: 4 };
+		const text = {
+			type: "text" as const,
+			text: "visible",
+			textSignature: "text-sig",
+			index: 4,
+		};
 		const thinking = {
 			type: "thinking" as const,
 			thinking: "reasoning",
@@ -519,14 +675,28 @@ describe("assistant message frames", () => {
 			streamIndex: 6,
 		};
 		partial.content.push(text, thinking, toolCall);
-		const partialWithScratch = partial as AssistantMessage & { outputIndex?: number };
+		const partialWithScratch = partial as AssistantMessage & {
+			outputIndex?: number;
+		};
 		partialWithScratch.outputIndex = 3;
 
 		const encoder = new AssistantMessageFrameEncoder();
 		const start = frame(encoder, { type: "start", partial });
-		const textStart = frame(encoder, { type: "text_start", contentIndex: 0, partial });
-		const thinkingStart = frame(encoder, { type: "thinking_start", contentIndex: 1, partial });
-		const toolStart = frame(encoder, { type: "toolcall_start", contentIndex: 2, partial });
+		const textStart = frame(encoder, {
+			type: "text_start",
+			contentIndex: 0,
+			partial,
+		});
+		const thinkingStart = frame(encoder, {
+			type: "thinking_start",
+			contentIndex: 1,
+			partial,
+		});
+		const toolStart = frame(encoder, {
+			type: "toolcall_start",
+			contentIndex: 2,
+			partial,
+		});
 
 		expect(start.type === "start" && start.partial.content).toEqual([]);
 		expect(start).not.toHaveProperty("partial.outputIndex");
@@ -539,13 +709,26 @@ describe("assistant message frames", () => {
 	it("supports interleaved streams by contentIndex", () => {
 		const frames: AssistantMessageFrame[] = [
 			{ type: "start", partial: seed() },
-			{ type: "text_start", contentIndex: 0, content: { type: "text", text: "" } },
+			{
+				type: "text_start",
+				contentIndex: 0,
+				content: { type: "text", text: "" },
+			},
 			{
 				type: "toolcall_start",
 				contentIndex: 1,
-				toolCall: { type: "toolCall", id: "call", name: "lookup", arguments: {} },
+				toolCall: {
+					type: "toolCall",
+					id: "call",
+					name: "lookup",
+					arguments: {},
+				},
 			},
-			{ type: "thinking_start", contentIndex: 2, content: { type: "thinking", thinking: "" } },
+			{
+				type: "thinking_start",
+				contentIndex: 2,
+				content: { type: "thinking", thinking: "" },
+			},
 			{ type: "text_delta", contentIndex: 0, delta: "answer" },
 			{ type: "toolcall_delta", contentIndex: 1, delta: '{"query":"gama"}' },
 			{ type: "thinking_delta", contentIndex: 2, delta: "check" },
@@ -562,14 +745,21 @@ describe("assistant message frames", () => {
 
 		expect(reduceAssistantMessageFrames(frames)?.content).toEqual([
 			{ type: "text", text: "answer" },
-			{ type: "toolCall", id: "call", name: "lookup", arguments: { query: "gama" } },
+			{
+				type: "toolCall",
+				id: "call",
+				name: "lookup",
+				arguments: { query: "gama" },
+			},
 			{ type: "thinking", thinking: "check" },
 		]);
 	});
 
 	it("snapshots mutable event data and keeps reduction pure", () => {
 		const partial = seed();
-		partial.diagnostics = [{ type: "test", timestamp: 2, details: { value: "original" } }];
+		partial.diagnostics = [
+			{ type: "test", timestamp: 2, details: { value: "original" } },
+		];
 		const encoder = new AssistantMessageFrameEncoder();
 		const start = frame(encoder, { type: "start", partial });
 		partial.diagnostics[0]!.details!.value = "mutated";
@@ -581,19 +771,31 @@ describe("assistant message frames", () => {
 			name: "run",
 			arguments: { nested: { value: "original" } },
 		});
-		const toolStart = frame(encoder, { type: "toolcall_start", contentIndex: 0, partial });
+		const toolStart = frame(encoder, {
+			type: "toolcall_start",
+			contentIndex: 0,
+			partial,
+		});
 		const sourceTool = partial.content[0];
-		if (sourceTool?.type !== "toolCall") throw new Error("Expected source tool call");
-		(sourceTool.arguments.nested as Record<string, unknown>).value = "mutated";
+		if (sourceTool?.type !== "toolCall")
+			throw new Error("Expected source tool call");
+		(sourceTool.arguments.nested as Record<string, unknown>).value =
+			"mutated";
 
 		const reduced = reduceAssistantMessageFrames([start, toolStart]);
 		expect(reduced?.diagnostics?.[0]?.details?.value).toBe("original");
 		expect(reduced?.usage.cost.total).toBe(0);
-		expect(reduced?.content[0]).toMatchObject({ arguments: { nested: { value: "original" } } });
+		expect(reduced?.content[0]).toMatchObject({
+			arguments: { nested: { value: "original" } },
+		});
 
-		if (reduced?.content[0]?.type !== "toolCall") throw new Error("Expected reduced tool call");
+		if (reduced?.content[0]?.type !== "toolCall")
+			throw new Error("Expected reduced tool call");
 		reduced.content[0].arguments.nested = "changed-output";
-		expect(toolStart.type === "toolcall_start" && toolStart.toolCall.arguments.nested).toEqual({
+		expect(
+			toolStart.type === "toolcall_start" &&
+				toolStart.toolCall.arguments.nested,
+		).toEqual({
 			value: "original",
 		});
 	});
@@ -603,7 +805,9 @@ describe("assistant message frames", () => {
 		const completed = new AssistantMessageFrameEncoder();
 		completed.encode({ type: "start", partial: message });
 		message.stopReason = "stop";
-		expect(completed.encode({ type: "done", reason: "stop", message })).toBeUndefined();
+		expect(
+			completed.encode({ type: "done", reason: "stop", message }),
+		).toBeUndefined();
 		message.stopReason = "error";
 		message.errorMessage = "failed";
 		expect(
@@ -618,51 +822,74 @@ describe("assistant message frames", () => {
 	it("returns undefined when there is no start frame", () => {
 		expect(reduceAssistantMessageFrames([])).toBeUndefined();
 		expect(
-			reduceAssistantMessageFrames([{ type: "text_delta", contentIndex: 0, delta: "x" }]),
+			reduceAssistantMessageFrames([
+				{ type: "text_delta", contentIndex: 0, delta: "x" },
+			]),
 		).toBeUndefined();
 	});
 
-	it("rejects frames before start, wrong block kinds, duplicate ends, and index gaps", () => {
-		expect(() =>
-			reduceAssistantMessageFrames([
-				{ type: "text_delta", contentIndex: 0, delta: "x" },
-				{ type: "start", partial: seed() },
-			]),
-		).toThrow("Frame before start");
-		expect(() =>
-			reduceAssistantMessageFrames([
-				{ type: "start", partial: seed() },
-				{
-					type: "toolcall_start",
-					contentIndex: 0,
-					toolCall: { type: "toolCall", id: "call", name: "run", arguments: {} },
-				},
-				{ type: "text_delta", contentIndex: 0, delta: "wrong" },
-			]),
-		).toThrow("Wrong block type");
-		expect(() =>
-			reduceAssistantMessageFrames([
-				{ type: "start", partial: seed() },
-				{ type: "text_start", contentIndex: 0, content: { type: "text", text: "" } },
-				{ type: "text_end", contentIndex: 0, content: "" },
-				{ type: "text_end", contentIndex: 0, content: "" },
-			]),
-		).toThrow("Block already ended");
-		expect(() =>
-			reduceAssistantMessageFrames([
-				{ type: "start", partial: seed() },
-				{ type: "text_start", contentIndex: 1, content: { type: "text", text: "" } },
-			]),
-		).toThrow("would leave a gap");
-	});
+	it(
+		"rejects frames before start, wrong block kinds, duplicate ends, and " +
+			"index gaps",
+		() => {
+			expect(() =>
+				reduceAssistantMessageFrames([
+					{ type: "text_delta", contentIndex: 0, delta: "x" },
+					{ type: "start", partial: seed() },
+				]),
+			).toThrow("Frame before start");
+			expect(() =>
+				reduceAssistantMessageFrames([
+					{ type: "start", partial: seed() },
+					{
+						type: "toolcall_start",
+						contentIndex: 0,
+						toolCall: {
+							type: "toolCall",
+							id: "call",
+							name: "run",
+							arguments: {},
+						},
+					},
+					{ type: "text_delta", contentIndex: 0, delta: "wrong" },
+				]),
+			).toThrow("Wrong block type");
+			expect(() =>
+				reduceAssistantMessageFrames([
+					{ type: "start", partial: seed() },
+					{
+						type: "text_start",
+						contentIndex: 0,
+						content: { type: "text", text: "" },
+					},
+					{ type: "text_end", contentIndex: 0, content: "" },
+					{ type: "text_end", contentIndex: 0, content: "" },
+				]),
+			).toThrow("Block already ended");
+			expect(() =>
+				reduceAssistantMessageFrames([
+					{ type: "start", partial: seed() },
+					{
+						type: "text_start",
+						contentIndex: 1,
+						content: { type: "text", text: "" },
+					},
+				]),
+			).toThrow("would leave a gap");
+		},
+	);
 
-	it("rejects conversion events whose contentIndex points to the wrong block kind", () => {
-		const partial = seed();
-		const encoder = new AssistantMessageFrameEncoder();
-		encoder.encode({ type: "start", partial });
-		partial.content.push({ type: "thinking", thinking: "" });
-		expect(() => encoder.encode({ type: "text_start", contentIndex: 0, partial })).toThrow(
-			"Wrong content type: thinking",
-		);
-	});
+	it(
+		"rejects conversion events whose contentIndex points to the wrong block " +
+			"kind",
+		() => {
+			const partial = seed();
+			const encoder = new AssistantMessageFrameEncoder();
+			encoder.encode({ type: "start", partial });
+			partial.content.push({ type: "thinking", thinking: "" });
+			expect(() =>
+				encoder.encode({ type: "text_start", contentIndex: 0, partial }),
+			).toThrow("Wrong content type: thinking");
+		},
+	);
 });

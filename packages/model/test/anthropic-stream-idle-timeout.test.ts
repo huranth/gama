@@ -1,3 +1,5 @@
+// ANTHROPIC STREAM ------------------------------------------------------------
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fauxAssistantMessage } from "../src/catalog/faux.ts";
 import type { FetchFunction, Model } from "../src/types.ts";
@@ -26,11 +28,15 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
+// stalled
+
 const stalled: FetchFunction = async () =>
 	new Response(new ReadableStream<Uint8Array>({}), {
 		status: 200,
 		headers: { "content-type": "text/event-stream" },
 	});
+
+// stalled stream
 
 function startStalledStream(timeoutMs?: number) {
 	return streamAnthropic(model, context, {
@@ -50,7 +56,9 @@ describe("anthropic stream idle timeout", () => {
 
 		expect(message.stopReason).toBe("error");
 		expect(message.errorMessage).toMatch(/Idle timeout/);
-		expect(isRetryableAssistantError(fauxAssistantMessage("", message))).toBe(true);
+		expect(isRetryableAssistantError(fauxAssistantMessage("", message))).toBe(
+			true,
+		);
 	});
 
 	it("uses options.timeoutMs instead of the default", async () => {
