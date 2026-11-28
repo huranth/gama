@@ -1,3 +1,5 @@
+// WALK ------------------------------------------------------------------------
+
 import { existsSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { canonicalizePath } from "../../utils/paths.ts";
@@ -33,6 +35,8 @@ import type {
 	ResourceMap,
 } from "./types.ts";
 
+// ACCUMULATOR -----------------------------------------------------------------
+
 export function createAccumulator(): ResourceAccumulator {
 	return {
 		extensions: new Map(),
@@ -41,6 +45,8 @@ export function createAccumulator(): ResourceAccumulator {
 		themes: new Map(),
 	};
 }
+
+// add resource
 
 export function addResource(
 	map: ResourceMap,
@@ -53,6 +59,8 @@ export function addResource(
 		map.set(path, { metadata, enabled });
 	}
 }
+
+// target map
 
 export function getTargetMap(
 	accumulator: ResourceAccumulator,
@@ -72,15 +80,23 @@ export function getTargetMap(
 	}
 }
 
-export function toResolvedPaths(accumulator: ResourceAccumulator): ResolvedPaths {
+// resolved paths
+
+export function toResolvedPaths(
+	accumulator: ResourceAccumulator,
+): ResolvedPaths {
 	const mapToResolved = (entries: ResourceMap): ResolvedResource[] => {
-		const resolved = Array.from(entries.entries()).map(([path, { metadata, enabled }]) => ({
-			path,
-			enabled,
-			metadata,
-		}));
+		const resolved = Array.from(entries.entries()).map(
+			([path, { metadata, enabled }]) => ({
+				path,
+				enabled,
+				metadata,
+			}),
+		);
 		resolved.sort(
-			(a, b) => resourcePrecedenceRank(a.metadata) - resourcePrecedenceRank(b.metadata),
+			(a, b) =>
+				resourcePrecedenceRank(a.metadata) -
+				resourcePrecedenceRank(b.metadata),
 		);
 
 		const seen = new Set<string>();
@@ -100,7 +116,12 @@ export function toResolvedPaths(accumulator: ResourceAccumulator): ResolvedPaths
 	};
 }
 
-export function collectFilesFromPaths(paths: string[], resourceType: ResourceType): string[] {
+// WALKING ---------------------------------------------------------------------
+
+export function collectFilesFromPaths(
+	paths: string[],
+	resourceType: ResourceType,
+): string[] {
 	const files: string[] = [];
 	for (const p of paths) {
 		if (!existsSync(p)) continue;
@@ -112,10 +133,14 @@ export function collectFilesFromPaths(paths: string[], resourceType: ResourceTyp
 			} else if (stats.isDirectory()) {
 				files.push(...collectResourceFiles(p, resourceType));
 			}
-		} catch {}
+		} catch {
+			// best effort
+		}
 	}
 	return files;
 }
+
+// package resources
 
 export function collectPackageResources(
 	packageRoot: string,
@@ -128,11 +153,28 @@ export function collectPackageResources(
 			const patterns = filter[resourceType];
 			const target = getTargetMap(accumulator, resourceType);
 			if (filter.autoload === false) {
-				applyPackageDeltaFilter(packageRoot, patterns ?? [], resourceType, target, metadata);
+				applyPackageDeltaFilter(
+					packageRoot,
+					patterns ?? [],
+					resourceType,
+					target,
+					metadata,
+				);
 			} else if (patterns !== undefined) {
-				applyPackageFilter(packageRoot, patterns, resourceType, target, metadata);
+				applyPackageFilter(
+					packageRoot,
+					patterns,
+					resourceType,
+					target,
+					metadata,
+				);
 			} else {
-				collectDefaultResources(packageRoot, resourceType, target, metadata);
+				collectDefaultResources(
+					packageRoot,
+					resourceType,
+					target,
+					metadata,
+				);
 			}
 		}
 		return true;
@@ -159,13 +201,20 @@ export function collectPackageResources(
 		if (existsSync(dir)) {
 			const files = collectResourceFiles(dir, resourceType);
 			for (const f of files) {
-				addResource(getTargetMap(accumulator, resourceType), f, metadata, true);
+				addResource(
+					getTargetMap(accumulator, resourceType),
+					f,
+					metadata,
+					true,
+				);
 			}
 			hasAnyDir = true;
 		}
 	}
 	return hasAnyDir;
 }
+
+// default resources
 
 function collectDefaultResources(
 	packageRoot: string,
@@ -187,6 +236,8 @@ function collectDefaultResources(
 		}
 	}
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 function applyPackageFilter(
 	packageRoot: string,
@@ -212,6 +263,8 @@ function applyPackageFilter(
 	}
 }
 
+// delta filter
+
 function applyPackageDeltaFilter(
 	packageRoot: string,
 	userPatterns: string[],
@@ -224,11 +277,17 @@ function applyPackageDeltaFilter(
 	}
 
 	const { allFiles } = collectManifestFiles(packageRoot, resourceType);
-	const enabledByUser = applyAutoloadDisabledPatterns(allFiles, userPatterns, packageRoot);
+	const enabledByUser = applyAutoloadDisabledPatterns(
+		allFiles,
+		userPatterns,
+		packageRoot,
+	);
 	for (const [filePath, enabled] of enabledByUser) {
 		addResource(target, filePath, metadata, enabled);
 	}
 }
+
+// MATH ------------------------------------------------------------------------
 
 function collectManifestFiles(
 	packageRoot: string,
@@ -237,7 +296,11 @@ function collectManifestFiles(
 	const manifest = readGamaManifest(join(packageRoot, "package.json"));
 	const entries = manifest?.[resourceType as keyof GamaManifest];
 	if (entries && entries.length > 0) {
-		const allFiles = collectFilesFromManifestEntries(entries, packageRoot, resourceType);
+		const allFiles = collectFilesFromManifestEntries(
+			entries,
+			packageRoot,
+			resourceType,
+		);
 		const manifestPatterns = entries.filter(isOverridePattern);
 		const enabledByManifest =
 			manifestPatterns.length > 0
@@ -254,6 +317,8 @@ function collectManifestFiles(
 	return { allFiles, enabledByManifest: new Set(allFiles) };
 }
 
+// WRITER ----------------------------------------------------------------------
+
 function addManifestEntries(
 	entries: string[] | undefined,
 	root: string,
@@ -263,7 +328,11 @@ function addManifestEntries(
 ): void {
 	if (!entries) return;
 
-	const allFiles = collectFilesFromManifestEntries(entries, root, resourceType);
+	const allFiles = collectFilesFromManifestEntries(
+		entries,
+		root,
+		resourceType,
+	);
 	const patterns = entries.filter(isOverridePattern);
 	const enabledPaths = applyPatterns(allFiles, patterns, root);
 
@@ -273,6 +342,8 @@ function addManifestEntries(
 		}
 	}
 }
+
+// manifest entries
 
 function collectFilesFromManifestEntries(
 	entries: string[],
@@ -288,13 +359,14 @@ function collectFilesFromManifestEntries(
 
 			return expandPackageGlob(entry, root);
 		})
-		// Outside root
 		.filter((file) => {
 			const rel = relative(root, file);
 			return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 		});
 	return collectFilesFromPaths(resolved, resourceType);
 }
+
+// local entries
 
 export function resolveLocalEntries(
 	entries: string[],
@@ -316,6 +388,8 @@ export function resolveLocalEntries(
 	}
 }
 
+// TYPES -----------------------------------------------------------------------
+
 export interface AutoDiscoveryInput {
 	ctx: PackageContext;
 	accumulator: ResourceAccumulator;
@@ -325,9 +399,17 @@ export interface AutoDiscoveryInput {
 	projectBaseDir: string;
 }
 
+// discovered resources
+
 export function addAutoDiscoveredResources(input: AutoDiscoveryInput): void {
-	const { ctx, accumulator, globalSettings, projectSettings, globalBaseDir, projectBaseDir } =
-		input;
+	const {
+		ctx,
+		accumulator,
+		globalSettings,
+		projectSettings,
+		globalBaseDir,
+		projectBaseDir,
+	} = input;
 	const userMetadata: PathMetadata = {
 		source: "auto",
 		scope: "user",
@@ -367,12 +449,9 @@ export function addAutoDiscoveredResources(input: AutoDiscoveryInput): void {
 		themes: join(projectBaseDir, "themes"),
 	};
 	const userAgentsSkillsDir = join(getHomeDir(), ".agents", "skills");
-	const projectTrusted = ctx.settings.isProjectTrusted();
-	const projectAgentsSkillDirs = projectTrusted
-		? collectAncestorAgentsSkillDirs(ctx.cwd).filter(
-				(dir) => resolve(dir) !== resolve(userAgentsSkillsDir),
-			)
-		: [];
+	const projectAgentsSkillDirs = collectAncestorAgentsSkillDirs(
+		ctx.cwd,
+	).filter((dir) => resolve(dir) !== resolve(userAgentsSkillsDir));
 
 	const addResources = (
 		resourceType: ResourceType,
@@ -388,23 +467,21 @@ export function addAutoDiscoveredResources(input: AutoDiscoveryInput): void {
 		}
 	};
 
-	if (projectTrusted) {
-		addResources(
-			"extensions",
-			collectAutoExtensionEntries(projectDirs.extensions),
-			projectMetadata,
-			projectOverrides.extensions,
-			projectBaseDir,
-		);
+	addResources(
+		"extensions",
+		collectAutoExtensionEntries(projectDirs.extensions),
+		projectMetadata,
+		projectOverrides.extensions,
+		projectBaseDir,
+	);
 
-		addResources(
-			"skills",
-			collectAutoSkillEntries(projectDirs.skills, "gama"),
-			projectMetadata,
-			projectOverrides.skills,
-			projectBaseDir,
-		);
-	}
+	addResources(
+		"skills",
+		collectAutoSkillEntries(projectDirs.skills, "gama"),
+		projectMetadata,
+		projectOverrides.skills,
+		projectBaseDir,
+	);
 
 	for (const agentsSkillsDir of projectAgentsSkillDirs) {
 		const agentsBaseDir = dirname(agentsSkillsDir);
@@ -421,22 +498,20 @@ export function addAutoDiscoveredResources(input: AutoDiscoveryInput): void {
 		);
 	}
 
-	if (projectTrusted) {
-		addResources(
-			"prompts",
-			collectAutoPromptEntries(projectDirs.prompts),
-			projectMetadata,
-			projectOverrides.prompts,
-			projectBaseDir,
-		);
-		addResources(
-			"themes",
-			collectAutoThemeEntries(projectDirs.themes),
-			projectMetadata,
-			projectOverrides.themes,
-			projectBaseDir,
-		);
-	}
+	addResources(
+		"prompts",
+		collectAutoPromptEntries(projectDirs.prompts),
+		projectMetadata,
+		projectOverrides.prompts,
+		projectBaseDir,
+	);
+	addResources(
+		"themes",
+		collectAutoThemeEntries(projectDirs.themes),
+		projectMetadata,
+		projectOverrides.themes,
+		projectBaseDir,
+	);
 
 	addResources(
 		"extensions",

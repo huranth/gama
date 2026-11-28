@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// GIT -------------------------------------------------------------------------
+
+import {
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import type { GitSource } from "../../utils/git.ts";
 import { stripBom } from "../../utils/text.ts";
@@ -13,6 +21,8 @@ import {
 import { getGitDependencyInstallArgs, runNpmCommand } from "./npm.ts";
 import type { PackageContext, SourceScope } from "./types.ts";
 
+// REMOTES ---------------------------------------------------------------------
+
 export function runGitRemoteCommand(
 	ctx: PackageContext,
 	installedPath: string,
@@ -26,6 +36,8 @@ export function runGitRemoteCommand(
 		},
 	});
 }
+
+// upstream ref
 
 export async function getGitUpstreamRef(
 	ctx: PackageContext,
@@ -47,9 +59,12 @@ export async function getGitUpstreamRef(
 		const branch = trimmed.slice("origin/".length);
 		return branch ? `refs/heads/${branch}` : undefined;
 	} catch {
+		// no upstream
 		return undefined;
 	}
 }
+
+// git head
 
 export async function getRemoteGitHead(
 	ctx: PackageContext,
@@ -80,6 +95,8 @@ export async function getRemoteGitHead(
 	return match[1];
 }
 
+// LIFECYCLE -------------------------------------------------------------------
+
 export async function getLocalGitUpdateTarget(
 	ctx: PackageContext,
 	installedPath: string,
@@ -101,10 +118,14 @@ export async function getLocalGitUpdateTarget(
 		if (!branch) {
 			throw new Error("Missing upstream branch");
 		}
-		const head = await ctx.runCommandCapture("git", ["rev-parse", "@{upstream}"], {
-			cwd: installedPath,
-			timeoutMs: NETWORK_TIMEOUT_MS,
-		});
+		const head = await ctx.runCommandCapture(
+			"git",
+			["rev-parse", "@{upstream}"],
+			{
+				cwd: installedPath,
+				timeoutMs: NETWORK_TIMEOUT_MS,
+			},
+		);
 		return {
 			ref: "@{upstream}",
 			head,
@@ -117,22 +138,33 @@ export async function getLocalGitUpdateTarget(
 			],
 		};
 	} catch {
+		// fallback
 		await ctx
 			.runCommand("git", ["remote", "set-head", "origin", "-a"], {
 				cwd: installedPath,
 			})
-			.catch(() => {});
-		const head = await ctx.runCommandCapture("git", ["rev-parse", "origin/HEAD"], {
-			cwd: installedPath,
-			timeoutMs: NETWORK_TIMEOUT_MS,
-		});
-		const originHeadRef = await ctx
-			.runCommandCapture("git", ["symbolic-ref", "refs/remotes/origin/HEAD"], {
+			.catch(() => {}); // best effort
+		const head = await ctx.runCommandCapture(
+			"git",
+			["rev-parse", "origin/HEAD"],
+			{
 				cwd: installedPath,
 				timeoutMs: NETWORK_TIMEOUT_MS,
-			})
-			.catch(() => "");
-		const branch = originHeadRef.trim().replace(/^refs\/remotes\/origin\//, "");
+			},
+		);
+		const originHeadRef = await ctx
+			.runCommandCapture(
+				"git",
+				["symbolic-ref", "refs/remotes/origin/HEAD"],
+				{
+					cwd: installedPath,
+					timeoutMs: NETWORK_TIMEOUT_MS,
+				},
+			)
+			.catch(() => ""); // best effort
+		const branch = originHeadRef
+			.trim()
+			.replace(/^refs\/remotes\/origin\//, "");
 		if (branch) {
 			return {
 				ref: "origin/HEAD",
@@ -149,10 +181,18 @@ export async function getLocalGitUpdateTarget(
 		return {
 			ref: "origin/HEAD",
 			head,
-			fetchArgs: ["fetch", "--prune", "--no-tags", "origin", "+HEAD:refs/remotes/origin/HEAD"],
+			fetchArgs: [
+				"fetch",
+				"--prune",
+				"--no-tags",
+				"origin",
+				"+HEAD:refs/remotes/origin/HEAD",
+			],
 		};
 	}
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 export async function gitHasAvailableUpdate(
 	ctx: PackageContext,
@@ -163,23 +203,32 @@ export async function gitHasAvailableUpdate(
 	}
 
 	try {
-		const localHead = await ctx.runCommandCapture("git", ["rev-parse", "HEAD"], {
-			cwd: installedPath,
-			timeoutMs: NETWORK_TIMEOUT_MS,
-		});
+		const localHead = await ctx.runCommandCapture(
+			"git",
+			["rev-parse", "HEAD"],
+			{
+				cwd: installedPath,
+				timeoutMs: NETWORK_TIMEOUT_MS,
+			},
+		);
 		const remoteHead = await getRemoteGitHead(ctx, installedPath);
 		return localHead.trim() !== remoteHead.trim();
 	} catch {
+		// no update
 		return false;
 	}
 }
+
+// git dependencies
 
 export function hasMissingGitDependencies(targetDir: string): boolean {
 	const packageJsonPath = join(targetDir, "package.json");
 	if (!existsSync(packageJsonPath)) return false;
 
 	try {
-		const manifest = JSON.parse(stripBom(readFileSync(packageJsonPath, "utf-8"))) as {
+		const manifest = JSON.parse(
+			stripBom(readFileSync(packageJsonPath, "utf-8")),
+		) as {
 			dependencies?: unknown;
 		};
 		if (
@@ -193,21 +242,29 @@ export function hasMissingGitDependencies(targetDir: string): boolean {
 		const nodeModulesDir = resolve(targetDir, "node_modules");
 		return Object.keys(manifest.dependencies).some((name) => {
 			const dependencyPath = resolve(nodeModulesDir, name);
-			if (!dependencyPath.startsWith(`${nodeModulesDir}${sep}`)) return false;
+			if (!dependencyPath.startsWith(`${nodeModulesDir}${sep}`))
+				return false;
 			return !existsSync(dependencyPath);
 		});
 	} catch {
+		// bad data
 		return false;
 	}
 }
+
+// git dependencies
 
 export async function repairMissingGitDependencies(
 	ctx: PackageContext,
 	targetDir: string,
 ): Promise<void> {
 	if (!hasMissingGitDependencies(targetDir)) return;
-	await runNpmCommand(ctx, getGitDependencyInstallArgs(ctx), { cwd: targetDir });
+	await runNpmCommand(ctx, getGitDependencyInstallArgs(ctx), {
+		cwd: targetDir,
+	});
 }
+
+// git dependencies
 
 export async function cleanAndInstallGitDependencies(
 	ctx: PackageContext,
@@ -217,16 +274,20 @@ export async function cleanAndInstallGitDependencies(
 	try {
 		await ctx.runCommand("git", ["clean", "-fdx"], { cwd: targetDir });
 	} catch (error) {
-		await repairMissingGitDependencies(ctx, targetDir).catch(() => {});
+		await repairMissingGitDependencies(ctx, targetDir).catch(() => {}); // best effort
 		throw error;
 	}
 
 	const packageJsonPath = join(targetDir, "package.json");
 	if (existsSync(packageJsonPath)) {
-		await runNpmCommand(ctx, getGitDependencyInstallArgs(ctx), { cwd: targetDir });
+		await runNpmCommand(ctx, getGitDependencyInstallArgs(ctx), {
+			cwd: targetDir,
+		});
 	}
 	rmSync(markerPath, { force: true });
 }
+
+// git ref
 
 export async function ensureGitRef(
 	ctx: PackageContext,
@@ -241,10 +302,14 @@ export async function ensureGitRef(
 		timeoutMs: NETWORK_TIMEOUT_MS,
 	});
 	const commitRef = `${ref}^{commit}`;
-	const targetHead = await ctx.runCommandCapture("git", ["rev-parse", commitRef], {
-		cwd: targetDir,
-		timeoutMs: NETWORK_TIMEOUT_MS,
-	});
+	const targetHead = await ctx.runCommandCapture(
+		"git",
+		["rev-parse", commitRef],
+		{
+			cwd: targetDir,
+			timeoutMs: NETWORK_TIMEOUT_MS,
+		},
+	);
 	const markerPath = gitUpdateMarkerPath(targetDir);
 	if (localHead.trim() === targetHead.trim()) {
 		if (existsSync(markerPath)) {
@@ -256,9 +321,33 @@ export async function ensureGitRef(
 	}
 
 	writeFileSync(markerPath, "", "utf-8");
-	await ctx.runCommand("git", ["reset", "--hard", commitRef], { cwd: targetDir });
+	await ctx.runCommand("git", ["reset", "--hard", commitRef], {
+		cwd: targetDir,
+	});
 	await cleanAndInstallGitDependencies(ctx, targetDir, markerPath);
 }
+
+// existing checkout
+
+async function syncGitCheckout(
+	ctx: PackageContext,
+	targetDir: string,
+	source: GitSource,
+): Promise<void> {
+	if (source.ref) {
+		await ensureGitRef(
+			ctx,
+			targetDir,
+			["fetch", "origin", source.ref],
+			"FETCH_HEAD",
+		);
+		return;
+	}
+	const target = await getLocalGitUpdateTarget(ctx, targetDir);
+	await ensureGitRef(ctx, targetDir, target.fetchArgs, target.ref);
+}
+
+// install git
 
 export async function installGit(
 	ctx: PackageContext,
@@ -267,12 +356,7 @@ export async function installGit(
 ): Promise<void> {
 	const targetDir = getGitInstallPath(ctx, source, scope);
 	if (existsSync(targetDir)) {
-		if (source.ref) {
-			await ensureGitRef(ctx, targetDir, ["fetch", "origin", source.ref], "FETCH_HEAD");
-			return;
-		}
-		const target = await getLocalGitUpdateTarget(ctx, targetDir);
-		await ensureGitRef(ctx, targetDir, target.fetchArgs, target.ref);
+		await syncGitCheckout(ctx, targetDir, source);
 		return;
 	}
 	const gitRoot = getGitRoot(ctx, scope);
@@ -285,11 +369,15 @@ export async function installGit(
 	try {
 		await ctx.runCommand("git", ["clone", source.repo, targetDir]);
 		if (source.ref) {
-			await ctx.runCommand("git", ["checkout", source.ref], { cwd: targetDir });
+			await ctx.runCommand("git", ["checkout", source.ref], {
+				cwd: targetDir,
+			});
 		}
 		const packageJsonPath = join(targetDir, "package.json");
 		if (existsSync(packageJsonPath)) {
-			await runNpmCommand(ctx, getGitDependencyInstallArgs(ctx), { cwd: targetDir });
+			await runNpmCommand(ctx, getGitDependencyInstallArgs(ctx), {
+				cwd: targetDir,
+			});
 		}
 	} catch (error) {
 		rmSync(targetDir, { recursive: true, force: true });
@@ -297,6 +385,8 @@ export async function installGit(
 		throw error;
 	}
 }
+
+// WRITER ----------------------------------------------------------------------
 
 export async function updateGit(
 	ctx: PackageContext,
@@ -309,14 +399,10 @@ export async function updateGit(
 		return;
 	}
 
-	if (source.ref) {
-		await ensureGitRef(ctx, targetDir, ["fetch", "origin", source.ref], "FETCH_HEAD");
-		return;
-	}
-
-	const target = await getLocalGitUpdateTarget(ctx, targetDir);
-	await ensureGitRef(ctx, targetDir, target.fetchArgs, target.ref);
+	await syncGitCheckout(ctx, targetDir, source);
 }
+
+// remove git
 
 export async function removeGit(
 	ctx: PackageContext,
@@ -329,6 +415,8 @@ export async function removeGit(
 	pruneEmptyGitParents(targetDir, getGitRoot(ctx, scope));
 }
 
+// git source
+
 export async function refreshTemporaryGitSource(
 	ctx: PackageContext,
 	source: GitSource,
@@ -338,8 +426,15 @@ export async function refreshTemporaryGitSource(
 		return;
 	}
 	try {
-		await ctx.withProgress("pull", sourceStr, `Refreshing ${sourceStr}...`, async () => {
-			await updateGit(ctx, source, "temporary");
-		});
-	} catch {}
+		await ctx.withProgress(
+			"pull",
+			sourceStr,
+			`Refreshing ${sourceStr}...`,
+			async () => {
+				await updateGit(ctx, source, "temporary");
+			},
+		);
+	} catch {
+		// best effort
+	}
 }

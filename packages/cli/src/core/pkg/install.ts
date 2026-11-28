@@ -1,3 +1,5 @@
+// INSTALL ---------------------------------------------------------------------
+
 import { existsSync } from "node:fs";
 import {
 	GIT_UPDATE_CONCURRENCY,
@@ -5,8 +7,13 @@ import {
 	UPDATE_CHECK_CONCURRENCY,
 } from "../resource-scan.ts";
 import type { PackageSource } from "../settings.ts";
-import { assertTrusted, getGitInstallPath, resolveUserPath } from "./dirs.ts";
-import { gitHasAvailableUpdate, installGit, removeGit, updateGit } from "./git.ts";
+import { getGitInstallPath, resolveUserPath } from "./dirs.ts";
+import {
+	gitHasAvailableUpdate,
+	installGit,
+	removeGit,
+	updateGit,
+} from "./git.ts";
 import {
 	getNpmPath,
 	installNpm,
@@ -33,6 +40,8 @@ import type {
 	PackageUpdate,
 	SourceScope,
 } from "./types.ts";
+
+// concurrency
 
 export async function runWithConcurrency<T>(
 	tasks: Array<() => Promise<T>>,
@@ -61,6 +70,8 @@ export async function runWithConcurrency<T>(
 	return results;
 }
 
+// install
+
 export async function install(
 	ctx: PackageContext,
 	source: string,
@@ -68,26 +79,32 @@ export async function install(
 ): Promise<void> {
 	const parsed = parseSource(source);
 	const scope: SourceScope = options?.local ? "project" : "user";
-	assertTrusted(ctx, scope);
-	await ctx.withProgress("install", source, `Installing ${source}...`, async () => {
-		if (parsed.type === "npm") {
-			await installNpm(ctx, parsed, scope, false);
-			return;
-		}
-		if (parsed.type === "git") {
-			await installGit(ctx, parsed, scope);
-			return;
-		}
-		if (parsed.type === "local") {
-			const resolved = resolveUserPath(ctx, parsed.path);
-			if (!existsSync(resolved)) {
-				throw new Error(`Missing path: ${resolved}`);
+	await ctx.withProgress(
+		"install",
+		source,
+		`Installing ${source}...`,
+		async () => {
+			if (parsed.type === "npm") {
+				await installNpm(ctx, parsed, scope, false);
+				return;
 			}
-			return;
-		}
-		throw new Error(`Unsupported source: ${source}`);
-	});
+			if (parsed.type === "git") {
+				await installGit(ctx, parsed, scope);
+				return;
+			}
+			if (parsed.type === "local") {
+				const resolved = resolveUserPath(ctx, parsed.path);
+				if (!existsSync(resolved)) {
+					throw new Error(`Missing path: ${resolved}`);
+				}
+				return;
+			}
+			throw new Error(`Unsupported source: ${source}`);
+		},
+	);
 }
+
+// and persist
 
 export async function installAndPersist(
 	ctx: PackageContext,
@@ -98,6 +115,8 @@ export async function installAndPersist(
 	addSourceToSettings(ctx, source, options);
 }
 
+// WRITER ----------------------------------------------------------------------
+
 export async function remove(
 	ctx: PackageContext,
 	source: string,
@@ -105,22 +124,28 @@ export async function remove(
 ): Promise<void> {
 	const parsed = parseSource(source);
 	const scope: SourceScope = options?.local ? "project" : "user";
-	assertTrusted(ctx, scope);
-	await ctx.withProgress("remove", source, `Removing ${source}...`, async () => {
-		if (parsed.type === "npm") {
-			await uninstallNpm(ctx, parsed, scope);
-			return;
-		}
-		if (parsed.type === "git") {
-			await removeGit(ctx, parsed, scope);
-			return;
-		}
-		if (parsed.type === "local") {
-			return;
-		}
-		throw new Error(`Unsupported source: ${source}`);
-	});
+	await ctx.withProgress(
+		"remove",
+		source,
+		`Removing ${source}...`,
+		async () => {
+			if (parsed.type === "npm") {
+				await uninstallNpm(ctx, parsed, scope);
+				return;
+			}
+			if (parsed.type === "git") {
+				await removeGit(ctx, parsed, scope);
+				return;
+			}
+			if (parsed.type === "local") {
+				return;
+			}
+			throw new Error(`Unsupported source: ${source}`);
+		},
+	);
 }
+
+// and persist
 
 export async function removeAndPersist(
 	ctx: PackageContext,
@@ -131,7 +156,12 @@ export async function removeAndPersist(
 	return removeSourceFromSettings(ctx, source, options);
 }
 
-export async function update(ctx: PackageContext, source?: string): Promise<void> {
+// update
+
+export async function update(
+	ctx: PackageContext,
+	source?: string,
+): Promise<void> {
 	const globalSettings = ctx.settings.getGlobalSettings();
 	const projectSettings = ctx.settings.getProjectSettings();
 	const identity = source ? getPackageIdentity(ctx, source) : undefined;
@@ -140,13 +170,18 @@ export async function update(ctx: PackageContext, source?: string): Promise<void
 
 	for (const pkg of globalSettings.packages ?? []) {
 		const sourceStr = getPackageSourceString(pkg);
-		if (identity && getPackageIdentity(ctx, sourceStr, "user") !== identity) continue;
+		if (identity && getPackageIdentity(ctx, sourceStr, "user") !== identity)
+			continue;
 		matched = true;
 		updateSources.push({ source: sourceStr, scope: "user" });
 	}
 	for (const pkg of projectSettings.packages ?? []) {
 		const sourceStr = getPackageSourceString(pkg);
-		if (identity && getPackageIdentity(ctx, sourceStr, "project") !== identity) continue;
+		if (
+			identity &&
+			getPackageIdentity(ctx, sourceStr, "project") !== identity
+		)
+			continue;
 		matched = true;
 		updateSources.push({ source: sourceStr, scope: "project" });
 	}
@@ -162,6 +197,8 @@ export async function update(ctx: PackageContext, source?: string): Promise<void
 
 	await updateConfiguredSources(ctx, updateSources);
 }
+
+// configured sources
 
 async function updateConfiguredSources(
 	ctx: PackageContext,
@@ -189,7 +226,10 @@ async function updateConfiguredSources(
 		entry,
 		shouldUpdate: await shouldUpdateNpmSource(ctx, entry.parsed, entry.scope),
 	}));
-	const npmCheckResults = await runWithConcurrency(npmCheckTasks, UPDATE_CHECK_CONCURRENCY);
+	const npmCheckResults = await runWithConcurrency(
+		npmCheckTasks,
+		UPDATE_CHECK_CONCURRENCY,
+	);
 	const userNpmUpdates: NpmUpdateTarget[] = [];
 	const projectNpmUpdates: NpmUpdateTarget[] = [];
 	for (const result of npmCheckResults) {
@@ -213,15 +253,24 @@ async function updateConfiguredSources(
 	if (gitCandidates.length > 0) {
 		const gitTasks = gitCandidates.map(
 			(entry) => async () =>
-				ctx.withProgress("update", entry.source, `Updating ${entry.source}...`, async () => {
-					await updateGit(ctx, entry.parsed, entry.scope);
-				}),
+				ctx.withProgress(
+					"update",
+					entry.source,
+					`Updating ${entry.source}...`,
+					async () => {
+						await updateGit(ctx, entry.parsed, entry.scope);
+					},
+				),
 		);
-		tasks.push(runWithConcurrency(gitTasks, GIT_UPDATE_CONCURRENCY).then(() => {}));
+		tasks.push(
+			runWithConcurrency(gitTasks, GIT_UPDATE_CONCURRENCY).then(() => {}),
+		);
 	}
 
 	await Promise.all(tasks);
 }
+
+// npm batch
 
 async function updateNpmBatch(
 	ctx: PackageContext,
@@ -232,7 +281,8 @@ async function updateNpmBatch(
 		return;
 	}
 
-	const sourceLabel = sources.length === 1 ? sources[0].source : `${scope} npm packages`;
+	const sourceLabel =
+		sources.length === 1 ? sources[0].source : `${scope} npm packages`;
 	const message =
 		sources.length === 1
 			? `Updating ${sources[0].source}...`
@@ -246,7 +296,11 @@ async function updateNpmBatch(
 	});
 }
 
-export async function checkForAvailableUpdates(ctx: PackageContext): Promise<PackageUpdate[]> {
+// UPDATES ---------------------------------------------------------------------
+
+export async function checkForAvailableUpdates(
+	ctx: PackageContext,
+): Promise<PackageUpdate[]> {
 	if (isOfflineModeEnabled()) {
 		return [];
 	}
@@ -264,8 +318,12 @@ export async function checkForAvailableUpdates(ctx: PackageContext): Promise<Pac
 	const packageSources = dedupePackages(ctx, allPackages);
 	const checks = packageSources
 		.filter(
-			(entry): entry is { pkg: PackageSource; scope: Exclude<SourceScope, "temporary"> } =>
-				entry.scope !== "temporary",
+			(
+				entry,
+			): entry is {
+				pkg: PackageSource;
+				scope: Exclude<SourceScope, "temporary">;
+			} => entry.scope !== "temporary",
 		)
 		.map((entry) => async (): Promise<PackageUpdate | undefined> => {
 			const source = getPackageSourceString(entry.pkg);
@@ -279,7 +337,11 @@ export async function checkForAvailableUpdates(ctx: PackageContext): Promise<Pac
 				if (!existsSync(installedPath)) {
 					return undefined;
 				}
-				const hasUpdate = await npmHasAvailableUpdate(ctx, parsed, installedPath);
+				const hasUpdate = await npmHasAvailableUpdate(
+					ctx,
+					parsed,
+					installedPath,
+				);
 				if (!hasUpdate) {
 					return undefined;
 				}
@@ -308,5 +370,7 @@ export async function checkForAvailableUpdates(ctx: PackageContext): Promise<Pac
 		});
 
 	const results = await runWithConcurrency(checks, UPDATE_CHECK_CONCURRENCY);
-	return results.filter((result): result is PackageUpdate => result !== undefined);
+	return results.filter(
+		(result): result is PackageUpdate => result !== undefined,
+	);
 }

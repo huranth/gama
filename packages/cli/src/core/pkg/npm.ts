@@ -1,14 +1,27 @@
+// NPM -------------------------------------------------------------------------
+
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { gt, maxSatisfying, rcompare, satisfies } from "semver";
+import { BRAND } from "../../config.ts";
 import { writeFileAtomicSync } from "../../utils/atomic-write.ts";
 import { markPathIgnoredByCloudSync } from "../../utils/paths.ts";
 import { stripBom } from "../../utils/text.ts";
 import { isOfflineModeEnabled, NETWORK_TIMEOUT_MS } from "../resource-scan.ts";
 import { ensureGitIgnore, getManagedNpmPath, getNpmRoot } from "./dirs.ts";
-import type { InstalledSourceScope, NpmSource, PackageContext, SourceScope } from "./types.ts";
+import type {
+	InstalledSourceScope,
+	NpmSource,
+	PackageContext,
+	SourceScope,
+} from "./types.ts";
 
-export function getNpmCommand(ctx: PackageContext): { command: string; args: string[] } {
+// COMMANDS --------------------------------------------------------------------
+
+export function getNpmCommand(ctx: PackageContext): {
+	command: string;
+	args: string[];
+} {
 	const configuredCommand = ctx.settings.getNpmCommand();
 	if (!configuredCommand || configuredCommand.length === 0) {
 		return { command: "npm", args: [] };
@@ -20,6 +33,8 @@ export function getNpmCommand(ctx: PackageContext): { command: string; args: str
 	return { command, args };
 }
 
+// manager name
+
 export function getPackageManagerName(ctx: PackageContext): string {
 	const npmCommand = getNpmCommand(ctx);
 	const normalizeCommandName = (command: string): string =>
@@ -29,7 +44,9 @@ export function getPackageManagerName(ctx: PackageContext): string {
 	const separatorIndex = npmCommand.args.lastIndexOf("--");
 	if (separatorIndex >= 0) {
 		const wrappedCommand = npmCommand.args[separatorIndex + 1];
-		return wrappedCommand ? normalizeCommandName(wrappedCommand) : directCommand;
+		return wrappedCommand
+			? normalizeCommandName(wrappedCommand)
+			: directCommand;
 	}
 	if (supportedPackageManagers.has(directCommand)) return directCommand;
 
@@ -41,10 +58,14 @@ export function getPackageManagerName(ctx: PackageContext): string {
 		),
 	];
 	if (wrappedPackageManagers.length > 1) {
-		throw new Error(`Ambiguous command: ${wrappedPackageManagers.join(", ")}`);
+		throw new Error(
+			`Ambiguous command: ${wrappedPackageManagers.join(", ")}`,
+		);
 	}
 	return wrappedPackageManagers[0] ?? directCommand;
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 export async function runNpmCommand(
 	ctx: PackageContext,
@@ -52,13 +73,21 @@ export async function runNpmCommand(
 	options?: { cwd?: string },
 ): Promise<void> {
 	const npmCommand = getNpmCommand(ctx);
-	await ctx.runCommand(npmCommand.command, [...npmCommand.args, ...args], options);
+	await ctx.runCommand(
+		npmCommand.command,
+		[...npmCommand.args, ...args],
+		options,
+	);
 }
+
+// command sync
 
 export function runNpmCommandSync(ctx: PackageContext, args: string[]): string {
 	const npmCommand = getNpmCommand(ctx);
 	return ctx.runCommandSync(npmCommand.command, [...npmCommand.args, ...args]);
 }
+
+// install args
 
 export function getNpmInstallArgs(
 	ctx: PackageContext,
@@ -83,6 +112,8 @@ export function getNpmInstallArgs(
 	return ["install", ...specs, "--prefix", installRoot, "--legacy-peer-deps"];
 }
 
+// install args
+
 export function getGitDependencyInstallArgs(ctx: PackageContext): string[] {
 	switch (getPackageManagerName(ctx)) {
 		case "bun":
@@ -97,11 +128,18 @@ export function getGitDependencyInstallArgs(ctx: PackageContext): string[] {
 				"--config.strict-dep-builds=false",
 			];
 		case "npm":
-			return ["install", "--omit=dev", "--legacy-peer-deps", "--ignore-scripts"];
+			return [
+				"install",
+				"--omit=dev",
+				"--legacy-peer-deps",
+				"--ignore-scripts",
+			];
 		default:
 			return ["install", "--ignore-scripts"];
 	}
 }
+
+// READER ----------------------------------------------------------------------
 
 export function ensureNpmProject(installRoot: string): void {
 	if (!existsSync(installRoot)) {
@@ -111,10 +149,12 @@ export function ensureNpmProject(installRoot: string): void {
 	ensureGitIgnore(installRoot);
 	const packageJsonPath = join(installRoot, "package.json");
 	if (!existsSync(packageJsonPath)) {
-		const pkgJson = { name: "gama-extensions", private: true };
+		const pkgJson = { name: `${BRAND.slug}-extensions`, private: true };
 		writeFileAtomicSync(packageJsonPath, JSON.stringify(pkgJson, null, 2));
 	}
 }
+
+// install npm
 
 export async function installNpm(
 	ctx: PackageContext,
@@ -127,6 +167,8 @@ export async function installNpm(
 	await runNpmCommand(ctx, getNpmInstallArgs(ctx, [source.spec], installRoot));
 }
 
+// uninstall npm
+
 export async function uninstallNpm(
 	ctx: PackageContext,
 	source: NpmSource,
@@ -138,7 +180,12 @@ export async function uninstallNpm(
 	}
 	const packageManagerName = getPackageManagerName(ctx);
 	if (packageManagerName === "bun") {
-		await runNpmCommand(ctx, ["uninstall", source.name, "--cwd", installRoot]);
+		await runNpmCommand(ctx, [
+			"uninstall",
+			source.name,
+			"--cwd",
+			installRoot,
+		]);
 		return;
 	}
 	const args = ["uninstall", source.name, "--prefix", installRoot];
@@ -147,6 +194,8 @@ export async function uninstallNpm(
 	}
 	await runNpmCommand(ctx, args);
 }
+
+// npm batch
 
 export async function installNpmBatch(
 	ctx: PackageContext,
@@ -158,7 +207,11 @@ export async function installNpmBatch(
 	await runNpmCommand(ctx, getNpmInstallArgs(ctx, specs, installRoot));
 }
 
-export function getInstalledNpmVersion(installedPath: string): string | undefined {
+// VERSIONS --------------------------------------------------------------------
+
+export function getInstalledNpmVersion(
+	installedPath: string,
+): string | undefined {
 	const packageJsonPath = join(installedPath, "package.json");
 	if (!existsSync(packageJsonPath)) return undefined;
 	try {
@@ -166,9 +219,12 @@ export function getInstalledNpmVersion(installedPath: string): string | undefine
 		const pkg = JSON.parse(stripBom(content)) as { version?: string };
 		return pkg.version;
 	} catch {
+		// bad data
 		return undefined;
 	}
 }
+
+// matches range
 
 export async function installedNpmMatchesRange(
 	source: NpmSource,
@@ -180,6 +236,8 @@ export async function installedNpmMatchesRange(
 	}
 	return source.range ? satisfies(installedVersion, source.range) : true;
 }
+
+// npm root
 
 export function getGlobalNpmRoot(ctx: PackageContext): string {
 	const npmCommand = getNpmCommand(ctx);
@@ -201,6 +259,8 @@ export function getGlobalNpmRoot(ctx: PackageContext): string {
 	return root;
 }
 
+// package path
+
 export function getPnpmGlobalPackagePath(
 	ctx: PackageContext,
 	packageName: string,
@@ -209,7 +269,13 @@ export function getPnpmGlobalPackagePath(
 		return undefined;
 	}
 
-	const output = runNpmCommandSync(ctx, ["list", "-g", "--depth", "0", "--json"]);
+	const output = runNpmCommandSync(ctx, [
+		"list",
+		"-g",
+		"--depth",
+		"0",
+		"--json",
+	]);
 	const entries = JSON.parse(output) as Array<{
 		dependencies?: Record<string, { path?: string }>;
 	}>;
@@ -220,15 +286,30 @@ export function getPnpmGlobalPackagePath(
 	return undefined;
 }
 
-export function getLegacyGlobalNpmPath(ctx: PackageContext, source: NpmSource): string | undefined {
+// npm path
+
+export function getLegacyGlobalNpmPath(
+	ctx: PackageContext,
+	source: NpmSource,
+): string | undefined {
 	try {
-		return getPnpmGlobalPackagePath(ctx, source.name) ?? join(getGlobalNpmRoot(ctx), source.name);
+		return (
+			getPnpmGlobalPackagePath(ctx, source.name) ??
+			join(getGlobalNpmRoot(ctx), source.name)
+		);
 	} catch {
+		// no path
 		return undefined;
 	}
 }
 
-export function getNpmPath(ctx: PackageContext, source: NpmSource, scope: SourceScope): string {
+// PATHS -----------------------------------------------------------------------
+
+export function getNpmPath(
+	ctx: PackageContext,
+	source: NpmSource,
+	scope: SourceScope,
+): string {
 	const managedPath = getManagedNpmPath(ctx, source, scope);
 	if (scope !== "user" || existsSync(managedPath)) {
 		return managedPath;
@@ -236,6 +317,8 @@ export function getNpmPath(ctx: PackageContext, source: NpmSource, scope: Source
 	const legacyPath = getLegacyGlobalNpmPath(ctx, source);
 	return legacyPath && existsSync(legacyPath) ? legacyPath : managedPath;
 }
+
+// npm version
 
 export async function getLatestNpmVersion(
 	ctx: PackageContext,
@@ -256,13 +339,18 @@ export async function getLatestNpmVersion(
 	}
 	if (Array.isArray(parsed)) {
 		const versions = parsed.filter(
-			(value): value is string => typeof value === "string" && value.length > 0,
+			(value): value is string =>
+				typeof value === "string" && value.length > 0,
 		);
-		const latest = range ? maxSatisfying(versions, range) : [...versions].sort(rcompare)[0];
+		const latest = range
+			? maxSatisfying(versions, range)
+			: [...versions].sort(rcompare)[0];
 		if (latest) return latest;
 	}
 	throw new Error("Invalid npm response");
 }
+
+// available update
 
 export async function npmHasAvailableUpdate(
 	ctx: PackageContext,
@@ -286,9 +374,12 @@ export async function npmHasAvailableUpdate(
 		);
 		return gt(targetVersion, installedVersion);
 	} catch {
+		// no update
 		return false;
 	}
 }
+
+// npm source
 
 export async function shouldUpdateNpmSource(
 	ctx: PackageContext,
@@ -311,6 +402,7 @@ export async function shouldUpdateNpmSource(
 		);
 		return gt(targetVersion, installedVersion);
 	} catch {
+		// retry install
 		return true;
 	}
 }

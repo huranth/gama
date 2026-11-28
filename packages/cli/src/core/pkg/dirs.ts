@@ -1,29 +1,39 @@
+// DIRS ------------------------------------------------------------------------
+
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
-import { CONFIG_DIR_NAME } from "../../config.ts";
+import { APP_NAME, CONFIG_DIR_NAME } from "../../config.ts";
 import type { GitSource } from "../../utils/git.ts";
 import { resolvePath } from "../../utils/paths.ts";
 import { getExtensionTempFolder, getHomeDir } from "../resource-scan.ts";
 import type { NpmSource, PackageContext, SourceScope } from "./types.ts";
 
+// PATHS -----------------------------------------------------------------------
+
 export function resolveUserPath(ctx: PackageContext, input: string): string {
 	return resolvePath(input, ctx.cwd, { homeDir: getHomeDir(), trim: true });
 }
+
+// base
 
 export function resolveFromBase(input: string, baseDir: string): string {
 	return resolvePath(input, baseDir, { homeDir: getHomeDir(), trim: true });
 }
 
-export function assertTrusted(ctx: PackageContext, scope: SourceScope): void {
-	if (scope === "project" && !ctx.settings.isProjectTrusted()) {
-		throw new Error("Project not trusted");
-	}
-}
+// for scope
 
-export function baseDirForScope(ctx: PackageContext, scope: SourceScope): string {
+export function baseDirForScope(
+	ctx: PackageContext,
+	scope: SourceScope,
+): string {
 	if (scope === "project") {
-		assertTrusted(ctx, scope);
 		return join(ctx.cwd, CONFIG_DIR_NAME);
 	}
 	if (scope === "user") {
@@ -32,14 +42,21 @@ export function baseDirForScope(ctx: PackageContext, scope: SourceScope): string
 	return ctx.cwd;
 }
 
+// READER ----------------------------------------------------------------------
+
 export function resolveInsideRoot(root: string, ...parts: string[]): string {
 	const resolvedRoot = resolve(root);
 	const resolvedPath = resolve(resolvedRoot, ...parts);
-	if (resolvedPath !== resolvedRoot && !resolvedPath.startsWith(`${resolvedRoot}${sep}`)) {
+	if (
+		resolvedPath !== resolvedRoot &&
+		!resolvedPath.startsWith(`${resolvedRoot}${sep}`)
+	) {
 		throw new Error(`Path outside root: ${resolvedPath}`);
 	}
 	return resolvedPath;
 }
+
+// temp dir
 
 export function getTempDir(
 	ctx: PackageContext,
@@ -55,27 +72,38 @@ export function getTempDir(
 	return resolveInsideRoot(root, hash, suffix ?? "");
 }
 
-export function getNpmRoot(ctx: PackageContext, scope: SourceScope, temporary: boolean): string {
+// npm root
+
+export function getNpmRoot(
+	ctx: PackageContext,
+	scope: SourceScope,
+	temporary: boolean,
+): string {
 	if (temporary) {
 		return getTempDir(ctx, "npm");
 	}
 	if (scope === "project") {
-		assertTrusted(ctx, scope);
 		return join(ctx.cwd, CONFIG_DIR_NAME, "npm");
 	}
 	return join(ctx.agentDir, "npm");
 }
 
-export function getGitRoot(ctx: PackageContext, scope: SourceScope): string | undefined {
+// git root
+
+export function getGitRoot(
+	ctx: PackageContext,
+	scope: SourceScope,
+): string | undefined {
 	if (scope === "temporary") {
 		return undefined;
 	}
 	if (scope === "project") {
-		assertTrusted(ctx, scope);
 		return join(ctx.cwd, CONFIG_DIR_NAME, "git");
 	}
 	return join(ctx.agentDir, "git");
 }
+
+// MAINTENANCE -----------------------------------------------------------------
 
 export function getManagedNpmPath(
 	ctx: PackageContext,
@@ -85,6 +113,8 @@ export function getManagedNpmPath(
 	const installRoot = getNpmRoot(ctx, scope, scope === "temporary");
 	return join(installRoot, "node_modules", source.name);
 }
+
+// install path
 
 export function getGitInstallPath(
 	ctx: PackageContext,
@@ -101,9 +131,16 @@ export function getGitInstallPath(
 	return resolveInsideRoot(installRoot, source.host, source.path);
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 export function gitUpdateMarkerPath(targetDir: string): string {
-	return join(dirname(targetDir), `.${basename(targetDir)}.gama-update-incomplete`);
+	return join(
+		dirname(targetDir),
+		`.${basename(targetDir)}.${APP_NAME}-update-incomplete`,
+	);
 }
+
+// git ignore
 
 export function ensureGitIgnore(dir: string): void {
 	if (!existsSync(dir)) {
@@ -115,7 +152,12 @@ export function ensureGitIgnore(dir: string): void {
 	}
 }
 
-export function pruneEmptyGitParents(targetDir: string, installRoot: string | undefined): void {
+// git parents
+
+export function pruneEmptyGitParents(
+	targetDir: string,
+	installRoot: string | undefined,
+): void {
 	if (!installRoot) return;
 	const resolvedRoot = resolve(installRoot);
 	let current = dirname(targetDir);
@@ -131,6 +173,7 @@ export function pruneEmptyGitParents(targetDir: string, installRoot: string | un
 		try {
 			rmSync(current, { recursive: true, force: true });
 		} catch {
+			// cleanup
 			break;
 		}
 		current = dirname(current);

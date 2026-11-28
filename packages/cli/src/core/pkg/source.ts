@@ -1,3 +1,5 @@
+// SOURCE ----------------------------------------------------------------------
+
 import { existsSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { CONFIG_DIR_NAME } from "../../config.ts";
@@ -14,7 +16,12 @@ import {
 	RESOURCE_TYPES,
 } from "../resource-scan.ts";
 import type { PackageSource } from "../settings.ts";
-import { baseDirForScope, getGitInstallPath, resolveFromBase, resolveUserPath } from "./dirs.ts";
+import {
+	baseDirForScope,
+	getGitInstallPath,
+	resolveFromBase,
+	resolveUserPath,
+} from "./dirs.ts";
 import { installGit, refreshTemporaryGitSource } from "./git.ts";
 import { getNpmPath, installedNpmMatchesRange, installNpm } from "./npm.ts";
 import type {
@@ -39,6 +46,8 @@ import {
 	toResolvedPaths,
 } from "./walk.ts";
 
+// PARSING ---------------------------------------------------------------------
+
 export function parseNpmSpec(spec: string): { name: string; version?: string } {
 	const match = spec.match(/^(@?[^@]+(?:\/[^@]+)?)(?:@(.+))?$/);
 	if (!match) {
@@ -48,6 +57,8 @@ export function parseNpmSpec(spec: string): { name: string; version?: string } {
 	const version = match[2];
 	return { name, version };
 }
+
+// parse source
 
 export function parseSource(source: string): ParsedSource {
 	if (source.startsWith("npm:")) {
@@ -75,11 +86,18 @@ export function parseSource(source: string): ParsedSource {
 	return { type: "local", path: source };
 }
 
+// READER ----------------------------------------------------------------------
+
 export function getPackageSourceString(pkg: PackageSource): string {
 	return typeof pkg === "string" ? pkg : pkg.source;
 }
 
-export function getSourceMatchKeyForInput(ctx: PackageContext, source: string): string {
+// for input
+
+export function getSourceMatchKeyForInput(
+	ctx: PackageContext,
+	source: string,
+): string {
 	const parsed = parseSource(source);
 	if (parsed.type === "npm") {
 		return `npm:${parsed.name}`;
@@ -89,6 +107,8 @@ export function getSourceMatchKeyForInput(ctx: PackageContext, source: string): 
 	}
 	return `local:${resolveUserPath(ctx, parsed.path)}`;
 }
+
+// for settings
 
 export function getSourceMatchKeyForSettings(
 	ctx: PackageContext,
@@ -106,6 +126,8 @@ export function getSourceMatchKeyForSettings(
 	return `local:${resolveFromBase(parsed.path, baseDir)}`;
 }
 
+// package identity
+
 export function getPackageIdentity(
 	ctx: PackageContext,
 	source: string,
@@ -117,17 +139,25 @@ export function getPackageIdentity(
 	return getSourceMatchKeyForInput(ctx, source);
 }
 
+// sources match
+
 export function packageSourcesMatch(
 	ctx: PackageContext,
 	existing: PackageSource,
 	inputSource: string,
 	scope: SourceScope,
 ): boolean {
-	const left = getSourceMatchKeyForSettings(ctx, getPackageSourceString(existing), scope);
+	const left = getSourceMatchKeyForSettings(
+		ctx,
+		getPackageSourceString(existing),
+		scope,
+	);
 	const right = getSourceMatchKeyForInput(ctx, inputSource);
 
 	return left === right;
 }
+
+// for settings
 
 export function normalizePackageSourceForSettings(
 	ctx: PackageContext,
@@ -144,6 +174,8 @@ export function normalizePackageSourceForSettings(
 	return rel || ".";
 }
 
+// SETTINGS --------------------------------------------------------------------
+
 export function dedupePackages(
 	ctx: PackageContext,
 	packages: Array<{ pkg: PackageSource; scope: SourceScope }>,
@@ -151,7 +183,11 @@ export function dedupePackages(
 	const result: Array<{ pkg: PackageSource; scope: SourceScope }> = [];
 	const seen = new Map<string, number>();
 	for (const entry of packages) {
-		const identity = getPackageIdentity(ctx, getPackageSourceString(entry.pkg), entry.scope);
+		const identity = getPackageIdentity(
+			ctx,
+			getPackageSourceString(entry.pkg),
+			entry.scope,
+		);
 		const index = seen.get(identity);
 		if (index === undefined) {
 			seen.set(identity, result.length);
@@ -160,7 +196,10 @@ export function dedupePackages(
 		}
 		const existing = result[index];
 		if (existing?.scope === "project" && entry.scope === "user") {
-			if (typeof existing.pkg === "object" && existing.pkg.autoload === false)
+			if (
+				typeof existing.pkg === "object" &&
+				existing.pkg.autoload === false
+			)
 				result.push(entry);
 		} else if (entry.scope === "project") {
 			result[index] = entry;
@@ -169,6 +208,8 @@ export function dedupePackages(
 	return result;
 }
 
+// WRITER ----------------------------------------------------------------------
+
 export function addSourceToSettings(
 	ctx: PackageContext,
 	source: string,
@@ -176,9 +217,15 @@ export function addSourceToSettings(
 ): boolean {
 	const scope: SourceScope = options?.local ? "project" : "user";
 	const currentSettings =
-		scope === "project" ? ctx.settings.getProjectSettings() : ctx.settings.getGlobalSettings();
+		scope === "project"
+			? ctx.settings.getProjectSettings()
+			: ctx.settings.getGlobalSettings();
 	const currentPackages = currentSettings.packages ?? [];
-	const normalizedSource = normalizePackageSourceForSettings(ctx, source, scope);
+	const normalizedSource = normalizePackageSourceForSettings(
+		ctx,
+		source,
+		scope,
+	);
 	const matchIndex = currentPackages.findIndex((existing) =>
 		packageSourcesMatch(ctx, existing, source, scope),
 	);
@@ -208,6 +255,8 @@ export function addSourceToSettings(
 	return true;
 }
 
+// source settings
+
 export function removeSourceFromSettings(
 	ctx: PackageContext,
 	source: string,
@@ -215,7 +264,9 @@ export function removeSourceFromSettings(
 ): boolean {
 	const scope: SourceScope = options?.local ? "project" : "user";
 	const currentSettings =
-		scope === "project" ? ctx.settings.getProjectSettings() : ctx.settings.getGlobalSettings();
+		scope === "project"
+			? ctx.settings.getProjectSettings()
+			: ctx.settings.getGlobalSettings();
 	const currentPackages = currentSettings.packages ?? [];
 	const nextPackages = currentPackages.filter(
 		(existing) => !packageSourcesMatch(ctx, existing, source, scope),
@@ -232,7 +283,11 @@ export function removeSourceFromSettings(
 	return true;
 }
 
-export function listConfiguredPackages(ctx: PackageContext): ConfiguredPackage[] {
+// configured packages
+
+export function listConfiguredPackages(
+	ctx: PackageContext,
+): ConfiguredPackage[] {
 	const globalSettings = ctx.settings.getGlobalSettings();
 	const projectSettings = ctx.settings.getProjectSettings();
 	const configuredPackages: ConfiguredPackage[] = [];
@@ -260,6 +315,8 @@ export function listConfiguredPackages(ctx: PackageContext): ConfiguredPackage[]
 	return configuredPackages;
 }
 
+// RESOLVE ---------------------------------------------------------------------
+
 export function getInstalledPath(
 	ctx: PackageContext,
 	source: string,
@@ -282,6 +339,8 @@ export function getInstalledPath(
 	return undefined;
 }
 
+// package message
+
 export function buildNoMatchingPackageMessage(
 	source: string,
 	configuredPackages: PackageSource[],
@@ -290,8 +349,13 @@ export function buildNoMatchingPackageMessage(
 	if (!suggestion) {
 		return `No matching package found for ${source}`;
 	}
-	return `No matching package found for ${source}. Did you mean ${suggestion}?`;
+	return (
+		`No matching package found for ${source}. Did you mean ` +
+		`${suggestion}?`
+	);
 }
+
+// configured source
 
 function findSuggestedConfiguredSource(
 	source: string,
@@ -311,7 +375,9 @@ function findSuggestedConfiguredSource(
 		}
 		if (parsed.type === "git") {
 			const shorthand = `${parsed.host}/${parsed.path}`;
-			const shorthandWithRef = parsed.ref ? `${shorthand}@${parsed.ref}` : undefined;
+			const shorthandWithRef = parsed.ref
+				? `${shorthand}@${parsed.ref}`
+				: undefined;
 			if (
 				trimmedSource === shorthand ||
 				(shorthandWithRef && trimmedSource === shorthandWithRef)
@@ -323,6 +389,8 @@ function findSuggestedConfiguredSource(
 
 	return suggestions.values().next().value;
 }
+
+// MATH ------------------------------------------------------------------------
 
 export async function resolvePaths(
 	ctx: PackageContext,
@@ -399,12 +467,18 @@ export async function resolvePaths(
 				origin: "top-level",
 			},
 			projectEnabled ??
-				isEnabledByOverrides(path, globalSettings.extensions ?? [], globalBaseDir),
+				isEnabledByOverrides(
+					path,
+					globalSettings.extensions ?? [],
+					globalBaseDir,
+				),
 		);
 	}
 
 	return toResolvedPaths(accumulator);
 }
+
+// extension sources
 
 export async function resolveExtensionSources(
 	ctx: PackageContext,
@@ -416,7 +490,9 @@ export async function resolveExtensionSources(
 	if (options?.temporary) scope = "temporary";
 	else if (options?.local) scope = "project";
 
-	const builtinSources = sources.filter((source) => source.startsWith(BUILTIN_PATH_PREFIX));
+	const builtinSources = sources.filter((source) =>
+		source.startsWith(BUILTIN_PATH_PREFIX),
+	);
 	for (const source of builtinSources) {
 		addResource(
 			accumulator.extensions,
@@ -432,6 +508,8 @@ export async function resolveExtensionSources(
 	return toResolvedPaths(accumulator);
 }
 
+// package sources
+
 export async function resolvePackageSources(
 	ctx: PackageContext,
 	sources: Array<{ pkg: PackageSource; scope: SourceScope }>,
@@ -445,11 +523,21 @@ export async function resolvePackageSources(
 		const resolvedSource = deltaBase?.source ?? sourceStr;
 		const resolvedScope = deltaBase?.scope ?? scope;
 		const parsed = parseSource(resolvedSource);
-		const metadata: PathMetadata = { source: sourceStr, scope, origin: "package" };
+		const metadata: PathMetadata = {
+			source: sourceStr,
+			scope,
+			origin: "package",
+		};
 
 		if (parsed.type === "local") {
 			const baseDir = baseDirForScope(ctx, resolvedScope);
-			resolveLocalExtensionSource(parsed, accumulator, filter, metadata, baseDir);
+			resolveLocalExtensionSource(
+				parsed,
+				accumulator,
+				filter,
+				metadata,
+				baseDir,
+			);
 			continue;
 		}
 
@@ -461,7 +549,8 @@ export async function resolvePackageSources(
 			}
 			const action = await onMissing(resolvedSource);
 			if (action === "skip") return false;
-			if (action === "error") throw new Error(`Missing source: ${resolvedSource}`);
+			if (action === "error")
+				throw new Error(`Missing source: ${resolvedSource}`);
 			await installParsedSource(ctx, parsed, resolvedScope);
 			return true;
 		};
@@ -469,7 +558,8 @@ export async function resolvePackageSources(
 		if (parsed.type === "npm") {
 			let installedPath = getNpmPath(ctx, parsed, resolvedScope);
 			const needsInstall =
-				!existsSync(installedPath) || !(await installedNpmMatchesRange(parsed, installedPath));
+				!existsSync(installedPath) ||
+				!(await installedNpmMatchesRange(parsed, installedPath));
 			if (needsInstall) {
 				const installed = await installMissing();
 				if (!installed) continue;
@@ -486,7 +576,11 @@ export async function resolvePackageSources(
 			if (!existsSync(installedPath)) {
 				const installed = await installMissing();
 				if (!installed) continue;
-			} else if (resolvedScope === "temporary" && !parsed.pinned && !isOfflineModeEnabled()) {
+			} else if (
+				resolvedScope === "temporary" &&
+				!parsed.pinned &&
+				!isOfflineModeEnabled()
+			) {
 				await refreshTemporaryGitSource(ctx, parsed, resolvedSource);
 			}
 			metadata.baseDir = installedPath;
@@ -496,21 +590,29 @@ export async function resolvePackageSources(
 	}
 }
 
+// READER ----------------------------------------------------------------------
+
 function findAutoloadDeltaBase(
 	ctx: PackageContext,
 	pkg: PackageSource,
 	scope: SourceScope,
 	sources: Array<{ pkg: PackageSource; scope: SourceScope }>,
 ): { source: string; scope: SourceScope } | undefined {
-	if (scope !== "project" || typeof pkg !== "object" || pkg.autoload !== false) return undefined;
+	if (scope !== "project" || typeof pkg !== "object" || pkg.autoload !== false)
+		return undefined;
 	const identity = getPackageIdentity(ctx, pkg.source, scope);
 	const userEntry = sources.find(
 		(entry) =>
 			entry.scope === "user" &&
-			getPackageIdentity(ctx, getPackageSourceString(entry.pkg), "user") === identity,
+			getPackageIdentity(ctx, getPackageSourceString(entry.pkg), "user") ===
+				identity,
 	);
-	return userEntry ? { source: getPackageSourceString(userEntry.pkg), scope: "user" } : undefined;
+	return userEntry
+		? { source: getPackageSourceString(userEntry.pkg), scope: "user" }
+		: undefined;
 }
+
+// extension source
 
 function resolveLocalExtensionSource(
 	source: LocalSource,
@@ -534,7 +636,12 @@ function resolveLocalExtensionSource(
 		if (stats.isDirectory()) {
 			metadata.baseDir = resolved;
 			metadata.packageRoot = resolved;
-			const resources = collectPackageResources(resolved, accumulator, filter, metadata);
+			const resources = collectPackageResources(
+				resolved,
+				accumulator,
+				filter,
+				metadata,
+			);
 			if (!resources) {
 				addResource(accumulator.extensions, resolved, metadata, true);
 			}
@@ -543,6 +650,8 @@ function resolveLocalExtensionSource(
 		return;
 	}
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 async function installParsedSource(
 	ctx: PackageContext,
