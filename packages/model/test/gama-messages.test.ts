@@ -1,15 +1,36 @@
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+// GAMA MESSAGES ---------------------------------------------------------------
+
+import {
+	createServer,
+	type IncomingMessage,
+	type Server,
+	type ServerResponse,
+} from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import type { Api, AssistantMessageEvent, Context, Model, StopReason } from "../src/types.ts";
+import type {
+	Api,
+	AssistantMessageEvent,
+	Context,
+	Model,
+	StopReason,
+} from "../src/types.ts";
 import { normalizeContext } from "../src/utils/transcript.ts";
-import { type GamaMessagesOptions, stream, streamSimple } from "../src/wire/gama-messages.ts";
+import {
+	type GamaMessagesOptions,
+	stream,
+	streamSimple,
+} from "../src/wire/gama-messages.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 type RecordedRequest = {
 	url: string;
 	headers: IncomingMessage["headers"];
 	body: unknown;
 };
+
+// responder options
 
 type ResponderOptions = {
 	status?: number;
@@ -26,43 +47,47 @@ afterEach(() => {
 	server = undefined;
 });
 
+// start server
+
 async function startServer(
 	options: ResponderOptions,
 ): Promise<{ baseUrl: string; requests: RecordedRequest[] }> {
 	const requests: RecordedRequest[] = [];
 
-	server = createServer((request: IncomingMessage, response: ServerResponse) => {
-		const chunks: Buffer[] = [];
-		request.on("data", (chunk: Buffer) => chunks.push(chunk));
-		request.on("end", () => {
-			const raw = Buffer.concat(chunks).toString("utf-8");
-			requests.push({
-				url: request.url ?? "",
-				headers: request.headers,
-				body: raw ? JSON.parse(raw) : undefined,
+	server = createServer(
+		(request: IncomingMessage, response: ServerResponse) => {
+			const chunks: Buffer[] = [];
+			request.on("data", (chunk: Buffer) => chunks.push(chunk));
+			request.on("end", () => {
+				const raw = Buffer.concat(chunks).toString("utf-8");
+				requests.push({
+					url: request.url ?? "",
+					headers: request.headers,
+					body: raw ? JSON.parse(raw) : undefined,
+				});
+
+				if (options.status && options.status !== 200) {
+					response.statusCode = options.status;
+					response.setHeader("content-type", "application/json");
+					response.end(options.rawBody ?? "{}");
+					return;
+				}
+
+				response.statusCode = 200;
+				response.setHeader("content-type", "text/event-stream");
+				for (const [name, value] of Object.entries(options.headers ?? {})) {
+					response.setHeader(name, value);
+				}
+				for (const event of options.events ?? []) {
+					response.write(`data: ${JSON.stringify(event)}\n\n`);
+				}
+				for (const event of options.rawEvents ?? []) {
+					response.write(`data: ${event}\n\n`);
+				}
+				response.end();
 			});
-
-			if (options.status && options.status !== 200) {
-				response.statusCode = options.status;
-				response.setHeader("content-type", "application/json");
-				response.end(options.rawBody ?? "{}");
-				return;
-			}
-
-			response.statusCode = 200;
-			response.setHeader("content-type", "text/event-stream");
-			for (const [name, value] of Object.entries(options.headers ?? {})) {
-				response.setHeader(name, value);
-			}
-			for (const event of options.events ?? []) {
-				response.write(`data: ${JSON.stringify(event)}\n\n`);
-			}
-			for (const event of options.rawEvents ?? []) {
-				response.write(`data: ${event}\n\n`);
-			}
-			response.end();
-		});
-	});
+		},
+	);
 
 	await new Promise<void>((resolve) => {
 		server!.listen(0, "127.0.0.1", () => resolve());
@@ -71,6 +96,8 @@ async function startServer(
 	const address = server!.address() as AddressInfo;
 	return { baseUrl: `http://127.0.0.1:${address.port}/v1`, requests };
 }
+
+// create model
 
 function createModel(baseUrl: string): Model<"gama-messages"> {
 	return {
@@ -87,6 +114,8 @@ function createModel(baseUrl: string): Model<"gama-messages"> {
 	};
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 const context: Context = {
 	messages: [{ role: "user", content: "Hello", timestamp: Date.now() }],
 };
@@ -101,145 +130,190 @@ const usage = {
 };
 
 describe("gama-messages", () => {
-	it("streams text and tool calls and resolves the terminal message", async () => {
-		const { baseUrl, requests } = await startServer({
-			events: [
+	it(
+		"streams text and tool calls and " + "resolves the terminal message",
+		async () => {
+			const { baseUrl, requests } = await startServer({
+				events: [
+					{ type: "start" },
+					{ type: "text_start", contentIndex: 0 },
+					{ type: "text_delta", contentIndex: 0, delta: "Hel" },
+					{ type: "text_delta", contentIndex: 0, delta: "lo" },
+					{ type: "text_end", contentIndex: 0, content: "Hello" },
+					{
+						type: "toolcall_start",
+						contentIndex: 1,
+						id: "call_1",
+						toolName: "read",
+					},
+					{ type: "toolcall_delta", contentIndex: 1, delta: '{"path":' },
+					{ type: "toolcall_delta", contentIndex: 1, delta: '"a.txt"}' },
+					{
+						type: "toolcall_end",
+						contentIndex: 1,
+						toolCall: {
+							type: "toolCall",
+							id: "call_1",
+							name: "read",
+							arguments: { path: "a.txt" },
+						},
+					},
+					{
+						type: "done",
+						reason: "toolUse",
+						usage,
+						responseId: "resp_1",
+						providerThinkingLevel: "high",
+					},
+				],
+			});
+			const model = createModel(baseUrl);
+
+			const events: AssistantMessageEvent[] = [];
+			const partialStopReasons: StopReason[] = [];
+			const eventStream = stream(model, normalizeContext(context), {
+				apiKey: "test-key",
+				sessionId: "session-1",
+				toolChoice: "auto",
+				maxTokens: 100,
+				headers: { "x-custom": "1" },
+			});
+			for await (const event of eventStream) {
+				if ("partial" in event) {
+					partialStopReasons.push(event.partial.stopReason);
+				}
+				events.push(event);
+			}
+			const message = await eventStream.result();
+
+			expect(partialStopReasons[0]).toBe("pending");
+			expect(message.stopReason).toBe("toolUse");
+			expect(message.textPhaseAware).toBe(true);
+			expect(message.usage).toEqual(usage);
+			expect(message.responseId).toBe("resp_1");
+			expect(message.providerThinkingLevel).toBe("high");
+			expect(message.model).toBe("auto");
+			expect(message.provider).toBe("radius");
+			expect(message.content).toEqual([
+				{ type: "text", text: "Hello", textSignature: undefined },
+				{
+					type: "toolCall",
+					id: "call_1",
+					name: "read",
+					arguments: { path: "a.txt" },
+				},
+			]);
+			expect(events.some((event) => event.type === "text_delta")).toBe(true);
+			expect(
+				events.filter((event) => event.type === "toolcall_end"),
+			).toHaveLength(1);
+
+			expect(requests).toHaveLength(1);
+			const request = requests[0];
+			expect(request.url).toBe("/v1/messages");
+			expect(request.headers.authorization).toBe("Bearer test-key");
+			expect(request.headers["x-custom"]).toBe("1");
+			expect(request.body).toEqual({
+				model: "auto",
+				context,
+				options: {
+					maxTokens: 100,
+					sessionId: "session-1",
+					toolChoice: "auto",
+				},
+			});
+		},
+	);
+
+	it(
+		"forwards parsed wire events in " + "order before converting them",
+		async () => {
+			const wireEvents = [
 				{ type: "start" },
 				{ type: "text_start", contentIndex: 0 },
-				{ type: "text_delta", contentIndex: 0, delta: "Hel" },
-				{ type: "text_delta", contentIndex: 0, delta: "lo" },
+				{
+					type: "text_delta",
+					contentIndex: 0,
+					delta: "Hello",
+					gatewayField: "upstream-value",
+				},
 				{ type: "text_end", contentIndex: 0, content: "Hello" },
-				{ type: "toolcall_start", contentIndex: 1, id: "call_1", toolName: "read" },
-				{ type: "toolcall_delta", contentIndex: 1, delta: '{"path":' },
-				{ type: "toolcall_delta", contentIndex: 1, delta: '"a.txt"}' },
-				{
-					type: "toolcall_end",
-					contentIndex: 1,
-					toolCall: {
-						type: "toolCall",
-						id: "call_1",
-						name: "read",
-						arguments: { path: "a.txt" },
-					},
+				{ type: "done", reason: "stop", usage, responseId: "resp_1" },
+			];
+			const { baseUrl } = await startServer({ events: wireEvents });
+			const model = createModel(baseUrl);
+			const received: unknown[] = [];
+			const eventModels: Model<Api>[] = [];
+			const message = await streamSimple(model, normalizeContext(context), {
+				apiKey: "test-key",
+				onProviderStreamEvent: async (event, eventModel) => {
+					await Promise.resolve();
+					received.push(event);
+					eventModels.push(eventModel);
 				},
-				{
-					type: "done",
-					reason: "toolUse",
-					usage,
-					responseId: "resp_1",
-					providerThinkingLevel: "high",
+			}).result();
+
+			expect(received).toEqual(wireEvents);
+			expect(eventModels).toEqual(wireEvents.map(() => model));
+			expect(message.stopReason).toBe("stop");
+			expect(message.responseId).toBe("resp_1");
+			expect(message.content).toEqual([
+				{ type: "text", text: "Hello", textSignature: undefined },
+			]);
+		},
+	);
+
+	it(
+		"appends debug=1 and reports " + "response headers via onResponse",
+		async () => {
+			const { baseUrl, requests } = await startServer({
+				headers: { "x-gama-gateway-upstream-provider": "anthropic" },
+				events: [{ type: "done", reason: "stop", usage }],
+			});
+			const model = createModel(baseUrl);
+
+			let observedHeaders: Record<string, string> | undefined;
+			const options = {
+				apiKey: "test-key",
+				debug: true,
+				onResponse: (response) => {
+					observedHeaders = response.headers;
 				},
-			],
-		});
-		const model = createModel(baseUrl);
+			} satisfies GamaMessagesOptions;
+			const message = await streamSimple(
+				model,
+				normalizeContext(context),
+				options,
+			).result();
 
-		const events: AssistantMessageEvent[] = [];
-		const partialStopReasons: StopReason[] = [];
-		const eventStream = stream(model, normalizeContext(context), {
-			apiKey: "test-key",
-			sessionId: "session-1",
-			toolChoice: "auto",
-			maxTokens: 100,
-			headers: { "x-custom": "1" },
-		});
-		for await (const event of eventStream) {
-			if ("partial" in event) {
-				partialStopReasons.push(event.partial.stopReason);
-			}
-			events.push(event);
-		}
-		const message = await eventStream.result();
-
-		expect(partialStopReasons[0]).toBe("pending");
-		expect(message.stopReason).toBe("toolUse");
-		expect(message.usage).toEqual(usage);
-		expect(message.responseId).toBe("resp_1");
-		expect(message.providerThinkingLevel).toBe("high");
-		expect(message.model).toBe("auto");
-		expect(message.provider).toBe("radius");
-		expect(message.content).toEqual([
-			{ type: "text", text: "Hello", textSignature: undefined },
-			{ type: "toolCall", id: "call_1", name: "read", arguments: { path: "a.txt" } },
-		]);
-		expect(events.some((event) => event.type === "text_delta")).toBe(true);
-		expect(events.filter((event) => event.type === "toolcall_end")).toHaveLength(1);
-
-		expect(requests).toHaveLength(1);
-		const request = requests[0];
-		expect(request.url).toBe("/v1/messages");
-		expect(request.headers.authorization).toBe("Bearer test-key");
-		expect(request.headers["x-custom"]).toBe("1");
-		expect(request.body).toEqual({
-			model: "auto",
-			context,
-			options: { maxTokens: 100, sessionId: "session-1", toolChoice: "auto" },
-		});
-	});
-
-	it("forwards parsed wire events in order before converting them", async () => {
-		const wireEvents = [
-			{ type: "start" },
-			{ type: "text_start", contentIndex: 0 },
-			{ type: "text_delta", contentIndex: 0, delta: "Hello", gatewayField: "upstream-value" },
-			{ type: "text_end", contentIndex: 0, content: "Hello" },
-			{ type: "done", reason: "stop", usage, responseId: "resp_1" },
-		];
-		const { baseUrl } = await startServer({ events: wireEvents });
-		const model = createModel(baseUrl);
-		const received: unknown[] = [];
-		const eventModels: Model<Api>[] = [];
-		const message = await streamSimple(model, normalizeContext(context), {
-			apiKey: "test-key",
-			onProviderStreamEvent: async (event, eventModel) => {
-				await Promise.resolve();
-				received.push(event);
-				eventModels.push(eventModel);
-			},
-		}).result();
-
-		expect(received).toEqual(wireEvents);
-		expect(eventModels).toEqual(wireEvents.map(() => model));
-		expect(message.stopReason).toBe("stop");
-		expect(message.responseId).toBe("resp_1");
-		expect(message.content).toEqual([{ type: "text", text: "Hello", textSignature: undefined }]);
-	});
-
-	it("appends debug=1 and reports response headers via onResponse", async () => {
-		const { baseUrl, requests } = await startServer({
-			headers: { "x-gama-gateway-upstream-provider": "anthropic" },
-			events: [{ type: "done", reason: "stop", usage }],
-		});
-		const model = createModel(baseUrl);
-
-		let observedHeaders: Record<string, string> | undefined;
-		const options = {
-			apiKey: "test-key",
-			debug: true,
-			onResponse: (response) => {
-				observedHeaders = response.headers;
-			},
-		} satisfies GamaMessagesOptions;
-		const message = await streamSimple(model, normalizeContext(context), options).result();
-
-		expect(message.stopReason).toBe("stop");
-		expect(requests[0].url).toBe("/v1/messages?debug=1");
-		expect(observedHeaders?.["x-gama-gateway-upstream-provider"]).toBe("anthropic");
-	});
+			expect(message.stopReason).toBe("stop");
+			expect(requests[0].url).toBe("/v1/messages?debug=1");
+			expect(observedHeaders?.["x-gama-gateway-upstream-provider"]).toBe(
+				"anthropic",
+			);
+		},
+	);
 
 	it("surfaces backend error responses with diagnostics", async () => {
 		const { baseUrl } = await startServer({
 			status: 401,
-			rawBody: JSON.stringify({ error: { message: "Token expired", code: "unauthorized" } }),
+			rawBody: JSON.stringify({
+				error: { message: "Token expired", code: "unauthorized" },
+			}),
 		});
 		const model = createModel(baseUrl);
 
-		const message = await stream(model, normalizeContext(context), { apiKey: "stale" }).result();
+		const message = await stream(model, normalizeContext(context), {
+			apiKey: "stale",
+		}).result();
 
 		expect(message.stopReason).toBe("error");
 		expect(message.errorMessage).toContain("401");
 		expect(message.errorMessage).toContain("Token expired");
 		expect(message.errorMessage).toContain("unauthorized");
-		expect(message.diagnostics?.[0]?.type).toBe("gama_messages_response_failure");
+		expect(message.diagnostics?.[0]?.type).toBe(
+			"gama_messages_response_failure",
+		);
 		expect(message.diagnostics?.[0]?.details?.status).toBe(401);
 	});
 
@@ -247,7 +321,12 @@ describe("gama-messages", () => {
 		const { baseUrl } = await startServer({
 			events: [
 				{ type: "start" },
-				{ type: "error", reason: "error", usage, errorMessage: "Upstream failed" },
+				{
+					type: "error",
+					reason: "error",
+					usage,
+					errorMessage: "Upstream failed",
+				},
 			],
 		});
 		const model = createModel(baseUrl);

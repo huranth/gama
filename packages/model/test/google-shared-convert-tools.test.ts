@@ -1,3 +1,5 @@
+// GOOGLE SHARED ---------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import type { Tool } from "../src/types.ts";
 import {
@@ -5,6 +7,8 @@ import {
 	resolveGoogleFunctionCallingMode,
 	supportsGoogleStrictToolSampling,
 } from "../src/wire/google-shared.ts";
+
+// make tool
 
 function makeTool(parameters: Record<string, unknown>): Tool {
 	return {
@@ -15,43 +19,47 @@ function makeTool(parameters: Record<string, unknown>): Tool {
 }
 
 describe("google-shared convertTools", () => {
-	it("strips JSON Schema meta keys from parameters when useParameters=true", () => {
-		const tools = [
-			makeTool({
-				$schema: "http://json-schema.org/draft-07/schema#",
-				$id: "urn:bash-tool",
-				$comment: "A bash tool for demonstration",
-				$defs: {
-					commandDef: { type: "string" },
-				},
-				definitions: {
-					legacyDef: { type: "number" },
-				},
+	it(
+		"strips JSON Schema meta keys from " +
+			"parameters when useParameters=true",
+		() => {
+			const tools = [
+				makeTool({
+					$schema: "http://json-schema.org/draft-07/schema#",
+					$id: "urn:bash-tool",
+					$comment: "A bash tool for demonstration",
+					$defs: {
+						commandDef: { type: "string" },
+					},
+					definitions: {
+						legacyDef: { type: "number" },
+					},
+					type: "object",
+					properties: {
+						command: { type: "string" },
+					},
+					required: ["command"],
+				}),
+			];
+
+			const result = convertTools(tools, true);
+			const decl = result?.[0]?.functionDeclarations?.[0];
+
+			expect(decl).toBeDefined();
+			expect(decl?.parameters).toEqual({
 				type: "object",
 				properties: {
 					command: { type: "string" },
 				},
 				required: ["command"],
-			}),
-		];
-
-		const result = convertTools(tools, true);
-		const decl = result?.[0]?.functionDeclarations?.[0];
-
-		expect(decl).toBeDefined();
-		expect(decl?.parameters).toEqual({
-			type: "object",
-			properties: {
-				command: { type: "string" },
-			},
-			required: ["command"],
-		});
-		expect(decl?.parameters).not.toHaveProperty("$schema");
-		expect(decl?.parameters).not.toHaveProperty("$id");
-		expect(decl?.parameters).not.toHaveProperty("$comment");
-		expect(decl?.parameters).not.toHaveProperty("$defs");
-		expect(decl?.parameters).not.toHaveProperty("definitions");
-	});
+			});
+			expect(decl?.parameters).not.toHaveProperty("$schema");
+			expect(decl?.parameters).not.toHaveProperty("$id");
+			expect(decl?.parameters).not.toHaveProperty("$comment");
+			expect(decl?.parameters).not.toHaveProperty("$defs");
+			expect(decl?.parameters).not.toHaveProperty("definitions");
+		},
+	);
 
 	it("recursively strips nested JSON Schema meta keys", () => {
 		const tools = [
@@ -134,31 +142,34 @@ describe("google-shared convertTools", () => {
 		});
 	});
 
-	it("preserves $schema in parametersJsonSchema when useParameters=false", () => {
-		const tools = [
-			makeTool({
+	it(
+		"preserves $schema in parametersJsonSchema " + "when useParameters=false",
+		() => {
+			const tools = [
+				makeTool({
+					$schema: "http://json-schema.org/draft-07/schema#",
+					type: "object",
+					properties: {
+						command: { type: "string" },
+					},
+					required: ["command"],
+				}),
+			];
+
+			const result = convertTools(tools, false);
+			const decl = result?.[0]?.functionDeclarations?.[0];
+
+			expect(decl).toBeDefined();
+			expect(decl?.parametersJsonSchema).toEqual({
 				$schema: "http://json-schema.org/draft-07/schema#",
 				type: "object",
 				properties: {
 					command: { type: "string" },
 				},
 				required: ["command"],
-			}),
-		];
-
-		const result = convertTools(tools, false);
-		const decl = result?.[0]?.functionDeclarations?.[0];
-
-		expect(decl).toBeDefined();
-		expect(decl?.parametersJsonSchema).toEqual({
-			$schema: "http://json-schema.org/draft-07/schema#",
-			type: "object",
-			properties: {
-				command: { type: "string" },
-			},
-			required: ["command"],
-		});
-	});
+			});
+		},
+	);
 
 	it("handles tools without $schema gracefully", () => {
 		const tools = [
@@ -188,12 +199,16 @@ describe("google-shared convertTools", () => {
 		const tool = makeTool({ type: "object", properties: {} });
 		tool.constrainedSampling = { type: "json_schema", strict: "require" };
 
-		expect(supportsGoogleStrictToolSampling("gemini-3.1-pro-preview")).toBe(true);
-		expect(supportsGoogleStrictToolSampling("gemini-2.5-pro")).toBe(false);
-		expect(resolveGoogleFunctionCallingMode([tool], undefined, true)).toBe("VALIDATED");
-		expect(() => resolveGoogleFunctionCallingMode([tool], undefined, false)).toThrow(
-			"Strict unsupported: test_tool",
+		expect(supportsGoogleStrictToolSampling("gemini-3.1-pro-preview")).toBe(
+			true,
 		);
+		expect(supportsGoogleStrictToolSampling("gemini-2.5-pro")).toBe(false);
+		expect(resolveGoogleFunctionCallingMode([tool], undefined, true)).toBe(
+			"VALIDATED",
+		);
+		expect(() =>
+			resolveGoogleFunctionCallingMode([tool], undefined, false),
+		).toThrow("Strict unsupported: test_tool");
 	});
 
 	it("returns undefined for empty tool list", () => {

@@ -1,7 +1,11 @@
+// GOOGLE SHARED ---------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import type { Context, Model } from "../src/types.ts";
 import { normalizeContext } from "../src/utils/transcript.ts";
 import { convertMessages } from "../src/wire/google-shared.ts";
+
+// make model
 
 function makeModel<TApi extends "google-generative-ai">(
 	api: TApi,
@@ -22,7 +26,13 @@ function makeModel<TApi extends "google-generative-ai">(
 	};
 }
 
-function makeContext(model: { api: string; provider: string; id: string }): Context {
+// make context
+
+function makeContext(model: {
+	api: string;
+	provider: string;
+	id: string;
+}): Context {
 	const now = Date.now();
 	return {
 		messages: [
@@ -30,9 +40,24 @@ function makeContext(model: { api: string; provider: string; id: string }): Cont
 			{
 				role: "assistant",
 				content: [
-					{ type: "toolCall", id: "call_a", name: "read", arguments: { path: "a.txt" } },
-					{ type: "toolCall", id: "call_img", name: "read", arguments: { path: "image.png" } },
-					{ type: "toolCall", id: "call_b", name: "read", arguments: { path: "b.txt" } },
+					{
+						type: "toolCall",
+						id: "call_a",
+						name: "read",
+						arguments: { path: "a.txt" },
+					},
+					{
+						type: "toolCall",
+						id: "call_img",
+						name: "read",
+						arguments: { path: "image.png" },
+					},
+					{
+						type: "toolCall",
+						id: "call_b",
+						name: "read",
+						arguments: { path: "b.txt" },
+					},
 				],
 				api: model.api,
 				provider: model.provider,
@@ -43,7 +68,13 @@ function makeContext(model: { api: string; provider: string; id: string }): Cont
 					cacheRead: 0,
 					cacheWrite: 0,
 					totalTokens: 0,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					cost: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						total: 0,
+					},
 				},
 				stopReason: "toolUse",
 				timestamp: now,
@@ -77,20 +108,40 @@ function makeContext(model: { api: string; provider: string; id: string }): Cont
 }
 
 describe("google-shared image tool result routing", () => {
-	it("keeps parallel functionResponses in one turn and adds the image turn after for Gemini 2.x", () => {
-		const model = makeModel("google-generative-ai", "google", "gemini-2.5-flash");
-		const contents = convertMessages(model, normalizeContext(makeContext(model)));
+	it(
+		"keeps parallel functionResponses in one turn and adds the image turn " +
+			"after for Gemini 2.x",
+		() => {
+			const model = makeModel(
+				"google-generative-ai",
+				"google",
+				"gemini-2.5-flash",
+			);
+			const contents = convertMessages(
+				model,
+				normalizeContext(makeContext(model)),
+			);
 
-		expect(contents).toHaveLength(4);
-		expect(contents[2].parts).toHaveLength(3);
-		expect(contents[2].parts?.every((part) => part.functionResponse)).toBe(true);
-		expect(contents[3].parts?.[0]?.text).toBe("Tool result image:");
-		expect(contents[3].parts?.[1]?.inlineData).toBeTruthy();
-	});
+			expect(contents).toHaveLength(4);
+			expect(contents[2].parts).toHaveLength(3);
+			expect(contents[2].parts?.every((part) => part.functionResponse)).toBe(
+				true,
+			);
+			expect(contents[3].parts?.[0]?.text).toBe("Tool result image:");
+			expect(contents[3].parts?.[1]?.inlineData).toBeTruthy();
+		},
+	);
 
 	it("nests image tool results for Gemini 3 Google API models", () => {
-		const model = makeModel("google-generative-ai", "google", "gemini-3-pro-preview");
-		const contents = convertMessages(model, normalizeContext(makeContext(model)));
+		const model = makeModel(
+			"google-generative-ai",
+			"google",
+			"gemini-3-pro-preview",
+		);
+		const contents = convertMessages(
+			model,
+			normalizeContext(makeContext(model)),
+		);
 
 		expect(contents).toHaveLength(3);
 		const toolResultTurn = contents[2];

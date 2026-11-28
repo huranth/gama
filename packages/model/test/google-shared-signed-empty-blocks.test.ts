@@ -1,7 +1,11 @@
+// GOOGLE SHARED ---------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import type { AssistantMessage, Context, Model } from "../src/types.ts";
 import { normalizeContext } from "../src/utils/transcript.ts";
 import { convertMessages } from "../src/wire/google-shared.ts";
+
+// make model
 
 function makeModel(id = "gemini-3-pro-preview"): Model<"google-generative-ai"> {
 	return {
@@ -18,7 +22,11 @@ function makeModel(id = "gemini-3-pro-preview"): Model<"google-generative-ai"> {
 	};
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 const VALID_SIG = "AAAAAAAAAAAAAAAAAAAAAA==";
+
+// make context
 
 function makeContext(
 	model: { api: string; provider: string; id: string },
@@ -40,7 +48,13 @@ function makeContext(
 					cacheRead: 0,
 					cacheWrite: 0,
 					totalTokens: 0,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					cost: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						total: 0,
+					},
 				},
 				stopReason: "toolUse",
 				timestamp: now,
@@ -50,22 +64,37 @@ function makeContext(
 }
 
 describe("google-shared convertMessages - signed empty blocks", () => {
-	it("keeps a signed empty thinking block so its signature is echoed back", () => {
-		const model = makeModel();
-		const contents = convertMessages(
-			model,
-			normalizeContext(
-				makeContext(model, [
-					{ type: "thinking", thinking: "", thinkingSignature: VALID_SIG },
-					{ type: "toolCall", id: "call_1", name: "bash", arguments: { command: "ls" } },
-				]),
-			),
-		);
-		const modelTurn = contents.find((c) => c.role === "model");
-		const signed = modelTurn?.parts?.filter((p) => p.thoughtSignature === VALID_SIG) ?? [];
-		expect(signed).toHaveLength(1);
-		expect(signed[0]?.thought).toBe(true);
-	});
+	it(
+		"keeps a signed empty thinking block " +
+			"so its signature is echoed back",
+		() => {
+			const model = makeModel();
+			const contents = convertMessages(
+				model,
+				normalizeContext(
+					makeContext(model, [
+						{
+							type: "thinking",
+							thinking: "",
+							thinkingSignature: VALID_SIG,
+						},
+						{
+							type: "toolCall",
+							id: "call_1",
+							name: "bash",
+							arguments: { command: "ls" },
+						},
+					]),
+				),
+			);
+			const modelTurn = contents.find((c) => c.role === "model");
+			const signed =
+				modelTurn?.parts?.filter((p) => p.thoughtSignature === VALID_SIG) ??
+				[];
+			expect(signed).toHaveLength(1);
+			expect(signed[0]?.thought).toBe(true);
+		},
+	);
 
 	it("keeps a signed empty text block the same way", () => {
 		const model = makeModel();
@@ -74,12 +103,19 @@ describe("google-shared convertMessages - signed empty blocks", () => {
 			normalizeContext(
 				makeContext(model, [
 					{ type: "text", text: "", textSignature: VALID_SIG },
-					{ type: "toolCall", id: "call_1", name: "bash", arguments: { command: "ls" } },
+					{
+						type: "toolCall",
+						id: "call_1",
+						name: "bash",
+						arguments: { command: "ls" },
+					},
 				]),
 			),
 		);
 		const modelTurn = contents.find((c) => c.role === "model");
-		const signed = modelTurn?.parts?.filter((p) => p.thoughtSignature === VALID_SIG) ?? [];
+		const signed =
+			modelTurn?.parts?.filter((p) => p.thoughtSignature === VALID_SIG) ??
+			[];
 		expect(signed).toHaveLength(1);
 	});
 
@@ -91,7 +127,12 @@ describe("google-shared convertMessages - signed empty blocks", () => {
 				makeContext(model, [
 					{ type: "thinking", thinking: "" },
 					{ type: "text", text: "   " },
-					{ type: "toolCall", id: "call_1", name: "bash", arguments: { command: "ls" } },
+					{
+						type: "toolCall",
+						id: "call_1",
+						name: "bash",
+						arguments: { command: "ls" },
+					},
 				]),
 			),
 		);
@@ -100,21 +141,34 @@ describe("google-shared convertMessages - signed empty blocks", () => {
 		expect(modelTurn?.parts?.[0]?.functionCall).toBeTruthy();
 	});
 
-	it("still drops signed empty blocks from a different provider/model (signature unusable)", () => {
-		const model = makeModel();
-		const contents = convertMessages(
-			model,
-			normalizeContext(
-				makeContext({ ...model, id: "other-model" }, [
-					{ type: "thinking", thinking: "", thinkingSignature: VALID_SIG },
-					{ type: "text", text: "", textSignature: VALID_SIG },
-					{ type: "toolCall", id: "call_1", name: "bash", arguments: { command: "ls" } },
-				]),
-			),
-		);
-		const modelTurn = contents.find((c) => c.role === "model");
-		expect(modelTurn?.parts).toHaveLength(1);
-		expect(modelTurn?.parts?.[0]?.functionCall).toBeTruthy();
-		expect(JSON.stringify(modelTurn)).not.toContain(VALID_SIG);
-	});
+	it(
+		"still drops signed empty blocks from a different provider/model " +
+			"(signature unusable)",
+		() => {
+			const model = makeModel();
+			const contents = convertMessages(
+				model,
+				normalizeContext(
+					makeContext({ ...model, id: "other-model" }, [
+						{
+							type: "thinking",
+							thinking: "",
+							thinkingSignature: VALID_SIG,
+						},
+						{ type: "text", text: "", textSignature: VALID_SIG },
+						{
+							type: "toolCall",
+							id: "call_1",
+							name: "bash",
+							arguments: { command: "ls" },
+						},
+					]),
+				),
+			);
+			const modelTurn = contents.find((c) => c.role === "model");
+			expect(modelTurn?.parts).toHaveLength(1);
+			expect(modelTurn?.parts?.[0]?.functionCall).toBeTruthy();
+			expect(JSON.stringify(modelTurn)).not.toContain(VALID_SIG);
+		},
+	);
 });

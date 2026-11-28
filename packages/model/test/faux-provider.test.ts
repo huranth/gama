@@ -1,3 +1,5 @@
+// FAUX PROVIDER ---------------------------------------------------------------
+
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	complete,
@@ -11,6 +13,8 @@ import {
 } from "../src/compat.ts";
 import type { AssistantMessageEvent, Context } from "../src/types.ts";
 
+// collect events
+
 async function collectEvents(
 	streamResult: ReturnType<typeof stream>,
 ): Promise<AssistantMessageEvent[]> {
@@ -20,6 +24,8 @@ async function collectEvents(
 	}
 	return events;
 }
+
+// CONSTANTS -------------------------------------------------------------------
 
 const registrations: Array<{ unregister: () => void }> = [];
 
@@ -37,14 +43,18 @@ describe("faux provider", () => {
 
 		const context: Context = {
 			systemPrompt: "Be concise.",
-			messages: [{ role: "user", content: "hi there", timestamp: Date.now() }],
+			messages: [
+				{ role: "user", content: "hi there", timestamp: Date.now() },
+			],
 		};
 
 		const response = await complete(registration.getModel(), context);
 		expect(response.content).toEqual([{ type: "text", text: "hello world" }]);
 		expect(response.usage.input).toBeGreaterThan(0);
 		expect(response.usage.output).toBeGreaterThan(0);
-		expect(response.usage.totalTokens).toBe(response.usage.input + response.usage.output);
+		expect(response.usage.totalTokens).toBe(
+			response.usage.input + response.usage.output,
+		);
 		expect(registration.state.callCount).toBe(1);
 	});
 
@@ -53,7 +63,11 @@ describe("faux provider", () => {
 		registrations.push(registration);
 		registration.setResponses([
 			fauxAssistantMessage(
-				[fauxThinking("think"), fauxToolCall("echo", { text: "hi" }), fauxText("done")],
+				[
+					fauxThinking("think"),
+					fauxToolCall("echo", { text: "hi" }),
+					fauxText("done"),
+				],
 				{
 					stopReason: "toolUse",
 				},
@@ -66,42 +80,63 @@ describe("faux provider", () => {
 
 		expect(response.content).toEqual([
 			{ type: "thinking", thinking: "think" },
-			{ type: "toolCall", id: expect.any(String), name: "echo", arguments: { text: "hi" } },
+			{
+				type: "toolCall",
+				id: expect.any(String),
+				name: "echo",
+				arguments: { text: "hi" },
+			},
 			{ type: "text", text: "done" },
 		]);
 		expect(response.stopReason).toBe("toolUse");
 	});
 
-	it("supports multiple models with per-model reasoning and model-aware factories", async () => {
-		const registration = registerFauxProvider({
-			models: [
-				{ id: "faux-fast", name: "Faux Fast", reasoning: false },
-				{ id: "faux-thinker", name: "Faux Thinker", reasoning: true },
-			],
-		});
-		registrations.push(registration);
-		registration.setResponses([
-			(_context, _options, _state, model) =>
-				fauxAssistantMessage(`${model.id}:${String(model.reasoning)}`),
-			(_context, _options, _state, model) =>
-				fauxAssistantMessage(`${model.id}:${String(model.reasoning)}`),
-		]);
+	it(
+		"supports multiple models with per-model reasoning and model-aware " +
+			"factories",
+		async () => {
+			const registration = registerFauxProvider({
+				models: [
+					{ id: "faux-fast", name: "Faux Fast", reasoning: false },
+					{ id: "faux-thinker", name: "Faux Thinker", reasoning: true },
+				],
+			});
+			registrations.push(registration);
+			registration.setResponses([
+				(_context, _options, _state, model) =>
+					fauxAssistantMessage(`${model.id}:${String(model.reasoning)}`),
+				(_context, _options, _state, model) =>
+					fauxAssistantMessage(`${model.id}:${String(model.reasoning)}`),
+			]);
 
-		expect(registration.models.map((model) => model.id)).toEqual(["faux-fast", "faux-thinker"]);
-		expect(registration.getModel()).toBe(registration.models[0]);
-		expect(registration.getModel("faux-fast")?.reasoning).toBe(false);
-		expect(registration.getModel("faux-thinker")?.reasoning).toBe(true);
+			expect(registration.models.map((model) => model.id)).toEqual([
+				"faux-fast",
+				"faux-thinker",
+			]);
+			expect(registration.getModel()).toBe(registration.models[0]);
+			expect(registration.getModel("faux-fast")?.reasoning).toBe(false);
+			expect(registration.getModel("faux-thinker")?.reasoning).toBe(true);
 
-		const fast = await complete(registration.getModel("faux-fast")!, {
-			messages: [{ role: "user", content: "hi", timestamp: Date.now() }],
-		});
-		const thinker = await complete(registration.getModel("faux-thinker")!, {
-			messages: [{ role: "user", content: "hi", timestamp: Date.now() }],
-		});
+			const fast = await complete(registration.getModel("faux-fast")!, {
+				messages: [{ role: "user", content: "hi", timestamp: Date.now() }],
+			});
+			const thinker = await complete(
+				registration.getModel("faux-thinker")!,
+				{
+					messages: [
+						{ role: "user", content: "hi", timestamp: Date.now() },
+					],
+				},
+			);
 
-		expect(fast.content).toEqual([{ type: "text", text: "faux-fast:false" }]);
-		expect(thinker.content).toEqual([{ type: "text", text: "faux-thinker:true" }]);
-	});
+			expect(fast.content).toEqual([
+				{ type: "text", text: "faux-fast:false" },
+			]);
+			expect(thinker.content).toEqual([
+				{ type: "text", text: "faux-thinker:true" },
+			]);
+		},
+	);
 
 	it("rewrites api, provider, and model on returned messages", async () => {
 		const registration = registerFauxProvider({
@@ -121,26 +156,32 @@ describe("faux provider", () => {
 		expect(response.model).toBe("faux-model");
 	});
 
-	it("consumes queued responses in order and errors when exhausted", async () => {
-		const registration = registerFauxProvider();
-		registrations.push(registration);
-		registration.setResponses([fauxAssistantMessage("first"), fauxAssistantMessage("second")]);
+	it(
+		"consumes queued responses in " + "order and errors when exhausted",
+		async () => {
+			const registration = registerFauxProvider();
+			registrations.push(registration);
+			registration.setResponses([
+				fauxAssistantMessage("first"),
+				fauxAssistantMessage("second"),
+			]);
 
-		const context: Context = {
-			messages: [{ role: "user", content: "hi", timestamp: Date.now() }],
-		};
+			const context: Context = {
+				messages: [{ role: "user", content: "hi", timestamp: Date.now() }],
+			};
 
-		const first = await complete(registration.getModel(), context);
-		const second = await complete(registration.getModel(), context);
-		const exhausted = await complete(registration.getModel(), context);
+			const first = await complete(registration.getModel(), context);
+			const second = await complete(registration.getModel(), context);
+			const exhausted = await complete(registration.getModel(), context);
 
-		expect(first.content).toEqual([{ type: "text", text: "first" }]);
-		expect(second.content).toEqual([{ type: "text", text: "second" }]);
-		expect(exhausted.stopReason).toBe("error");
-		expect(exhausted.errorMessage).toBe("No responses queued");
-		expect(registration.getPendingResponseCount()).toBe(0);
-		expect(registration.state.callCount).toBe(3);
-	});
+			expect(first.content).toEqual([{ type: "text", text: "first" }]);
+			expect(second.content).toEqual([{ type: "text", text: "second" }]);
+			expect(exhausted.stopReason).toBe("error");
+			expect(exhausted.errorMessage).toBe("No responses queued");
+			expect(registration.getPendingResponseCount()).toBe(0);
+			expect(registration.state.callCount).toBe(3);
+		},
+	);
 
 	it("can replace and append queued responses", async () => {
 		const registration = registerFauxProvider();
@@ -151,25 +192,28 @@ describe("faux provider", () => {
 			messages: [{ role: "user", content: "hi", timestamp: Date.now() }],
 		};
 
-		expect((await complete(registration.getModel(), context)).content).toEqual([
-			{ type: "text", text: "first" },
-		]);
+		expect(
+			(await complete(registration.getModel(), context)).content,
+		).toEqual([{ type: "text", text: "first" }]);
 		expect(registration.getPendingResponseCount()).toBe(0);
 
 		registration.setResponses([fauxAssistantMessage("second")]);
 		expect(registration.getPendingResponseCount()).toBe(1);
-		expect((await complete(registration.getModel(), context)).content).toEqual([
-			{ type: "text", text: "second" },
-		]);
+		expect(
+			(await complete(registration.getModel(), context)).content,
+		).toEqual([{ type: "text", text: "second" }]);
 
-		registration.appendResponses([fauxAssistantMessage("third"), fauxAssistantMessage("fourth")]);
+		registration.appendResponses([
+			fauxAssistantMessage("third"),
+			fauxAssistantMessage("fourth"),
+		]);
 		expect(registration.getPendingResponseCount()).toBe(2);
-		expect((await complete(registration.getModel(), context)).content).toEqual([
-			{ type: "text", text: "third" },
-		]);
-		expect((await complete(registration.getModel(), context)).content).toEqual([
-			{ type: "text", text: "fourth" },
-		]);
+		expect(
+			(await complete(registration.getModel(), context)).content,
+		).toEqual([{ type: "text", text: "third" }]);
+		expect(
+			(await complete(registration.getModel(), context)).content,
+		).toEqual([{ type: "text", text: "fourth" }]);
 		expect(registration.getPendingResponseCount()).toBe(0);
 	});
 
@@ -178,7 +222,9 @@ describe("faux provider", () => {
 		registrations.push(registration);
 		registration.setResponses([
 			async (context, _options, state) =>
-				fauxAssistantMessage(`${context.messages.length}:${state.callCount}`),
+				fauxAssistantMessage(
+					`${context.messages.length}:${state.callCount}`,
+				),
 		]);
 
 		const response = await complete(registration.getModel(), {
@@ -214,7 +260,9 @@ describe("faux provider", () => {
 	it("rejects a queued response without a terminal stop reason", async () => {
 		const registration = registerFauxProvider();
 		registrations.push(registration);
-		registration.setResponses([fauxAssistantMessage("partial", { stopReason: "pending" })]);
+		registration.setResponses([
+			fauxAssistantMessage("partial", { stopReason: "pending" }),
+		]);
 
 		const events = await collectEvents(
 			stream(registration.getModel(), {
@@ -231,95 +279,112 @@ describe("faux provider", () => {
 		}
 	});
 
-	it("estimates prompt and output tokens from serialized context", async () => {
-		const registration = registerFauxProvider();
-		registrations.push(registration);
-		registration.setResponses([fauxAssistantMessage("done")]);
+	it(
+		"estimates prompt and output " + "tokens from serialized context",
+		async () => {
+			const registration = registerFauxProvider();
+			registrations.push(registration);
+			registration.setResponses([fauxAssistantMessage("done")]);
 
-		const tool = {
-			name: "echo",
-			description: "Echo back text",
-			parameters: Type.Object({ text: Type.String() }),
-		};
-		const context: Context = {
-			systemPrompt: "sys",
-			messages: [
-				{
-					role: "user",
-					content: [
-						{ type: "text", text: "hello" },
-						{ type: "image", mimeType: "image/png", data: "abcd" },
-					],
-					timestamp: 1,
-				},
-				fauxAssistantMessage("prior"),
-				{
-					role: "toolResult",
-					toolCallId: "tool-1",
-					toolName: "echo",
-					content: [{ type: "text", text: "tool out" }],
-					isError: false,
-					timestamp: 2,
-				},
-			],
-			tools: [tool],
-		};
+			const tool = {
+				name: "echo",
+				description: "Echo back text",
+				parameters: Type.Object({ text: Type.String() }),
+			};
+			const context: Context = {
+				systemPrompt: "sys",
+				messages: [
+					{
+						role: "user",
+						content: [
+							{ type: "text", text: "hello" },
+							{ type: "image", mimeType: "image/png", data: "abcd" },
+						],
+						timestamp: 1,
+					},
+					fauxAssistantMessage("prior"),
+					{
+						role: "toolResult",
+						toolCallId: "tool-1",
+						toolName: "echo",
+						content: [{ type: "text", text: "tool out" }],
+						isError: false,
+						timestamp: 2,
+					},
+				],
+				tools: [tool],
+			};
 
-		const response = await complete(registration.getModel(), context);
-		const promptText = [
-			"system:sys",
-			"user:hello\n[image:image/png:4]",
-			"assistant:prior",
-			"toolResult:echo\ntool out",
-			`tools:${JSON.stringify([tool])}`,
-		].join("\n\n");
-		const expectedPromptTokens = Math.ceil(promptText.length / 4);
-		const expectedOutputTokens = Math.ceil("done".length / 4);
+			const response = await complete(registration.getModel(), context);
+			const promptText = [
+				"system:sys",
+				"user:hello\n[image:image/png:4]",
+				"assistant:prior",
+				"toolResult:echo\ntool out",
+				`tools:${JSON.stringify([tool])}`,
+			].join("\n\n");
+			const expectedPromptTokens = Math.ceil(promptText.length / 4);
+			const expectedOutputTokens = Math.ceil("done".length / 4);
 
-		expect(response.usage.input).toBe(expectedPromptTokens);
-		expect(response.usage.output).toBe(expectedOutputTokens);
-		expect(response.usage.cacheRead).toBe(0);
-		expect(response.usage.cacheWrite).toBe(0);
-		expect(response.usage.totalTokens).toBe(expectedPromptTokens + expectedOutputTokens);
-	});
+			expect(response.usage.input).toBe(expectedPromptTokens);
+			expect(response.usage.output).toBe(expectedOutputTokens);
+			expect(response.usage.cacheRead).toBe(0);
+			expect(response.usage.cacheWrite).toBe(0);
+			expect(response.usage.totalTokens).toBe(
+				expectedPromptTokens + expectedOutputTokens,
+			);
+		},
+	);
 
-	it("does not share cache across sessions or requests without sessionId", async () => {
+	it(
+		"does not share cache across sessions " + "or requests without sessionId",
+		async () => {
+			const registration = registerFauxProvider();
+			registrations.push(registration);
+			registration.setResponses([
+				fauxAssistantMessage("first"),
+				fauxAssistantMessage("second"),
+				fauxAssistantMessage("third"),
+			]);
+
+			const context: Context = {
+				messages: [
+					{ role: "user", content: "hello", timestamp: Date.now() },
+				],
+			};
+
+			const first = await complete(registration.getModel(), context, {
+				sessionId: "session-1",
+				cacheRetention: "short",
+			});
+			expect(first.usage.cacheWrite).toBeGreaterThan(0);
+			context.messages.push(first);
+			context.messages.push({
+				role: "user",
+				content: "follow up",
+				timestamp: Date.now() + 1,
+			});
+
+			const second = await complete(registration.getModel(), context, {
+				sessionId: "session-2",
+				cacheRetention: "short",
+			});
+			expect(second.usage.cacheRead).toBe(0);
+			expect(second.usage.cacheWrite).toBeGreaterThan(0);
+
+			const third = await complete(registration.getModel(), context);
+			expect(third.usage.cacheRead).toBe(0);
+			expect(third.usage.cacheWrite).toBe(0);
+		},
+	);
+
+	it("simulates prompt caching per sessionId", async () => {
 		const registration = registerFauxProvider();
 		registrations.push(registration);
 		registration.setResponses([
 			fauxAssistantMessage("first"),
 			fauxAssistantMessage("second"),
-			fauxAssistantMessage("third"),
 		]);
-
-		const context: Context = {
-			messages: [{ role: "user", content: "hello", timestamp: Date.now() }],
-		};
-
-		const first = await complete(registration.getModel(), context, {
-			sessionId: "session-1",
-			cacheRetention: "short",
-		});
-		expect(first.usage.cacheWrite).toBeGreaterThan(0);
-		context.messages.push(first);
-		context.messages.push({ role: "user", content: "follow up", timestamp: Date.now() + 1 });
-
-		const second = await complete(registration.getModel(), context, {
-			sessionId: "session-2",
-			cacheRetention: "short",
-		});
-		expect(second.usage.cacheRead).toBe(0);
-		expect(second.usage.cacheWrite).toBeGreaterThan(0);
-
-		const third = await complete(registration.getModel(), context);
-		expect(third.usage.cacheRead).toBe(0);
-		expect(third.usage.cacheWrite).toBe(0);
-	});
-
-	it("simulates prompt caching per sessionId", async () => {
-		const registration = registerFauxProvider();
-		registrations.push(registration);
-		registration.setResponses([fauxAssistantMessage("first"), fauxAssistantMessage("second")]);
 
 		const context: Context = {
 			systemPrompt: "Be concise.",
@@ -334,20 +399,29 @@ describe("faux provider", () => {
 		expect(first.usage.cacheWrite).toBeGreaterThan(0);
 
 		context.messages.push(first);
-		context.messages.push({ role: "user", content: "follow up", timestamp: Date.now() + 1 });
+		context.messages.push({
+			role: "user",
+			content: "follow up",
+			timestamp: Date.now() + 1,
+		});
 
 		const second = await complete(registration.getModel(), context, {
 			sessionId: "session-1",
 			cacheRetention: "short",
 		});
 		expect(second.usage.cacheRead).toBeGreaterThan(0);
-		expect(second.usage.input + second.usage.cacheRead).toBeGreaterThan(second.usage.input);
+		expect(second.usage.input + second.usage.cacheRead).toBeGreaterThan(
+			second.usage.input,
+		);
 	});
 
 	it("does not simulate caching when cacheRetention is none", async () => {
 		const registration = registerFauxProvider();
 		registrations.push(registration);
-		registration.setResponses([fauxAssistantMessage("first"), fauxAssistantMessage("second")]);
+		registration.setResponses([
+			fauxAssistantMessage("first"),
+			fauxAssistantMessage("second"),
+		]);
 
 		const context: Context = {
 			messages: [{ role: "user", content: "hello", timestamp: Date.now() }],
@@ -358,7 +432,11 @@ describe("faux provider", () => {
 			cacheRetention: "none",
 		});
 		context.messages.push(fauxAssistantMessage("first"));
-		context.messages.push({ role: "user", content: "follow up", timestamp: Date.now() + 1 });
+		context.messages.push({
+			role: "user",
+			content: "follow up",
+			timestamp: Date.now() + 1,
+		});
 		const second = await complete(registration.getModel(), context, {
 			sessionId: "session-1",
 			cacheRetention: "none",
@@ -375,7 +453,11 @@ describe("faux provider", () => {
 				[
 					fauxThinking("thinking text"),
 					fauxText("answer text"),
-					fauxToolCall("echo", { text: "hi", count: 12 }, { id: "tool-1" }),
+					fauxToolCall(
+						"echo",
+						{ text: "hi", count: 12 },
+						{ id: "tool-1" },
+					),
 				],
 				{ stopReason: "toolUse" },
 			),
@@ -401,15 +483,24 @@ describe("faux provider", () => {
 		expect(events).toContain("toolcall_delta");
 		expect(events).toContain("toolcall_end");
 		expect(toolCallDeltas.length).toBeGreaterThan(1);
-		expect(JSON.parse(toolCallDeltas.join(""))).toEqual({ text: "hi", count: 12 });
+		expect(JSON.parse(toolCallDeltas.join(""))).toEqual({
+			text: "hi",
+			count: 12,
+		});
 	});
 
 	it("streams an exact event order for fixed-size chunks", async () => {
-		const registration = registerFauxProvider({ tokenSize: { min: 1, max: 1 } });
+		const registration = registerFauxProvider({
+			tokenSize: { min: 1, max: 1 },
+		});
 		registrations.push(registration);
 		registration.setResponses([
 			fauxAssistantMessage(
-				[fauxThinking("go"), fauxText("ok"), fauxToolCall("echo", {}, { id: "tool-1" })],
+				[
+					fauxThinking("go"),
+					fauxText("ok"),
+					fauxToolCall("echo", {}, { id: "tool-1" }),
+				],
 				{
 					stopReason: "toolUse",
 				},
@@ -422,7 +513,10 @@ describe("faux provider", () => {
 			}),
 		);
 
-		expect(events[0]).toMatchObject({ type: "start", partial: { stopReason: "pending" } });
+		expect(events[0]).toMatchObject({
+			type: "start",
+			partial: { stopReason: "pending" },
+		});
 		expect(events.map((event) => event.type)).toEqual([
 			"start",
 			"thinking_start",
@@ -457,75 +551,93 @@ describe("faux provider", () => {
 			}),
 		);
 
-		expect(events.filter((event) => event.type === "toolcall_start")).toHaveLength(2);
-		expect(events.filter((event) => event.type === "toolcall_end")).toHaveLength(2);
+		expect(
+			events.filter((event) => event.type === "toolcall_start"),
+		).toHaveLength(2);
+		expect(
+			events.filter((event) => event.type === "toolcall_end"),
+		).toHaveLength(2);
 	});
 
-	it("streams an explicit assistant error message as a terminal error", async () => {
-		const registration = registerFauxProvider({ tokenSize: { min: 2, max: 2 } });
-		registrations.push(registration);
-		registration.setResponses([
-			{
-				...fauxAssistantMessage("partial"),
-				stopReason: "error",
-				errorMessage: "upstream failed",
-			},
-		]);
+	it(
+		"streams an explicit assistant " + "error message as a terminal error",
+		async () => {
+			const registration = registerFauxProvider({
+				tokenSize: { min: 2, max: 2 },
+			});
+			registrations.push(registration);
+			registration.setResponses([
+				{
+					...fauxAssistantMessage("partial"),
+					stopReason: "error",
+					errorMessage: "upstream failed",
+				},
+			]);
 
-		const events = await collectEvents(
-			stream(registration.getModel(), {
-				messages: [{ role: "user", content: "hi", timestamp: Date.now() }],
-			}),
-		);
+			const events = await collectEvents(
+				stream(registration.getModel(), {
+					messages: [
+						{ role: "user", content: "hi", timestamp: Date.now() },
+					],
+				}),
+			);
 
-		expect(events.map((event) => event.type)).toEqual([
-			"start",
-			"text_start",
-			"text_delta",
-			"text_end",
-			"error",
-		]);
-		const terminal = events[events.length - 1];
-		expect(terminal.type).toBe("error");
-		if (terminal.type === "error") {
-			expect(terminal.reason).toBe("error");
-			expect(terminal.error.stopReason).toBe("error");
-			expect(terminal.error.errorMessage).toBe("upstream failed");
-		}
-	});
+			expect(events.map((event) => event.type)).toEqual([
+				"start",
+				"text_start",
+				"text_delta",
+				"text_end",
+				"error",
+			]);
+			const terminal = events[events.length - 1];
+			expect(terminal.type).toBe("error");
+			if (terminal.type === "error") {
+				expect(terminal.reason).toBe("error");
+				expect(terminal.error.stopReason).toBe("error");
+				expect(terminal.error.errorMessage).toBe("upstream failed");
+			}
+		},
+	);
 
-	it("streams an explicit assistant aborted message as a terminal error", async () => {
-		const registration = registerFauxProvider({ tokenSize: { min: 2, max: 2 } });
-		registrations.push(registration);
-		registration.setResponses([
-			{
-				...fauxAssistantMessage("partial"),
-				stopReason: "aborted",
-				errorMessage: "Request was aborted",
-			},
-		]);
+	it(
+		"streams an explicit assistant " + "aborted message as a terminal error",
+		async () => {
+			const registration = registerFauxProvider({
+				tokenSize: { min: 2, max: 2 },
+			});
+			registrations.push(registration);
+			registration.setResponses([
+				{
+					...fauxAssistantMessage("partial"),
+					stopReason: "aborted",
+					errorMessage: "Request was aborted",
+				},
+			]);
 
-		const events = await collectEvents(
-			stream(registration.getModel(), {
-				messages: [{ role: "user", content: "hi", timestamp: Date.now() }],
-			}),
-		);
+			const events = await collectEvents(
+				stream(registration.getModel(), {
+					messages: [
+						{ role: "user", content: "hi", timestamp: Date.now() },
+					],
+				}),
+			);
 
-		expect(events.map((event) => event.type)).toEqual([
-			"start",
-			"text_start",
-			"text_delta",
-			"text_end",
-			"error",
-		]);
-		const terminal = events[events.length - 1];
-		expect(terminal.type).toBe("error");
-		if (terminal.type === "error") {
-			expect(terminal.reason).toBe("aborted");
-			expect(terminal.error.stopReason).toBe("aborted");
-			expect(terminal.error.errorMessage).toBe("Request was aborted");
-		}
-	});
+			expect(events.map((event) => event.type)).toEqual([
+				"start",
+				"text_start",
+				"text_delta",
+				"text_end",
+				"error",
+			]);
+			const terminal = events[events.length - 1];
+			expect(terminal.type).toBe("error");
+			if (terminal.type === "error") {
+				expect(terminal.reason).toBe("aborted");
+				expect(terminal.error.stopReason).toBe("aborted");
+				expect(terminal.error.errorMessage).toBe("Request was aborted");
+			}
+		},
+	);
 
 	it("supports aborting before the first chunk", async () => {
 		const registration = registerFauxProvider({
@@ -533,14 +645,20 @@ describe("faux provider", () => {
 			tokenSize: { min: 3, max: 3 },
 		});
 		registrations.push(registration);
-		registration.setResponses([fauxAssistantMessage("abcdefghijklmnopqrstuvwxyz")]);
+		registration.setResponses([
+			fauxAssistantMessage("abcdefghijklmnopqrstuvwxyz"),
+		]);
 
 		const controller = new AbortController();
 		controller.abort();
 		const events = await collectEvents(
 			stream(
 				registration.getModel(),
-				{ messages: [{ role: "user", content: "hi", timestamp: Date.now() }] },
+				{
+					messages: [
+						{ role: "user", content: "hi", timestamp: Date.now() },
+					],
+				},
 				{ signal: controller.signal },
 			),
 		);
@@ -559,7 +677,9 @@ describe("faux provider", () => {
 			tokenSize: { min: 3, max: 3 },
 		});
 		registrations.push(registration);
-		registration.setResponses([fauxAssistantMessage("abcdefghijklmnopqrstuvwxyz")]);
+		registration.setResponses([
+			fauxAssistantMessage("abcdefghijklmnopqrstuvwxyz"),
+		]);
 
 		const controller = new AbortController();
 		const events: string[] = [];
@@ -593,7 +713,9 @@ describe("faux provider", () => {
 		registration.setResponses([
 			{
 				...fauxAssistantMessage("ignored"),
-				content: [{ type: "thinking", thinking: "abcdefghijklmnopqrstuvwxyz" }],
+				content: [
+					{ type: "thinking", thinking: "abcdefghijklmnopqrstuvwxyz" },
+				],
 			},
 		]);
 
@@ -634,7 +756,10 @@ describe("faux provider", () => {
 						type: "toolCall",
 						id: "tool-1",
 						name: "echo",
-						arguments: { text: "abcdefghijklmnopqrstuvwxyz", count: 123456789 },
+						arguments: {
+							text: "abcdefghijklmnopqrstuvwxyz",
+							count: 123456789,
+						},
 					},
 				],
 				stopReason: "toolUse",

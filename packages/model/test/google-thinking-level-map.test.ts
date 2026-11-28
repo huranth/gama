@@ -1,14 +1,25 @@
+// GOOGLE THINKING -------------------------------------------------------------
+
 import type { GenerateContentParameters } from "@google/genai";
 import { describe, expect, it } from "vitest";
-import type { Model, ThinkingBudgets, ThinkingLevel, ThinkingLevelMap } from "../src/types.ts";
+import type {
+	Model,
+	ThinkingBudgets,
+	ThinkingLevel,
+	ThinkingLevelMap,
+} from "../src/types.ts";
 import { normalizeContext } from "../src/utils/transcript.ts";
 import { streamSimple as streamSimpleGoogle } from "../src/wire/google-generative-ai.ts";
 import { resolveGoogleThinkingLevel } from "../src/wire/google-shared.ts";
 import { streamSimple as streamSimpleVertex } from "../src/wire/google-vertex.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const context = normalizeContext({
 	messages: [{ role: "user", content: "Hello", timestamp: 0 }],
 });
+
+// google model
 
 function googleModel(
 	id: string,
@@ -29,7 +40,12 @@ function googleModel(
 	};
 }
 
-function vertexModel(id: string, thinkingLevelMap: ThinkingLevelMap): Model<"google-vertex"> {
+// vertex model
+
+function vertexModel(
+	id: string,
+	thinkingLevelMap: ThinkingLevelMap,
+): Model<"google-vertex"> {
 	return {
 		id,
 		name: id,
@@ -44,6 +60,8 @@ function vertexModel(id: string, thinkingLevelMap: ThinkingLevelMap): Model<"goo
 		maxTokens: 4096,
 	};
 }
+
+// google payload
 
 async function captureGooglePayload(
 	model: Model<"google-generative-ai">,
@@ -65,6 +83,8 @@ async function captureGooglePayload(
 	if (!payload) throw new Error("Google payload was not captured");
 	return payload;
 }
+
+// vertex payload
 
 async function captureVertexPayload(
 	model: Model<"google-vertex">,
@@ -90,59 +110,76 @@ async function captureVertexPayload(
 const googleAdapters = [
 	{
 		name: "Google Generative AI",
-		capture: (id: string, thinkingLevelMap: ThinkingLevelMap, reasoning?: ThinkingLevel) =>
-			captureGooglePayload(googleModel(id, thinkingLevelMap), reasoning),
+		capture: (
+			id: string,
+			thinkingLevelMap: ThinkingLevelMap,
+			reasoning?: ThinkingLevel,
+		) => captureGooglePayload(googleModel(id, thinkingLevelMap), reasoning),
 	},
 	{
 		name: "Google Vertex",
-		capture: (id: string, thinkingLevelMap: ThinkingLevelMap, reasoning?: ThinkingLevel) =>
-			captureVertexPayload(vertexModel(id, thinkingLevelMap), reasoning),
+		capture: (
+			id: string,
+			thinkingLevelMap: ThinkingLevelMap,
+			reasoning?: ThinkingLevel,
+		) => captureVertexPayload(vertexModel(id, thinkingLevelMap), reasoning),
 	},
 ] as const;
 
 describe("Google thinking level maps", () => {
-	it("exhaustively resolves supported logical levels and mapping values", () => {
-		const defaultExpectations = {
-			minimal: "minimal",
-			low: "low",
-			medium: "medium",
-			high: "high",
-		} as const satisfies Partial<Record<ThinkingLevel, ThinkingLevel>>;
-		for (const [level, expected] of Object.entries(defaultExpectations)) {
-			expect(
-				resolveGoogleThinkingLevel(googleModel("gemini-3.7-flash", {}), level as ThinkingLevel),
-			).toBe(expected);
-		}
+	it(
+		"exhaustively resolves supported " + "logical levels and mapping values",
+		() => {
+			const defaultExpectations = {
+				minimal: "minimal",
+				low: "low",
+				medium: "medium",
+				high: "high",
+			} as const satisfies Partial<Record<ThinkingLevel, ThinkingLevel>>;
+			for (const [level, expected] of Object.entries(defaultExpectations)) {
+				expect(
+					resolveGoogleThinkingLevel(
+						googleModel("gemini-3.7-flash", {}),
+						level as ThinkingLevel,
+					),
+				).toBe(expected);
+			}
 
-		const mappedExpectations = {
-			minimal: "minimal",
-			low: "low",
-			medium: "medium",
-			high: "high",
-			MINIMAL: "minimal",
-			LOW: "low",
-			MEDIUM: "medium",
-			HIGH: "high",
-		} as const;
-		for (const [mapped, expected] of Object.entries(mappedExpectations)) {
-			const model = googleModel("gemini-3.7-flash", {
-				high: mapped,
-				xhigh: mapped,
-				max: mapped,
+			const mappedExpectations = {
+				minimal: "minimal",
+				low: "low",
+				medium: "medium",
+				high: "high",
+				MINIMAL: "minimal",
+				LOW: "low",
+				MEDIUM: "medium",
+				HIGH: "high",
+			} as const;
+			for (const [mapped, expected] of Object.entries(mappedExpectations)) {
+				const model = googleModel("gemini-3.7-flash", {
+					high: mapped,
+					xhigh: mapped,
+					max: mapped,
+				});
+				expect(resolveGoogleThinkingLevel(model, "high")).toBe(expected);
+				expect(resolveGoogleThinkingLevel(model, "xhigh")).toBe(expected);
+				expect(resolveGoogleThinkingLevel(model, "max")).toBe(expected);
+			}
+
+			const invalidModel = googleModel("gemini-3.7-flash", {
+				xhigh: "extreme",
 			});
-			expect(resolveGoogleThinkingLevel(model, "high")).toBe(expected);
-			expect(resolveGoogleThinkingLevel(model, "xhigh")).toBe(expected);
-			expect(resolveGoogleThinkingLevel(model, "max")).toBe(expected);
-		}
-
-		const invalidModel = googleModel("gemini-3.7-flash", { xhigh: "extreme" });
-		expect(() => resolveGoogleThinkingLevel(invalidModel, "xhigh")).toThrow(
-			"Invalid thinking level: xhigh",
-		);
-		expect(() => resolveGoogleThinkingLevel(googleModel("gemini-3.7-flash", {}), "max")).toThrow(
-			"Invalid thinking level: max",
-		);
-	});
+			expect(() =>
+				resolveGoogleThinkingLevel(invalidModel, "xhigh"),
+			).toThrow("Invalid thinking level: xhigh");
+			expect(() =>
+				resolveGoogleThinkingLevel(
+					googleModel("gemini-3.7-flash", {}),
+					"max",
+				),
+			).toThrow("Invalid thinking level: max");
+		},
+	);
 
 	it.each(googleAdapters)(
 		"uses the lowest supported $name level when reasoning is omitted",
@@ -157,7 +194,9 @@ describe("Google thinking level maps", () => {
 				max: null,
 			});
 
-			expect(payload.config?.thinkingConfig).toEqual({ thinkingLevel: "LOW" });
+			expect(payload.config?.thinkingConfig).toEqual({
+				thinkingLevel: "LOW",
+			});
 		},
 	);
 
@@ -203,19 +242,27 @@ describe("Google thinking level maps", () => {
 			);
 
 			expect(payload).toMatchObject({
-				config: { thinkingConfig: { includeThoughts: true, thinkingLevel: "HIGH" } },
+				config: {
+					thinkingConfig: { includeThoughts: true, thinkingLevel: "HIGH" },
+				},
 			});
 		},
 	);
 
-	it("honors uppercase provider values for standard Google Generative AI levels", async () => {
-		const payload = await captureGooglePayload(
-			googleModel("gemini-3.7-flash", { high: "LOW" }),
-			"high",
-		);
+	it(
+		"honors uppercase provider values for standard Google Generative AI " +
+			"levels",
+		async () => {
+			const payload = await captureGooglePayload(
+				googleModel("gemini-3.7-flash", { high: "LOW" }),
+				"high",
+			);
 
-		expect(payload).toMatchObject({ config: { thinkingConfig: { thinkingLevel: "LOW" } } });
-	});
+			expect(payload).toMatchObject({
+				config: { thinkingConfig: { thinkingLevel: "LOW" } },
+			});
+		},
+	);
 
 	it("uses mapped Google Generative AI levels for token budgets", async () => {
 		const payload = await captureGooglePayload(
@@ -226,7 +273,9 @@ describe("Google thinking level maps", () => {
 			},
 		);
 
-		expect(payload).toMatchObject({ config: { thinkingConfig: { thinkingBudget: 1234 } } });
+		expect(payload).toMatchObject({
+			config: { thinkingConfig: { thinkingBudget: 1234 } },
+		});
 	});
 
 	it("maps Google Vertex extended levels", async () => {
@@ -236,7 +285,9 @@ describe("Google thinking level maps", () => {
 		);
 
 		expect(payload).toMatchObject({
-			config: { thinkingConfig: { includeThoughts: true, thinkingLevel: "HIGH" } },
+			config: {
+				thinkingConfig: { includeThoughts: true, thinkingLevel: "HIGH" },
+			},
 		});
 	});
 
@@ -249,6 +300,8 @@ describe("Google thinking level maps", () => {
 			},
 		);
 
-		expect(payload).toMatchObject({ config: { thinkingConfig: { thinkingBudget: 4321 } } });
+		expect(payload).toMatchObject({
+			config: { thinkingConfig: { thinkingBudget: 4321 } },
+		});
 	});
 });

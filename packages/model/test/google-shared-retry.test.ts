@@ -1,5 +1,9 @@
+// GOOGLE SHARED ---------------------------------------------------------------
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { retryGoogleRequest } from "../src/wire/google-shared.ts";
+
+// api error
 
 function googleApiError(status: number): Error {
 	return Object.assign(new Error(`got status: ${status}`), { status });
@@ -36,7 +40,9 @@ describe("google request retries", () => {
 		const error = googleApiError(400);
 		const request = vi.fn<() => Promise<string>>().mockRejectedValue(error);
 
-		await expect(retryGoogleRequest(request, { maxRetries: 2 })).rejects.toBe(error);
+		await expect(retryGoogleRequest(request, { maxRetries: 2 })).rejects.toBe(
+			error,
+		);
 		expect(request).toHaveBeenCalledTimes(1);
 	});
 });
