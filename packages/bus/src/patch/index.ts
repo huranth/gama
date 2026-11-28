@@ -1,23 +1,38 @@
+// PATCH -----------------------------------------------------------------------
+
+import { isJsonContainer } from "../json.ts";
 import type { JsonValue } from "../types.ts";
 
 export type { JsonValue } from "../types.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 export type Seg = string | number;
+
+// path
 
 export type Path = readonly Seg[];
 
+// empty path
+
 export type NonEmptyPath = readonly [Seg, ...Seg[]];
+
+// path ref
 
 export type PathRef<P extends Path = Path> = P | number;
 
+// OPERATIONS ------------------------------------------------------------------
+
 export type Op =
-	| readonly ["r", JsonValue] // replace
-	| readonly ["s", NonEmptyPath, JsonValue] // set
-	| readonly ["d", NonEmptyPath] // delete
-	| readonly ["a", NonEmptyPath, string] // append
-	| readonly ["t", NonEmptyPath, number] // trim
-	| readonly ["p", Path, number, number, JsonValue[]] // patch
-	| readonly ["m", Path, number[]]; // move
+	| readonly ["r", JsonValue]
+	| readonly ["s", NonEmptyPath, JsonValue]
+	| readonly ["d", NonEmptyPath]
+	| readonly ["a", NonEmptyPath, string]
+	| readonly ["t", NonEmptyPath, number]
+	| readonly ["p", Path, number, number, JsonValue[]]
+	| readonly ["m", Path, number[]];
+
+// wire op
 
 export type WireOp =
 	| readonly ["r", JsonValue]
@@ -37,13 +52,19 @@ export type WireOp =
 
 export type { Draft } from "./draft.ts";
 
+// encoder
+
 export interface Encoder {
 	encode(ops: readonly Op[]): WireOp[];
 }
 
+// decoder
+
 export interface Decoder {
 	decode(wire: readonly WireOp[]): Op[];
 }
+
+// CONSTANTS -------------------------------------------------------------------
 
 export const DEFAULT_OVERLAP_SCAN = 65_536;
 
@@ -51,10 +72,12 @@ const DEFAULT_OVERLAP_PROBE = 64;
 
 const DEFAULT_OVERLAP_CANDIDATES = 8;
 
-const isObj = (value: unknown): value is object => value !== null && typeof value === "object";
+// HELPERS ---------------------------------------------------------------------
 
 export const isBase = (ops: readonly (Op | WireOp)[]): boolean =>
 	ops.length > 0 && ops[0]![0] === "r";
+
+// OVERLAP ---------------------------------------------------------------------
 
 export function overlap(
 	a: string,
@@ -80,7 +103,8 @@ export function overlap(
 
 			const overlapLength = tail.length - foundAt;
 			const matches =
-				overlapLength <= b.length && tail.slice(foundAt) === b.slice(0, overlapLength);
+				overlapLength <= b.length &&
+				tail.slice(foundAt) === b.slice(0, overlapLength);
 
 			if (matches) return overlapLength;
 
@@ -97,11 +121,15 @@ export { diffRevisions } from "./diff.ts";
 
 export { type Change, type Prepared, type Tracker, track } from "./tracker.ts";
 
+// ERRORS ----------------------------------------------------------------------
+
 export const RESERVED_SEGMENTS: ReadonlySet<string> = new Set([
 	"__proto__",
 	"constructor",
 	"prototype",
 ]);
+
+// unsafe path
 
 export class UnsafePathError extends Error {
 	readonly segment: Seg;
@@ -112,8 +140,11 @@ export class UnsafePathError extends Error {
 	}
 }
 
+// VALIDATION ------------------------------------------------------------------
+
 export function assertValidOp(op: unknown): asserts op is Op {
-	if (!Array.isArray(op) || op.length === 0) throw new TypeError("op is not a tuple");
+	if (!Array.isArray(op) || op.length === 0)
+		throw new TypeError("op is not a tuple");
 	switch (op[0]) {
 		case "r":
 			if (op.length !== 2) throw new TypeError("r arity");
@@ -127,7 +158,8 @@ export function assertValidOp(op: unknown): asserts op is Op {
 			assertPathArg(op[1], true);
 			return;
 		case "a":
-			if (op.length !== 3 || typeof op[2] !== "string") throw new TypeError("a shape");
+			if (op.length !== 3 || typeof op[2] !== "string")
+				throw new TypeError("a shape");
 			assertPathArg(op[1], true);
 			return;
 		case "t":
@@ -138,8 +170,10 @@ export function assertValidOp(op: unknown): asserts op is Op {
 		case "p": {
 			if (op.length !== 5) throw new TypeError("p arity");
 			assertPathArg(op[1]);
-			if (!Number.isInteger(op[2]) || op[2] < 0) throw new TypeError("p index");
-			if (!Number.isInteger(op[3]) || op[3] < 0) throw new TypeError("p remove");
+			if (!Number.isInteger(op[2]) || op[2] < 0)
+				throw new TypeError("p index");
+			if (!Number.isInteger(op[3]) || op[3] < 0)
+				throw new TypeError("p remove");
 			if (!Array.isArray(op[4])) throw new TypeError("p items");
 			return;
 		}
@@ -153,25 +187,38 @@ export function assertValidOp(op: unknown): asserts op is Op {
 	}
 }
 
+// path arg
+
 function assertPathArg(p: unknown, nonEmpty = false): void {
 	if (!Array.isArray(p)) throw new TypeError("path is not an array");
 	if (nonEmpty && p.length === 0) throw new TypeError("path is empty");
 	assertSafePath(p as Path);
 }
 
+// assert permutation
+
 function assertPermutation(value: unknown): asserts value is number[] {
-	if (!Array.isArray(value)) throw new TypeError("m permutation is not an array");
+	if (!Array.isArray(value))
+		throw new TypeError("m permutation is not an array");
 	const seen = new Uint8Array(value.length);
 	for (const index of value) {
-		if (!Number.isInteger(index) || index < 0 || index >= value.length || seen[index] !== 0) {
+		if (
+			!Number.isInteger(index) ||
+			index < 0 ||
+			index >= value.length ||
+			seen[index] !== 0
+		) {
 			throw new TypeError("m permutation is not a bijection");
 		}
 		seen[index] = 1;
 	}
 }
 
+// WIRE VALIDATION -------------------------------------------------------------
+
 export function assertValidWireOp(op: unknown): asserts op is WireOp {
-	if (!Array.isArray(op) || op.length === 0) throw new TypeError("op is not a tuple");
+	if (!Array.isArray(op) || op.length === 0)
+		throw new TypeError("op is not a tuple");
 	const [verb] = op as unknown[];
 	const okRef = (r: unknown): void => {
 		if (typeof r === "number") {
@@ -204,9 +251,11 @@ export function assertValidWireOp(op: unknown): asserts op is WireOp {
 		case "t":
 			if (op.length === 3) {
 				okRef(op[1]);
-				if (!Number.isInteger(op[2]) || (op[2] as number) < 0) throw new TypeError("t count");
+				if (!Number.isInteger(op[2]) || (op[2] as number) < 0)
+					throw new TypeError("t count");
 			} else if (op.length === 2) {
-				if (!Number.isInteger(op[1]) || (op[1] as number) < 0) throw new TypeError("t count");
+				if (!Number.isInteger(op[1]) || (op[1] as number) < 0)
+					throw new TypeError("t count");
 			} else throw new TypeError("t arity");
 			return;
 		case "p": {
@@ -223,8 +272,10 @@ export function assertValidWireOp(op: unknown): asserts op is WireOp {
 				throw new TypeError("p arity");
 			}
 
-			if (!Number.isInteger(i) || (i as number) < 0) throw new TypeError("p index");
-			if (!Number.isInteger(r) || (r as number) < 0) throw new TypeError("p remove");
+			if (!Number.isInteger(i) || (i as number) < 0)
+				throw new TypeError("p index");
+			if (!Number.isInteger(r) || (r as number) < 0)
+				throw new TypeError("p remove");
 			if (!Array.isArray(items)) throw new TypeError("p items");
 			return;
 		}
@@ -250,6 +301,8 @@ export function assertValidWireOp(op: unknown): asserts op is WireOp {
 	}
 }
 
+// SAFE PATHS ------------------------------------------------------------------
+
 export function assertSafePath(path: Path): void {
 	for (const seg of path) {
 		if (typeof seg === "string") {
@@ -260,9 +313,13 @@ export function assertSafePath(path: Path): void {
 	}
 }
 
+// in range
+
 function assertIndexInRange(parent: readonly unknown[], index: number): void {
 	if (index > parent.length) throw new UnsafePathError(index);
 }
+
+// path error
 
 export class PathError extends Error {
 	readonly path: Path | number;
@@ -273,9 +330,13 @@ export class PathError extends Error {
 	}
 }
 
+// APPLICATION -----------------------------------------------------------------
+
 export function apply<T>(target: T | undefined, ops: readonly Op[]): T {
 	return applyOps(target, ops);
 }
+
+// apply ops
 
 function applyOps<T>(target: T | undefined, ops: readonly Op[]): T {
 	let root = target as unknown as JsonValue;
@@ -296,15 +357,21 @@ function applyOps<T>(target: T | undefined, ops: readonly Op[]): T {
 			array.splice(op[2], op[3]);
 			const chunkSize = 10_000;
 			for (let offset = 0; offset < op[4].length; offset += chunkSize) {
-				array.splice(op[2] + offset, 0, ...op[4].slice(offset, offset + chunkSize));
+				array.splice(
+					op[2] + offset,
+					0,
+					...op[4].slice(offset, offset + chunkSize),
+				);
 			}
 			continue;
 		}
 		if (op[0] === "m") {
 			const array = path.length === 0 ? root : resolve(root, path);
-			if (!Array.isArray(array) || array.length !== op[2].length) throw new PathError(path);
+			if (!Array.isArray(array) || array.length !== op[2].length)
+				throw new PathError(path);
 			const previous = array.slice();
-			for (let index = 0; index < op[2].length; index++) array[index] = previous[op[2][index]!]!;
+			for (let index = 0; index < op[2].length; index++)
+				array[index] = previous[op[2][index]!]!;
 			continue;
 		}
 
@@ -322,14 +389,16 @@ function applyOps<T>(target: T | undefined, ops: readonly Op[]): T {
 				configurable: true,
 			});
 		};
-		const read = (): unknown => (Object.hasOwn(parent, key) ? parent[key] : undefined);
+		const read = (): unknown =>
+			Object.hasOwn(parent, key) ? parent[key] : undefined;
 		switch (op[0]) {
 			case "s":
 				write(op[2]);
 				break;
 			case "d":
 				if (Array.isArray(parent)) {
-					if (typeof key !== "number" || key >= parent.length) throw new PathError(path);
+					if (typeof key !== "number" || key >= parent.length)
+						throw new PathError(path);
 					(parent as unknown as JsonValue[]).splice(key, 1);
 				} else delete parent[key];
 				break;
@@ -350,9 +419,16 @@ function applyOps<T>(target: T | undefined, ops: readonly Op[]): T {
 	return root as unknown as T;
 }
 
-export function applyImmutable<T>(target: T | undefined, ops: readonly Op[]): T {
+// apply immutable
+
+export function applyImmutable<T>(
+	target: T | undefined,
+	ops: readonly Op[],
+): T {
 	return applyImmutableBatches(target, [ops]);
 }
+
+// immutable batches
 
 export function applyImmutableBatches<T>(
 	target: T | undefined,
@@ -378,10 +454,16 @@ export function applyImmutableBatches<T>(
 	return root as unknown as T;
 }
 
-function copyContainers(root: JsonValue, path: Path, owned: WeakSet<object>): JsonValue {
+// copy containers
+
+function copyContainers(
+	root: JsonValue,
+	path: Path,
+	owned: WeakSet<object>,
+): JsonValue {
 	const copy = (value: JsonValue): JsonValue[] | Record<string, JsonValue> => {
 		if (Array.isArray(value)) return value.slice();
-		if (!isObj(value)) throw new PathError(path);
+		if (!isJsonContainer(value)) throw new PathError(path);
 		const result = Object.create(
 			Object.getPrototypeOf(value) === null ? null : Object.prototype,
 		) as Record<string, JsonValue>;
@@ -395,9 +477,10 @@ function copyContainers(root: JsonValue, path: Path, owned: WeakSet<object>): Js
 		}
 		return result;
 	};
-	if (!isObj(root)) throw new PathError(path);
+	if (!isJsonContainer(root)) throw new PathError(path);
 	let copiedRoot: JsonValue[] | Record<string, JsonValue>;
-	if (owned.has(root)) copiedRoot = root as JsonValue[] | Record<string, JsonValue>;
+	if (owned.has(root))
+		copiedRoot = root as JsonValue[] | Record<string, JsonValue>;
 	else {
 		copiedRoot = copy(root);
 		owned.add(copiedRoot);
@@ -408,7 +491,7 @@ function copyContainers(root: JsonValue, path: Path, owned: WeakSet<object>): Js
 		if (Array.isArray(destination) && typeof segment !== "number")
 			throw new UnsafePathError(segment);
 		const child = (destination as Record<Seg, JsonValue>)[segment]!;
-		if (!isObj(child)) throw new PathError(path);
+		if (!isJsonContainer(child)) throw new PathError(path);
 		if (owned.has(child)) {
 			destination = child as JsonValue[] | Record<string, JsonValue>;
 			continue;
@@ -426,24 +509,31 @@ function copyContainers(root: JsonValue, path: Path, owned: WeakSet<object>): Js
 	return copiedRoot;
 }
 
+// RESOLUTION ------------------------------------------------------------------
+
 function resolveValue(root: JsonValue, path: Path): JsonValue {
 	let node: JsonValue = root;
 	for (const seg of path) {
-		if (!isObj(node)) throw new PathError(path);
-		if (Array.isArray(node) && typeof seg !== "number") throw new UnsafePathError(seg);
+		if (!isJsonContainer(node)) throw new PathError(path);
+		if (Array.isArray(node) && typeof seg !== "number")
+			throw new UnsafePathError(seg);
 		if (!Object.hasOwn(node, seg as PropertyKey)) throw new PathError(path);
 		node = (node as Record<Seg, JsonValue>)[seg]!;
 	}
 	return node;
 }
 
+// resolve
+
 function resolve(root: JsonValue, path: Path): JsonValue {
 	const node = resolveValue(root, path);
-	if (!isObj(node)) throw new PathError(path);
+	if (!isJsonContainer(node)) throw new PathError(path);
 	return node;
 }
 
 const pathKey = (path: Path): string => JSON.stringify(path);
+
+// ENCODER ---------------------------------------------------------------------
 
 export function encoder(): Encoder {
 	const seen = new Set<string>();
@@ -531,6 +621,8 @@ export function encoder(): Encoder {
 	};
 }
 
+// DECODER ---------------------------------------------------------------------
+
 export function decoder(): Decoder {
 	const paths = new Map<number, Path>();
 
@@ -573,19 +665,32 @@ export function decoder(): Decoder {
 					previous = path;
 				}
 
-				if (op[0] !== "p" && op[0] !== "m" && path.length === 0) throw new PathError(path);
+				if (op[0] !== "p" && op[0] !== "m" && path.length === 0)
+					throw new PathError(path);
 				switch (op[0]) {
 					case "s":
-						out.push(["s", path as NonEmptyPath, (short ? op[1] : op[2]) as JsonValue]);
+						out.push([
+							"s",
+							path as NonEmptyPath,
+							(short ? op[1] : op[2]) as JsonValue,
+						]);
 						break;
 					case "d":
 						out.push(["d", path as NonEmptyPath]);
 						break;
 					case "a":
-						out.push(["a", path as NonEmptyPath, (short ? op[1] : op[2]) as string]);
+						out.push([
+							"a",
+							path as NonEmptyPath,
+							(short ? op[1] : op[2]) as string,
+						]);
 						break;
 					case "t":
-						out.push(["t", path as NonEmptyPath, (short ? op[1] : op[2]) as number]);
+						out.push([
+							"t",
+							path as NonEmptyPath,
+							(short ? op[1] : op[2]) as number,
+						]);
 						break;
 					case "p": {
 						const [i, r, items] = short

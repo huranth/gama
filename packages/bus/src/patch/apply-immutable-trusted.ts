@@ -1,30 +1,24 @@
+// APPLY IMMUTABLE -------------------------------------------------------------
+
+import { defineData, isJsonContainer } from "../json.ts";
 import type { JsonValue } from "../types.ts";
 import type { Op, Path, Seg } from "./index.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 type JsonContainer = JsonValue[] | Record<string, JsonValue>;
+
+// copied path
 
 type CopiedPath = { root: JsonValue; target: JsonContainer };
 
-const DATA_DESCRIPTOR: PropertyDescriptor = {
-	value: undefined,
-	writable: true,
-	enumerable: true,
-	configurable: true,
-};
+// HELPERS ---------------------------------------------------------------------
 
 function read(target: JsonContainer, key: Seg): JsonValue {
 	return (target as Record<Seg, JsonValue>)[key]!;
 }
 
-function defineData(target: JsonContainer, key: Seg, value: JsonValue): void {
-	DATA_DESCRIPTOR.value = value;
-	Object.defineProperty(target, key, DATA_DESCRIPTOR);
-	DATA_DESCRIPTOR.value = undefined;
-}
-
-function isContainer(value: unknown): value is JsonContainer {
-	return value !== null && typeof value === "object";
-}
+// shallow copy
 
 function shallowCopy(value: JsonContainer): JsonContainer {
 	if (Array.isArray(value)) return Array.from(value);
@@ -37,13 +31,20 @@ function shallowCopy(value: JsonContainer): JsonContainer {
 	return result;
 }
 
-function permuteTrusted(target: JsonValue[], permutation: readonly number[]): void {
+// ARRAYS ----------------------------------------------------------------------
+
+function permuteTrusted(
+	target: JsonValue[],
+	permutation: readonly number[],
+): void {
 	if (target.length !== permutation.length)
 		throw new TypeError("Trusted permutation length mismatch");
 	const previous = target.slice();
 	for (let index = 0; index < permutation.length; index++)
 		target[index] = previous[permutation[index]!]!;
 }
+
+// splice trusted
 
 function spliceTrusted(
 	target: JsonValue[],
@@ -59,9 +60,17 @@ function spliceTrusted(
 
 	if (delta > 0) {
 		target.length = oldLength + delta;
-		target.copyWithin(safeStart + items.length, safeStart + safeRemove, oldLength);
+		target.copyWithin(
+			safeStart + items.length,
+			safeStart + safeRemove,
+			oldLength,
+		);
 	} else if (delta < 0) {
-		target.copyWithin(safeStart + items.length, safeStart + safeRemove, oldLength);
+		target.copyWithin(
+			safeStart + items.length,
+			safeStart + safeRemove,
+			oldLength,
+		);
 		target.length = oldLength + delta;
 	}
 
@@ -69,8 +78,16 @@ function spliceTrusted(
 		defineData(target, safeStart + index, items[index]!);
 }
 
-function copyPath(root: JsonValue, path: Path, length: number, owned: WeakSet<object>): CopiedPath {
-	if (!isContainer(root)) throw new TypeError("Trusted operation root is not a container");
+// PATHS -----------------------------------------------------------------------
+
+function copyPath(
+	root: JsonValue,
+	path: Path,
+	length: number,
+	owned: WeakSet<object>,
+): CopiedPath {
+	if (!isJsonContainer(root))
+		throw new TypeError("Trusted operation root is not a container");
 	let copiedRoot = root;
 	if (!owned.has(root)) {
 		copiedRoot = shallowCopy(root);
@@ -81,7 +98,8 @@ function copyPath(root: JsonValue, path: Path, length: number, owned: WeakSet<ob
 	for (let index = 0; index < length; index++) {
 		const segment = path[index]!;
 		const child = read(destination, segment);
-		if (!isContainer(child)) throw new TypeError("Trusted operation path is not a container");
+		if (!isJsonContainer(child))
+			throw new TypeError("Trusted operation path is not a container");
 		if (owned.has(child)) {
 			destination = child;
 			continue;
@@ -94,7 +112,12 @@ function copyPath(root: JsonValue, path: Path, length: number, owned: WeakSet<ob
 	return { root: copiedRoot, target: destination };
 }
 
-export function applyImmutableTrusted<T>(target: T, operations: readonly Op[]): T {
+// APPLY IMMUTABLE TRUSTED -----------------------------------------------------
+
+export function applyImmutableTrusted<T>(
+	target: T,
+	operations: readonly Op[],
+): T {
 	let root = target as unknown as JsonValue;
 	const owned = new WeakSet<object>();
 	for (const operation of operations) {
@@ -104,12 +127,24 @@ export function applyImmutableTrusted<T>(target: T, operations: readonly Op[]): 
 		}
 
 		if (operation[0] === "p" || operation[0] === "m") {
-			const copied = copyPath(root, operation[1], operation[1].length, owned);
+			const copied = copyPath(
+				root,
+				operation[1],
+				operation[1].length,
+				owned,
+			);
 			root = copied.root;
 			if (!Array.isArray(copied.target))
-				throw new TypeError("Trusted array operation target is not an array");
+				throw new TypeError(
+					"Trusted array operation target is not an array",
+				);
 			if (operation[0] === "p")
-				spliceTrusted(copied.target, operation[2], operation[3], operation[4]);
+				spliceTrusted(
+					copied.target,
+					operation[2],
+					operation[3],
+					operation[4],
+				);
 			else permuteTrusted(copied.target, operation[2]);
 			continue;
 		}
@@ -125,7 +160,9 @@ export function applyImmutableTrusted<T>(target: T, operations: readonly Op[]): 
 			case "d":
 				if (Array.isArray(copied.target)) {
 					if (typeof key !== "number")
-						throw new TypeError("Trusted array deletion key is not numeric");
+						throw new TypeError(
+							"Trusted array deletion key is not numeric",
+						);
 					spliceTrusted(copied.target, key, 1, []);
 				} else Reflect.deleteProperty(copied.target, key);
 				break;

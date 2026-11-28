@@ -1,3 +1,6 @@
+// DIFF ------------------------------------------------------------------------
+
+import { isJsonContainer } from "../json.ts";
 import type { JsonValue } from "../types.ts";
 import {
 	DEFAULT_OVERLAP_SCAN,
@@ -9,7 +12,11 @@ import {
 	type Seg,
 } from "./index.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 type ArrayMatch = readonly [before: number, after: number];
+
+// match candidate
 
 type MatchCandidate = {
 	before: number;
@@ -17,11 +24,17 @@ type MatchCandidate = {
 	previous: number;
 };
 
+// CONSTANTS -------------------------------------------------------------------
+
 const MAX_DELTA_COST = 65_536;
 
 const MAX_DELTA_OPERATIONS = 4_096;
 
+// STATE -----------------------------------------------------------------------
+
 const overflowedBatches = new WeakSet<Op[]>();
+
+// HELPERS ---------------------------------------------------------------------
 
 const emitOperation = (operations: Op[], operation: Op): void => {
 	if (overflowedBatches.has(operations)) return;
@@ -32,9 +45,6 @@ const emitOperation = (operations: Op[], operation: Op): void => {
 	operations.push(operation);
 };
 
-const isContainer = (value: JsonValue): value is JsonValue[] | Record<string, JsonValue> =>
-	value !== null && typeof value === "object";
-
 const emitSet = (path: Path, value: JsonValue, operations: Op[]): void => {
 	if (path.length === 0) emitOperation(operations, ["r", value]);
 	else emitOperation(operations, ["s", path as NonEmptyPath, value]);
@@ -44,7 +54,7 @@ const equalJson = (left: JsonValue, right: JsonValue): boolean => {
 	if (left === right) return true;
 
 	const eitherArray = Array.isArray(left) !== Array.isArray(right);
-	if (!isContainer(left) || !isContainer(right) || eitherArray) {
+	if (!isJsonContainer(left) || !isJsonContainer(right) || eitherArray) {
 		return false;
 	}
 
@@ -62,7 +72,8 @@ const equalJson = (left: JsonValue, right: JsonValue): boolean => {
 	if (keys.length !== Object.keys(other).length) return false;
 
 	for (const key of keys) {
-		if (!Object.hasOwn(other, key) || !equalJson(left[key]!, other[key]!)) return false;
+		if (!Object.hasOwn(other, key) || !equalJson(left[key]!, other[key]!))
+			return false;
 	}
 
 	return true;
@@ -77,21 +88,33 @@ const permutation = (
 	for (let index = 0; index < before.length; index++) {
 		const value = before[index]!;
 		const entry = positions.get(value);
-		if (entry === undefined) positions.set(value, { indices: [index], used: 0 });
+		if (entry === undefined)
+			positions.set(value, { indices: [index], used: 0 });
 		else entry.indices.push(index);
 	}
 	const result = new Array<number>(after.length);
 	for (let index = 0; index < after.length; index++) {
 		const entry = positions.get(after[index]!);
-		if (entry === undefined || entry.used === entry.indices.length) return undefined;
+		if (entry === undefined || entry.used === entry.indices.length)
+			return undefined;
 		result[index] = entry.indices[entry.used++]!;
 	}
 	return result;
 };
 
-const emitString = (before: string, after: string, path: NonEmptyPath, operations: Op[]): void => {
+// STRINGS ---------------------------------------------------------------------
+
+const emitString = (
+	before: string,
+	after: string,
+	path: NonEmptyPath,
+	operations: Op[],
+): void => {
 	if (before === after) return;
-	if (after.length > before.length && after.slice(0, before.length) === before) {
+	if (
+		after.length > before.length &&
+		after.slice(0, before.length) === before
+	) {
 		emitOperation(operations, ["a", path, after.slice(before.length)]);
 		return;
 	}
@@ -101,8 +124,11 @@ const emitString = (before: string, after: string, path: NonEmptyPath, operation
 		return;
 	}
 	emitOperation(operations, ["t", path, before.length - shared]);
-	if (after.length > shared) emitOperation(operations, ["a", path, after.slice(shared)]);
+	if (after.length > shared)
+		emitOperation(operations, ["a", path, after.slice(shared)]);
 };
+
+// MATCHING --------------------------------------------------------------------
 
 const MAX_IDENTITY_CANDIDATES = 200_000;
 
@@ -126,7 +152,10 @@ const lcsMatches = (
 			const at = left * width + right;
 			lengths[at] = equal(before[left]!, after[right]!)
 				? lengths[(left + 1) * width + right + 1]! + 1
-				: Math.max(lengths[(left + 1) * width + right]!, lengths[left * width + right + 1]!);
+				: Math.max(
+						lengths[(left + 1) * width + right]!,
+						lengths[left * width + right + 1]!,
+					);
 		}
 	}
 	const matches: ArrayMatch[] = [];
@@ -135,10 +164,14 @@ const lcsMatches = (
 	while (left < before.length && right < after.length) {
 		if (
 			equal(before[left]!, after[right]!) &&
-			lengths[left * width + right] === lengths[(left + 1) * width + right + 1]! + 1
+			lengths[left * width + right] ===
+				lengths[(left + 1) * width + right + 1]! + 1
 		) {
 			matches.push([left++, right++]);
-		} else if (lengths[(left + 1) * width + right]! >= lengths[left * width + right + 1]!)
+		} else if (
+			lengths[(left + 1) * width + right]! >=
+			lengths[left * width + right + 1]!
+		)
 			left += 1;
 		else right += 1;
 	}
@@ -149,14 +182,16 @@ const semanticallyAligned = (left: JsonValue, right: JsonValue): boolean => {
 	if (sameValue(left, right)) return true;
 
 	const eitherArray = Array.isArray(left) !== Array.isArray(right);
-	if (!isContainer(left) || !isContainer(right) || eitherArray) {
+	if (!isJsonContainer(left) || !isJsonContainer(right) || eitherArray) {
 		return false;
 	}
 
 	if (Array.isArray(left) && Array.isArray(right)) {
 		if (left.length !== right.length) return false;
 
-		return left.some((value, index) => isContainer(value) && value === right[index]);
+		return left.some(
+			(value, index) => isJsonContainer(value) && value === right[index],
+		);
 	}
 
 	const leftObject = left as Record<string, JsonValue>;
@@ -164,7 +199,11 @@ const semanticallyAligned = (left: JsonValue, right: JsonValue): boolean => {
 
 	for (const key of Object.keys(leftObject)) {
 		const value = leftObject[key];
-		if (isContainer(value) && Object.hasOwn(rightObject, key) && value === rightObject[key])
+		if (
+			isJsonContainer(value) &&
+			Object.hasOwn(rightObject, key) &&
+			value === rightObject[key]
+		)
 			return true;
 	}
 
@@ -196,7 +235,10 @@ const identitySubsequence = (
 	if (afterCount < beforeCount) {
 		let beforeIndex = beforeStart;
 		for (let afterIndex = afterStart; afterIndex < afterEnd; afterIndex++) {
-			while (beforeIndex < beforeEnd && before[beforeIndex] !== after[afterIndex]) {
+			while (
+				beforeIndex < beforeEnd &&
+				before[beforeIndex] !== after[afterIndex]
+			) {
 				beforeIndex += 1;
 			}
 
@@ -208,8 +250,15 @@ const identitySubsequence = (
 	}
 	if (beforeCount < afterCount) {
 		let afterIndex = afterStart;
-		for (let beforeIndex = beforeStart; beforeIndex < beforeEnd; beforeIndex++) {
-			while (afterIndex < afterEnd && before[beforeIndex] !== after[afterIndex]) {
+		for (
+			let beforeIndex = beforeStart;
+			beforeIndex < beforeEnd;
+			beforeIndex++
+		) {
+			while (
+				afterIndex < afterEnd &&
+				before[beforeIndex] !== after[afterIndex]
+			) {
 				afterIndex += 1;
 			}
 			if (afterIndex === afterEnd) return undefined;
@@ -324,7 +373,12 @@ const processArrayMatches = (
 		);
 		outputAt += afterMatch - afterAt;
 		if (!sameValue(before[beforeMatch]!, after[afterMatch]!)) {
-			diffValue(before[beforeMatch]!, after[afterMatch]!, [...path, outputAt], operations);
+			diffValue(
+				before[beforeMatch]!,
+				after[afterMatch]!,
+				[...path, outputAt],
+				operations,
+			);
 		}
 		outputAt += 1;
 		beforeAt = beforeMatch + 1;
@@ -344,6 +398,10 @@ const processArrayMatches = (
 		);
 	}
 };
+
+// ARRAY DIFFING ---------------------------------------------------------------
+
+// REGIONS ---------------------------------------------------------------------
 
 function diffArrayRegion(
 	before: JsonValue[],
@@ -391,7 +449,12 @@ function diffArrayRegion(
 	if (beforeCount === afterCount) {
 		const positional: ArrayMatch[] = [];
 		for (let offset = 0; offset < beforeCount; offset++) {
-			if (sameValue(before[beforeStart + offset]!, after[afterStart + offset]!)) {
+			if (
+				sameValue(
+					before[beforeStart + offset]!,
+					after[afterStart + offset]!,
+				)
+			) {
 				positional.push([beforeStart + offset, afterStart + offset]);
 			}
 		}
@@ -436,7 +499,14 @@ function diffArrayRegion(
 		return;
 	}
 
-	const identity = identityAnchors(before, beforeStart, beforeEnd, after, afterStart, afterEnd);
+	const identity = identityAnchors(
+		before,
+		beforeStart,
+		beforeEnd,
+		after,
+		afterStart,
+		afterEnd,
+	);
 	if (identity.length > 0) {
 		processArrayMatches(
 			before,
@@ -480,7 +550,12 @@ function diffArrayRegion(
 	}
 
 	if (beforeCount === 1 && afterCount === 1) {
-		diffValue(before[beforeStart]!, after[afterStart]!, [...path, outputStart], operations);
+		diffValue(
+			before[beforeStart]!,
+			after[afterStart]!,
+			[...path, outputStart],
+			operations,
+		);
 		return;
 	}
 	emitOperation(operations, [
@@ -492,7 +567,14 @@ function diffArrayRegion(
 	]);
 }
 
-const diffArray = (before: JsonValue[], after: JsonValue[], path: Path, operations: Op[]): void => {
+// ARRAYS ----------------------------------------------------------------------
+
+const diffArray = (
+	before: JsonValue[],
+	after: JsonValue[],
+	path: Path,
+	operations: Op[],
+): void => {
 	if (before === after || equalJson(before, after)) return;
 
 	if (
@@ -507,8 +589,20 @@ const diffArray = (before: JsonValue[], after: JsonValue[], path: Path, operatio
 			return;
 		}
 	}
-	diffArrayRegion(before, after, path, operations, 0, before.length, 0, after.length, 0);
+	diffArrayRegion(
+		before,
+		after,
+		path,
+		operations,
+		0,
+		before.length,
+		0,
+		after.length,
+		0,
+	);
 };
+
+// OBJECTS ---------------------------------------------------------------------
 
 const diffObject = (
 	before: Record<string, JsonValue>,
@@ -519,7 +613,9 @@ const diffObject = (
 	const beforeKeys = Object.keys(before);
 	const afterKeys = Object.keys(after);
 
-	if ([...beforeKeys, ...afterKeys].some((key) => RESERVED_SEGMENTS.has(key))) {
+	if (
+		[...beforeKeys, ...afterKeys].some((key) => RESERVED_SEGMENTS.has(key))
+	) {
 		if (!equalJson(before, after)) emitSet(path, after, operations);
 		return;
 	}
@@ -537,15 +633,29 @@ const diffObject = (
 		if (overflowedBatches.has(operations)) return;
 
 		if (!Object.hasOwn(after, key)) {
-			emitOperation(operations, ["d", [...path, key] as unknown as NonEmptyPath]);
+			emitOperation(operations, [
+				"d",
+				[...path, key] as unknown as NonEmptyPath,
+			]);
 		}
 	}
 };
 
-const diffValue = (before: JsonValue, after: JsonValue, path: Path, operations: Op[]): void => {
+// VALUES ----------------------------------------------------------------------
+
+const diffValue = (
+	before: JsonValue,
+	after: JsonValue,
+	path: Path,
+	operations: Op[],
+): void => {
 	if (before === after || overflowedBatches.has(operations)) return;
 
-	if (typeof before === "string" && typeof after === "string" && path.length > 0) {
+	if (
+		typeof before === "string" &&
+		typeof after === "string" &&
+		path.length > 0
+	) {
 		emitString(before, after, path as NonEmptyPath, operations);
 		return;
 	}
@@ -555,8 +665,8 @@ const diffValue = (before: JsonValue, after: JsonValue, path: Path, operations: 
 	}
 
 	if (
-		isContainer(before) &&
-		isContainer(after) &&
+		isJsonContainer(before) &&
+		isJsonContainer(after) &&
 		!Array.isArray(before) &&
 		!Array.isArray(after)
 	) {
@@ -566,6 +676,8 @@ const diffValue = (before: JsonValue, after: JsonValue, path: Path, operations: 
 
 	emitSet(path, after, operations);
 };
+
+// COSTS -----------------------------------------------------------------------
 
 const jsonCost = (value: JsonValue): number => {
 	if (value === null) return 4;
@@ -598,8 +710,9 @@ const pathCost = (path: Path): number => {
 	for (let index = 0; index < path.length; index++) {
 		const segment: Seg = path[index]!;
 		cost +=
-			(typeof segment === "string" ? segment.length + 2 : String(segment).length) +
-			(index === 0 ? 0 : 1);
+			(typeof segment === "string"
+				? segment.length + 2
+				: String(segment).length) + (index === 0 ? 0 : 1);
 	}
 	return cost;
 };
@@ -628,6 +741,8 @@ const operationCost = (operation: Op): number => {
 			return 7 + pathCost(operation[1]) + jsonCost(operation[2]);
 	}
 };
+
+// API -------------------------------------------------------------------------
 
 export function diffRevisions(before: JsonValue, after: JsonValue): Op[] {
 	const operations: Op[] = [];

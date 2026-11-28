@@ -1,4 +1,6 @@
-import { copyJson } from "../json.ts";
+// TRACKER ---------------------------------------------------------------------
+
+import { copyJson, defineData, isJsonContainer } from "../json.ts";
 import type { JsonValue } from "../types.ts";
 import { applyImmutableTrusted } from "./apply-immutable-trusted.ts";
 import type { Draft } from "./draft.ts";
@@ -14,23 +16,49 @@ import {
 
 export type { Draft, JsonValue, Op };
 
+// TYPES -----------------------------------------------------------------------
+
 type Primitive = null | boolean | number | string;
+
+// container
 
 type Container = JsonValue[] | Record<string, JsonValue>;
 
+// stored
+
 type Stored = JsonValue;
+
+// stored ref
 
 type StoredRef = Primitive | { index: number };
 
+// status
+
 type Status = "open" | "prepared" | "consumed" | "aborted" | "stale";
+
+// settled error
+
+function settledOverlayError(): TypeError {
+	return new TypeError("Cannot use a settled overlay");
+}
+
+// status cell
 
 type StatusCell = { value: Status };
 
+// insert source
+
 type InsertSource = { refs: StoredRef[] };
+
+// parent kind
 
 type ParentKind = 0 | 1 | 2;
 
+// base piece
+
 type BasePiece = { kind: "base"; start: number; length: number; step: 1 | -1 };
+
+// insert piece
 
 type InsertPiece = {
 	kind: "insert";
@@ -40,7 +68,11 @@ type InsertPiece = {
 	step: 1 | -1;
 };
 
+// piece
+
 type Piece = BasePiece | InsertPiece;
+
+// piece node
 
 type PieceNode = {
 	piece: Piece;
@@ -50,17 +82,36 @@ type PieceNode = {
 	elements: number;
 };
 
-type PieceLocation = { piece: Piece; logicalStart: number; minimum: number; maximum: number };
+// piece location
+
+type PieceLocation = {
+	piece: Piece;
+	logicalStart: number;
+	minimum: number;
+	maximum: number;
+};
+
+// dense region
 
 type DenseRegion = { start: number; length: number };
 
-type DenseCandidates = { indices: number[]; bits: Uint8Array | undefined; length: number };
+// dense candidates
+
+type DenseCandidates = {
+	indices: number[];
+	bits: Uint8Array | undefined;
+	length: number;
+};
+
+// array plan
 
 type ArrayPlan = {
 	removeRuns: number[];
 	permutation: number[] | undefined;
 	insertRuns: number[];
 };
+
+// array overlay
 
 type ArrayOverlay = {
 	root: PieceNode | undefined;
@@ -75,6 +126,8 @@ type ArrayOverlay = {
 	baseLocations: PieceLocation[] | undefined;
 	insertLocations: Map<InsertSource, PieceLocation[]> | undefined;
 };
+
+// overlay node
 
 type OverlayNode = {
 	context: OverlayContext;
@@ -98,6 +151,8 @@ type OverlayNode = {
 	preparedPath?: Path;
 };
 
+// overlay context
+
 type OverlayContext = {
 	owner: object;
 	tracker: WeakRef<TrackerImpl<object>>;
@@ -118,6 +173,8 @@ type OverlayContext = {
 	registryRef: WeakRef<OverlayContext> | undefined;
 };
 
+// prepared
+
 export interface Prepared<T extends object> {
 	readonly base: T;
 	readonly value: T;
@@ -126,11 +183,15 @@ export interface Prepared<T extends object> {
 	abort(): void;
 }
 
+// change
+
 export interface Change<T extends object> {
 	readonly state: Draft<T>;
 	prepare(): Prepared<T>;
 	abort(): void;
 }
+
+// tracker
 
 export interface Tracker<T extends object> {
 	readonly value: T;
@@ -140,7 +201,9 @@ export interface Tracker<T extends object> {
 	adopt(prepared: Prepared<T>): void;
 }
 
-const NODE = Symbol("chord.delta.overlay.node");
+// MODULE STATE ----------------------------------------------------------------
+
+const NODE = Symbol("bus.delta.overlay.node");
 
 const PREPARED = new WeakMap<object, OverlayContext>();
 
@@ -162,12 +225,7 @@ const MAX_DELTA_OPERATIONS = 4_096;
 
 const MAX_SIMPLE_OBJECT_NODES = 128;
 
-const DATA_DESCRIPTOR: PropertyDescriptor = {
-	value: undefined,
-	writable: true,
-	enumerable: true,
-	configurable: true,
-};
+// PREPARED AND CHANGES --------------------------------------------------------
 
 class PreparedImpl<T extends object> implements Prepared<T> {
 	readonly #context: OverlayContext;
@@ -192,6 +250,8 @@ class PreparedImpl<T extends object> implements Prepared<T> {
 	}
 }
 
+// change impl
+
 class ChangeImpl<T extends object> implements Change<T> {
 	#context: OverlayContext | undefined;
 	#preparedStatus: StatusCell | undefined;
@@ -203,7 +263,7 @@ class ChangeImpl<T extends object> implements Change<T> {
 
 	get state(): Draft<T> {
 		const state = this.#context?.root?.proxy;
-		if (state === undefined) throw new TypeError("Cannot use a settled overlay");
+		if (state === undefined) throw settledOverlayError();
 		return state as Draft<T>;
 	}
 
@@ -214,7 +274,8 @@ class ChangeImpl<T extends object> implements Change<T> {
 		context.status.value = "prepared";
 		try {
 			if (!context.replacement)
-				context.ops = context.dirty.length === 0 ? [] : emitOperations(context);
+				context.ops =
+					context.dirty.length === 0 ? [] : emitOperations(context);
 			const prepared = materializePrepared<T>(context);
 			this.#preparedStatus = context.status;
 			this.#settled = true;
@@ -231,7 +292,8 @@ class ChangeImpl<T extends object> implements Change<T> {
 
 	abort(): void {
 		if (this.#settled) {
-			if (this.#preparedStatus?.value === "prepared") this.#preparedStatus.value = "aborted";
+			if (this.#preparedStatus?.value === "prepared")
+				this.#preparedStatus.value = "aborted";
 			this.#preparedStatus = undefined;
 			return;
 		}
@@ -256,6 +318,8 @@ const NINE_CODE = "9".charCodeAt(0);
 const MAX_INDEX = 4_294_967_295;
 
 const MAX_INDEX_DIGITS = 10;
+
+// IMPLEMENTATION --------------------------------------------------------------
 
 class TrackerImpl<T extends object> implements Tracker<T> {
 	readonly #owner = {};
@@ -317,7 +381,8 @@ class TrackerImpl<T extends object> implements Tracker<T> {
 		if (context.status.value === "consumed") throw new Error("Change used");
 		if (context.status.value === "aborted") throw new Error("Change aborted");
 		if (context.status.value === "stale") throw new Error("Stale change");
-		if (context.status.value !== "prepared") throw new Error("Change not ready");
+		if (context.status.value !== "prepared")
+			throw new Error("Change not ready");
 		if (context.baseRevision !== this.#revision) {
 			context.status.value = "stale";
 			clearContext(context);
@@ -335,7 +400,8 @@ class TrackerImpl<T extends object> implements Tracker<T> {
 	}
 
 	releaseContext(context: OverlayContext): void {
-		if (context.registryRef !== undefined) this.#contexts.delete(context.registryRef);
+		if (context.registryRef !== undefined)
+			this.#contexts.delete(context.registryRef);
 		context.registryRef = undefined;
 	}
 
@@ -361,7 +427,10 @@ class TrackerImpl<T extends object> implements Tracker<T> {
 			const context = reference.deref();
 			if (context === undefined || context === winner) continue;
 
-			if (context.status.value === "open" || context.status.value === "prepared") {
+			if (
+				context.status.value === "open" ||
+				context.status.value === "prepared"
+			) {
 				context.status.value = "stale";
 			}
 
@@ -376,11 +445,17 @@ class TrackerImpl<T extends object> implements Tracker<T> {
 	}
 }
 
+// API -------------------------------------------------------------------------
+
 export function track<T extends object>(initial: T): Tracker<T> {
 	return new TrackerImpl(initial);
 }
 
-function materializePrepared<T extends object>(context: OverlayContext): PreparedImpl<T> {
+// materialize prepared
+
+function materializePrepared<T extends object>(
+	context: OverlayContext,
+): PreparedImpl<T> {
 	const operations = ensureOperations(context);
 	const base = context.baseValue as T;
 	let value = base;
@@ -402,12 +477,20 @@ function materializePrepared<T extends object>(context: OverlayContext): Prepare
 	return prepared;
 }
 
-function materializeOperations<T extends object>(base: T, operations: readonly Op[]): T {
+// materialize operations
+
+function materializeOperations<T extends object>(
+	base: T,
+	operations: readonly Op[],
+): T {
 	for (const operation of operations) {
-		if (operation[0] === "p" || operation[0] === "m") return applyImmutable(base, operations);
+		if (operation[0] === "p" || operation[0] === "m")
+			return applyImmutable(base, operations);
 	}
 	return applyImmutableTrusted(base, operations);
 }
+
+// create context
 
 function createContext<T extends object>(
 	tracker: WeakRef<TrackerImpl<object>>,
@@ -440,6 +523,8 @@ function createContext<T extends object>(
 	return context;
 }
 
+// PROXIES ---------------------------------------------------------------------
+
 const sharedObjectHandler: ProxyHandler<object> = {
 	deleteProperty(target, property) {
 		return deleteProperty(nodeForTarget(target), property);
@@ -450,8 +535,11 @@ const sharedObjectHandler: ProxyHandler<object> = {
 	},
 	get(target, property) {
 		if (property === "then") {
-			const node = (target as Record<PropertyKey, unknown>)[NODE] as OverlayNode | undefined;
-			if (node === undefined || isSettledContext(node.context)) return undefined;
+			const node = (target as Record<PropertyKey, unknown>)[NODE] as
+				| OverlayNode
+				| undefined;
+			if (node === undefined || isSettledContext(node.context))
+				return undefined;
 		}
 		const node = nodeForTarget(target);
 		if (property === NODE) return node;
@@ -490,6 +578,8 @@ const sharedObjectHandler: ProxyHandler<object> = {
 
 const sharedArrayHandler: ProxyHandler<object> = sharedObjectHandler;
 
+// create node
+
 function createNode(
 	context: OverlayContext,
 	base: Container,
@@ -501,7 +591,6 @@ function createNode(
 ): OverlayNode {
 	const existing = context.rawNodes!.get(base);
 	if (existing !== undefined) {
-		// Alias-free state
 		if (
 			existing.parentIndex === (parent?.baseIndex ?? -1) &&
 			existing.parentKind === parentKind &&
@@ -528,26 +617,39 @@ function createNode(
 	};
 	if (parentSource !== undefined) node.parentSource = parentSource;
 	(target as Record<PropertyKey, unknown>)[NODE] = node;
-	node.proxy = new Proxy(target, Array.isArray(base) ? sharedArrayHandler : sharedObjectHandler);
+	node.proxy = new Proxy(
+		target,
+		Array.isArray(base) ? sharedArrayHandler : sharedObjectHandler,
+	);
 	context.rawNodes!.set(base, node);
 	context.nodes.push(node);
 	return node;
 }
 
+// NODE HELPERS ----------------------------------------------------------------
+
 function nodeBase(node: OverlayNode): Container {
 	return node.context.bases![node.baseIndex]!;
 }
 
+// node parent
+
 function nodeParent(node: OverlayNode): OverlayNode | undefined {
-	return node.parentIndex < 0 ? undefined : node.context.nodes[node.parentIndex];
+	return node.parentIndex < 0
+		? undefined
+		: node.context.nodes[node.parentIndex];
 }
 
+// store value
+
 function storeValue(context: OverlayContext, value: Stored): StoredRef {
-	if (!isContainer(value)) return value;
+	if (!isJsonContainer(value)) return value;
 	const index = context.stored!.length;
 	context.stored!.push(value);
 	return { index };
 }
+
+// stored value
 
 function storedValue(context: OverlayContext, reference: StoredRef): Stored {
 	return typeof reference === "object" && reference !== null
@@ -555,12 +657,14 @@ function storedValue(context: OverlayContext, reference: StoredRef): Stored {
 		: reference;
 }
 
+// stored value
+
 function replaceStoredValue(
 	context: OverlayContext,
 	reference: StoredRef,
 	value: Stored,
 ): StoredRef {
-	if (isContainer(value)) {
+	if (isJsonContainer(value)) {
 		if (typeof reference === "object" && reference !== null) {
 			context.stored![reference.index] = value;
 			return reference;
@@ -572,16 +676,27 @@ function replaceStoredValue(
 	return value;
 }
 
-function releaseStoredValue(context: OverlayContext, reference: StoredRef): void {
+// stored value
+
+function releaseStoredValue(
+	context: OverlayContext,
+	reference: StoredRef,
+): void {
 	if (typeof reference === "object" && reference !== null)
 		context.stored![reference.index] = RELEASED;
 }
 
+// for target
+
 function nodeForTarget(target: object): OverlayNode {
-	const node = (target as Record<PropertyKey, unknown>)[NODE] as OverlayNode | undefined;
-	if (node === undefined) throw new TypeError("Cannot use a settled overlay");
+	const node = (target as Record<PropertyKey, unknown>)[NODE] as
+		| OverlayNode
+		| undefined;
+	if (node === undefined) throw settledOverlayError();
 	return node;
 }
+
+// settled context
 
 function isSettledContext(context: OverlayContext): boolean {
 	return (
@@ -592,14 +707,21 @@ function isSettledContext(context: OverlayContext): boolean {
 	);
 }
 
+// assert readable
+
 function assertReadable(context: OverlayContext): void {
-	if (isSettledContext(context)) throw new TypeError("Cannot use a settled overlay");
+	if (isSettledContext(context)) throw settledOverlayError();
 }
+
+// assert writable
 
 function assertWritable(context: OverlayContext): void {
 	assertReadable(context);
-	if (context.status.value !== "open") throw new TypeError("Prepared overlays are read-only");
+	if (context.status.value !== "open")
+		throw new TypeError("Prepared overlays are read-only");
 }
+
+// READS -----------------------------------------------------------------------
 
 function getProperty(node: OverlayNode, property: PropertyKey): unknown {
 	assertReadable(node.context);
@@ -612,16 +734,28 @@ function getProperty(node: OverlayNode, property: PropertyKey): unknown {
 		if (index !== undefined) return getArrayIndex(node, index);
 		return Reflect.get(Array.prototype, property, node.proxy);
 	}
-	if (typeof property === "symbol") return Reflect.get(nodeBase(node), property, node.proxy);
+	if (typeof property === "symbol")
+		return Reflect.get(nodeBase(node), property, node.proxy);
 	const key = String(property);
 	if (!objectHas(node, key)) {
-		if (isObjectDeleted(node, key) || Object.hasOwn(nodeBase(node), key)) return undefined;
+		if (isObjectDeleted(node, key) || Object.hasOwn(nodeBase(node), key))
+			return undefined;
 		return Reflect.get(nodeBase(node), property, node.proxy);
 	}
 	const value = objectValue(node, key);
-	if (!isContainer(value)) return value;
-	return createNode(node.context, value, node, 0, key, undefined, hasObjectWrite(node, key)).proxy;
+	if (!isJsonContainer(value)) return value;
+	return createNode(
+		node.context,
+		value,
+		node,
+		0,
+		key,
+		undefined,
+		hasObjectWrite(node, key),
+	).proxy;
 }
+
+// array index
 
 function getArrayIndex(node: OverlayNode, index: number): unknown {
 	const overlay = arrayOverlay(node);
@@ -629,7 +763,7 @@ function getArrayIndex(node: OverlayNode, index: number): unknown {
 	const piece = locatePiece(overlay, index);
 	const sourceIndex = sourceIndexOf(piece, overlay);
 	const value = entryValueAt(node, piece, sourceIndex);
-	if (!isContainer(value)) return value;
+	if (!isJsonContainer(value)) return value;
 	return createNode(
 		node.context,
 		value,
@@ -637,20 +771,29 @@ function getArrayIndex(node: OverlayNode, index: number): unknown {
 		piece.kind === "base" ? 1 : 2,
 		sourceIndex,
 		piece.kind === "insert" ? piece.source : undefined,
-		piece.kind === "insert" || hasEntryOverrideAt(overlay, piece, sourceIndex),
+		piece.kind === "insert" ||
+			hasEntryOverrideAt(overlay, piece, sourceIndex),
 	).proxy;
 }
 
-function setProperty(node: OverlayNode, property: PropertyKey, supplied: unknown): boolean {
+// WRITES ----------------------------------------------------------------------
+
+function setProperty(
+	node: OverlayNode,
+	property: PropertyKey,
+	supplied: unknown,
+): boolean {
 	assertWritable(node.context);
-	if (typeof property === "symbol") throw new TypeError("Symbol writes are not supported");
+	if (typeof property === "symbol")
+		throw new TypeError("Symbol writes are not supported");
 	if (Array.isArray(nodeBase(node))) {
 		if (property === "length") {
 			setArrayLength(node, toArrayLength(supplied));
 			return true;
 		}
 		const index = arrayIndex(property);
-		if (index === undefined) throw new TypeError("Only array indices and length can be written");
+		if (index === undefined)
+			throw new TypeError("Only array indices and length can be written");
 		if (index > arrayLength(arrayOverlay(node)))
 			throw new TypeError("Overlay arrays cannot contain holes");
 		setArrayIndex(node, index, clonePlacement(supplied));
@@ -661,7 +804,8 @@ function setProperty(node: OverlayNode, property: PropertyKey, supplied: unknown
 	const stored = clonePlacement(supplied);
 	const current = objectValue(node, key);
 	const wasDeleted = isObjectDeleted(node, key);
-	if (!wasDeleted && !isContainer(stored) && current === stored) return true;
+	if (!wasDeleted && !isJsonContainer(stored) && current === stored)
+		return true;
 	setObjectWrite(node, key, stored);
 	if (wasDeleted && Object.hasOwn(nodeBase(node), key)) {
 		if (node.readded === undefined) node.readded = new Set();
@@ -672,10 +816,14 @@ function setProperty(node: OverlayNode, property: PropertyKey, supplied: unknown
 	return true;
 }
 
+// delete property
+
 function deleteProperty(node: OverlayNode, property: PropertyKey): boolean {
 	assertWritable(node.context);
-	if (typeof property === "symbol") throw new TypeError("Symbol writes are not supported");
-	if (Array.isArray(nodeBase(node))) throw new TypeError("Overlay arrays cannot contain holes");
+	if (typeof property === "symbol")
+		throw new TypeError("Symbol writes are not supported");
+	if (Array.isArray(nodeBase(node)))
+		throw new TypeError("Overlay arrays cannot contain holes");
 	const key = String(property);
 	if (!objectHas(node, key)) return true;
 	deleteObjectWrite(node, key);
@@ -684,6 +832,8 @@ function deleteProperty(node: OverlayNode, property: PropertyKey): boolean {
 	markDirty(node);
 	return true;
 }
+
+// has property
 
 function hasProperty(node: OverlayNode, property: PropertyKey): boolean {
 	assertReadable(node.context);
@@ -697,6 +847,8 @@ function hasProperty(node: OverlayNode, property: PropertyKey): boolean {
 		? property in nodeBase(node)
 		: objectHas(node, String(property));
 }
+
+// own keys
 
 function ownKeys(node: OverlayNode): ArrayLike<string | symbol> {
 	assertReadable(node.context);
@@ -713,7 +865,8 @@ function ownKeys(node: OverlayNode): ArrayLike<string | symbol> {
 		node.deleteKey === undefined &&
 		node.deletes === undefined &&
 		node.readded === undefined &&
-		(node.writeKey === undefined || Object.hasOwn(nodeBase(node), node.writeKey));
+		(node.writeKey === undefined ||
+			Object.hasOwn(nodeBase(node), node.writeKey));
 	if (existingKeysOnly && node.writes !== undefined) {
 		for (const key of node.writes.keys()) {
 			if (!Object.hasOwn(nodeBase(node), key)) {
@@ -749,7 +902,12 @@ function ownKeys(node: OverlayNode): ArrayLike<string | symbol> {
 	return [...indices.map(String), ...strings];
 }
 
-function getDescriptor(node: OverlayNode, property: PropertyKey): PropertyDescriptor | undefined {
+// get descriptor
+
+function getDescriptor(
+	node: OverlayNode,
+	property: PropertyKey,
+): PropertyDescriptor | undefined {
 	assertReadable(node.context);
 	if (Array.isArray(nodeBase(node))) {
 		if (property === "length") {
@@ -758,9 +916,11 @@ function getDescriptor(node: OverlayNode, property: PropertyKey): PropertyDescri
 			return Reflect.getOwnPropertyDescriptor(node.target, "length");
 		}
 		const index = arrayIndex(property);
-		if (index === undefined || index >= arrayLength(arrayOverlay(node))) return undefined;
+		if (index === undefined || index >= arrayLength(arrayOverlay(node)))
+			return undefined;
 	} else {
-		if (typeof property === "symbol" || !objectHas(node, String(property))) return undefined;
+		if (typeof property === "symbol" || !objectHas(node, String(property)))
+			return undefined;
 	}
 	return {
 		configurable: true,
@@ -770,9 +930,13 @@ function getDescriptor(node: OverlayNode, property: PropertyKey): PropertyDescri
 	};
 }
 
+// object
+
 function hasObjectWrite(node: OverlayNode, key: string): boolean {
 	return node.writeKey === key || (node.writes?.has(key) ?? false);
 }
+
+// object
 
 function setObjectWrite(node: OverlayNode, key: string, value: Stored): void {
 	if (node.writes !== undefined) {
@@ -800,6 +964,8 @@ function setObjectWrite(node: OverlayNode, key: string, value: Stored): void {
 	node.writeValue = undefined;
 }
 
+// delete object
+
 function deleteObjectWrite(node: OverlayNode, key: string): void {
 	if (node.writeKey === key) {
 		node.writeKey = undefined;
@@ -812,9 +978,13 @@ function deleteObjectWrite(node: OverlayNode, key: string): void {
 	}
 }
 
+// object deleted
+
 function isObjectDeleted(node: OverlayNode, key: string): boolean {
 	return node.deleteKey === key || (node.deletes?.has(key) ?? false);
 }
+
+// object deletion
 
 function setObjectDeletion(node: OverlayNode, key: string): void {
 	if (node.deletes !== undefined) {
@@ -831,31 +1001,46 @@ function setObjectDeletion(node: OverlayNode, key: string): void {
 	node.deleteKey = undefined;
 }
 
+// object deletion
+
 function deleteObjectDeletion(node: OverlayNode, key: string): void {
 	if (node.deleteKey === key) node.deleteKey = undefined;
 	else node.deletes?.delete(key);
 }
+
+// object has
 
 function objectHas(node: OverlayNode, key: string): boolean {
 	if (isObjectDeleted(node, key)) return false;
 	return hasObjectWrite(node, key) || Object.hasOwn(nodeBase(node), key);
 }
 
+// object value
+
 function objectValue(node: OverlayNode, key: string): Stored {
-	if (node.writeKey === key) return storedValue(node.context, node.writeValue!);
+	if (node.writeKey === key)
+		return storedValue(node.context, node.writeValue!);
 	const reference = node.writes?.get(key);
 	if (reference !== undefined) return storedValue(node.context, reference);
 	return (nodeBase(node) as Record<string, JsonValue>)[key]!;
 }
 
+// mark dirty
+
 function markDirty(node: OverlayNode): void {
 	if (node.dirty) return;
 	node.dirty = true;
 	node.context.dirty.push(node);
-	for (let parent = nodeParent(node); parent !== undefined; parent = nodeParent(parent)) {
+	for (
+		let parent = nodeParent(node);
+		parent !== undefined;
+		parent = nodeParent(parent)
+	) {
 		parent.subtreeDirty = true;
 	}
 }
+
+// ARRAYS ----------------------------------------------------------------------
 
 function arrayOverlay(node: OverlayNode): ArrayOverlay {
 	if (node.array !== undefined) return node.array;
@@ -884,15 +1069,24 @@ function arrayOverlay(node: OverlayNode): ArrayOverlay {
 	return overlay;
 }
 
+// overrides for
+
 function baseOverridesForWrite(overlay: ArrayOverlay): Map<number, StoredRef> {
 	if (overlay.baseOverrides === undefined) overlay.baseOverrides = new Map();
 	return overlay.baseOverrides;
 }
 
-function insertOverridesForWrite(overlay: ArrayOverlay): Map<InsertSource, Map<number, StoredRef>> {
-	if (overlay.insertOverrides === undefined) overlay.insertOverrides = new Map();
+// overrides for
+
+function insertOverridesForWrite(
+	overlay: ArrayOverlay,
+): Map<InsertSource, Map<number, StoredRef>> {
+	if (overlay.insertOverrides === undefined)
+		overlay.insertOverrides = new Map();
 	return overlay.insertOverrides;
 }
+
+// piece priority
 
 function nextPiecePriority(overlay: ArrayOverlay): number {
 	let value = overlay.seed;
@@ -903,13 +1097,20 @@ function nextPiecePriority(overlay: ArrayOverlay): number {
 	return overlay.seed;
 }
 
+// tree elements
+
 function treeElements(node: PieceNode | undefined): number {
 	return node?.elements ?? 0;
 }
 
+// piece node
+
 function updatePieceNode(node: PieceNode): void {
-	node.elements = treeElements(node.left) + node.piece.length + treeElements(node.right);
+	node.elements =
+		treeElements(node.left) + node.piece.length + treeElements(node.right);
 }
+
+// piece node
 
 function createPieceNode(overlay: ArrayOverlay, piece: Piece): PieceNode {
 	return {
@@ -920,6 +1121,8 @@ function createPieceNode(overlay: ArrayOverlay, piece: Piece): PieceNode {
 		elements: piece.length,
 	};
 }
+
+// piece trees
 
 function mergePieceTrees(
 	left: PieceNode | undefined,
@@ -937,6 +1140,8 @@ function mergePieceTrees(
 	return right;
 }
 
+// piece tree
+
 function splitPieceTree(
 	overlay: ArrayOverlay,
 	root: PieceNode | undefined,
@@ -952,7 +1157,11 @@ function splitPieceTree(
 	}
 	const pieceEnd = leftLength + root.piece.length;
 	if (index > pieceEnd) {
-		const [left, right] = splitPieceTree(overlay, root.right, index - pieceEnd);
+		const [left, right] = splitPieceTree(
+			overlay,
+			root.right,
+			index - pieceEnd,
+		);
 		root.right = left;
 		updatePieceNode(root);
 		return [root, right];
@@ -982,12 +1191,16 @@ function splitPieceTree(
 	];
 }
 
+// piece node
+
 function leftmostPieceNode(node: PieceNode): PieceNode {
 	while (node.left !== undefined) {
 		node = node.left;
 	}
 	return node;
 }
+
+// piece node
 
 function rightmostPieceNode(node: PieceNode): PieceNode {
 	while (node.right !== undefined) {
@@ -996,12 +1209,21 @@ function rightmostPieceNode(node: PieceNode): PieceNode {
 	return node;
 }
 
+// mergeable pieces
+
 function mergeablePieces(left: Piece, right: Piece): boolean {
 	if (left.kind !== right.kind) return false;
-	if (left.kind === "insert" && left.source !== (right as InsertPiece).source) return false;
-	if (left.length === 1 && right.length === 1) return Math.abs(right.start - left.start) === 1;
-	return left.step === right.step && left.start + left.step * left.length === right.start;
+	if (left.kind === "insert" && left.source !== (right as InsertPiece).source)
+		return false;
+	if (left.length === 1 && right.length === 1)
+		return Math.abs(right.start - left.start) === 1;
+	return (
+		left.step === right.step &&
+		left.start + left.step * left.length === right.start
+	);
 }
+
+// join normalized
 
 function joinNormalized(
 	overlay: ArrayOverlay,
@@ -1012,11 +1234,18 @@ function joinNormalized(
 	if (right === undefined) return left;
 	const leftPiece = rightmostPieceNode(left).piece;
 	const rightPiece = leftmostPieceNode(right).piece;
-	if (!mergeablePieces(leftPiece, rightPiece)) return mergePieceTrees(left, right);
-	const [leftRest] = splitPieceTree(overlay, left, treeElements(left) - leftPiece.length);
+	if (!mergeablePieces(leftPiece, rightPiece))
+		return mergePieceTrees(left, right);
+	const [leftRest] = splitPieceTree(
+		overlay,
+		left,
+		treeElements(left) - leftPiece.length,
+	);
 	const [, rightRest] = splitPieceTree(overlay, right, rightPiece.length);
 	const step =
-		leftPiece.length === 1 ? ((rightPiece.start - leftPiece.start) as 1 | -1) : leftPiece.step;
+		leftPiece.length === 1
+			? ((rightPiece.start - leftPiece.start) as 1 | -1)
+			: leftPiece.step;
 	const combined: Piece =
 		leftPiece.kind === "base"
 			? {
@@ -1039,12 +1268,16 @@ function joinNormalized(
 	);
 }
 
+// piece tree
+
 function flattenPieceTree(node: PieceNode | undefined, output: Piece[]): void {
 	if (node === undefined) return;
 	flattenPieceTree(node.left, output);
 	output.push(node.piece);
 	flattenPieceTree(node.right, output);
 }
+
+// pieces of
 
 function piecesOf(overlay: ArrayOverlay): readonly Piece[] {
 	if (overlay.pieces === undefined) {
@@ -1054,7 +1287,12 @@ function piecesOf(overlay: ArrayOverlay): readonly Piece[] {
 	return overlay.pieces;
 }
 
-function treeFromPieces(overlay: ArrayOverlay, pieces: Piece[]): PieceNode | undefined {
+// tree pieces
+
+function treeFromPieces(
+	overlay: ArrayOverlay,
+	pieces: Piece[],
+): PieceNode | undefined {
 	mergePieces(pieces);
 	let root: PieceNode | undefined;
 	for (const piece of pieces) {
@@ -1063,6 +1301,8 @@ function treeFromPieces(overlay: ArrayOverlay, pieces: Piece[]): PieceNode | und
 	return root;
 }
 
+// all pieces
+
 function replaceAllPieces(overlay: ArrayOverlay, pieces: Piece[]): void {
 	overlay.root = treeFromPieces(overlay, pieces);
 	overlay.pieces = undefined;
@@ -1070,9 +1310,13 @@ function replaceAllPieces(overlay: ArrayOverlay, pieces: Piece[]): void {
 	overlay.insertLocations = undefined;
 }
 
+// array length
+
 function arrayLength(overlay: ArrayOverlay): number {
 	return treeElements(overlay.root);
 }
+
+// compare strings
 
 function compareStrings(left: string, right: string): number {
 	if (left < right) return -1;
@@ -1081,9 +1325,13 @@ function compareStrings(left: string, right: string): number {
 	return 0;
 }
 
+// source index
+
 function sourceIndexOf(piece: Piece, overlay: ArrayOverlay): number {
 	return piece.start + piece.step * overlay.locatedOffset;
 }
+
+// locate piece
 
 function locatePiece(overlay: ArrayOverlay, index: number): Piece {
 	let node = overlay.root;
@@ -1100,6 +1348,8 @@ function locatePiece(overlay: ArrayOverlay, index: number): Piece {
 	}
 	throw new RangeError("Array overlay index is out of range");
 }
+
+// array index
 
 function arrayIndex(property: PropertyKey): number | undefined {
 	if (typeof property !== "string" || property.length === 0) return undefined;
@@ -1124,7 +1374,13 @@ function arrayIndex(property: PropertyKey): number | undefined {
 	return index;
 }
 
-function entryValueAt(node: OverlayNode, piece: Piece, sourceIndex: number): Stored {
+// value at
+
+function entryValueAt(
+	node: OverlayNode,
+	piece: Piece,
+	sourceIndex: number,
+): Stored {
 	const overlay = arrayOverlay(node);
 	if (piece.kind === "base") {
 		const valueIndex = overlay.baseOverrides?.get(sourceIndex);
@@ -1139,11 +1395,19 @@ function entryValueAt(node: OverlayNode, piece: Piece, sourceIndex: number): Sto
 	return storedValue(node.context, reference);
 }
 
-function hasEntryOverrideAt(overlay: ArrayOverlay, piece: Piece, sourceIndex: number): boolean {
+// override at
+
+function hasEntryOverrideAt(
+	overlay: ArrayOverlay,
+	piece: Piece,
+	sourceIndex: number,
+): boolean {
 	return piece.kind === "base"
 		? (overlay.baseOverrides?.has(sourceIndex) ?? false)
 		: (overlay.insertOverrides?.get(piece.source)?.has(sourceIndex) ?? false);
 }
+
+// rightmost piece
 
 function extendRightmostPiece(node: PieceNode, amount: number): void {
 	if (node.right !== undefined) extendRightmostPiece(node.right, amount);
@@ -1151,12 +1415,16 @@ function extendRightmostPiece(node: PieceNode, amount: number): void {
 	updatePieceNode(node);
 }
 
+// piece caches
+
 function invalidatePieceCaches(overlay: ArrayOverlay): void {
 	overlay.pieces = undefined;
 	overlay.baseLocations = undefined;
 	overlay.insertLocations = undefined;
 	overlay.plan = undefined;
 }
+
+// piece range
 
 function replacePieceRange(
 	node: OverlayNode,
@@ -1181,7 +1449,9 @@ function replacePieceRange(
 			tail.start + tail.length === tail.source.refs.length
 		) {
 			for (let offset = 0; offset < addition.length; offset++) {
-				tail.source.refs.push(addition.source.refs[addition.start + offset]!);
+				tail.source.refs.push(
+					addition.source.refs[addition.start + offset]!,
+				);
 			}
 			extendRightmostPiece(overlay.root, addition.length);
 			invalidatePieceCaches(overlay);
@@ -1194,54 +1464,90 @@ function replacePieceRange(
 	const [left, rest] = splitPieceTree(overlay, overlay.root, index);
 	const [, right] = splitPieceTree(overlay, rest, remove);
 	const middle = treeFromPieces(overlay, inserted);
-	overlay.root = joinNormalized(overlay, joinNormalized(overlay, left, middle), right);
+	overlay.root = joinNormalized(
+		overlay,
+		joinNormalized(overlay, left, middle),
+		right,
+	);
 	invalidatePieceCaches(overlay);
 	overlay.structural = true;
 	overlay.generation += 1;
 	markDirty(node);
 }
 
+// merge adjacent
+
+function tryMergePiece(previous: Piece, next: Piece): boolean {
+	const sameSource =
+		previous.kind === next.kind &&
+		(previous.kind === "base" ||
+			previous.source === (next as InsertPiece).source);
+	if (!sameSource) return false;
+	if (previous.length === 1 && next.length === 1) {
+		const step = next.start - previous.start;
+		if (step === 1 || step === -1) {
+			previous.step = step;
+			previous.length = 2;
+			return true;
+		}
+	}
+	if (
+		previous.step === next.step &&
+		previous.start + previous.step * previous.length === next.start
+	) {
+		previous.length += next.length;
+		return true;
+	}
+	return false;
+}
+
+// merge pieces
+
 function mergePieces(pieces: Piece[]): void {
 	for (let index = 1; index < pieces.length; ) {
-		const left = pieces[index - 1]!;
-		const right = pieces[index]!;
-		const sameSource =
-			left.kind === right.kind &&
-			(left.kind === "base" || left.source === (right as InsertPiece).source);
-		if (
-			sameSource &&
-			left.length === 1 &&
-			right.length === 1 &&
-			Math.abs(right.start - left.start) === 1
-		) {
-			left.step = (right.start - left.start) as 1 | -1;
-			left.length = 2;
-			pieces.splice(index, 1);
-		} else if (
-			sameSource &&
-			left.step === right.step &&
-			left.start + left.step * left.length === right.start
-		) {
-			left.length += right.length;
-			pieces.splice(index, 1);
-		} else index += 1;
+		const removed = tryMergePiece(pieces[index - 1]!, pieces[index]!);
+		if (removed) pieces.splice(index, 1);
+		else index += 1;
 	}
 }
 
-function insertPiece(node: OverlayNode, items: Stored[], start = 0): InsertPiece[] {
+// insert piece
+
+function insertPiece(
+	node: OverlayNode,
+	items: Stored[],
+	start = 0,
+): InsertPiece[] {
 	if (items.length === start) return [];
 	const refs: StoredRef[] = [];
 	for (let index = start; index < items.length; index++)
 		refs.push(storeValue(node.context, items[index]!));
-	return [{ kind: "insert", source: { refs }, start: 0, length: refs.length, step: 1 }];
+	return [
+		{
+			kind: "insert",
+			source: { refs },
+			start: 0,
+			length: refs.length,
+			step: 1,
+		},
+	];
 }
 
-function insertPlacementPiece(node: OverlayNode, values: unknown[], start = 0): InsertPiece[] {
+// placement piece
+
+function insertPlacementPiece(
+	node: OverlayNode,
+	values: unknown[],
+	start = 0,
+): InsertPiece[] {
 	if (values.length === start) return [];
 	const storedLength = node.context.stored!.length;
 	try {
 		for (let index = start; index < values.length; index++)
-			values[index] = storeValue(node.context, clonePlacement(values[index]));
+			values[index] = storeValue(
+				node.context,
+				clonePlacement(values[index]),
+			);
 	} catch (error) {
 		node.context.stored!.length = storedLength;
 		throw error;
@@ -1257,6 +1563,8 @@ function insertPlacementPiece(node: OverlayNode, values: unknown[], start = 0): 
 	];
 }
 
+// array index
+
 function setArrayIndex(node: OverlayNode, index: number, stored: Stored): void {
 	const overlay = arrayOverlay(node);
 	const length = arrayLength(overlay);
@@ -1267,14 +1575,21 @@ function setArrayIndex(node: OverlayNode, index: number, stored: Stored): void {
 	const piece = locatePiece(overlay, index);
 	const sourceIndex = sourceIndexOf(piece, overlay);
 	const current = entryValueAt(node, piece, sourceIndex);
-	if (!isContainer(stored) && current === stored) return;
+	if (!isJsonContainer(stored) && current === stored) return;
 	if (piece.kind === "base") {
 		const existingIndex = overlay.baseOverrides?.get(sourceIndex);
-		if (!isContainer(stored) && stored === (nodeBase(node) as JsonValue[])[sourceIndex]) {
-			if (existingIndex !== undefined) releaseStoredValue(node.context, existingIndex);
+		if (
+			!isJsonContainer(stored) &&
+			stored === (nodeBase(node) as JsonValue[])[sourceIndex]
+		) {
+			if (existingIndex !== undefined)
+				releaseStoredValue(node.context, existingIndex);
 			overlay.baseOverrides?.delete(sourceIndex);
 		} else if (existingIndex === undefined) {
-			baseOverridesForWrite(overlay).set(sourceIndex, storeValue(node.context, stored));
+			baseOverridesForWrite(overlay).set(
+				sourceIndex,
+				storeValue(node.context, stored),
+			);
 		} else
 			overlay.baseOverrides!.set(
 				sourceIndex,
@@ -1284,12 +1599,14 @@ function setArrayIndex(node: OverlayNode, index: number, stored: Stored): void {
 		let overrides = overlay.insertOverrides?.get(piece.source);
 		const existingIndex = overrides?.get(sourceIndex);
 		if (
-			!isContainer(stored) &&
+			!isJsonContainer(stored) &&
 			stored === storedValue(node.context, piece.source.refs[sourceIndex]!)
 		) {
-			if (existingIndex !== undefined) releaseStoredValue(node.context, existingIndex);
+			if (existingIndex !== undefined)
+				releaseStoredValue(node.context, existingIndex);
 			overrides?.delete(sourceIndex);
-			if (overrides?.size === 0) overlay.insertOverrides?.delete(piece.source);
+			if (overrides?.size === 0)
+				overlay.insertOverrides?.delete(piece.source);
 		} else {
 			if (overrides === undefined) {
 				overrides = new Map();
@@ -1297,11 +1614,17 @@ function setArrayIndex(node: OverlayNode, index: number, stored: Stored): void {
 			}
 			if (existingIndex === undefined)
 				overrides.set(sourceIndex, storeValue(node.context, stored));
-			else overrides.set(sourceIndex, replaceStoredValue(node.context, existingIndex, stored));
+			else
+				overrides.set(
+					sourceIndex,
+					replaceStoredValue(node.context, existingIndex, stored),
+				);
 		}
 	}
 	markDirty(node);
 }
+
+// array length
 
 function setArrayLength(node: OverlayNode, next: number): void {
 	const current = arrayLength(arrayOverlay(node));
@@ -1319,6 +1642,8 @@ function setArrayLength(node: OverlayNode, next: number): void {
 		);
 }
 
+// array length
+
 function toArrayLength(value: unknown): number {
 	const number = Number(value);
 	if (!Number.isInteger(number) || number < 0 || number >= 4_294_967_296)
@@ -1326,11 +1651,15 @@ function toArrayLength(value: unknown): number {
 	return number;
 }
 
+// or infinity
+
 function toIntegerOrInfinity(value: unknown): number {
 	const number = Number(value);
 	if (Number.isNaN(number) || number === 0) return 0;
 	return Number.isFinite(number) ? Math.trunc(number) : number;
 }
+
+// clamp index
 
 function clampIndex(value: number, length: number): number {
 	if (value === Number.NEGATIVE_INFINITY) return 0;
@@ -1338,8 +1667,10 @@ function clampIndex(value: number, length: number): number {
 	return Math.min(value, length);
 }
 
+// mutator node
+
 function mutatorNode(receiver: unknown): OverlayNode | undefined {
-	if (!isContainer(receiver)) return undefined;
+	if (!isJsonContainer(receiver)) return undefined;
 	const node = Reflect.get(receiver, NODE) as OverlayNode | undefined;
 	if (node === undefined) return undefined;
 	if (!Array.isArray(nodeBase(node)))
@@ -1348,17 +1679,21 @@ function mutatorNode(receiver: unknown): OverlayNode | undefined {
 	return node;
 }
 
+// MUTATORS --------------------------------------------------------------------
+
 const arrayMutators = {
 	push(this: unknown, ...items: unknown[]): number {
 		const node = mutatorNode(this);
-		if (node === undefined) return Reflect.apply(Array.prototype.push, this, items) as number;
+		if (node === undefined)
+			return Reflect.apply(Array.prototype.push, this, items) as number;
 		const length = arrayLength(arrayOverlay(node));
 		replacePieceRange(node, length, 0, insertPlacementPiece(node, items));
 		return length + items.length;
 	},
 	pop(this: unknown): unknown {
 		const node = mutatorNode(this);
-		if (node === undefined) return Reflect.apply(Array.prototype.pop, this, []);
+		if (node === undefined)
+			return Reflect.apply(Array.prototype.pop, this, []);
 		const length = arrayLength(arrayOverlay(node));
 		if (length === 0) return undefined;
 		const value = getArrayIndex(node, length - 1);
@@ -1367,7 +1702,8 @@ const arrayMutators = {
 	},
 	shift(this: unknown): unknown {
 		const node = mutatorNode(this);
-		if (node === undefined) return Reflect.apply(Array.prototype.shift, this, []);
+		if (node === undefined)
+			return Reflect.apply(Array.prototype.shift, this, []);
 		const length = arrayLength(arrayOverlay(node));
 		if (length === 0) return undefined;
 		const value = getArrayIndex(node, 0);
@@ -1376,33 +1712,47 @@ const arrayMutators = {
 	},
 	unshift(this: unknown, ...items: unknown[]): number {
 		const node = mutatorNode(this);
-		if (node === undefined) return Reflect.apply(Array.prototype.unshift, this, items) as number;
+		if (node === undefined)
+			return Reflect.apply(Array.prototype.unshift, this, items) as number;
 		replacePieceRange(node, 0, 0, insertPlacementPiece(node, items));
 		return arrayLength(arrayOverlay(node));
 	},
 	splice(this: unknown, ...args: unknown[]): unknown[] {
 		const node = mutatorNode(this);
-		if (node === undefined) return Reflect.apply(Array.prototype.splice, this, args) as unknown[];
+		if (node === undefined)
+			return Reflect.apply(Array.prototype.splice, this, args) as unknown[];
 		const length = arrayLength(arrayOverlay(node));
-		const start = args.length === 0 ? 0 : clampIndex(toIntegerOrInfinity(args[0]), length);
+		const start =
+			args.length === 0
+				? 0
+				: clampIndex(toIntegerOrInfinity(args[0]), length);
 		const remove =
 			args.length === 0
 				? 0
 				: args.length === 1
 					? length - start
-					: Math.min(Math.max(toIntegerOrInfinity(args[1]), 0), length - start);
+					: Math.min(
+							Math.max(toIntegerOrInfinity(args[1]), 0),
+							length - start,
+						);
 		const removed = Array.from({ length: remove }, (_, offset) =>
 			getArrayIndex(node, start + offset),
 		);
 		const itemStart = Math.min(2, args.length);
 		const itemCount = Math.max(args.length - 2, 0);
-		replacePieceRange(node, start, remove, insertPlacementPiece(node, args, itemStart));
+		replacePieceRange(
+			node,
+			start,
+			remove,
+			insertPlacementPiece(node, args, itemStart),
+		);
 		setArrayLength(node, length - remove + itemCount);
 		return removed;
 	},
 	reverse(this: unknown): unknown {
 		const node = mutatorNode(this);
-		if (node === undefined) return Reflect.apply(Array.prototype.reverse, this, []);
+		if (node === undefined)
+			return Reflect.apply(Array.prototype.reverse, this, []);
 		const overlay = arrayOverlay(node);
 		if (arrayLength(overlay) < 2) return node.proxy;
 		const pieces = [...piecesOf(overlay)].reverse();
@@ -1419,14 +1769,17 @@ const arrayMutators = {
 	},
 	sort(this: unknown, comparator?: unknown): unknown {
 		const node = mutatorNode(this);
-		if (node === undefined) return Reflect.apply(Array.prototype.sort, this, [comparator]);
+		if (node === undefined)
+			return Reflect.apply(Array.prototype.sort, this, [comparator]);
 		if (comparator !== undefined && typeof comparator !== "function")
 			throw new TypeError("Comparator must be a function");
 		const overlay = arrayOverlay(node);
 		const insertedSources: InsertSource[] = [];
 		const insertedIndices: number[] = [];
 		const insertedValues: unknown[] = [];
-		const baseValues: unknown[] = new Array((nodeBase(node) as JsonValue[]).length);
+		const baseValues: unknown[] = new Array(
+			(nodeBase(node) as JsonValue[]).length,
+		);
 		const order: number[] = [];
 		for (const piece of piecesOf(overlay)) {
 			for (let offset = 0; offset < piece.length; offset++) {
@@ -1444,7 +1797,14 @@ const arrayMutators = {
 					insertedIndices.push(sourceIndex);
 					const token = -insertedSources.length;
 					order.push(token);
-					insertedValues.push(publicSortValue(node, token, insertedSources, insertedIndices));
+					insertedValues.push(
+						publicSortValue(
+							node,
+							token,
+							insertedSources,
+							insertedIndices,
+						),
+					);
 				}
 			}
 		}
@@ -1460,10 +1820,13 @@ const arrayMutators = {
 		}
 		const generation = overlay.generation;
 		order.sort((left, right) => {
-			const leftValue = left < 0 ? insertedValues[-left - 1] : baseValues[left];
-			const rightValue = right < 0 ? insertedValues[-right - 1] : baseValues[right];
+			const leftValue =
+				left < 0 ? insertedValues[-left - 1] : baseValues[left];
+			const rightValue =
+				right < 0 ? insertedValues[-right - 1] : baseValues[right];
 
-			if (typeof comparator === "function") return Number(comparator(leftValue, rightValue));
+			if (typeof comparator === "function")
+				return Number(comparator(leftValue, rightValue));
 
 			return compareStrings(String(leftValue), String(rightValue));
 		});
@@ -1489,7 +1852,13 @@ const arrayMutators = {
 		const samePrefix =
 			currentLength >= order.length &&
 			order.every((token, index) =>
-				sameSortTokenAt(overlay, index, token, insertedSources, insertedIndices),
+				sameSortTokenAt(
+					overlay,
+					index,
+					token,
+					insertedSources,
+					insertedIndices,
+				),
 			);
 		if (!samePrefix) {
 			replacePieceRange(
@@ -1502,26 +1871,55 @@ const arrayMutators = {
 		if (comparatorWasStructural) deduplicateArrayEntries(node);
 		return node.proxy;
 	},
-	fill(this: unknown, supplied: unknown, startArg?: unknown, endArg?: unknown): unknown {
+	fill(
+		this: unknown,
+		supplied: unknown,
+		startArg?: unknown,
+		endArg?: unknown,
+	): unknown {
 		const node = mutatorNode(this);
 		if (node === undefined)
-			return Reflect.apply(Array.prototype.fill, this, [supplied, startArg, endArg]);
+			return Reflect.apply(Array.prototype.fill, this, [
+				supplied,
+				startArg,
+				endArg,
+			]);
 		const length = arrayLength(arrayOverlay(node));
-		const start = startArg === undefined ? 0 : clampIndex(toIntegerOrInfinity(startArg), length);
-		const end = endArg === undefined ? length : clampIndex(toIntegerOrInfinity(endArg), length);
+		const start =
+			startArg === undefined
+				? 0
+				: clampIndex(toIntegerOrInfinity(startArg), length);
+		const end =
+			endArg === undefined
+				? length
+				: clampIndex(toIntegerOrInfinity(endArg), length);
 		if (end <= start) return node.proxy;
-		const items = Array.from({ length: end - start }, () => clonePlacement(supplied));
+		const items = Array.from({ length: end - start }, () =>
+			clonePlacement(supplied),
+		);
 		replacePieceRange(node, start, end - start, insertPiece(node, items));
 		return node.proxy;
 	},
-	copyWithin(this: unknown, targetArg: unknown, startArg: unknown, endArg?: unknown): unknown {
+	copyWithin(
+		this: unknown,
+		targetArg: unknown,
+		startArg: unknown,
+		endArg?: unknown,
+	): unknown {
 		const node = mutatorNode(this);
 		if (node === undefined)
-			return Reflect.apply(Array.prototype.copyWithin, this, [targetArg, startArg, endArg]);
+			return Reflect.apply(Array.prototype.copyWithin, this, [
+				targetArg,
+				startArg,
+				endArg,
+			]);
 		const length = arrayLength(arrayOverlay(node));
 		const target = clampIndex(toIntegerOrInfinity(targetArg), length);
 		const start = clampIndex(toIntegerOrInfinity(startArg), length);
-		const end = endArg === undefined ? length : clampIndex(toIntegerOrInfinity(endArg), length);
+		const end =
+			endArg === undefined
+				? length
+				: clampIndex(toIntegerOrInfinity(endArg), length);
 		const count = Math.min(Math.max(end - start, 0), length - target);
 		const values = Array.from({ length: count }, (_, offset) =>
 			clonePlacement(getArrayIndex(node, start + offset)),
@@ -1531,6 +1929,8 @@ const arrayMutators = {
 	},
 };
 
+// token source
+
 function sortTokenSource(
 	token: number,
 	sources: readonly InsertSource[],
@@ -1538,9 +1938,13 @@ function sortTokenSource(
 	return token < 0 ? sources[-token - 1] : undefined;
 }
 
+// token index
+
 function sortTokenIndex(token: number, indices: readonly number[]): number {
 	return token < 0 ? indices[-token - 1]! : token;
 }
+
+// sort value
 
 function publicSortValue(
 	node: OverlayNode,
@@ -1561,7 +1965,7 @@ function publicSortValue(
 			: source === undefined
 				? (nodeBase(node) as JsonValue[])[sourceIndex]!
 				: storedValue(node.context, source.refs[sourceIndex]!);
-	if (!isContainer(value)) return value;
+	if (!isJsonContainer(value)) return value;
 	return createNode(
 		node.context,
 		value,
@@ -1569,9 +1973,12 @@ function publicSortValue(
 		source === undefined ? 1 : 2,
 		sourceIndex,
 		source,
-		source !== undefined || (overlay.baseOverrides?.has(sourceIndex) ?? false),
+		source !== undefined ||
+			(overlay.baseOverrides?.has(sourceIndex) ?? false),
 	).proxy;
 }
+
+// sort override
 
 function restoreSortOverride(
 	node: OverlayNode,
@@ -1599,7 +2006,8 @@ function restoreSortOverride(
 					replaceStoredValue(node.context, existingIndex, snapshotValue),
 				);
 		} else {
-			if (existingIndex !== undefined) releaseStoredValue(node.context, existingIndex);
+			if (existingIndex !== undefined)
+				releaseStoredValue(node.context, existingIndex);
 			overlay.baseOverrides?.delete(sourceIndex);
 		}
 		return;
@@ -1615,13 +2023,19 @@ function restoreSortOverride(
 		if (existingIndex === undefined)
 			overrides.set(sourceIndex, storeValue(node.context, snapshotValue));
 		else
-			overrides.set(sourceIndex, replaceStoredValue(node.context, existingIndex, snapshotValue));
+			overrides.set(
+				sourceIndex,
+				replaceStoredValue(node.context, existingIndex, snapshotValue),
+			);
 	} else {
-		if (existingIndex !== undefined) releaseStoredValue(node.context, existingIndex);
+		if (existingIndex !== undefined)
+			releaseStoredValue(node.context, existingIndex);
 		overrides?.delete(sourceIndex);
 		if (overrides?.size === 0) overlay.insertOverrides?.delete(source);
 	}
 }
+
+// token at
 
 function sameSortTokenAt(
 	overlay: ArrayOverlay,
@@ -1639,6 +2053,8 @@ function sameSortTokenAt(
 			(piece.kind === "insert" && piece.source === tokenSource))
 	);
 }
+
+// array entries
 
 function deduplicateArrayEntries(node: OverlayNode): void {
 	const overlay = arrayOverlay(node);
@@ -1667,7 +2083,10 @@ function deduplicateArrayEntries(node: OverlayNode): void {
 				appendMergedPiece(
 					next,
 					insertPiece(node, [
-						clonePlacementStored(entryValueAt(node, piece, sourceIndex), node.context),
+						clonePlacementStored(
+							entryValueAt(node, piece, sourceIndex),
+							node.context,
+						),
 					])[0]!,
 				);
 			} else appendMergedPiece(next, singletonPiece(piece, sourceIndex));
@@ -1681,6 +2100,8 @@ function deduplicateArrayEntries(node: OverlayNode): void {
 	markDirty(node);
 }
 
+// sort order
+
 function piecesFromSortOrder(
 	order: readonly number[],
 	sources: readonly InsertSource[],
@@ -1688,129 +2109,118 @@ function piecesFromSortOrder(
 ): Piece[] {
 	const pieces: Piece[] = [];
 	for (const token of order) {
-		const source = token < 0 ? sources[-token - 1] : undefined;
-		const sourceIndex = token < 0 ? indices[-token - 1]! : token;
-		const previous = pieces.at(-1);
-		const sameSource =
-			previous !== undefined &&
-			((source === undefined && previous.kind === "base") ||
-				(source !== undefined && previous.kind === "insert" && previous.source === source));
-		if (previous !== undefined && sameSource) {
-			if (previous.length === 1) {
-				const step = sourceIndex - previous.start;
-				if (step === 1 || step === -1) {
-					previous.step = step;
-					previous.length = 2;
-					continue;
-				}
-			} else if (previous.start + previous.step * previous.length === sourceIndex) {
-				previous.length += 1;
-				continue;
-			}
-		}
-		pieces.push(
+		const source = sortTokenSource(token, sources);
+		const sourceIndex = sortTokenIndex(token, indices);
+		const next: Piece =
 			source === undefined
 				? { kind: "base", start: sourceIndex, length: 1, step: 1 }
-				: { kind: "insert", source, start: sourceIndex, length: 1, step: 1 },
-		);
+				: {
+						kind: "insert",
+						source,
+						start: sourceIndex,
+						length: 1,
+						step: 1,
+					};
+		const previous = pieces.at(-1);
+		if (previous !== undefined && tryMergePiece(previous, next)) continue;
+		pieces.push(next);
 	}
 	return pieces;
 }
 
+// merged piece
+
 function appendMergedPiece(pieces: Piece[], piece: Piece): void {
 	const previous = pieces.at(-1);
-	const sameSource =
-		previous !== undefined &&
-		previous.kind === piece.kind &&
-		(previous.kind === "base" || previous.source === (piece as InsertPiece).source);
-	if (previous !== undefined && sameSource && previous.length === 1 && piece.length === 1) {
-		const step = piece.start - previous.start;
-		if (step === 1 || step === -1) {
-			previous.step = step;
-			previous.length = 2;
-			return;
-		}
-	}
-	if (
-		previous !== undefined &&
-		sameSource &&
-		previous.step === piece.step &&
-		previous.start + previous.step * previous.length === piece.start
-	) {
-		previous.length += piece.length;
-	} else pieces.push(piece);
+	if (previous !== undefined && tryMergePiece(previous, piece)) return;
+	pieces.push(piece);
 }
+
+// singleton piece
 
 function singletonPiece(piece: Piece, sourceIndex: number): Piece {
 	return piece.kind === "base"
 		? { kind: "base", start: sourceIndex, length: 1, step: 1 }
-		: { kind: "insert", source: piece.source, start: sourceIndex, length: 1, step: 1 };
+		: {
+				kind: "insert",
+				source: piece.source,
+				start: sourceIndex,
+				length: 1,
+				step: 1,
+			};
 }
+
+// clone placement
 
 function clonePlacement(value: unknown): Stored {
-	const proxyNode = isContainer(value)
+	const proxyNode = isJsonContainer(value)
 		? (Reflect.get(value, NODE) as OverlayNode | undefined)
 		: undefined;
-	return proxyNode === undefined ? copyJson(value) : clonePlacementNode(proxyNode);
+	return proxyNode === undefined
+		? copyJson(value)
+		: clonePlacementNode(proxyNode);
 }
+
+// clone container
+
+function cloneContainer(
+	node: OverlayNode,
+	copy: (value: Stored, context: OverlayContext) => Stored,
+): Container {
+	assertReadable(node.context);
+	if (Array.isArray(nodeBase(node))) {
+		const overlay = arrayOverlay(node);
+		const result: JsonValue[] = [];
+		for (const piece of piecesOf(overlay)) {
+			for (let offset = 0; offset < piece.length; offset++) {
+				const sourceIndex = piece.start + piece.step * offset;
+				result.push(
+					copy(entryValueAt(node, piece, sourceIndex), node.context),
+				);
+			}
+		}
+		return result;
+	}
+	const result = Object.create(
+		Object.getPrototypeOf(nodeBase(node)),
+	) as Record<string, JsonValue>;
+	for (const key of ownKeys(node) as string[]) {
+		defineData(result, key, copy(objectValue(node, key), node.context));
+	}
+	return result;
+}
+
+// clone node
 
 function cloneNode(node: OverlayNode): Container {
-	assertReadable(node.context);
-	if (Array.isArray(nodeBase(node))) {
-		const overlay = arrayOverlay(node);
-		const result: JsonValue[] = [];
-		for (const piece of piecesOf(overlay)) {
-			for (let offset = 0; offset < piece.length; offset++) {
-				const sourceIndex = piece.start + piece.step * offset;
-				result.push(cloneStored(entryValueAt(node, piece, sourceIndex), node.context));
-			}
-		}
-		return result;
-	}
-	const result = Object.create(Object.getPrototypeOf(nodeBase(node))) as Record<string, JsonValue>;
-	for (const key of ownKeys(node) as string[]) {
-		defineData(result, key, cloneStored(objectValue(node, key), node.context));
-	}
-	return result;
+	return cloneContainer(node, cloneStored);
 }
+
+// clone stored
 
 function cloneStored(value: Stored, context: OverlayContext): Stored {
-	if (!isContainer(value)) return value;
+	if (!isJsonContainer(value)) return value;
 	const node = context.rawNodes!.get(value);
-	return node === undefined || (!node.dirty && !node.subtreeDirty) ? value : cloneNode(node);
+	return node === undefined || (!node.dirty && !node.subtreeDirty)
+		? value
+		: cloneNode(node);
 }
+
+// placement node
 
 function clonePlacementNode(node: OverlayNode): Container {
-	assertReadable(node.context);
-	if (Array.isArray(nodeBase(node))) {
-		const overlay = arrayOverlay(node);
-		const result: JsonValue[] = [];
-		for (const piece of piecesOf(overlay)) {
-			for (let offset = 0; offset < piece.length; offset++) {
-				const sourceIndex = piece.start + piece.step * offset;
-				result.push(clonePlacementStored(entryValueAt(node, piece, sourceIndex), node.context));
-			}
-		}
-		return result;
-	}
-	const result = Object.create(Object.getPrototypeOf(nodeBase(node))) as Record<string, JsonValue>;
-	for (const key of ownKeys(node) as string[]) {
-		defineData(result, key, clonePlacementStored(objectValue(node, key), node.context));
-	}
-	return result;
+	return cloneContainer(node, clonePlacementStored);
 }
 
+// placement stored
+
 function clonePlacementStored(value: Stored, context: OverlayContext): Stored {
-	if (!isContainer(value)) return copyJson(value);
+	if (!isJsonContainer(value)) return copyJson(value);
 	const node = context.rawNodes!.get(value);
 	return node === undefined ? copyJson(value) : clonePlacementNode(node);
 }
 
-function defineData(target: object, key: PropertyKey, value: JsonValue): void {
-	DATA_DESCRIPTOR.value = value;
-	Object.defineProperty(target, key, DATA_DESCRIPTOR);
-	DATA_DESCRIPTOR.value = undefined;
-}
+// EMIT ------------------------------------------------------------------------
 
 function emitOperations(context: OverlayContext): Op[] {
 	const simple = emitSimpleObjectOperations(context);
@@ -1844,7 +2254,10 @@ function emitOperations(context: OverlayContext): Op[] {
 		const path = resolvePath(array);
 		if (
 			path === undefined ||
-			path.some((segment) => typeof segment === "string" && RESERVED_SEGMENTS.has(segment))
+			path.some(
+				(segment) =>
+					typeof segment === "string" && RESERVED_SEGMENTS.has(segment),
+			)
 		) {
 			continue;
 		}
@@ -1856,9 +2269,11 @@ function emitOperations(context: OverlayContext): Op[] {
 		if (path === undefined) continue;
 		if (hasCoveringDenseRegion(node, path, denseRegions)) continue;
 		emissionPaths.set(node, path);
-		if (!Array.isArray(nodeBase(node)) && hasReservedMutation(node)) forcedFolds.set(node, path);
+		if (!Array.isArray(nodeBase(node)) && hasReservedMutation(node))
+			forcedFolds.set(node, path);
 		const reservedAt = path.findIndex(
-			(segment) => typeof segment === "string" && RESERVED_SEGMENTS.has(segment),
+			(segment) =>
+				typeof segment === "string" && RESERVED_SEGMENTS.has(segment),
 		);
 		if (reservedAt >= 0) {
 			let ancestor = node;
@@ -1872,14 +2287,20 @@ function emitOperations(context: OverlayContext): Op[] {
 	}
 	for (const node of denseRegions.keys()) {
 		const path = resolvePath(node);
-		if (path !== undefined && !hasCoveringDenseRegion(node, path, denseRegions))
+		if (
+			path !== undefined &&
+			!hasCoveringDenseRegion(node, path, denseRegions)
+		)
 			emissionPaths.set(node, path);
 	}
 	let maxDepth = 0;
 	for (const path of emissionPaths.values()) {
 		maxDepth = Math.max(maxDepth, path.length);
 	}
-	const buckets: OverlayNode[][] = Array.from({ length: maxDepth + 1 }, () => []);
+	const buckets: OverlayNode[][] = Array.from(
+		{ length: maxDepth + 1 },
+		() => [],
+	);
 	for (const [node, path] of emissionPaths) {
 		buckets[path.length]!.push(node);
 	}
@@ -1887,7 +2308,8 @@ function emitOperations(context: OverlayContext): Op[] {
 	for (const bucket of buckets) {
 		for (const node of bucket) {
 			const path = emissionPaths.get(node)!;
-			if (hasPlacementAncestor(node) || hasFoldedAncestor(node, folded)) continue;
+			if (hasPlacementAncestor(node) || hasFoldedAncestor(node, folded))
+				continue;
 			if (forcedFolds.has(node)) {
 				emitSet(operations, path, cloneNode(node));
 				folded.add(node);
@@ -1906,18 +2328,29 @@ function emitOperations(context: OverlayContext): Op[] {
 	return operations;
 }
 
+// object operations
+
 function emitSimpleObjectOperations(context: OverlayContext): Op[] | undefined {
 	const nodes: OverlayNode[] = [];
 	for (const node of context.dirty) {
-		if (Array.isArray(nodeBase(node)) || hasReservedMutation(node) || hasPlacementAncestor(node))
+		if (
+			Array.isArray(nodeBase(node)) ||
+			hasReservedMutation(node) ||
+			hasPlacementAncestor(node)
+		)
 			return undefined;
-		for (let parent = nodeParent(node); parent !== undefined; parent = nodeParent(parent)) {
+		for (
+			let parent = nodeParent(node);
+			parent !== undefined;
+			parent = nodeParent(parent)
+		) {
 			if (Array.isArray(nodeBase(parent))) return undefined;
 		}
 		const path = resolvePath(node);
 		if (path === undefined) continue;
 		for (const segment of path) {
-			if (typeof segment === "string" && RESERVED_SEGMENTS.has(segment)) return undefined;
+			if (typeof segment === "string" && RESERVED_SEGMENTS.has(segment))
+				return undefined;
 		}
 		nodes.push(node);
 		if (nodes.length > MAX_SIMPLE_OBJECT_NODES) return undefined;
@@ -1937,19 +2370,28 @@ function emitSimpleObjectOperations(context: OverlayContext): Op[] | undefined {
 	for (const node of nodes) {
 		if (emitObjectOperations(node, node.preparedPath!, operations))
 			canMaterializeDirectly = false;
-		if (operations.length > MAX_DELTA_OPERATIONS) return [["r", cloneNode(context.root!)]];
+		if (operations.length > MAX_DELTA_OPERATIONS)
+			return [["r", cloneNode(context.root!)]];
 	}
 	context.simpleObjectMaterialization = canMaterializeDirectly;
 	return operations;
 }
 
+// DENSE -----------------------------------------------------------------------
+
 let locatedDenseArray: OverlayNode | undefined;
 
 let locatedDenseIndex = 0;
 
+// array position
+
 function locateDenseArrayPosition(node: OverlayNode): boolean {
 	let child = node;
-	for (let parent = nodeParent(child); parent !== undefined; parent = nodeParent(child)) {
+	for (
+		let parent = nodeParent(child);
+		parent !== undefined;
+		parent = nodeParent(child)
+	) {
 		if (Array.isArray(nodeBase(parent))) {
 			const overlay = arrayOverlay(parent);
 			if (child.parentKind !== 1 || overlay.structural) return false;
@@ -1969,16 +2411,23 @@ function locateDenseArrayPosition(node: OverlayNode): boolean {
 	return false;
 }
 
+// dense region
+
 function hasCoveringDenseRegion(
 	node: OverlayNode,
 	path: Path,
 	denseRegions: ReadonlyMap<OverlayNode, readonly DenseRegion[]>,
 ): boolean {
-	for (let parent = nodeParent(node); parent !== undefined; parent = nodeParent(parent)) {
+	for (
+		let parent = nodeParent(node);
+		parent !== undefined;
+		parent = nodeParent(parent)
+	) {
 		const regions = denseRegions.get(parent);
 		if (regions === undefined) continue;
 		const parentPath = resolvePath(parent);
-		if (parentPath === undefined || path.length <= parentPath.length) continue;
+		if (parentPath === undefined || path.length <= parentPath.length)
+			continue;
 		let matches = true;
 		for (let index = 0; index < parentPath.length; index++) {
 			if (path[index] !== parentPath[index]) {
@@ -1988,10 +2437,13 @@ function hasCoveringDenseRegion(
 		}
 		if (!matches) continue;
 		const index = path[parentPath.length];
-		if (typeof index === "number" && regionContaining(regions, index)) return true;
+		if (typeof index === "number" && regionContaining(regions, index))
+			return true;
 	}
 	return false;
 }
+
+// dense candidate
 
 function addDenseCandidate(candidates: DenseCandidates, index: number): void {
 	if (candidates.bits !== undefined) {
@@ -2006,6 +2458,8 @@ function addDenseCandidate(candidates: DenseCandidates, index: number): void {
 	}
 	candidates.indices.length = 0;
 }
+
+// array position
 
 function recordDenseArrayPosition(
 	node: OverlayNode,
@@ -2023,6 +2477,8 @@ function recordDenseArrayPosition(
 	}
 	addDenseCandidate(candidates, locatedDenseIndex);
 }
+
+// dense regions
 
 function buildDenseRegions(candidates: DenseCandidates): DenseRegion[] {
 	if (candidates.bits === undefined) return [];
@@ -2046,22 +2502,33 @@ function buildDenseRegions(candidates: DenseCandidates): DenseRegion[] {
 			at += 1;
 		}
 		const length = end - start + 1;
-		const dense = count >= DENSE_REGION_MIN && count * DENSE_REGION_RATIO >= length;
+		const dense =
+			count >= DENSE_REGION_MIN && count * DENSE_REGION_RATIO >= length;
 
 		if (dense) regions.push({ start, length });
 	}
 	return regions;
 }
 
-function regionContaining(regions: readonly DenseRegion[], index: number): boolean {
+// region containing
+
+function regionContaining(
+	regions: readonly DenseRegion[],
+	index: number,
+): boolean {
 	for (const region of regions)
-		if (index >= region.start && index < region.start + region.length) return true;
+		if (index >= region.start && index < region.start + region.length)
+			return true;
 	return false;
 }
 
+// reserved mutation
+
 function hasReservedMutation(node: OverlayNode): boolean {
-	if (node.writeKey !== undefined && RESERVED_SEGMENTS.has(node.writeKey)) return true;
-	if (node.deleteKey !== undefined && RESERVED_SEGMENTS.has(node.deleteKey)) return true;
+	if (node.writeKey !== undefined && RESERVED_SEGMENTS.has(node.writeKey))
+		return true;
+	if (node.deleteKey !== undefined && RESERVED_SEGMENTS.has(node.deleteKey))
+		return true;
 	if (node.writes !== undefined) {
 		for (const key of node.writes.keys()) {
 			if (RESERVED_SEGMENTS.has(key)) return true;
@@ -2075,12 +2542,23 @@ function hasReservedMutation(node: OverlayNode): boolean {
 	return false;
 }
 
-function hasFoldedAncestor(node: OverlayNode, folded: ReadonlySet<OverlayNode>): boolean {
-	for (let parent = nodeParent(node); parent !== undefined; parent = nodeParent(parent)) {
+// folded ancestor
+
+function hasFoldedAncestor(
+	node: OverlayNode,
+	folded: ReadonlySet<OverlayNode>,
+): boolean {
+	for (
+		let parent = nodeParent(node);
+		parent !== undefined;
+		parent = nodeParent(parent)
+	) {
 		if (folded.has(parent)) return true;
 	}
 	return false;
 }
+
+// placement ancestor
 
 function hasPlacementAncestor(node: OverlayNode): boolean {
 	for (
@@ -2088,10 +2566,13 @@ function hasPlacementAncestor(node: OverlayNode): boolean {
 		current !== undefined;
 		current = nodeParent(current)
 	) {
-		if (nodeParent(current) !== undefined && current.parentPlacement) return true;
+		if (nodeParent(current) !== undefined && current.parentPlacement)
+			return true;
 	}
 	return false;
 }
+
+// emit object
 
 function emitObjectWrite(
 	node: OverlayNode,
@@ -2107,10 +2588,16 @@ function emitObjectWrite(
 			: (nodeBase(node) as Record<string, JsonValue>)[key];
 	const after = cloneStored(value, node.context);
 	const emitted = emitChangedValue(operations, nextPath, before, after);
-	return isContainer(before) && isContainer(after) && !emitted;
+	return isJsonContainer(before) && isJsonContainer(after) && !emitted;
 }
 
-function emitObjectOperations(node: OverlayNode, path: Path, operations: Op[]): boolean {
+// object operations
+
+function emitObjectOperations(
+	node: OverlayNode,
+	path: Path,
+	operations: Op[],
+): boolean {
 	if (node.readded !== undefined) {
 		for (const key of node.readded) {
 			if (Object.hasOwn(nodeBase(node), key))
@@ -2128,23 +2615,41 @@ function emitObjectOperations(node: OverlayNode, path: Path, operations: Op[]): 
 		);
 	if (node.writes !== undefined) {
 		for (const [key, valueIndex] of node.writes) {
-			if (operations.length > MAX_DELTA_OPERATIONS) return normalizedContainerWrite;
-			if (emitObjectWrite(node, path, operations, key, storedValue(node.context, valueIndex)))
+			if (operations.length > MAX_DELTA_OPERATIONS)
+				return normalizedContainerWrite;
+			if (
+				emitObjectWrite(
+					node,
+					path,
+					operations,
+					key,
+					storedValue(node.context, valueIndex),
+				)
+			)
 				normalizedContainerWrite = true;
 		}
 	}
-	if (node.deleteKey !== undefined && Object.hasOwn(nodeBase(node), node.deleteKey)) {
-		operations.push(["d", [...path, node.deleteKey] as unknown as NonEmptyPath]);
+	if (
+		node.deleteKey !== undefined &&
+		Object.hasOwn(nodeBase(node), node.deleteKey)
+	) {
+		operations.push([
+			"d",
+			[...path, node.deleteKey] as unknown as NonEmptyPath,
+		]);
 	}
 	if (node.deletes !== undefined) {
 		for (const key of node.deletes) {
-			if (operations.length > MAX_DELTA_OPERATIONS) return normalizedContainerWrite;
+			if (operations.length > MAX_DELTA_OPERATIONS)
+				return normalizedContainerWrite;
 			if (Object.hasOwn(nodeBase(node), key))
 				operations.push(["d", [...path, key] as unknown as NonEmptyPath]);
 		}
 	}
 	return normalizedContainerWrite;
 }
+
+// array plan
 
 function buildArrayPlan(node: OverlayNode): ArrayPlan {
 	const overlay = arrayOverlay(node);
@@ -2179,7 +2684,9 @@ function buildArrayPlan(node: OverlayNode): ArrayPlan {
 		if (retained[index] !== 0) retainedBase.push(index);
 	let permutation: number[] | undefined;
 	if (targetBase.some((value, index) => value !== retainedBase[index])) {
-		const positions = new Map(retainedBase.map((value, index) => [value, index]));
+		const positions = new Map(
+			retainedBase.map((value, index) => [value, index]),
+		);
 		permutation = targetBase.map((value) => positions.get(value)!);
 	}
 	const insertRuns: number[] = [];
@@ -2192,7 +2699,10 @@ function buildArrayPlan(node: OverlayNode): ArrayPlan {
 			continue;
 		}
 		const startPiece = pieceIndex;
-		while (pieceIndex < pieces.length && pieces[pieceIndex]!.kind === "insert") {
+		while (
+			pieceIndex < pieces.length &&
+			pieces[pieceIndex]!.kind === "insert"
+		) {
 			logicalIndex += pieces[pieceIndex]!.length;
 			pieceIndex += 1;
 		}
@@ -2206,13 +2716,21 @@ function buildArrayPlan(node: OverlayNode): ArrayPlan {
 	return overlay.plan;
 }
 
-function rangeLength(pieces: readonly Piece[], start: number, end: number): number {
+// range length
+
+function rangeLength(
+	pieces: readonly Piece[],
+	start: number,
+	end: number,
+): number {
 	let length = 0;
 	for (let index = start; index < end; index++) {
 		length += pieces[index]!.length;
 	}
 	return length;
 }
+
+// array operations
 
 function emitArrayOperations(
 	node: OverlayNode,
@@ -2225,16 +2743,29 @@ function emitArrayOperations(
 	if (denseRegions !== undefined) {
 		for (const region of denseRegions) {
 			if (operations.length > MAX_DELTA_OPERATIONS) return;
-			operations.push(["p", path, region.start, region.length, cloneArrayRegion(node, region)]);
+			operations.push([
+				"p",
+				path,
+				region.start,
+				region.length,
+				cloneArrayRegion(node, region),
+			]);
 		}
 	}
 	if (overlay.structural) {
 		const plan = buildArrayPlan(node);
 		for (let index = 0; index < plan.removeRuns.length; index += 2) {
 			if (operations.length > MAX_DELTA_OPERATIONS) return;
-			operations.push(["p", path, plan.removeRuns[index]!, plan.removeRuns[index + 1]!, []]);
+			operations.push([
+				"p",
+				path,
+				plan.removeRuns[index]!,
+				plan.removeRuns[index + 1]!,
+				[],
+			]);
 		}
-		if (plan.permutation !== undefined) operations.push(["m", path, plan.permutation]);
+		if (plan.permutation !== undefined)
+			operations.push(["m", path, plan.permutation]);
 		const pieces = piecesOf(overlay);
 		for (let run = 0; run < plan.insertRuns.length; run += 3) {
 			if (operations.length > MAX_DELTA_OPERATIONS) return;
@@ -2248,7 +2779,12 @@ function emitArrayOperations(
 				const piece = pieces[pieceIndex]! as InsertPiece;
 				for (let offset = 0; offset < piece.length; offset++) {
 					const sourceIndex = piece.start + piece.step * offset;
-					items.push(cloneStored(entryValueAt(node, piece, sourceIndex), node.context));
+					items.push(
+						cloneStored(
+							entryValueAt(node, piece, sourceIndex),
+							node.context,
+						),
+					);
 				}
 			}
 			operations.push(["p", path, logicalIndex, 0, items]);
@@ -2271,16 +2807,26 @@ function emitArrayOperations(
 	}
 }
 
+// array region
+
 function cloneArrayRegion(node: OverlayNode, region: DenseRegion): JsonValue[] {
 	const overlay = arrayOverlay(node);
 	const result: JsonValue[] = [];
-	for (let index = region.start; index < region.start + region.length; index++) {
+	for (
+		let index = region.start;
+		index < region.start + region.length;
+		index++
+	) {
 		const piece = locatePiece(overlay, index);
 		const sourceIndex = sourceIndexOf(piece, overlay);
-		result.push(cloneStored(entryValueAt(node, piece, sourceIndex), node.context));
+		result.push(
+			cloneStored(entryValueAt(node, piece, sourceIndex), node.context),
+		);
 	}
 	return result;
 }
+
+// changed value
 
 function emitChangedValue(
 	operations: Op[],
@@ -2288,17 +2834,26 @@ function emitChangedValue(
 	before: JsonValue | undefined,
 	after: JsonValue,
 ): boolean {
-	if (!isContainer(after) && before === after) return false;
-	if (isContainer(before) && isContainer(after) && equalTrustedJson(before, after)) return false;
+	if (!isJsonContainer(after) && before === after) return false;
+	if (
+		isJsonContainer(before) &&
+		isJsonContainer(after) &&
+		equalTrustedJson(before, after)
+	)
+		return false;
 	if (typeof before === "string" && typeof after === "string") {
-		if (after.length > before.length && after.slice(0, before.length) === before) {
+		if (
+			after.length > before.length &&
+			after.slice(0, before.length) === before
+		) {
 			operations.push(["a", path, after.slice(before.length)]);
 			return true;
 		}
 		const shared = overlap(before, after, DEFAULT_OVERLAP_SCAN);
 		if (shared > 0) {
 			operations.push(["t", path, before.length - shared]);
-			if (after.length > shared) operations.push(["a", path, after.slice(shared)]);
+			if (after.length > shared)
+				operations.push(["a", path, after.slice(shared)]);
 			return true;
 		}
 	}
@@ -2306,10 +2861,14 @@ function emitChangedValue(
 	return true;
 }
 
+// emit set
+
 function emitSet(operations: Op[], path: Path, value: JsonValue): void {
 	if (path.length === 0) operations.push(["r", value]);
 	else operations.push(["s", path as NonEmptyPath, value]);
 }
+
+// resolve path
 
 function resolvePath(node: OverlayNode): Path | undefined {
 	if (node.preparedPath !== undefined) return node.preparedPath;
@@ -2322,7 +2881,11 @@ function resolvePath(node: OverlayNode): Path | undefined {
 	if (parentPath === undefined) return undefined;
 	if (node.parentKind === 0) {
 		const key = node.parentKey as string;
-		if (!objectHas(parent, key) || objectValue(parent, key) !== nodeBase(node)) return undefined;
+		if (
+			!objectHas(parent, key) ||
+			objectValue(parent, key) !== nodeBase(node)
+		)
+			return undefined;
 		node.preparedPath = [...parentPath, key];
 		return node.preparedPath;
 	}
@@ -2335,10 +2898,13 @@ function resolvePath(node: OverlayNode): Path | undefined {
 	);
 	if (index === undefined) return undefined;
 	const piece = locatePiece(overlay, index);
-	if (entryValueAt(parent, piece, node.parentKey as number) !== nodeBase(node)) return undefined;
+	if (entryValueAt(parent, piece, node.parentKey as number) !== nodeBase(node))
+		return undefined;
 	node.preparedPath = [...parentPath, index];
 	return node.preparedPath;
 }
+
+// piece locations
 
 function ensurePieceLocations(overlay: ArrayOverlay): void {
 	if (overlay.baseLocations !== undefined) return;
@@ -2372,6 +2938,8 @@ function ensurePieceLocations(overlay: ArrayOverlay): void {
 	}
 }
 
+// entry index
+
 function findEntryIndex(
 	overlay: ArrayOverlay,
 	kind: ParentKind,
@@ -2380,7 +2948,10 @@ function findEntryIndex(
 ): number | undefined {
 	if (kind === 1 && !overlay.structural) return sourceIndex;
 	ensurePieceLocations(overlay);
-	const locations = kind === 1 ? overlay.baseLocations! : overlay.insertLocations!.get(source!);
+	const locations =
+		kind === 1
+			? overlay.baseLocations!
+			: overlay.insertLocations!.get(source!);
 	if (locations === undefined) return undefined;
 	let low = 0;
 	let high = locations.length;
@@ -2390,12 +2961,15 @@ function findEntryIndex(
 		else high = middle;
 	}
 	const location = locations[low - 1];
-	if (location === undefined || sourceIndex > location.maximum) return undefined;
+	if (location === undefined || sourceIndex > location.maximum)
+		return undefined;
 	const offset = (sourceIndex - location.piece.start) / location.piece.step;
 	return offset >= 0 && offset < location.piece.length
 		? location.logicalStart + offset
 		: undefined;
 }
+
+// ensure operations
 
 function ensureOperations(context: OverlayContext): Op[] {
 	if (context.ops !== undefined) return context.ops;
@@ -2404,15 +2978,26 @@ function ensureOperations(context: OverlayContext): Op[] {
 		const base = context.tracker.deref()?.replacementBase(context);
 		context.replacementNoop =
 			base !== undefined &&
-			equalTrustedJson(base as unknown as JsonValue, nodeBase(context.root!) as JsonValue);
-		context.ops = context.replacementNoop ? [] : [["r", nodeBase(context.root!)]];
+			equalTrustedJson(
+				base as unknown as JsonValue,
+				nodeBase(context.root!) as JsonValue,
+			);
+		context.ops = context.replacementNoop
+			? []
+			: [["r", nodeBase(context.root!)]];
 	} else context.ops = emitOperations(context);
 	return context.ops;
 }
 
+// trusted json
+
 function equalTrustedJson(left: JsonValue, right: JsonValue): boolean {
 	if (left === right) return true;
-	if (!isContainer(left) || !isContainer(right) || Array.isArray(left) !== Array.isArray(right))
+	if (
+		!isJsonContainer(left) ||
+		!isJsonContainer(right) ||
+		Array.isArray(left) !== Array.isArray(right)
+	)
 		return false;
 	if (Array.isArray(left)) {
 		const other = right as JsonValue[];
@@ -2425,9 +3010,15 @@ function equalTrustedJson(left: JsonValue, right: JsonValue): boolean {
 	const keys = Object.keys(left);
 	if (keys.length !== Object.keys(other).length) return false;
 	for (const key of keys)
-		if (!Object.hasOwn(other, key) || !equalTrustedJson(left[key]!, other[key]!)) return false;
+		if (
+			!Object.hasOwn(other, key) ||
+			!equalTrustedJson(left[key]!, other[key]!)
+		)
+			return false;
 	return true;
 }
+
+// CLEANUP ---------------------------------------------------------------------
 
 function abortContext(context: OverlayContext): void {
 	if (
@@ -2439,6 +3030,8 @@ function abortContext(context: OverlayContext): void {
 	context.status.value = "aborted";
 	clearContext(context);
 }
+
+// overlay references
 
 function releaseOverlayReferences(context: OverlayContext): void {
 	context.tracker.deref()?.releaseContext(context);
@@ -2453,6 +3046,8 @@ function releaseOverlayReferences(context: OverlayContext): void {
 	context.stored = undefined;
 	context.baseValue = undefined;
 }
+
+// clear context
 
 function clearContext(context: OverlayContext): void {
 	context.tracker.deref()?.releaseContext(context);
@@ -2493,8 +3088,4 @@ function clearContext(context: OverlayContext): void {
 	context.stored = undefined;
 	context.baseValue = undefined;
 	context.overlayReleased = true;
-}
-
-function isContainer(value: unknown): value is Container {
-	return value !== null && typeof value === "object";
 }
