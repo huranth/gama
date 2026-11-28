@@ -1,3 +1,5 @@
+// HOTKEYS ---------------------------------------------------------------------
+
 import {
 	type Keybinding,
 	type KeybindingDefinitions,
@@ -9,9 +11,12 @@ import {
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
 import { getAgentDir } from "../config.ts";
+import { isRecord } from "../utils/json.ts";
 import { stripBom } from "../utils/text.ts";
 
 export type { Keybinding, KeyId, KeybindingsConfig };
+
+// BINDINGS --------------------------------------------------------------------
 
 export interface AppKeybindings {
 	"app.interrupt": true;
@@ -47,7 +52,11 @@ export interface AppKeybindings {
 	"app.models.reorderDown": true;
 }
 
+// app keybinding
+
 export type AppKeybinding = keyof AppKeybindings;
+
+// CONFIG ----------------------------------------------------------------------
 
 export function useWindowsKeybindings(
 	platform: NodeJS.Platform = process.platform,
@@ -63,9 +72,13 @@ declare module "@huranth/gama-tui" {
 	interface Keybindings extends AppKeybindings {}
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 const IS_WINDOWS = process.platform === "win32";
 
 const windowsKeybindings = useWindowsKeybindings();
+
+// undo key
 
 function defaultUndoKey(): KeyId {
 	if (IS_WINDOWS) return "ctrl+z";
@@ -81,19 +94,29 @@ export const KEYBINDINGS = {
 	},
 	"tui.altScreen.previousPrompt": {
 		...TUI_KEYBINDINGS["tui.altScreen.previousPrompt"],
-		defaultKeys: windowsKeybindings ? "ctrl+up" : ["ctrl+shift+up", "ctrl+up"],
+		defaultKeys: windowsKeybindings
+			? "ctrl+up"
+			: ["ctrl+shift+up", "ctrl+up"],
 	},
 	"tui.altScreen.nextPrompt": {
 		...TUI_KEYBINDINGS["tui.altScreen.nextPrompt"],
-		defaultKeys: windowsKeybindings ? "ctrl+down" : ["ctrl+shift+down", "ctrl+down"],
+		defaultKeys: windowsKeybindings
+			? "ctrl+down"
+			: ["ctrl+shift+down", "ctrl+down"],
 	},
 	"tui.altScreen.search": {
 		...TUI_KEYBINDINGS["tui.altScreen.search"],
 		defaultKeys: windowsKeybindings ? "ctrl+f" : "ctrl+shift+f",
 	},
 	"app.interrupt": { defaultKeys: "escape", description: "Cancel or abort" },
-	"app.clear": { defaultKeys: "ctrl+c", description: "Copy selection or clear editor" },
-	"app.exit": { defaultKeys: "ctrl+d", description: "Exit when editor is empty" },
+	"app.clear": {
+		defaultKeys: "ctrl+c",
+		description: "Copy selection or clear editor",
+	},
+	"app.exit": {
+		defaultKeys: "ctrl+d",
+		description: "Exit when editor is empty",
+	},
 	"app.suspend": {
 		defaultKeys: IS_WINDOWS ? [] : "ctrl+z",
 		description: "Suspend to background",
@@ -114,8 +137,14 @@ export const KEYBINDINGS = {
 		defaultKeys: windowsKeybindings ? "alt+p" : "shift+ctrl+p",
 		description: "Cycle to previous model",
 	},
-	"app.model.select": { defaultKeys: "ctrl+l", description: "Open model selector" },
-	"app.tools.expand": { defaultKeys: "ctrl+o", description: "Toggle tool output" },
+	"app.model.select": {
+		defaultKeys: "ctrl+l",
+		description: "Open model selector",
+	},
+	"app.tools.expand": {
+		defaultKeys: "ctrl+o",
+		description: "Toggle tool output",
+	},
 	"app.thinking.toggle": {
 		defaultKeys: "ctrl+t",
 		description: "Toggle thinking blocks",
@@ -250,11 +279,19 @@ const KEYBINDING_NAME_MIGRATIONS = {
 	deleteSessionNoninvasive: "app.session.deleteNoninvasive",
 } as const satisfies Record<string, Keybinding>;
 
-function isLegacyKeybindingName(key: string): key is keyof typeof KEYBINDING_NAME_MIGRATIONS {
+// HELPERS ---------------------------------------------------------------------
+
+function isLegacyKeybindingName(
+	key: string,
+): key is keyof typeof KEYBINDING_NAME_MIGRATIONS {
 	return key in KEYBINDING_NAME_MIGRATIONS;
 }
 
-function toKeybindingsConfig(value: Record<string, unknown>): KeybindingsConfig {
+// keybindings config
+
+function toKeybindingsConfig(
+	value: Record<string, unknown>,
+): KeybindingsConfig {
 	const config: KeybindingsConfig = {};
 	for (const [key, binding] of Object.entries(value)) {
 		if (typeof binding === "string") {
@@ -262,13 +299,18 @@ function toKeybindingsConfig(value: Record<string, unknown>): KeybindingsConfig 
 			continue;
 		}
 
-		if (Array.isArray(binding) && binding.every((entry) => typeof entry === "string")) {
+		if (
+			Array.isArray(binding) &&
+			binding.every((entry) => typeof entry === "string")
+		) {
 			config[key] = binding as KeyId[];
 		}
 	}
 
 	return config;
 }
+
+// keybindings config
 
 export function migrateKeybindingsConfig(rawConfig: Record<string, unknown>): {
 	config: Record<string, unknown>;
@@ -278,7 +320,9 @@ export function migrateKeybindingsConfig(rawConfig: Record<string, unknown>): {
 	let migrated = false;
 
 	for (const [key, value] of Object.entries(rawConfig)) {
-		const nextKey = isLegacyKeybindingName(key) ? KEYBINDING_NAME_MIGRATIONS[key] : key;
+		const nextKey = isLegacyKeybindingName(key)
+			? KEYBINDING_NAME_MIGRATIONS[key]
+			: key;
 		if (nextKey !== key) {
 			migrated = true;
 		}
@@ -294,7 +338,11 @@ export function migrateKeybindingsConfig(rawConfig: Record<string, unknown>): {
 	return { config: orderKeybindingsConfig(config), migrated };
 }
 
-function orderKeybindingsConfig(config: Record<string, unknown>): Record<string, unknown> {
+// keybindings config
+
+function orderKeybindingsConfig(
+	config: Record<string, unknown>,
+): Record<string, unknown> {
 	const ordered: Record<string, unknown> = {};
 	for (const keybinding of Object.keys(KEYBINDINGS)) {
 		if (Object.hasOwn(config, keybinding)) {
@@ -312,16 +360,23 @@ function orderKeybindingsConfig(config: Record<string, unknown>): Record<string,
 	return ordered;
 }
 
+// READER ----------------------------------------------------------------------
+
 function loadRawConfig(path: string): Record<string, unknown> | undefined {
 	if (!existsSync(path)) return undefined;
 	try {
-		const parsed = JSON.parse(stripBom(readFileSync(path, "utf-8"))) as unknown;
-		if (typeof parsed !== "object" || parsed === null) return undefined;
-		return parsed as Record<string, unknown>;
+		const parsed = JSON.parse(
+			stripBom(readFileSync(path, "utf-8")),
+		) as unknown;
+		if (!isRecord(parsed)) return undefined;
+		return parsed;
 	} catch {
+		// bad data
 		return undefined;
 	}
 }
+
+// keymap
 
 export class Keymap extends TuiKeybindingsManager {
 	private configPath: string | undefined;

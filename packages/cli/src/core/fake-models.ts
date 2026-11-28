@@ -1,3 +1,5 @@
+// FAKE MODELS -----------------------------------------------------------------
+
 import type { AgentMessage } from "@huranth/gama-agent-core";
 import {
 	type AnyModel,
@@ -10,9 +12,11 @@ import {
 	type ModelThinkingLevel,
 	type Provider,
 	type ReplyStream,
-	type ThinkingLevelMap,
 } from "@huranth/gama-ai";
+import { mapThinkingLevels } from "./defaults.ts";
 import type { SessionEntry } from "./sessions.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 export interface VirtualModelStateData<TState = unknown> {
 	provider: string;
@@ -20,18 +24,28 @@ export interface VirtualModelStateData<TState = unknown> {
 	state: TState;
 }
 
+// route reason
+
 export type ModelRouteReason = "user" | "continuation" | "retry" | "direct";
+
+// route request
 
 export interface ModelRouteRequest<TState = unknown> {
 	model: Model<Api>;
 	thinkingLevel: ModelThinkingLevel;
 	reason: ModelRouteReason;
 	previous?: { model: Model<Api>; thinkingLevel?: ModelThinkingLevel };
-	failed?: { model: Model<Api>; thinkingLevel?: ModelThinkingLevel; message: AssistantMessage };
+	failed?: {
+		model: Model<Api>;
+		thinkingLevel?: ModelThinkingLevel;
+		message: AssistantMessage;
+	};
 	state?: TState;
 	messages: readonly Message[];
 	signal?: AbortSignal;
 }
+
+// model route
 
 export interface ModelRoute<TState = unknown> {
 	model: Model<Api>;
@@ -47,26 +61,24 @@ export interface VirtualModelDefinition<TState = unknown> {
 	contextWindow?: number;
 	maxTokens?: number;
 	input?: ("text" | "image")[];
-	route(request: ModelRouteRequest<TState>): ModelRoute<TState> | Promise<ModelRoute<TState>>;
+	route(
+		request: ModelRouteRequest<TState>,
+	): ModelRoute<TState> | Promise<ModelRoute<TState>>;
 }
+
+// CONSTANTS -------------------------------------------------------------------
 
 export const VIRTUAL_MODEL_API = "gama-virtual";
 
 export const VIRTUAL_MODEL_STATE_ENTRY = "gama.virtual-model-state";
 
-const THINKING_LEVELS: readonly ModelThinkingLevel[] = [
-	"off",
-	"minimal",
-	"low",
-	"medium",
-	"high",
-	"xhigh",
-	"max",
-];
+// MODELS ----------------------------------------------------------------------
 
 export function isVirtualModel(model: { api: string }): boolean {
 	return model.api === VIRTUAL_MODEL_API;
 }
+
+// unrouted stream
 
 function unroutedStream(model: Model<Api>): ReplyStream {
 	return lazyStream(model, async () => {
@@ -74,13 +86,19 @@ function unroutedStream(model: Model<Api>): ReplyStream {
 	});
 }
 
+// model change
+
 type ModelChange = { provider: string; modelId: string };
+
+// change entry
 
 function readModelChange(entry: SessionEntry): ModelChange | undefined {
 	if (entry.type !== "model_change") return undefined;
 
 	return { provider: entry.provider, modelId: entry.modelId };
 }
+
+// previous change
 
 function findLastModelChange(
 	branch: readonly SessionEntry[],
@@ -95,6 +113,8 @@ function findLastModelChange(
 	return undefined;
 }
 
+// latest response
+
 export function findLatestResponse(
 	messages: readonly AgentMessage[],
 ): AssistantMessage | undefined {
@@ -102,7 +122,8 @@ export function findLatestResponse(
 		const message = messages[i];
 
 		if (message.role !== "assistant") continue;
-		if (message.stopReason === "error" || message.stopReason === "aborted") continue;
+		if (message.stopReason === "error" || message.stopReason === "aborted")
+			continue;
 
 		return message;
 	}
@@ -110,13 +131,15 @@ export function findLatestResponse(
 	return undefined;
 }
 
-export function createVirtualModel(definition: Omit<VirtualModelDefinition, "route">): Model<Api> {
-	const levels = definition.thinkingLevels ?? ["off"];
-	const thinkingLevelMap: ThinkingLevelMap = {};
+// SETUP -----------------------------------------------------------------------
 
-	for (const level of THINKING_LEVELS) {
-		thinkingLevelMap[level] = levels.includes(level) ? level : null;
-	}
+export function createVirtualModel(
+	definition: Omit<VirtualModelDefinition, "route">,
+): Model<Api> {
+	const levels = definition.thinkingLevels ?? ["off"];
+	const thinkingLevelMap = mapThinkingLevels((level) =>
+		levels.includes(level) ? level : null,
+	);
 
 	return {
 		id: definition.id,
@@ -132,6 +155,8 @@ export function createVirtualModel(definition: Omit<VirtualModelDefinition, "rou
 		maxTokens: definition.maxTokens ?? 0,
 	};
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 export function withVirtualModels(
 	providerId: string,
@@ -177,7 +202,10 @@ export function withVirtualModels(
 		],
 		filterModels: (models, credential) => {
 			const real = physical(models);
-			return [...(filterModels?.(real, credential) ?? real), ...virtual(models)];
+			return [
+				...(filterModels?.(real, credential) ?? real),
+				...virtual(models),
+			];
 		},
 		filterAllModels: filterAllModels
 			? (models, credential) => [
@@ -198,6 +226,8 @@ export function withVirtualModels(
 	};
 }
 
+// STATE -----------------------------------------------------------------------
+
 export function getVirtualModelState(
 	branch: readonly SessionEntry[],
 	provider: string,
@@ -210,11 +240,14 @@ export function getVirtualModelState(
 		if (entry.customType !== VIRTUAL_MODEL_STATE_ENTRY) continue;
 
 		const data = entry.data as VirtualModelStateData | undefined;
-		if (data?.provider === provider && data.modelId === modelId) return data.state;
+		if (data?.provider === provider && data.modelId === modelId)
+			return data.state;
 	}
 
 	return undefined;
 }
+
+// branch selection
 
 export function getBranchSelection(
 	branch: readonly SessionEntry[],
@@ -229,11 +262,18 @@ export function getBranchSelection(
 		if (entry.message.role !== "assistant") continue;
 		if (isVirtualModel(entry.message)) continue;
 
-		const response = { provider: entry.message.provider, modelId: entry.message.model };
+		const response = {
+			provider: entry.message.provider,
+			modelId: entry.message.model,
+		};
 		const previousChange = findLastModelChange(branch, i);
-		const model = previousChange && getModel(previousChange.provider, previousChange.modelId);
+		const model =
+			previousChange &&
+			getModel(previousChange.provider, previousChange.modelId);
 
-		return previousChange && model && isVirtualModel(model) ? previousChange : response;
+		return previousChange && model && isVirtualModel(model)
+			? previousChange
+			: response;
 	}
 
 	return undefined;

@@ -1,3 +1,6 @@
+// KIT -------------------------------------------------------------------------
+
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
 	type AgentMessage,
@@ -6,7 +9,11 @@ import {
 	setDefaultStreamFn,
 	type ThinkingLevel,
 } from "@huranth/gama-agent-core";
-import { getCurrentTools, type ModelsSimpleStreamOptions } from "@huranth/gama-ai";
+import {
+	getCurrentSystemPrompt,
+	getCurrentTools,
+	type ModelsSimpleStreamOptions,
+} from "@huranth/gama-ai";
 import {
 	clampThinkingLevel,
 	type Message,
@@ -36,15 +43,25 @@ import {
 	HAND_SYSTEM_PROMPT,
 	HANDS_TOOL_NAME,
 	type HandsEvent,
+	queueHandAbortNote,
 } from "./hands.ts";
 import { ModelHub } from "./model-run.ts";
-import { convertToLlm } from "./msg.ts";
+import { convertToLlm, lastAssistantMessage } from "./msg.ts";
 import { findInitialModel } from "./pick.ts";
-import { mergeProviderAttributionHeaders } from "./provider-attribution.ts";
+import {
+	isOpenRouterModel,
+	mergeProviderAttributionHeaders,
+	openRouterProviderFromEvent,
+	pinOpenRouterProvider,
+} from "./provider-attribution.ts";
 import type { ResourceLoader } from "./resource-loader.ts";
 import { DefaultResourceLoader } from "./resource-loader.ts";
 import { RunSession } from "./session/session.ts";
-import { getDefaultSessionDir, SessionStore } from "./sessions.ts";
+import {
+	getDefaultSessionDir,
+	SESSION_DIR_MODE,
+	SessionStore,
+} from "./sessions.ts";
 import { DEFAULT_TOOL_NAMES, SettingsStore } from "./settings.ts";
 import { time } from "./timings.ts";
 import {
@@ -79,6 +96,8 @@ export type { Skill } from "./skills.ts";
 
 export type { Tool } from "./tools/index.ts";
 
+// SESSION ---------------------------------------------------------------------
+
 export interface CreateAgentSessionOptions {
 	cwd?: string;
 	agentDir?: string;
@@ -104,13 +123,13 @@ export interface CreateAgentSessionOptions {
 	sessionStartEvent?: SessionStartEvent;
 }
 
+// session result
+
 export interface CreateAgentSessionResult {
 	session: RunSession;
 	extensionsResult: LoadExtensionsResult;
 	modelFallbackMessage?: string;
 }
-
-setDefaultStreamFn(streamSimple);
 
 export * from "./session/runtime.ts";
 
@@ -129,13 +148,21 @@ export {
 	createPowerShellTool,
 };
 
+// session view
+
 type SessionView = ReturnType<SessionStore["buildSessionContext"]>;
+
+// runner ref
 
 type RunnerRef = { current?: PluginHost };
 
-const DISABLED_IMAGE_TEXT = "Image reading is disabled.";
+// CONSTANTS -------------------------------------------------------------------
+
+const DISABLED_IMAGE_TEXT = "Image reading is disabled";
 
 const MAX_IDLE_TIMEOUT_MS = 2_147_483_647;
+
+// fallback message
 
 function withFallbackMessage(
 	previous: string | undefined,
@@ -144,6 +171,8 @@ function withFallbackMessage(
 	if (!previous) return next;
 	return next ? `${previous} ${next}` : previous;
 }
+
+// convert llm
 
 function createConvertToLlm(
 	settingsManager: SettingsStore,
@@ -155,6 +184,8 @@ function createConvertToLlm(
 	};
 }
 
+// create runner
+
 function createRunner(input: {
 	model: Model<any> | undefined;
 	thinkingLevel: ThinkingLevel;
@@ -163,12 +194,26 @@ function createRunner(input: {
 	settingsManager: SettingsStore;
 	runnerRef: RunnerRef;
 	streamFn: StreamFn;
+	onOpenRouterProvider?: (provider: string) => void;
 }): Runner {
-	const { model, thinkingLevel, messages, sessionId, settingsManager, runnerRef } = input;
-	const hooks = createProviderHooks(runnerRef);
+	const {
+		model,
+		thinkingLevel,
+		messages,
+		sessionId,
+		settingsManager,
+		runnerRef,
+	} = input;
+	const hooks = createProviderHooks(runnerRef, input.onOpenRouterProvider);
 
 	return new Runner({
-		initialState: { systemPrompt: "", model, thinkingLevel, tools: [], messages },
+		initialState: {
+			systemPrompt: "",
+			model,
+			thinkingLevel,
+			tools: [],
+			messages,
+		},
 		convertToLlm: createConvertToLlm(settingsManager),
 		streamFn: input.streamFn,
 		onPayload: hooks.onPayload,
@@ -185,11 +230,17 @@ function createRunner(input: {
 		coalesceQueuedMessages: true,
 		transport: settingsManager.getTransport(),
 		thinkingBudgets: settingsManager.getThinkingBudgets(),
-		maxRetryDelayMs: settingsManager.getProviderRetrySettings().maxRetryDelayMs,
+		maxRetryDelayMs:
+			settingsManager.getProviderRetrySettings().maxRetryDelayMs,
 	});
 }
 
-function cacheContextIsCurrent(source: Runner, requestModel: Model<any>): () => boolean {
+// HELPERS ---------------------------------------------------------------------
+
+function cacheContextIsCurrent(
+	source: Runner,
+	requestModel: Model<any>,
+): () => boolean {
 	const messages = source.state.messages.slice();
 	return () => {
 		const model = source.state.model;
@@ -203,7 +254,12 @@ function cacheContextIsCurrent(source: Runner, requestModel: Model<any>): () => 
 	};
 }
 
-function createProviderHooks(runnerRef: RunnerRef) {
+// provider hooks
+
+function createProviderHooks(
+	runnerRef: RunnerRef,
+	onOpenRouterProvider?: (provider: string) => void,
+) {
 	const onPayload = async (payload: unknown) => {
 		const runner = runnerRef.current;
 		if (!runner?.hasHandlers("before_provider_request")) return payload;
@@ -211,7 +267,9 @@ function createProviderHooks(runnerRef: RunnerRef) {
 		return runner.emitBeforeProviderRequest(payload);
 	};
 
-	const onResponse: NonNullable<ModelsSimpleStreamOptions["onResponse"]> = async (response) => {
+	const onResponse: NonNullable<
+		ModelsSimpleStreamOptions["onResponse"]
+	> = async (response) => {
 		const runner = runnerRef.current;
 		if (!runner?.hasHandlers("after_provider_response")) return;
 
@@ -225,6 +283,11 @@ function createProviderHooks(runnerRef: RunnerRef) {
 	const onProviderStreamEvent: NonNullable<
 		ModelsSimpleStreamOptions["onProviderStreamEvent"]
 	> = async (data, model) => {
+		if (isOpenRouterModel(model)) {
+			const provider = openRouterProviderFromEvent(data);
+			if (provider) onOpenRouterProvider?.(provider);
+		}
+
 		const runner = runnerRef.current;
 		if (!runner?.hasHandlers("provider_stream_event")) return;
 
@@ -240,6 +303,8 @@ function createProviderHooks(runnerRef: RunnerRef) {
 	return { onPayload, onResponse, onProviderStreamEvent };
 }
 
+// request options
+
 function buildRequestOptions(
 	settingsManager: SettingsStore,
 	runnerRef: RunnerRef,
@@ -254,25 +319,35 @@ function buildRequestOptions(
 	return {
 		...options,
 		timeoutMs,
-		cacheRetention: options.cacheRetention ?? settingsManager.getCacheRetention(),
+		cacheRetention:
+			options.cacheRetention ?? settingsManager.getCacheRetention(),
 		websocketConnectTimeoutMs:
-			options.websocketConnectTimeoutMs ?? settingsManager.getWebSocketConnectTimeoutMs(),
+			options.websocketConnectTimeoutMs ??
+			settingsManager.getWebSocketConnectTimeoutMs(),
 		maxRetries: options.maxRetries ?? retry.maxRetries,
 		maxRetryDelayMs: options.maxRetryDelayMs ?? retry.maxRetryDelayMs,
 		transformHeaders: async (requestHeaders) => {
 			const runner = runnerRef.current;
-			const headers = mergeProviderAttributionHeaders(
-				requestModel,
-				settingsManager,
-				requestHeaders,
-			);
+			const headers =
+				mergeProviderAttributionHeaders(
+					requestModel,
+					settingsManager,
+					requestHeaders,
+				) ?? {};
 
-			if (!runner?.hasHandlers("before_provider_headers")) return headers ?? {};
+			if (isOpenRouterModel(requestModel)) {
+				headers["X-OpenRouter-Metadata"] =
+					headers["X-OpenRouter-Metadata"] ?? "enabled";
+			}
 
-			return runner.emitBeforeProviderHeaders(headers ?? {});
+			if (!runner?.hasHandlers("before_provider_headers")) return headers;
+
+			return runner.emitBeforeProviderHeaders(headers);
 		},
 	};
 }
+
+// TYPES -----------------------------------------------------------------------
 
 interface ToolLoadout {
 	active: string[];
@@ -280,6 +355,8 @@ interface ToolLoadout {
 	excluded: string[] | undefined;
 	recorded: string[] | undefined;
 }
+
+// tool loadout
 
 function resolveToolLoadout(
 	options: CreateAgentSessionOptions,
@@ -290,16 +367,21 @@ function resolveToolLoadout(
 	const declaredTools = existingSession.messages.some(
 		(message) =>
 			message.role === "system" &&
-			((message.toolsAdded?.length ?? 0) > 0 || (message.toolsRemoved?.length ?? 0) > 0),
+			((message.toolsAdded?.length ?? 0) > 0 ||
+				(message.toolsRemoved?.length ?? 0) > 0),
 	);
 
 	const canRestore = hasExistingSession && declaredTools;
-	const isRestoring = canRestore && options.tools === undefined && options.noTools === undefined;
+	const isRestoring =
+		canRestore &&
+		options.tools === undefined &&
+		options.noTools === undefined;
 	const recorded = isRestoring
 		? getCurrentTools(existingSession.messages).map((tool) => tool.name)
 		: undefined;
 
-	const allowed = options.tools ?? (options.noTools === "all" ? [] : undefined);
+	const allowed =
+		options.tools ?? (options.noTools === "all" ? [] : undefined);
 	const excluded = options.excludeTools;
 	const excludedSet = excluded ? new Set(excluded) : undefined;
 
@@ -307,7 +389,9 @@ function resolveToolLoadout(
 		options.tools ??
 		(options.noTools
 			? []
-			: (recorded ?? settingsManager.getDefaultTools() ?? DEFAULT_TOOL_NAMES));
+			: (recorded ??
+				settingsManager.getDefaultTools() ??
+				DEFAULT_TOOL_NAMES));
 
 	return {
 		active: requested.filter((name) => !excludedSet?.has(name)),
@@ -317,24 +401,33 @@ function resolveToolLoadout(
 	};
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function withoutImages(message: Message): Message {
 	if (message.role !== "user" && message.role !== "toolResult") return message;
 	if (!Array.isArray(message.content)) return message;
 	if (!message.content.some((block) => block.type === "image")) return message;
 
 	const blocks = message.content.map((block) =>
-		block.type === "image" ? { type: "text" as const, text: DISABLED_IMAGE_TEXT } : block,
+		block.type === "image"
+			? { type: "text" as const, text: DISABLED_IMAGE_TEXT }
+			: block,
 	);
 	const deduped = blocks.filter((block, index) => {
-		if (block.type !== "text" || block.text !== DISABLED_IMAGE_TEXT) return true;
+		if (block.type !== "text" || block.text !== DISABLED_IMAGE_TEXT)
+			return true;
 
 		const previous = blocks[index - 1];
 
-		return !(previous?.type === "text" && previous.text === DISABLED_IMAGE_TEXT);
+		return !(
+			previous?.type === "text" && previous.text === DISABLED_IMAGE_TEXT
+		);
 	});
 
 	return { ...message, content: deduped };
 }
+
+// thinking level
 
 function resolveThinkingLevel(
 	options: CreateAgentSessionOptions,
@@ -349,7 +442,8 @@ function resolveThinkingLevel(
 	if (level === undefined && hasExistingSession) {
 		level = hasThinkingEntry
 			? (existingSession.thinkingLevel as ThinkingLevel)
-			: (settingsManager.getDefaultThinkingLevel() ?? DEFAULT_THINKING_LEVEL);
+			: (settingsManager.getDefaultThinkingLevel() ??
+				DEFAULT_THINKING_LEVEL);
 	}
 
 	if (level === undefined && model) {
@@ -357,7 +451,8 @@ function resolveThinkingLevel(
 	}
 
 	if (level === undefined) {
-		level = settingsManager.getDefaultThinkingLevel() ?? DEFAULT_THINKING_LEVEL;
+		level =
+			settingsManager.getDefaultThinkingLevel() ?? DEFAULT_THINKING_LEVEL;
 	}
 
 	if (!model) return "off";
@@ -365,22 +460,37 @@ function resolveThinkingLevel(
 	return clampThinkingLevel(model, level) as ThinkingLevel;
 }
 
+// SETUP -----------------------------------------------------------------------
+
 export async function createAgentSession(
 	options: CreateAgentSessionOptions = {},
 ): Promise<CreateAgentSessionResult> {
-	const cwd = resolvePath(options.cwd ?? options.sessionManager?.getCwd() ?? process.cwd());
-	const agentDir = options.agentDir ? resolvePath(options.agentDir) : getAgentDir();
+	const cwd = resolvePath(
+		options.cwd ?? options.sessionManager?.getCwd() ?? process.cwd(),
+	);
+	const agentDir = options.agentDir
+		? resolvePath(options.agentDir)
+		: getAgentDir();
 
 	const authPath = options.agentDir ? join(agentDir, "auth.json") : undefined;
-	const modelsPath = options.agentDir ? join(agentDir, "models.json") : undefined;
-	const modelRuntime = options.modelRuntime ?? (await ModelHub.create({ authPath, modelsPath }));
-	const settingsManager = options.settingsManager ?? SettingsStore.create(cwd, agentDir);
+	const modelsPath = options.agentDir
+		? join(agentDir, "models.json")
+		: undefined;
+	const modelRuntime =
+		options.modelRuntime ?? (await ModelHub.create({ authPath, modelsPath }));
+	const settingsManager =
+		options.settingsManager ?? SettingsStore.create(cwd, agentDir);
 	const sessionManager =
-		options.sessionManager ?? SessionStore.create(cwd, getDefaultSessionDir(cwd, agentDir));
+		options.sessionManager ??
+		SessionStore.create(cwd, getDefaultSessionDir(cwd, agentDir));
 
 	let resourceLoader = options.resourceLoader;
 	if (!resourceLoader) {
-		resourceLoader = new DefaultResourceLoader({ cwd, agentDir, settingsManager });
+		resourceLoader = new DefaultResourceLoader({
+			cwd,
+			agentDir,
+			settingsManager,
+		});
 		await resourceLoader.reload();
 		time("resourceLoader.reload");
 	}
@@ -408,7 +518,11 @@ export async function createAgentSession(
 		existingSession,
 		hasThinkingEntry,
 	);
-	const loadout = resolveToolLoadout(options, settingsManager, existingSession);
+	const loadout = resolveToolLoadout(
+		options,
+		settingsManager,
+		existingSession,
+	);
 	const runnerRef: RunnerRef = {};
 	const cacheWarmer = new CacheWarmer(
 		modelRuntime,
@@ -420,6 +534,7 @@ export async function createAgentSession(
 		}),
 	);
 
+	let pinnedOpenRouterProvider: string | undefined;
 	const agent = createRunner({
 		model,
 		thinkingLevel,
@@ -427,39 +542,51 @@ export async function createAgentSession(
 		sessionId: sessionManager.getSessionId(),
 		settingsManager,
 		runnerRef,
+		onOpenRouterProvider: (provider) => {
+			pinnedOpenRouterProvider = provider;
+		},
 		streamFn: async (requestModel, context, requestOptions) => {
+			const activeSession =
+				requestOptions?.sessionId === sessionManager.getSessionId();
+			const routedModel = pinnedOpenRouterProvider
+				? pinOpenRouterProvider(requestModel, pinnedOpenRouterProvider)
+				: requestModel;
 			const built = buildRequestOptions(
 				settingsManager,
 				runnerRef,
-				requestModel,
+				routedModel,
 				requestOptions,
 			);
-			if (requestOptions?.sessionId === sessionManager.getSessionId()) {
+			if (activeSession) {
 				cacheWarmer.start(
-					{ model: requestModel, context, options: built },
-					cacheContextIsCurrent(agent, requestModel),
+					{ model: routedModel, context, options: built },
+					cacheContextIsCurrent(agent, routedModel),
 				);
 			}
 			return withPromptCacheStamping(
-				modelRuntime.streamSimple(requestModel, context, built),
+				modelRuntime.streamSimple(routedModel, context, built),
 				fingerprintPrompt({
+					systemPrompt: getCurrentSystemPrompt(context.messages),
+					tools: getCurrentTools(context.messages),
 					messages: context.messages,
 					prior: priorPromptCacheOf(sessionManager.getBranch()),
 				}),
-				requestModel,
+				routedModel,
 			);
 		},
 	});
 
 	if (hasExistingSession) {
-		if (!hasThinkingEntry) sessionManager.appendThinkingLevelChange(thinkingLevel);
+		if (!hasThinkingEntry)
+			sessionManager.appendThinkingLevelChange(thinkingLevel);
 	} else {
 		if (model) sessionManager.appendModelChange(model.provider, model.id);
 		sessionManager.appendThinkingLevelChange(thinkingLevel);
 	}
 
 	let publishHandsEvent: (event: HandsEvent) => void = () => {};
-	let wakeParent: (text: string, handId: string) => void = () => {};
+	let wakeParent: (text: string, handId: string, quiet?: boolean) => void =
+		() => {};
 	let cancelWakeParent: (handId: string) => boolean = () => false;
 	let parentSession: RunSession | undefined;
 	const handsTool =
@@ -467,15 +594,32 @@ export async function createAgentSession(
 			? undefined
 			: createHandsTool({
 					emit: (event) => publishHandsEvent(event),
-					wake: (text, handId) => wakeParent(text, handId),
+					wake: (text, handId, quiet) => wakeParent(text, handId, quiet),
 					cancelWake: (handId) => cancelWakeParent(handId),
-					recordUsage: (provider, model, usage) => {
-						sessionManager.appendUsage("hands", provider, model, usage);
+					recordUsage: (provider, model, usage, meta) => {
+						sessionManager.appendUsage(
+							"hands",
+							provider,
+							model,
+							usage,
+							undefined,
+							meta,
+						);
 					},
 					createSession: async (_index, kind) => {
 						const hand = HAND_KINDS[kind];
 						const handModel = parentSession?.model ?? model;
-						const handThinkingLevel = parentSession?.thinkingLevel ?? thinkingLevel;
+						const handThinkingLevel =
+							parentSession?.thinkingLevel ?? thinkingLevel;
+						const mainSessionFile = sessionManager.getSessionFile();
+						const handSessionDir = mainSessionFile
+							? join(sessionManager.getSessionDir(), "hands")
+							: undefined;
+						if (handSessionDir)
+							mkdirSync(handSessionDir, {
+								recursive: true,
+								mode: SESSION_DIR_MODE,
+							});
 						const created = await createAgentSession({
 							cwd,
 							agentDir: options.agentDir,
@@ -484,9 +628,18 @@ export async function createAgentSession(
 							resourceLoader,
 							model: handModel,
 							thinkingLevel: handThinkingLevel,
-							sessionManager: SessionStore.inMemory(cwd),
+							sessionManager: handSessionDir
+								? SessionStore.create(cwd, handSessionDir, {
+										parentSession: mainSessionFile,
+									})
+								: SessionStore.inMemory(cwd),
 							tools: hand.tools ? [...hand.tools] : undefined,
-							excludeTools: [...new Set([...(options.excludeTools ?? []), HANDS_TOOL_NAME])],
+							excludeTools: [
+								...new Set([
+									...(options.excludeTools ?? []),
+									HANDS_TOOL_NAME,
+								]),
+							],
 							appendSystemPrompt: `${HAND_SYSTEM_PROMPT}\n\n${hand.prompt}`,
 							enableHands: false,
 						});
@@ -494,9 +647,20 @@ export async function createAgentSession(
 					},
 				});
 	const customTools: ToolDefinition[] = [
-		...(options.customTools ?? []).filter((tool) => tool.name !== HANDS_TOOL_NAME),
+		...(options.customTools ?? []).filter(
+			(tool) => tool.name !== HANDS_TOOL_NAME,
+		),
 		...(handsTool ? [handsTool as unknown as ToolDefinition] : []),
 	];
+	let wakeGeneration = 0;
+	let abortSession: RunSession | undefined;
+	let pauseWakes = false;
+	const cancelHands = () => {
+		wakeGeneration++;
+		const aborted = handsTool?.cancelAll() ?? 0;
+		if (aborted > 0 && abortSession)
+			queueHandAbortNote(abortSession, aborted);
+	};
 
 	const session = new RunSession({
 		agent,
@@ -516,32 +680,62 @@ export async function createAgentSession(
 		excludedToolNames: loadout.excluded,
 		extensionRunnerRef: runnerRef,
 		sessionStartEvent: options.sessionStartEvent,
+		onAbort: cancelHands,
 	});
 	parentSession = session;
+	abortSession = session;
 	publishHandsEvent = (event) => session.publishHandsEvent(event);
+	session.subscribe((event) => {
+		if (event.type !== "agent_end") return;
+		const last = lastAssistantMessage(event.messages);
+		if (last?.stopReason === "aborted") {
+			cancelHands();
+			return;
+		}
+		pauseWakes = last?.stopReason === "error";
+		handsTool?.closeCollected();
+	});
 	let wakeQueue: Promise<void> = Promise.resolve();
 	const canceledWakes = new Set<string>();
 	const scheduledWakes = new Set<string>();
-	wakeParent = (text, handId) => {
+	wakeParent = (text, handId, quiet) => {
 		if (canceledWakes.has(handId)) return;
+		const generation = wakeGeneration;
 		scheduledWakes.add(handId);
 		wakeQueue = wakeQueue
 			.then(async () => {
-				if (canceledWakes.has(handId)) return;
+				if (generation !== wakeGeneration || canceledWakes.has(handId))
+					return;
 				scheduledWakes.delete(handId);
 				try {
+					const deferred = quiet === true || pauseWakes;
 					await session.sendCustomMessage(
 						{
 							customType: "hands",
 							content: [{ type: "text", text }],
-							display: true,
+							display: false,
 							details: { handId },
 						},
-						{ triggerTurn: true, deliverAs: "followUp" },
+						deferred
+							? {
+									deliverAs: "nextTurn",
+									canDeliver: () =>
+										generation === wakeGeneration &&
+										!canceledWakes.has(handId),
+								}
+							: {
+									triggerTurn: true,
+									deliverAs: "followUp",
+									canDeliver: () =>
+										generation === wakeGeneration &&
+										!canceledWakes.has(handId),
+								},
 					);
-				} catch {}
+				} catch {
+					// cleanup
+				}
 			})
-			.catch(() => undefined)
+			.catch(() => undefined) // wake failed
 			.finally(() => {
 				scheduledWakes.delete(handId);
 			});
@@ -552,7 +746,8 @@ export async function createAgentSession(
 		const removed = session.removeCustomMessages(
 			(message) =>
 				message.customType === "hands" &&
-				(message.details as { handId?: unknown } | undefined)?.handId === handId,
+				(message.details as { handId?: unknown } | undefined)?.handId ===
+					handId,
 		);
 		return wasScheduled || removed > 0;
 	};
@@ -562,27 +757,39 @@ export async function createAgentSession(
 	return { session, extensionsResult, modelFallbackMessage };
 }
 
+// MATH ------------------------------------------------------------------------
+
 async function resolveModel(
 	options: CreateAgentSessionOptions,
 	modelRuntime: ModelHub,
 	settingsManager: SettingsStore,
 	sessionManager: SessionStore,
 	existingSession: SessionView,
-): Promise<{ model: Model<any> | undefined; fallbackMessage: string | undefined }> {
+): Promise<{
+	model: Model<any> | undefined;
+	fallbackMessage: string | undefined;
+}> {
 	let model = options.model;
 	let fallbackMessage: string | undefined;
 	const hasExistingSession = existingSession.messages.length > 0;
-	const sessionModel = getBranchSelection(sessionManager.getBranch(), (provider, modelId) =>
-		modelRuntime.getModel(provider, modelId),
+	const sessionModel = getBranchSelection(
+		sessionManager.getBranch(),
+		(provider, modelId) => modelRuntime.getModel(provider, modelId),
 	);
 
 	if (!model && hasExistingSession && sessionModel) {
-		const restored = modelRuntime.getModel(sessionModel.provider, sessionModel.modelId);
-		const canRestore = restored && modelRuntime.hasConfiguredAuth(restored.provider);
+		const restored = modelRuntime.getModel(
+			sessionModel.provider,
+			sessionModel.modelId,
+		);
+		const canRestore =
+			restored && modelRuntime.hasConfiguredAuth(restored.provider);
 		if (canRestore) model = restored;
 
 		if (!model) {
-			fallbackMessage = `Could not restore model ${sessionModel.provider}/${sessionModel.modelId}`;
+			fallbackMessage =
+				`Could not restore model ` +
+				`${sessionModel.provider}/${sessionModel.modelId}`;
 		}
 	}
 
@@ -600,11 +807,17 @@ async function resolveModel(
 	model = result.model;
 
 	if (result.fallbackMessage) {
-		fallbackMessage = withFallbackMessage(fallbackMessage, result.fallbackMessage);
+		fallbackMessage = withFallbackMessage(
+			fallbackMessage,
+			result.fallbackMessage,
+		);
 	}
 
 	if (!model) {
-		return { model, fallbackMessage: fallbackMessage ?? formatNoModelsAvailableMessage() };
+		return {
+			model,
+			fallbackMessage: fallbackMessage ?? formatNoModelsAvailableMessage(),
+		};
 	}
 
 	if (fallbackMessage && !result.fallbackMessage) {
@@ -613,3 +826,5 @@ async function resolveModel(
 
 	return { model, fallbackMessage };
 }
+
+setDefaultStreamFn(streamSimple);

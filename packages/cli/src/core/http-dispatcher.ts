@@ -1,14 +1,20 @@
+// HTTP DISPATCHER -------------------------------------------------------------
+
 import { EventEmitter } from "node:events";
 import * as undici from "undici";
+import { MS_PER_SECOND } from "../utils/time.ts";
 
-const MS_PER_SECOND = 1_000;
+// CONSTANTS -------------------------------------------------------------------
 
 const DEFAULT_AUTO_SELECT_FAMILY_ATTEMPT_TIMEOUT_MS = 2_000;
 
-// Default idle
+// TIMEOUT ---------------------------------------------------------------------
+
 export const DEFAULT_HTTP_IDLE_TIMEOUT_MS = 300 * MS_PER_SECOND;
 
 const IDLE_TIMEOUT_SECONDS = [30, 60, 120, 300];
+
+// timeout label
 
 function idleTimeoutLabel(seconds: number): string {
 	if (seconds < 60) return `${seconds} sec`;
@@ -28,22 +34,41 @@ const originalGlobalFetch = globalThis.fetch;
 
 let installedGlobalFetch: typeof globalThis.fetch | undefined;
 
-// Swallow errors
 const ignoreUndiciDispatcherError = (): void => {};
 
-function withUndiciErrorListener<T extends undici.Dispatcher>(dispatcher: T): T {
+// error listener
+
+function withUndiciErrorListener<T extends undici.Dispatcher>(
+	dispatcher: T,
+): T {
 	if (dispatcher instanceof EventEmitter) {
-		EventEmitter.prototype.on.call(dispatcher, "error", ignoreUndiciDispatcherError);
+		EventEmitter.prototype.on.call(
+			dispatcher,
+			"error",
+			ignoreUndiciDispatcherError,
+		);
 	}
 
 	return dispatcher;
 }
 
-function createUndiciClient(origin: string | URL, options: object): undici.Dispatcher {
-	return withUndiciErrorListener(new undici.Client(origin, options as undici.Client.Options));
+// SETUP -----------------------------------------------------------------------
+
+function createUndiciClient(
+	origin: string | URL,
+	options: object,
+): undici.Dispatcher {
+	return withUndiciErrorListener(
+		new undici.Client(origin, options as undici.Client.Options),
+	);
 }
 
-function createUndiciOriginDispatcher(origin: string | URL, options: object): undici.Dispatcher {
+// origin dispatcher
+
+function createUndiciOriginDispatcher(
+	origin: string | URL,
+	options: object,
+): undici.Dispatcher {
 	const dispatcherOptions = options as undici.Pool.Options;
 	if (dispatcherOptions.connections === 1) {
 		return createUndiciClient(origin, dispatcherOptions);
@@ -56,6 +81,8 @@ function createUndiciOriginDispatcher(origin: string | URL, options: object): un
 		}),
 	);
 }
+
+// PARSE -----------------------------------------------------------------------
 
 export function parseHttpIdleTimeoutMs(value: unknown): number | undefined {
 	if (typeof value === "string") {
@@ -73,12 +100,18 @@ export function parseHttpIdleTimeoutMs(value: unknown): number | undefined {
 	return Math.floor(value);
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 export function formatHttpIdleTimeoutMs(timeoutMs: number): string {
-	const choice = HTTP_IDLE_TIMEOUT_CHOICES.find((item) => item.timeoutMs === timeoutMs);
+	const choice = HTTP_IDLE_TIMEOUT_CHOICES.find(
+		(item) => item.timeoutMs === timeoutMs,
+	);
 	if (choice) return choice.label;
 
 	return `${timeoutMs / MS_PER_SECOND} sec`;
 }
+
+// DISPATCHER ------------------------------------------------------------------
 
 export function applyHttpProxySettings(httpProxy: string | undefined): void {
 	const proxy = httpProxy?.trim();
@@ -88,7 +121,11 @@ export function applyHttpProxySettings(httpProxy: string | undefined): void {
 	if (!process.env.HTTPS_PROXY) process.env.HTTPS_PROXY = proxy;
 }
 
-export function configureHttpDispatcher(timeoutMs: number = DEFAULT_HTTP_IDLE_TIMEOUT_MS): void {
+// http dispatcher
+
+export function configureHttpDispatcher(
+	timeoutMs: number = DEFAULT_HTTP_IDLE_TIMEOUT_MS,
+): void {
 	const normalizedTimeoutMs = parseHttpIdleTimeoutMs(timeoutMs);
 	if (normalizedTimeoutMs === undefined) {
 		throw new Error(`Invalid timeout: ${String(timeoutMs)}`);
@@ -100,7 +137,8 @@ export function configureHttpDispatcher(timeoutMs: number = DEFAULT_HTTP_IDLE_TI
 			proxyTunnel: true,
 			bodyTimeout: normalizedTimeoutMs,
 			connect: {
-				autoSelectFamilyAttemptTimeout: DEFAULT_AUTO_SELECT_FAMILY_ATTEMPT_TIMEOUT_MS,
+				autoSelectFamilyAttemptTimeout:
+					DEFAULT_AUTO_SELECT_FAMILY_ATTEMPT_TIMEOUT_MS,
 			},
 			headersTimeout: normalizedTimeoutMs,
 			clientFactory: createUndiciClient,

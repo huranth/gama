@@ -1,3 +1,5 @@
+// FOOTER DATA -----------------------------------------------------------------
+
 import { type ExecFileException, execFile, spawnSync } from "child_process";
 import {
 	existsSync,
@@ -9,7 +11,13 @@ import {
 	watchFile,
 } from "fs";
 import { dirname, join, resolve } from "path";
-import { closeWatcher, FS_WATCH_RETRY_DELAY_MS, watchWithErrorHandler } from "../utils/fs-watch.ts";
+import {
+	closeWatcher,
+	FS_WATCH_RETRY_DELAY_MS,
+	watchWithErrorHandler,
+} from "../utils/fs-watch.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const HEAD_REF_PREFIX = "ref: refs/heads/";
 
@@ -19,27 +27,44 @@ const REFTABLE_POLL_INTERVAL_MS = 250;
 
 const DETACHED_BRANCH = "detached";
 
-const GIT_BRANCH_ARGS = ["--no-optional-locks", "symbolic-ref", "--quiet", "--short", "HEAD"];
+const GIT_BRANCH_ARGS = [
+	"--no-optional-locks",
+	"symbolic-ref",
+	"--quiet",
+	"--short",
+	"HEAD",
+];
+
+// wsl environment
 
 function isWslEnvironment(): boolean {
 	return (
-		process.platform === "linux" && !!(process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP)
+		process.platform === "linux" &&
+		!!(process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP)
 	);
 }
+
+// repo path
 
 function isWindowsMountedRepoPath(repoDir: string): boolean {
 	return /^\/mnt\/[a-z](?:\/|$)/i.test(repoDir);
 }
 
+// git head
+
 function shouldPollGitHead(repoDir: string): boolean {
 	return isWslEnvironment() && isWindowsMountedRepoPath(repoDir);
 }
+
+// READER ----------------------------------------------------------------------
 
 function readHeadBranch(content: string): string {
 	if (!content.startsWith(HEAD_REF_PREFIX)) return DETACHED_BRANCH;
 
 	return content.slice(HEAD_REF_PREFIX.length);
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 function fileChanged(current: Stats, previous: Stats): boolean {
 	return (
@@ -48,6 +73,8 @@ function fileChanged(current: Stats, previous: Stats): boolean {
 		current.size !== previous.size
 	);
 }
+
+// MATH ------------------------------------------------------------------------
 
 function resolveBranchWithGitSync(repoDir: string): string | null {
 	const result = spawnSync("git", GIT_BRANCH_ARGS, {
@@ -58,6 +85,8 @@ function resolveBranchWithGitSync(repoDir: string): string | null {
 	const branch = result.status === 0 ? result.stdout.trim() : "";
 	return branch || null;
 }
+
+// git async
 
 function resolveBranchWithGitAsync(repoDir: string): Promise<string | null> {
 	return new Promise((resolvePromise) => {
@@ -81,16 +110,25 @@ function resolveBranchWithGitAsync(repoDir: string): Promise<string | null> {
 	});
 }
 
+// GIT -------------------------------------------------------------------------
+
 export type GitPaths = {
 	repoDir: string;
 	commonGitDir: string;
 	headPath: string;
 };
 
+// data provider
+
 export type ReadonlyFooterDataProvider = Pick<
 	FooterDataProvider,
-	"getGitBranch" | "getExtensionStatuses" | "getAvailableProviderCount" | "onBranchChange"
+	| "getGitBranch"
+	| "getExtensionStatuses"
+	| "getAvailableProviderCount"
+	| "onBranchChange"
 >;
+
+// git paths
 
 export function findGitPaths(cwd: string): GitPaths | null {
 	let dir = cwd;
@@ -107,7 +145,10 @@ export function findGitPaths(cwd: string): GitPaths | null {
 						if (!existsSync(headPath)) return null;
 						const commonDirPath = join(gitDir, "commondir");
 						const commonGitDir = existsSync(commonDirPath)
-							? resolve(gitDir, readFileSync(commonDirPath, "utf8").trim())
+							? resolve(
+									gitDir,
+									readFileSync(commonDirPath, "utf8").trim(),
+								)
 							: gitDir;
 						return { repoDir: dir, commonGitDir, headPath };
 					}
@@ -117,6 +158,7 @@ export function findGitPaths(cwd: string): GitPaths | null {
 					return { repoDir: dir, commonGitDir: gitPath, headPath };
 				}
 			} catch {
+				// bad path
 				return null;
 			}
 		}
@@ -125,6 +167,8 @@ export function findGitPaths(cwd: string): GitPaths | null {
 		dir = parent;
 	}
 }
+
+// PROVIDER --------------------------------------------------------------------
 
 export class FooterDataProvider {
 	private static readonly WATCH_DEBOUNCE_MS = 500;
@@ -140,7 +184,9 @@ export class FooterDataProvider {
 
 	private headWatcher: FSWatcher | null = null;
 	private headWatchFilePath: string | null = null;
-	private headWatchFileListener: ((current: Stats, previous: Stats) => void) | null = null;
+	private headWatchFileListener:
+		| ((current: Stats, previous: Stats) => void)
+		| null = null;
 	private reftableWatcher: FSWatcher | null = null;
 	private reftableTablesListWatcher: FSWatcher | null = null;
 	private reftableTablesListPath: string | null = null;
@@ -202,7 +248,6 @@ export class FooterDataProvider {
 
 		this.cwd = cwd;
 
-		// Reset watchers
 		this.cwdGeneration += 1;
 		if (this.refreshTimer) {
 			clearTimeout(this.refreshTimer);
@@ -255,9 +300,11 @@ export class FooterDataProvider {
 		try {
 			const nextBranch = await this.resolveGitBranchAsync();
 
-			// Stale cwd
 			if (this.disposed || generation !== this.cwdGeneration) return;
-			if (this.cachedBranch !== undefined && this.cachedBranch !== nextBranch) {
+			if (
+				this.cachedBranch !== undefined &&
+				this.cachedBranch !== nextBranch
+			) {
 				this.cachedBranch = nextBranch;
 				this.notifyBranchChange();
 				return;
@@ -280,8 +327,11 @@ export class FooterDataProvider {
 			const branch = readHeadBranch(content);
 			if (branch !== ".invalid") return branch;
 
-			return resolveBranchWithGitSync(this.gitPaths.repoDir) ?? DETACHED_BRANCH;
+			return (
+				resolveBranchWithGitSync(this.gitPaths.repoDir) ?? DETACHED_BRANCH
+			);
 		} catch {
+			// bad head
 			return null;
 		}
 	}
@@ -294,8 +344,12 @@ export class FooterDataProvider {
 			const branch = readHeadBranch(content);
 			if (branch !== ".invalid") return branch;
 
-			return (await resolveBranchWithGitAsync(this.gitPaths.repoDir)) ?? DETACHED_BRANCH;
+			return (
+				(await resolveBranchWithGitAsync(this.gitPaths.repoDir)) ??
+				DETACHED_BRANCH
+			);
 		} catch {
+			// bad head
 			return null;
 		}
 	}

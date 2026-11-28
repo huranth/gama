@@ -1,33 +1,45 @@
+// HAND FAILURE ----------------------------------------------------------------
+
+import { formatNotice } from "./notices.ts";
+
 export const HAND_START_NEXT =
-	'Retry action "start" with the same typed hands. If it fails again, start fewer hands at once.';
+	'Retry action "start" with the same typed hands. If it fails again, start ' +
+	"fewer hands at once";
 
 export const HAND_RUN_NEXT =
-	'Use action "talk" to ask for the missing fact, or start a new hand with a narrower input.';
+	'Use action "talk" to ask for the missing fact, or start a new hand with a ' +
+	"narrower input";
 
-function compact(value: string | undefined): string {
-	return (value ?? "").replace(/\s+/g, " ").trim();
-}
+// hand failure
 
 export function formatHandFailure(
 	reason: string | undefined,
 	next: string = HAND_RUN_NEXT,
 ): string {
-	return `Reason: ${compact(reason) || "Unknown error"}\nNext: ${next}`;
+	const detail = formatNotice(reason ?? "");
+	return `Reason: ${detail}\nNext: ${next}`;
 }
 
-export function formatHandFailureBody(
-	text: string | undefined,
-	next: string = HAND_RUN_NEXT,
-): string {
+// hand error
+
+export function formatHandError(reason: string | undefined): string {
+	return formatNotice(reason ?? "");
+}
+
+// error body
+
+export function formatHandErrorBody(text: string | undefined): string {
 	const clean = (text ?? "").replace(/\r\n?/g, "\n").trim();
 	const reason = clean.match(/(?:^|\n)Reason:\s*([^\n]+)/i)?.[1];
-	const nextLine = clean.match(/(?:^|\n)Next:\s*([^\n]+)/i)?.[1];
 
-	return formatHandFailure(reason ?? clean, nextLine?.trim() || next);
+	return formatHandError(reason ?? clean);
 }
+
+// failure next
 
 export function handFailureNext(action: string | undefined): string {
 	if (action === "start") return HAND_START_NEXT;
-	if (action === "wait" || action === "read" || action === "talk") return HAND_RUN_NEXT;
-	return "Retry the action with valid parameters.";
+	if (action === "wait" || action === "read" || action === "talk")
+		return HAND_RUN_NEXT;
+	return "Retry the action with valid parameters";
 }

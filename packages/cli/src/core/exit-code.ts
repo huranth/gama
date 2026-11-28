@@ -1,11 +1,11 @@
-// Windows codes
+// EXIT CODE -------------------------------------------------------------------
+
 const WIN_CMD_NOT_FOUND = 9009;
 
 const WIN_CTRL_C = 3221225786;
 
 const WIN_CRASH = 3221225477;
 
-// Exit labels
 const EXIT_CODE_LABELS: Record<number, string> = {
 	2: "usage error",
 	126: "not executable",
@@ -26,6 +26,17 @@ const EXIT_CODE_LABELS: Record<number, string> = {
 	[WIN_CRASH]: "crash",
 };
 
+// code label
+
 export function exitCodeLabel(exitCode: number): string {
 	return EXIT_CODE_LABELS[exitCode] ?? "failed";
+}
+
+// signal code
+
+export function exitCodeForSignal(signal: NodeJS.Signals | undefined): number {
+	if (signal === "SIGHUP") return 129;
+	if (signal === "SIGINT") return 130;
+
+	return 143;
 }
