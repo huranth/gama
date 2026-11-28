@@ -1,16 +1,24 @@
+// GET -------------------------------------------------------------------------
+
 import { browserFetch } from "./browser.ts";
 import {
+	ACCEPT_ENCODING,
 	DEFAULT_MAX_CHARS,
 	MAX_BODY_BYTES,
 	MAX_REDIRECTS,
 	REDIRECT_STATUSES,
 	USER_AGENT,
 } from "./const.ts";
-import { extractMarkdownFrontmatter } from "./extract/frontmatter.ts";
-import { type ExtractedContent, extractReadableHtml } from "./extract/readability.ts";
-import { normalizeText, truncateParagraphs } from "./extract/text.ts";
 import {
-	ACCEPT_ENCODING,
+	BINARY_MESSAGE,
+	type ContentHandler,
+	type ExtractedContent,
+	extractContent,
+	findContentHandler,
+} from "./content-types.ts";
+import { truncateParagraphs } from "./extract/text.ts";
+import {
+	charsetOf,
 	decodeBody,
 	defaultTransport,
 	discardBody,
@@ -19,17 +27,21 @@ import {
 	FetchError,
 	type FetchLike,
 	header,
-	isSupportedContentType,
 	MAX_MAX_CHARS,
 	MIN_MAX_CHARS,
 	type ReadUrlResult,
 	readResponseBody,
 	stripBom,
 } from "./read-url.ts";
-import type { AddressPolicy, HostLookup } from "./security/ssrf.ts";
-import { assertUrlAllowed } from "./security/ssrf.ts";
+import {
+	type AddressPolicy,
+	assertUrlAllowed,
+	type HostLookup,
+	resolveUrlAddresses,
+} from "./security/ssrf.ts";
 
-// Challenge page
+// CONSTANTS -------------------------------------------------------------------
+
 const CHALLENGE_MAX_CHARS = 12_000;
 
 const CHALLENGE_TEXT = new RegExp(
@@ -79,14 +91,19 @@ const CHALLENGE_TITLE = new RegExp(
 	"i",
 );
 
-// Charset sniff
 const SNIFF_CHARS = 2_048;
 
-// Full text
+const WALL_PROBE_CHARS = 1_000;
+
 export const MAX_FULL_CHARS = MAX_BODY_BYTES;
 
-// Empty page
 const EMPTY_MESSAGE = "No text";
+
+const CHALLENGE_MESSAGE = "Blocked by a security challenge page";
+
+const BLOCKED_STATUSES = new Set([402, 403, 429]);
+
+// TYPES -----------------------------------------------------------------------
 
 export interface FetchPageInput {
 	url: string;
@@ -103,36 +120,54 @@ export interface FetchPageInput {
 	browserFallback?: boolean;
 }
 
+// page result
+
 export interface FetchPageResult extends ReadUrlResult {
 	fetchedAt: number;
 	totalChars?: number;
 	note?: string;
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function clampChars(value: number | undefined): number {
 	const chars =
-		value === undefined || !Number.isFinite(value) ? DEFAULT_MAX_CHARS : Math.floor(value);
+		value === undefined || !Number.isFinite(value)
+			? DEFAULT_MAX_CHARS
+			: Math.floor(value);
 
 	return Math.min(Math.max(chars, MIN_MAX_CHARS), MAX_MAX_CHARS);
 }
 
-function clampNumber(value: number | undefined, fallback: number, min: number): number {
-	if (value === undefined || !Number.isFinite(value) || value < min) return fallback;
+// clamp number
+
+function clampNumber(
+	value: number | undefined,
+	fallback: number,
+	min: number,
+): number {
+	if (value === undefined || !Number.isFinite(value) || value < min)
+		return fallback;
 
 	return Math.floor(value);
 }
+
+// CHARSET ---------------------------------------------------------------------
 
 function supportsCharset(label: string): boolean {
 	try {
 		new TextDecoder(label);
 		return true;
 	} catch {
+		// bad charset
 		return false;
 	}
 }
 
+// decode charset
+
 function decodeCharset(body: Uint8Array, contentType: string): string {
-	const headerCharset = /charset\s*=\s*["']?([^;"'\s]+)/i.exec(contentType)?.[1];
+	const headerCharset = charsetOf(contentType);
 	const text = decodeBody(body, contentType);
 	if (headerCharset && supportsCharset(headerCharset)) return text;
 
@@ -145,9 +180,12 @@ function decodeCharset(body: Uint8Array, contentType: string): string {
 	try {
 		return stripBom(new TextDecoder(meta).decode(body));
 	} catch {
+		// bad charset
 		return text;
 	}
 }
+
+// GUARDS ----------------------------------------------------------------------
 
 function isHtmlContentType(contentType: string): boolean {
 	const lower = contentType.toLowerCase();
@@ -155,7 +193,13 @@ function isHtmlContentType(contentType: string): boolean {
 	return lower.includes("text/html") || lower.includes("application/xhtml");
 }
 
-function isChallengePage(text: string, title: string | undefined, contentType: string): boolean {
+// CHALLENGE -------------------------------------------------------------------
+
+function isChallengePage(
+	text: string,
+	title: string | undefined,
+	contentType: string,
+): boolean {
 	if (!isHtmlContentType(contentType)) return false;
 	if (text.length > CHALLENGE_MAX_CHARS) return false;
 	if (title && CHALLENGE_TITLE.test(title)) return true;
@@ -179,73 +223,66 @@ const SOFT_WALL_PATTERN = new RegExp(
 	"i",
 );
 
-function softPageNotes(text: string, totalChars: number, contentType: string): string[] {
+// page notes
+
+function softPageNotes(
+	text: string,
+	totalChars: number,
+	contentType: string,
+): string[] {
 	if (!isHtmlContentType(contentType)) return [];
 
 	const notes: string[] = [];
 	if (totalChars > 0 && totalChars < SHORT_PAGE_CHARS) {
-		notes.push(`Short page (${totalChars} chars); verify this is not a block or consent wall`);
+		notes.push(
+			`Short page (${totalChars} chars); verify this is not a block or ` +
+				`consent wall`,
+		);
 	}
-	if (SOFT_WALL_PATTERN.test(text.slice(0, 1_000))) {
-		notes.push("Page may be a consent or interstitial wall; verify before trusting it");
+	if (SOFT_WALL_PATTERN.test(text.slice(0, WALL_PROBE_CHARS))) {
+		notes.push(
+			"Page may be a consent or interstitial wall; verify before trusting " +
+				"it",
+		);
 	}
 
 	return notes;
 }
 
-function extractByContentType(contentType: string, body: string): ExtractedContent {
-	const lower = contentType.toLowerCase();
+// EXTRACT ---------------------------------------------------------------------
 
-	if (isHtmlContentType(contentType)) {
-		try {
-			return extractReadableHtml(body, Number.MAX_SAFE_INTEGER);
-		} catch (error) {
-			const message = error instanceof Error ? error.message : "";
-			if (message === EMPTY_MESSAGE) {
-				throw new FetchError(FETCH_KINDS.empty, EMPTY_MESSAGE);
-			}
-			throw error;
-		}
-	}
-
-	if (lower.includes("xml") || lower.includes("rss") || lower.includes("atom")) {
-		return { text: normalizeText(body), truncated: false };
-	}
-
-	if (lower.includes("markdown")) {
-		const doc = extractMarkdownFrontmatter(body);
-
-		return {
-			...(doc.title ? { title: doc.title } : {}),
-			...(doc.description ? { description: doc.description } : {}),
-			text: doc.text,
-			truncated: false,
-		};
-	}
-
-	if (lower.startsWith("text/")) {
-		return { text: normalizeText(body), truncated: false };
-	}
-
-	if (lower.includes("application/json") || lower.includes("+json")) {
-		let text: string;
-
-		try {
-			text = JSON.stringify(JSON.parse(body), null, 2);
-		} catch {
-			text = normalizeText(body);
-		}
-
-		return { text, truncated: false };
-	}
-
-	throw new FetchError(
+function unsupportedContentType(
+	contentType: string,
+	handler: ContentHandler | undefined,
+): FetchError {
+	return new FetchError(
 		FETCH_KINDS.contentType,
-		`Unsupported content type: ${contentType.trim() || "unknown"}`,
+		handler?.binary ??
+			`Unsupported content type: ${contentType.trim() || "unknown"}`,
 	);
 }
 
-// Browser trigger
+function extractByContentType(
+	contentType: string,
+	body: string,
+): ExtractedContent {
+	const handler = findContentHandler(contentType);
+	if (!handler?.extract) throw unsupportedContentType(contentType, handler);
+
+	try {
+		return extractContent(handler, body);
+	} catch (error) {
+		const message = error instanceof Error ? error.message : "";
+		if (message === EMPTY_MESSAGE)
+			throw new FetchError(FETCH_KINDS.empty, EMPTY_MESSAGE);
+		if (message === BINARY_MESSAGE)
+			throw unsupportedContentType(contentType, handler);
+		throw error;
+	}
+}
+
+// RENDER ----------------------------------------------------------------------
+
 function shouldRender(error: unknown): boolean {
 	if (!(error instanceof FetchError)) return false;
 
@@ -256,7 +293,8 @@ function shouldRender(error: unknown): boolean {
 	);
 }
 
-// Browser result
+// BROWSER ---------------------------------------------------------------------
+
 async function renderPage(
 	input: FetchPageInput,
 	url: URL,
@@ -264,7 +302,6 @@ async function renderPage(
 	timeoutMs: number,
 	maxBytes: number,
 ): Promise<FetchPageResult> {
-	// Gate browser
 	await assertUrlAllowed(url, {
 		lookupHost: input.lookupHost,
 		resolveDns: true,
@@ -274,23 +311,22 @@ async function renderPage(
 	const rendered = await browserFetch(url.toString(), {
 		signal: input.signal,
 		timeoutMs,
-		allowRequest: async (requestUrl) => {
-			const request = new URL(requestUrl);
-
-			await assertUrlAllowed(request, {
+		resolveRequest: (request) =>
+			resolveUrlAddresses(request, {
 				lookupHost: input.lookupHost,
-				resolveDns: true,
 				isBlocked: input.isBlocked,
-			});
-		},
+			}),
 	});
 
 	if (Buffer.byteLength(rendered.html, "utf8") > maxBytes) {
-		throw new FetchError(FETCH_KINDS.tooLarge, `Rendered page is over ${maxBytes} bytes`);
+		throw new FetchError(
+			FETCH_KINDS.tooLarge,
+			`Rendered page is over ${maxBytes} bytes`,
+		);
 	}
 
 	if (isChallengePage(rendered.html, rendered.title, "text/html")) {
-		throw new FetchError(FETCH_KINDS.blocked, "Blocked by a security challenge page");
+		throw new FetchError(FETCH_KINDS.blocked, CHALLENGE_MESSAGE);
 	}
 
 	if (rendered.finalUrl) {
@@ -303,7 +339,9 @@ async function renderPage(
 		} catch (error) {
 			throw new FetchError(
 				FETCH_KINDS.blocked,
-				error instanceof Error ? error.message : "Blocked by address policy",
+				error instanceof Error
+					? error.message
+					: "Blocked by address policy",
 			);
 		}
 	}
@@ -311,7 +349,7 @@ async function renderPage(
 	const extracted = extractByContentType("text/html", rendered.html);
 	const pageTitle = rendered.title || extracted.title;
 	if (isChallengePage(extracted.text, pageTitle, "text/html")) {
-		throw new FetchError(FETCH_KINDS.blocked, "Blocked by a security challenge page");
+		throw new FetchError(FETCH_KINDS.blocked, CHALLENGE_MESSAGE);
 	}
 	if (!extracted.text) throw new FetchError(FETCH_KINDS.empty, EMPTY_MESSAGE);
 
@@ -337,20 +375,29 @@ async function renderPage(
 	};
 }
 
-export async function fetchPage(input: FetchPageInput): Promise<FetchPageResult> {
+// FETCHING --------------------------------------------------------------------
+
+export async function fetchPage(
+	input: FetchPageInput,
+): Promise<FetchPageResult> {
 	if (input.signal?.aborted) {
 		throw new FetchError(FETCH_KINDS.cancelled, "Cancelled");
 	}
 
-	const maxChars = input.fullText ? MAX_FULL_CHARS : clampChars(input.maxChars);
+	const maxChars = input.fullText
+		? MAX_FULL_CHARS
+		: clampChars(input.maxChars);
 	const timeoutMs = clampNumber(input.timeoutMs, FETCH_TIMEOUT_MS, 1);
 	const maxBytes = clampNumber(input.maxBytes, MAX_BODY_BYTES, 1);
 	const maxRedirects = clampNumber(input.maxRedirects, MAX_REDIRECTS, 0);
-	const transport = { lookupHost: input.lookupHost, isBlocked: input.isBlocked };
+	const transport = {
+		lookupHost: input.lookupHost,
+		isBlocked: input.isBlocked,
+	};
 	const fetchImpl = input.fetchImpl ?? defaultTransport(transport);
-	const browserFallback = input.browserFallback ?? input.fetchImpl === undefined;
+	const browserFallback =
+		input.browserFallback ?? input.fetchImpl === undefined;
 
-	// DNS lookup
 	const resolveDns = input.dnsResolve ?? false;
 
 	let parsedUrl: URL;
@@ -361,11 +408,17 @@ export async function fetchPage(input: FetchPageInput): Promise<FetchPageResult>
 	}
 
 	if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
-		throw new FetchError(FETCH_KINDS.scheme, "Only http:// and https:// URLs are supported");
+		throw new FetchError(
+			FETCH_KINDS.scheme,
+			"Only http:// and https:// URLs are supported",
+		);
 	}
 
 	if (parsedUrl.username || parsedUrl.password) {
-		throw new FetchError(FETCH_KINDS.invalidUrl, "URLs with credentials are not supported");
+		throw new FetchError(
+			FETCH_KINDS.invalidUrl,
+			"URLs with credentials are not supported",
+		);
 	}
 
 	const controller = new AbortController();
@@ -381,7 +434,6 @@ export async function fetchPage(input: FetchPageInput): Promise<FetchPageResult>
 		let response: Response;
 
 		for (let redirects = 0; ; redirects++) {
-			// Pinned recheck
 			await assertUrlAllowed(currentUrl, {
 				lookupHost: input.lookupHost,
 				resolveDns,
@@ -407,7 +459,10 @@ export async function fetchPage(input: FetchPageInput): Promise<FetchPageResult>
 
 			await discardBody(response);
 			if (redirects >= maxRedirects) {
-				throw new FetchError(FETCH_KINDS.redirects, `Too many redirects (>${maxRedirects})`);
+				throw new FetchError(
+					FETCH_KINDS.redirects,
+					`Too many redirects (>${maxRedirects})`,
+				);
 			}
 
 			try {
@@ -423,8 +478,7 @@ export async function fetchPage(input: FetchPageInput): Promise<FetchPageResult>
 		if (!response.ok) {
 			await discardBody(response);
 
-			// Wall statuses
-			if (response.status === 402 || response.status === 403 || response.status === 429) {
+			if (BLOCKED_STATUSES.has(response.status)) {
 				throw new FetchError(
 					FETCH_KINDS.blocked,
 					`Blocked by the site (HTTP ${response.status})`,
@@ -440,18 +494,21 @@ export async function fetchPage(input: FetchPageInput): Promise<FetchPageResult>
 
 		const contentType = header(response.headers, "content-type") ?? "";
 
-		if (!isSupportedContentType(contentType)) {
+		const handler = findContentHandler(contentType);
+		if (!handler?.extract) {
 			await discardBody(response);
-			throw new FetchError(
-				FETCH_KINDS.contentType,
-				`Unsupported content type: ${contentType.trim() || "unknown"}`,
-			);
+			throw unsupportedContentType(contentType, handler);
 		}
 
-		const body = decodeCharset(await readResponseBody(response, maxBytes), contentType);
-		const challenged = header(response.headers, "cf-mitigated")?.toLowerCase() === "challenge";
+		const body = decodeCharset(
+			await readResponseBody(response, maxBytes),
+			contentType,
+		);
+		const challenged =
+			header(response.headers, "cf-mitigated")?.toLowerCase() ===
+			"challenge";
 		if (challenged || isChallengePage(body, undefined, contentType)) {
-			throw new FetchError(FETCH_KINDS.blocked, "Blocked by a security challenge page");
+			throw new FetchError(FETCH_KINDS.blocked, CHALLENGE_MESSAGE);
 		}
 
 		const extracted = extractByContentType(contentType, body);
@@ -460,7 +517,7 @@ export async function fetchPage(input: FetchPageInput): Promise<FetchPageResult>
 		}
 
 		if (isChallengePage(extracted.text, extracted.title, contentType)) {
-			throw new FetchError(FETCH_KINDS.blocked, "Blocked by a security challenge page");
+			throw new FetchError(FETCH_KINDS.blocked, CHALLENGE_MESSAGE);
 		}
 
 		const totalChars = extracted.text.length;
@@ -480,7 +537,9 @@ export async function fetchPage(input: FetchPageInput): Promise<FetchPageResult>
 			status: response.status,
 			...(contentType ? { contentType } : {}),
 			...(extracted.title ? { title: extracted.title } : {}),
-			...(extracted.description ? { description: extracted.description } : {}),
+			...(extracted.description
+				? { description: extracted.description }
+				: {}),
 			text: cut.text,
 			truncated: cut.truncated,
 			totalChars: availableChars,
@@ -491,12 +550,21 @@ export async function fetchPage(input: FetchPageInput): Promise<FetchPageResult>
 		if (error instanceof Error && error.name === "AbortError") {
 			throw input.signal?.aborted
 				? new FetchError(FETCH_KINDS.cancelled, "Cancelled")
-				: new FetchError(FETCH_KINDS.timeout, `Timed out after ${timeoutMs} ms`);
+				: new FetchError(
+						FETCH_KINDS.timeout,
+						`Timed out after ${timeoutMs} ms`,
+					);
 		}
 
 		if (browserFallback && !input.signal?.aborted && shouldRender(error)) {
 			try {
-				return await renderPage(input, currentUrl, maxChars, timeoutMs, maxBytes);
+				return await renderPage(
+					input,
+					currentUrl,
+					maxChars,
+					timeoutMs,
+					maxBytes,
+				);
 			} catch (browserError) {
 				if (
 					browserError instanceof FetchError &&
@@ -505,6 +573,7 @@ export async function fetchPage(input: FetchPageInput): Promise<FetchPageResult>
 				) {
 					throw browserError;
 				}
+				// original error
 			}
 		}
 

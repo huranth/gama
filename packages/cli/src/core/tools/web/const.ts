@@ -1,14 +1,15 @@
-// Browser agent
-export const USER_AGENT = "Mozilla/5.0 (compatible; GamaResearchBot/1.0)";
+// CONST -----------------------------------------------------------------------
 
-// Redirect cap
+import { BRAND, VERSION } from "../../../config.ts";
+
+export const USER_AGENT = `Mozilla/5.0 (compatible; ${BRAND.appName}ResearchBot/${VERSION})`;
+
 export const MAX_REDIRECTS = 5;
 
-// Body cap
 export const MAX_BODY_BYTES = 2_000_000;
 
-// Text cap
-export const DEFAULT_MAX_CHARS = 20_000;
+export const DEFAULT_MAX_CHARS = MAX_BODY_BYTES;
 
-// Redirect codes
+export const ACCEPT_ENCODING = "gzip, deflate, br";
+
 export const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
