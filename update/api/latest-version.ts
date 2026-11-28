@@ -1,4 +1,11 @@
+// LATEST VERSION --------------------------------------------------------------
+
 const DEFAULT_PACKAGE_NAME = "@huranth/gama-harness";
+
+const DEFAULT_REGISTRY_URL =
+	process.env.NPM_REGISTRY_URL?.trim() || "https://registry.npmjs.org";
+
+const DEFAULT_PACKAGE_SITE = "https://www.npmjs.com";
 
 const REGISTRY_TIMEOUT_MS = 5000;
 
@@ -6,18 +13,42 @@ const VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
 
 const NO_STORE = { "cache-control": "no-store" } as const;
 
+// CONFIG ----------------------------------------------------------------------
+
 export const config = { runtime: "edge" };
 
+// package name
 function getPackageName(): string {
 	const override = process.env.GAMA_PACKAGE_NAME?.trim();
 	return override || DEFAULT_PACKAGE_NAME;
 }
 
-function registryUnavailable(): Response {
-	return Response.json({ error: "registry unavailable" }, { status: 503, headers: NO_STORE });
+// registry url
+function getRegistryUrl(): string {
+	const override =
+		process.env.GAMA_NPM_REGISTRY?.trim() ||
+		process.env.NPM_REGISTRY_URL?.trim();
+	return (override || DEFAULT_REGISTRY_URL).replace(/\/+$/, "");
 }
 
-export default async function latestVersion(request: Request): Promise<Response> {
+// site url
+function getPackageSiteUrl(): string {
+	const override = process.env.GAMA_NPM_SITE?.trim();
+	return (override || DEFAULT_PACKAGE_SITE).replace(/\/+$/, "");
+}
+
+// registry unavailable
+function registryUnavailable(): Response {
+	return Response.json(
+		{ error: "registry unavailable" },
+		{ status: 503, headers: NO_STORE },
+	);
+}
+
+// latest version
+export default async function latestVersion(
+	request: Request,
+): Promise<Response> {
 	if (request.method !== "GET" && request.method !== "HEAD") {
 		return Response.json(
 			{ error: "method not allowed" },
@@ -30,7 +61,8 @@ export default async function latestVersion(request: Request): Promise<Response>
 	}
 
 	const packageName = getPackageName();
-	const registryUrl = `https://registry.npmjs.org/${encodeURIComponent(packageName)}/latest`;
+	const registryUrl =
+		`${getRegistryUrl()}/` + `${encodeURIComponent(packageName)}/latest`;
 
 	let registry: Response;
 	try {
@@ -46,7 +78,7 @@ export default async function latestVersion(request: Request): Promise<Response>
 		try {
 			await registry.body?.cancel();
 		} catch {
-			// Best effort
+			// best effort
 		}
 
 		return registryUnavailable();
@@ -61,7 +93,9 @@ export default async function latestVersion(request: Request): Promise<Response>
 
 	const payload = data as { version?: unknown };
 	const version =
-		data !== null && typeof data === "object" && typeof payload.version === "string"
+		data !== null &&
+		typeof data === "object" &&
+		typeof payload.version === "string"
 			? payload.version.trim()
 			: "";
 	if (!VERSION_PATTERN.test(version)) {
@@ -71,10 +105,12 @@ export default async function latestVersion(request: Request): Promise<Response>
 	const body = {
 		version,
 		packageName,
-		url: `https://www.npmjs.com/package/${packageName}`,
+		url: `${getPackageSiteUrl()}/package/${packageName}`,
 	};
 
 	return Response.json(body, {
-		headers: { "cache-control": "public, s-maxage=60, stale-while-revalidate=300" },
+		headers: {
+			"cache-control": "public, s-maxage=60, stale-while-revalidate=300",
+		},
 	});
 }

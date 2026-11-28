@@ -1,6 +1,6 @@
 # Update
 
-Checks npm for the latest harness release.
+checks npm for the latest harness release
 
 ## API
 
@@ -14,7 +14,7 @@ Checks npm for the latest harness release.
 }
 ```
 
-Returns `503` when npm is down and `405` for other methods. Caches for 60 seconds.
+`503` when npm is down, `405` for other methods. caches 60 seconds
 
 ## Run
 
@@ -22,7 +22,7 @@ Returns `503` when npm is down and `405` for other methods. Caches for 60 second
 npm run update:api:dev
 ```
 
-Local URL: `http://localhost:3000/api/latest-version`.
+Local URL: `http://localhost:3000/api/latest-version`
 
 ## Deploy
 
@@ -35,5 +35,7 @@ cd update && npx vercel --prod
 | Name | Where | Use |
 | --- | --- | --- |
 | `GAMA_PACKAGE_NAME` | server | Package to check |
+| `GAMA_NPM_REGISTRY` | server | Registry base URL |
+| `GAMA_NPM_SITE` | server | Package page base URL |
 | `GAMA_UPDATE_URL` | CLI | Custom endpoint |
 | `GAMA_OFFLINE` | CLI | Disable checks |
