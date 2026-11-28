@@ -1,10 +1,15 @@
 {
 	"name": "@huranth/gama-harness",
-	"version": "1.0.3",
+	"version": "1.0.4",
 	"description": "Gama command line agent",
 	"type": "module",
 	"gamaConfig": {
-		"configDir": ".gama"
+		"localVersion": "1.0.4-local.33",
+		"configDir": ".gama",
+		"brand": {
+			"site": "https://gama.dev",
+			"repo": "huranth/gama"
+		}
 	},
 	"bin": {
 		"gama": "dist/bundle/cli.js"
@@ -51,12 +56,12 @@
 		"hosted-git-info": "9.0.3",
 		"ignore": "7.0.8",
 		"jiti": "2.7.0",
-		"minimatch": "10.2.6",
+		"minimatch": "11.0.9",
 		"proper-lockfile": "4.1.2",
 		"quickjs-wasi": "3.6.2",
 		"semver": "7.8.5",
 		"typebox": "1.3.27",
-		"undici": "8.10.2",
+		"undici": "8.12.4",
 		"yaml": "2.9.0"
 	},
 	"overrides": {
