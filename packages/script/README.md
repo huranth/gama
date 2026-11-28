@@ -1,6 +1,6 @@
 # @huranth/gama-codemode
 
-Runs JavaScript in a QuickJS sandbox where the only thing a script can do is call the
-tools you pass in.
+runs JavaScript in a QuickJS sandbox, a script can only call the tools you pass
+in
 
-Internal to the gama monorepo and bundled into the CLI at build time.
+internal to the gama monorepo, bundled into the CLI at build time
