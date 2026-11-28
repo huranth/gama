@@ -1,3 +1,5 @@
+// UUID ------------------------------------------------------------------------
+
 const MAX_UUID_V7_TIMESTAMP = 0xffffffffffff;
 
 const MAX_SEQUENCE = (1n << 41n) - 1n;
@@ -5,6 +7,8 @@ const MAX_SEQUENCE = (1n << 41n) - 1n;
 let lastOrdinaryTimestamp = -1;
 
 let sequence: bigint | undefined;
+
+// uuidv7
 
 export function uuidv7(timestampMs?: number): string {
 	const requestedTimestamp = timestampMs ?? Date.now();
@@ -14,12 +18,15 @@ export function uuidv7(timestampMs?: number): string {
 		requestedTimestamp > MAX_UUID_V7_TIMESTAMP
 	) {
 		throw new RangeError(
-			`UUIDv7 timestamp must be an integer between 0 and ${MAX_UUID_V7_TIMESTAMP}`,
+			`UUIDv7 timestamp must be an integer between 0 and ` +
+				`${MAX_UUID_V7_TIMESTAMP}`,
 		);
 	}
 
 	const effectiveTimestamp =
-		timestampMs === undefined ? Math.max(requestedTimestamp, lastOrdinaryTimestamp) : timestampMs;
+		timestampMs === undefined
+			? Math.max(requestedTimestamp, lastOrdinaryTimestamp)
+			: timestampMs;
 	if (timestampMs === undefined) lastOrdinaryTimestamp = effectiveTimestamp;
 
 	const bytes = new Uint8Array(16);

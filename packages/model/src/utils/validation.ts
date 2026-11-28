@@ -1,7 +1,11 @@
+// VALIDATION ------------------------------------------------------------------
+
 import { Compile } from "typebox/compile";
 import type { TLocalizedValidationError } from "typebox/error";
 import { Value } from "typebox/value";
 import type { Tool, ToolCall } from "../types.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 interface JsonSchemaObject {
 	type?: string | string[];
@@ -14,9 +18,13 @@ interface JsonSchemaObject {
 	oneOf?: JsonSchemaObject[];
 }
 
+// STATE -----------------------------------------------------------------------
+
 const validatorCache = new WeakMap<object, ReturnType<typeof Compile>>();
 
 const TYPEBOX_KIND = Symbol.for("TypeBox.Kind");
+
+// VALIDATE --------------------------------------------------------------------
 
 export function validateToolCall(tools: Tool[], toolCall: ToolCall): any {
 	const tool = tools.find((candidate) => candidate.name === toolCall.name);
@@ -28,6 +36,8 @@ export function validateToolCall(tools: Tool[], toolCall: ToolCall): any {
 	return validateToolArguments(tool, toolCall);
 }
 
+// tool arguments
+
 export function validateToolArguments(tool: Tool, toolCall: ToolCall): any {
 	const schema = tool.parameters as JsonSchemaObject;
 	const args = structuredClone(toolCall.arguments);
@@ -36,7 +46,9 @@ export function validateToolArguments(tool: Tool, toolCall: ToolCall): any {
 	Value.Convert(tool.parameters, args);
 
 	const validator = getValidator(tool.parameters);
-	const isTypeboxSchema = Object.getOwnPropertySymbols(tool.parameters).includes(TYPEBOX_KIND);
+	const isTypeboxSchema = Object.getOwnPropertySymbols(
+		tool.parameters,
+	).includes(TYPEBOX_KIND);
 
 	if (!isTypeboxSchema) {
 		const coerced = coerceWithJsonSchema(args, schema);
@@ -59,23 +71,61 @@ export function validateToolArguments(tool: Tool, toolCall: ToolCall): any {
 	throw formatValidationFailure(toolCall, validator, args);
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
+const MAX_VALIDATION_ERRORS = 6;
+
+const MAX_VALIDATION_MESSAGE = 240;
+
+// FORMAT ----------------------------------------------------------------------
+
 function formatValidationFailure(
 	toolCall: ToolCall,
 	validator: ReturnType<typeof Compile>,
 	args: unknown,
 ): Error {
-	const errors =
-		validator
-			.Errors(args)
-			.map((error) => `  - ${formatValidationPath(error)}: ${error.message}`)
-			.join("\n") || "Unknown validation error";
+	const all = validator.Errors(args);
+	const seen = new Set<string>();
+	const lines: string[] = [];
 
-	const received = JSON.stringify(toolCall.arguments, null, 2);
-	const header = `Validation failed: ${toolCall.name}`;
-	const details = `Received arguments:\n${received}`;
+	for (const error of all) {
+		const line =
+			`  - ${formatValidationPath(error)}: ` +
+			`${formatValidationMessage(error)}`;
+		if (seen.has(line)) continue;
 
-	return new Error(`${header}\n${errors}\n\n${details}`);
+		seen.add(line);
+		lines.push(line);
+		if (lines.length >= MAX_VALIDATION_ERRORS) break;
+	}
+
+	const omitted = all.length - lines.length;
+	const errors = lines.join("\n") || "  - unknown validation error";
+	const omittedLine = omitted > 0 ? `\n  - ${omitted} more` : "";
+
+	return new Error(
+		`Validation failed: ${toolCall.name}\n${errors}${omittedLine}\nRetry ` +
+			`with arguments that match the tool schema`,
+	);
 }
+
+// validation message
+
+function formatValidationMessage(error: TLocalizedValidationError): string {
+	const allowedValue = (error.params as { allowedValue?: unknown })
+		.allowedValue;
+	const message =
+		allowedValue === undefined
+			? error.message
+			: `${error.message} (${JSON.stringify(allowedValue)})`;
+	const singleLine = message.replace(/\s+/g, " ").trim();
+
+	return singleLine.length > MAX_VALIDATION_MESSAGE
+		? `${singleLine.slice(0, MAX_VALIDATION_MESSAGE)}...`
+		: singleLine;
+}
+
+// CACHE -----------------------------------------------------------------------
 
 function getValidator(schema: Tool["parameters"]): ReturnType<typeof Compile> {
 	const key = schema as object;
@@ -90,7 +140,11 @@ function getValidator(schema: Tool["parameters"]): ReturnType<typeof Compile> {
 	return validator;
 }
 
-function getSubSchemaValidator(schema: JsonSchemaObject): ReturnType<typeof Compile> | undefined {
+// schema validator
+
+function getSubSchemaValidator(
+	schema: JsonSchemaObject,
+): ReturnType<typeof Compile> | undefined {
 	try {
 		return getValidator(schema as Tool["parameters"]);
 	} catch {
@@ -98,7 +152,12 @@ function getSubSchemaValidator(schema: JsonSchemaObject): ReturnType<typeof Comp
 	}
 }
 
-function coerceWithJsonSchema(value: unknown, schema: JsonSchemaObject): unknown {
+// COERCION --------------------------------------------------------------------
+
+function coerceWithJsonSchema(
+	value: unknown,
+	schema: JsonSchemaObject,
+): unknown {
 	let nextValue = value;
 
 	for (const nested of schema.allOf ?? []) {
@@ -115,7 +174,8 @@ function coerceWithJsonSchema(value: unknown, schema: JsonSchemaObject): unknown
 
 	const schemaTypes = getSchemaTypes(schema);
 	const matchesUnionMember =
-		schemaTypes.length > 1 && schemaTypes.some((type) => matchesJsonType(nextValue, type));
+		schemaTypes.length > 1 &&
+		schemaTypes.some((type) => matchesJsonType(nextValue, type));
 
 	if (schemaTypes.length > 0 && !matchesUnionMember) {
 		for (const type of schemaTypes) {
@@ -139,7 +199,12 @@ function coerceWithJsonSchema(value: unknown, schema: JsonSchemaObject): unknown
 	return nextValue;
 }
 
-function coerceWithUnionSchema(value: unknown, schemas: JsonSchemaObject[]): unknown {
+// union schema
+
+function coerceWithUnionSchema(
+	value: unknown,
+	schemas: JsonSchemaObject[],
+): unknown {
 	for (const schema of schemas) {
 		const validator = getSubSchemaValidator(schema);
 
@@ -157,7 +222,12 @@ function coerceWithUnionSchema(value: unknown, schemas: JsonSchemaObject[]): unk
 	return value;
 }
 
-function applySchemaArrayCoercion(value: unknown[], schema: JsonSchemaObject): void {
+// array coercion
+
+function applySchemaArrayCoercion(
+	value: unknown[],
+	schema: JsonSchemaObject,
+): void {
 	if (Array.isArray(schema.items)) {
 		for (let index = 0; index < value.length; index++) {
 			const itemSchema = schema.items[index];
@@ -179,9 +249,16 @@ function applySchemaArrayCoercion(value: unknown[], schema: JsonSchemaObject): v
 	}
 }
 
-function applySchemaObjectCoercion(value: Record<string, unknown>, schema: JsonSchemaObject): void {
+// object coercion
+
+function applySchemaObjectCoercion(
+	value: Record<string, unknown>,
+	schema: JsonSchemaObject,
+): void {
 	const properties = schema.properties;
-	const definedKeys = new Set<string>(properties ? Object.keys(properties) : []);
+	const definedKeys = new Set<string>(
+		properties ? Object.keys(properties) : [],
+	);
 
 	for (const [key, propertySchema] of Object.entries(properties ?? {})) {
 		if (!(key in value)) continue;
@@ -200,7 +277,12 @@ function applySchemaObjectCoercion(value: Record<string, unknown>, schema: JsonS
 	}
 }
 
-function normalizeOptionalNulls(value: unknown, schema: JsonSchemaObject): void {
+// optional nulls
+
+function normalizeOptionalNulls(
+	value: unknown,
+	schema: JsonSchemaObject,
+): void {
 	if (Array.isArray(value)) {
 		if (Array.isArray(schema.items)) {
 			for (let index = 0; index < value.length; index++) {
@@ -240,6 +322,8 @@ function normalizeOptionalNulls(value: unknown, schema: JsonSchemaObject): void 
 	}
 }
 
+// PRIMITIVE -------------------------------------------------------------------
+
 function coercePrimitiveByType(value: unknown, type: string): unknown {
 	switch (type) {
 		case "number":
@@ -257,7 +341,12 @@ function coercePrimitiveByType(value: unknown, type: string): unknown {
 	}
 }
 
-function coerceNumber(value: unknown, accept: (value: number) => boolean): unknown {
+// coerce number
+
+function coerceNumber(
+	value: unknown,
+	accept: (value: number) => boolean,
+): unknown {
 	if (value === null) return 0;
 
 	if (typeof value === "string" && value.trim() !== "") {
@@ -271,6 +360,8 @@ function coerceNumber(value: unknown, accept: (value: number) => boolean): unkno
 	return value;
 }
 
+// coerce boolean
+
 function coerceBoolean(value: unknown): unknown {
 	if (value === null) return false;
 	if (value === "true" || value === 1) return true;
@@ -279,22 +370,31 @@ function coerceBoolean(value: unknown): unknown {
 	return value;
 }
 
+// coerce string
+
 function coerceString(value: unknown): unknown {
 	if (value === null) return "";
-	if (typeof value === "number" || typeof value === "boolean") return String(value);
+	if (typeof value === "number" || typeof value === "boolean")
+		return String(value);
 
 	return value;
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 function getSchemaTypes(schema: JsonSchemaObject): string[] {
 	if (typeof schema.type === "string") return [schema.type];
 
 	if (Array.isArray(schema.type)) {
-		return schema.type.filter((type): type is string => typeof type === "string");
+		return schema.type.filter(
+			(type): type is string => typeof type === "string",
+		);
 	}
 
 	return [];
 }
+
+// json type
 
 function matchesJsonType(value: unknown, type: string): boolean {
 	switch (type) {
@@ -317,16 +417,28 @@ function matchesJsonType(value: unknown, type: string): boolean {
 	}
 }
 
+// object like
+
 function isObjectLike(value: unknown): value is Record<string, unknown> {
 	return isObjectValue(value) && !Array.isArray(value);
 }
+
+// object value
 
 function isObjectValue(value: unknown): value is object {
 	return typeof value === "object" && value !== null;
 }
 
+// validation path
+
 function formatValidationPath(error: TLocalizedValidationError): string {
-	const basePath = error.instancePath.replace(/^\//, "").replace(/\//g, ".");
+	const basePath = error.instancePath
+		.split("/")
+		.filter(Boolean)
+		.reduce((path, segment) => {
+			if (/^\d+$/.test(segment)) return `${path}[${segment}]`;
+			return path ? `${path}.${segment}` : segment;
+		}, "");
 
 	if (error.keyword === "required") {
 		const params = error.params as { requiredProperties?: string[] };
