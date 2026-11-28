@@ -1,8 +1,8 @@
 # @huranth/gama-telemetry
 
-Telemetry contracts, without a vendor.
+telemetry contracts, no vendor
 
-Spans, events and attributes, plus a no-op implementation and an in-memory recorder for
-tests.
+spans, events and attributes, a no-op implementation and an in-memory recorder
+for tests
 
-Internal to the gama monorepo.
+internal to the gama monorepo
