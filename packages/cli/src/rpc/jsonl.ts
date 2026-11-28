@@ -1,9 +1,19 @@
+// JSONL -----------------------------------------------------------------------
+
 import type { Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
+
+// CONSTANTS -------------------------------------------------------------------
+
+const MAX_LINE_BYTES = 10 * 1024 * 1024;
+
+// json line
 
 export function serializeJsonLine(value: unknown): string {
 	return `${JSON.stringify(value)}\n`;
 }
+
+// line reader
 
 export function attachJsonlLineReader(
 	stream: Readable,
@@ -12,8 +22,6 @@ export function attachJsonlLineReader(
 ): () => void {
 	const decoder = new StringDecoder("utf8");
 	let buffer = "";
-
-	const MAX_LINE_BYTES = 10 * 1024 * 1024;
 
 	const emitLine = (line: string) => {
 		onLine(line.endsWith("\r") ? line.slice(0, -1) : line);

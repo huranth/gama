@@ -1,3 +1,5 @@
+// RPC TYPES -------------------------------------------------------------------
+
 import type { AgentMessage, ThinkingLevel } from "@huranth/gama-agent-core";
 import type { ImageContent, Model } from "@huranth/gama-ai";
 import type { BashResult } from "../core/bash-executor.ts";
@@ -10,6 +12,8 @@ import type {
 } from "../core/session/session.ts";
 import type { SessionEntry, SessionTreeNode } from "../core/sessions.ts";
 
+// COMMANDS --------------------------------------------------------------------
+
 export type RpcCommand =
 	| {
 			id?: string;
@@ -19,7 +23,12 @@ export type RpcCommand =
 			streamingBehavior?: "steer" | "followUp";
 	  }
 	| { id?: string; type: "steer"; message: string; images?: ImageContent[] }
-	| { id?: string; type: "follow_up"; message: string; images?: ImageContent[] }
+	| {
+			id?: string;
+			type: "follow_up";
+			message: string;
+			images?: ImageContent[];
+	  }
 	| { id?: string; type: "abort" }
 	| { id?: string; type: "clear_queue" }
 	| { id?: string; type: "new_session"; parentSession?: string }
@@ -36,7 +45,12 @@ export type RpcCommand =
 	| { id?: string; type: "set_auto_compaction"; enabled: boolean }
 	| { id?: string; type: "set_auto_retry"; enabled: boolean }
 	| { id?: string; type: "abort_retry" }
-	| { id?: string; type: "bash"; command: string; excludeFromContext?: boolean }
+	| {
+			id?: string;
+			type: "bash";
+			command: string;
+			excludeFromContext?: boolean;
+	  }
 	| { id?: string; type: "abort_bash" }
 	| { id?: string; type: "get_session_stats" }
 	| { id?: string; type: "export_html"; outputPath?: string }
@@ -51,12 +65,16 @@ export type RpcCommand =
 	| { id?: string; type: "get_messages" }
 	| { id?: string; type: "get_commands" };
 
+// RESPONSES -------------------------------------------------------------------
+
 export interface RpcSlashCommand {
 	name: string;
 	description?: string;
 	source: "extension" | "prompt" | "skill";
 	sourceInfo: SourceInfo;
 }
+
+// session state
 
 export interface RpcSessionState {
 	model?: Model<any>;
@@ -72,6 +90,8 @@ export interface RpcSessionState {
 	messageCount: number;
 	pendingMessageCount: number;
 }
+
+// rpc response
 
 export type RpcResponse =
 	| {
@@ -110,7 +130,13 @@ export type RpcResponse =
 			success: true;
 			data: { cancelled: boolean };
 	  }
-	| { id?: string; type: "response"; command: "get_state"; success: true; data: RpcSessionState }
+	| {
+			id?: string;
+			type: "response";
+			command: "get_state";
+			success: true;
+			data: RpcSessionState;
+	  }
 	| {
 			id?: string;
 			type: "response";
@@ -123,7 +149,11 @@ export type RpcResponse =
 			type: "response";
 			command: "cycle_model";
 			success: true;
-			data: { model: Model<any>; thinkingLevel: ThinkingLevel; isScoped: boolean } | null;
+			data: {
+				model: Model<any>;
+				thinkingLevel: ThinkingLevel;
+				isScoped: boolean;
+			} | null;
 	  }
 	| {
 			id?: string;
@@ -132,7 +162,12 @@ export type RpcResponse =
 			success: true;
 			data: { models: Model<any>[] };
 	  }
-	| { id?: string; type: "response"; command: "set_thinking_level"; success: true }
+	| {
+			id?: string;
+			type: "response";
+			command: "set_thinking_level";
+			success: true;
+	  }
 	| {
 			id?: string;
 			type: "response";
@@ -147,13 +182,40 @@ export type RpcResponse =
 			success: true;
 			data: { levels: ThinkingLevel[] };
 	  }
-	| { id?: string; type: "response"; command: "set_steering_mode"; success: true }
-	| { id?: string; type: "response"; command: "set_follow_up_mode"; success: true }
-	| { id?: string; type: "response"; command: "compact"; success: true; data: CompactionResult }
-	| { id?: string; type: "response"; command: "set_auto_compaction"; success: true }
+	| {
+			id?: string;
+			type: "response";
+			command: "set_steering_mode";
+			success: true;
+	  }
+	| {
+			id?: string;
+			type: "response";
+			command: "set_follow_up_mode";
+			success: true;
+	  }
+	| {
+			id?: string;
+			type: "response";
+			command: "compact";
+			success: true;
+			data: CompactionResult;
+	  }
+	| {
+			id?: string;
+			type: "response";
+			command: "set_auto_compaction";
+			success: true;
+	  }
 	| { id?: string; type: "response"; command: "set_auto_retry"; success: true }
 	| { id?: string; type: "response"; command: "abort_retry"; success: true }
-	| { id?: string; type: "response"; command: "bash"; success: true; data: BashResult }
+	| {
+			id?: string;
+			type: "response";
+			command: "bash";
+			success: true;
+			data: BashResult;
+	  }
 	| { id?: string; type: "response"; command: "abort_bash"; success: true }
 	| {
 			id?: string;
@@ -218,7 +280,12 @@ export type RpcResponse =
 			success: true;
 			data: { text: string | null };
 	  }
-	| { id?: string; type: "response"; command: "set_session_name"; success: true }
+	| {
+			id?: string;
+			type: "response";
+			command: "set_session_name";
+			success: true;
+	  }
 	| {
 			id?: string;
 			type: "response";
@@ -233,7 +300,15 @@ export type RpcResponse =
 			success: true;
 			data: { commands: RpcSlashCommand[] };
 	  }
-	| { id?: string; type: "response"; command: string; success: false; error: string };
+	| {
+			id?: string;
+			type: "response";
+			command: string;
+			success: false;
+			error: string;
+	  };
+
+// EXTENSION UI ----------------------------------------------------------------
 
 export type RpcExtensionUIRequest =
 	| {
@@ -260,7 +335,13 @@ export type RpcExtensionUIRequest =
 			placeholder?: string;
 			timeout?: number;
 	  }
-	| { type: "extension_ui_request"; id: string; method: "editor"; title: string; prefill?: string }
+	| {
+			type: "extension_ui_request";
+			id: string;
+			method: "editor";
+			title: string;
+			prefill?: string;
+	  }
 	| {
 			type: "extension_ui_request";
 			id: string;
@@ -283,8 +364,20 @@ export type RpcExtensionUIRequest =
 			widgetLines: string[] | undefined;
 			widgetPlacement?: "aboveEditor" | "belowEditor";
 	  }
-	| { type: "extension_ui_request"; id: string; method: "setTitle"; title: string }
-	| { type: "extension_ui_request"; id: string; method: "set_editor_text"; text: string };
+	| {
+			type: "extension_ui_request";
+			id: string;
+			method: "setTitle";
+			title: string;
+	  }
+	| {
+			type: "extension_ui_request";
+			id: string;
+			method: "set_editor_text";
+			text: string;
+	  };
+
+// extension uiresponse
 
 export type RpcExtensionUIResponse =
 	| { type: "extension_ui_response"; id: string; value: string }

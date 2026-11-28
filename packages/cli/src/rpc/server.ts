@@ -1,3 +1,5 @@
+// SERVER ----------------------------------------------------------------------
+
 import * as crypto from "node:crypto";
 import type {
 	ExtensionUIContext,
@@ -15,7 +17,9 @@ import type { SessionRuntime } from "../core/session/runtime.ts";
 import { toJsonEvent } from "../json-event.ts";
 import { type Theme, theme } from "../term/theme/theme.ts";
 import { disposeWithTimeout } from "../utils/dispose.ts";
-import { killTrackedDetachedChildren } from "../utils/shell.ts";
+import { errorMessage } from "../utils/errors.ts";
+import { isRecord } from "../utils/json.ts";
+import { registerSignalHandlers as registerProcessSignalHandlers } from "../utils/signals.ts";
 import { attachJsonlLineReader, serializeJsonLine } from "./jsonl.ts";
 import type {
 	RpcCommand,
@@ -26,6 +30,8 @@ import type {
 	RpcSlashCommand,
 } from "./types.ts";
 
+// API -------------------------------------------------------------------------
+
 export type {
 	RpcCommand,
 	RpcExtensionUIRequest,
@@ -34,20 +40,15 @@ export type {
 	RpcSessionState,
 } from "./types.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const EOF_DRAIN_TIMEOUT_MS = 30_000;
 
 const DEFAULT_EXTENSION_UI_TIMEOUT_MS = 5 * 60 * 1000;
 
-function exitCodeForSignal(signal: NodeJS.Signals): number {
-	if (signal === "SIGHUP") return 129;
-	if (signal === "SIGINT") return 130;
+const EDITOR_TIMEOUT_MS = 60_000;
 
-	return 143;
-}
-
-function messageOf(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
+// GUARDS ----------------------------------------------------------------------
 
 function isAbortCommand(line: string): boolean {
 	try {
@@ -57,6 +58,8 @@ function isAbortCommand(line: string): boolean {
 		return false;
 	}
 }
+
+// RPC LOOP --------------------------------------------------------------------
 
 export async function runRpcMode(runtimeHost: SessionRuntime): Promise<never> {
 	takeOverStdout();
@@ -76,16 +79,29 @@ export async function runRpcMode(runtimeHost: SessionRuntime): Promise<never> {
 		if (data === undefined) {
 			return { id, type: "response", command, success: true } as RpcResponse;
 		}
-		return { id, type: "response", command, success: true, data } as RpcResponse;
+		return {
+			id,
+			type: "response",
+			command,
+			success: true,
+			data,
+		} as RpcResponse;
 	};
 
-	const error = (id: string | undefined, command: string, message: string): RpcResponse => {
+	const error = (
+		id: string | undefined,
+		command: string,
+		message: string,
+	): RpcResponse => {
 		return { id, type: "response", command, success: false, error: message };
 	};
 
 	const pendingExtensionRequests = new Map<
 		string,
-		{ resolve: (value: any) => void; reject: (error: Error) => void }
+		{
+			resolve: (value: RpcExtensionUIResponse) => void;
+			reject: (error: Error) => void;
+		}
 	>();
 
 	const rejectPendingRequests = (reason: string): void => {
@@ -100,14 +116,12 @@ export async function runRpcMode(runtimeHost: SessionRuntime): Promise<never> {
 
 	const signalCleanupHandlers: Array<() => void> = [];
 
-	// In flight
-	const inFlight = new Set<Promise<void>>();
+	const inFlight = new Set<Promise<unknown>>();
 	const track = (work: Promise<unknown>): void => {
 		const settled = work
-			.then(
-				() => {},
-				() => {},
-			)
+			.catch(() => {
+				// errors reported
+			})
 			.finally(() => inFlight.delete(settled));
 		inFlight.add(settled);
 	};
@@ -161,15 +175,25 @@ export async function runRpcMode(runtimeHost: SessionRuntime): Promise<never> {
 		});
 	}
 
+	const createValueRequest = (
+		opts: ExtensionUIDialogOptions | undefined,
+		request: Record<string, unknown>,
+	): Promise<string | undefined> =>
+		createDialogPromise(opts, undefined, request, (r) => {
+			if ("cancelled" in r && r.cancelled) return undefined;
+			return "value" in r && typeof r.value === "string"
+				? r.value
+				: undefined;
+		});
+
 	const createExtensionUIContext = (): ExtensionUIContext => ({
 		select: (title, options, opts) =>
-			createDialogPromise(
-				opts,
-				undefined,
-				{ method: "select", title, options, timeout: opts?.timeout },
-				(r) =>
-					"cancelled" in r && r.cancelled ? undefined : "value" in r ? r.value : undefined,
-			),
+			createValueRequest(opts, {
+				method: "select",
+				title,
+				options,
+				timeout: opts?.timeout,
+			}),
 
 		confirm: (title, message, opts) =>
 			createDialogPromise(
@@ -177,17 +201,20 @@ export async function runRpcMode(runtimeHost: SessionRuntime): Promise<never> {
 				false,
 				{ method: "confirm", title, message, timeout: opts?.timeout },
 				(r) =>
-					"cancelled" in r && r.cancelled ? false : "confirmed" in r ? r.confirmed : false,
+					"cancelled" in r && r.cancelled
+						? false
+						: "confirmed" in r
+							? r.confirmed
+							: false,
 			),
 
 		input: (title, placeholder, opts) =>
-			createDialogPromise(
-				opts,
-				undefined,
-				{ method: "input", title, placeholder, timeout: opts?.timeout },
-				(r) =>
-					"cancelled" in r && r.cancelled ? undefined : "value" in r ? r.value : undefined,
-			),
+			createValueRequest(opts, {
+				method: "input",
+				title,
+				placeholder,
+				timeout: opts?.timeout,
+			}),
 
 		notify(message: string, type?: "info" | "warning" | "error"): void {
 			output({
@@ -221,7 +248,11 @@ export async function runRpcMode(runtimeHost: SessionRuntime): Promise<never> {
 
 		setHiddenThinkingLabel(_label?: string): void {},
 
-		setWidget(key: string, content: unknown, options?: ExtensionWidgetOptions): void {
+		setWidget(
+			key: string,
+			content: unknown,
+			options?: ExtensionWidgetOptions,
+		): void {
 			if (content === undefined || Array.isArray(content)) {
 				output({
 					type: "extension_ui_request",
@@ -268,13 +299,16 @@ export async function runRpcMode(runtimeHost: SessionRuntime): Promise<never> {
 			return "";
 		},
 
-		async editor(title: string, prefill?: string): Promise<string | undefined> {
+		async editor(
+			title: string,
+			prefill?: string,
+		): Promise<string | undefined> {
 			const id = crypto.randomUUID();
 			return new Promise((resolve, reject) => {
 				const timer = setTimeout(() => {
 					pendingExtensionRequests.delete(id);
 					reject(new Error("Dialog timeout"));
-				}, 60_000);
+				}, EDITOR_TIMEOUT_MS);
 				pendingExtensionRequests.set(id, {
 					resolve: (response: RpcExtensionUIResponse) => {
 						clearTimeout(timer);
@@ -392,31 +426,19 @@ export async function runRpcMode(runtimeHost: SessionRuntime): Promise<never> {
 		await rebindSession();
 	});
 
-	const registerSignalHandlers = (): void => {
-		const signals: NodeJS.Signals[] = ["SIGTERM", "SIGINT"];
-		if (process.platform !== "win32") {
-			signals.push("SIGHUP");
-		}
-
-		for (const signal of signals) {
-			const handler = () => {
-				killTrackedDetachedChildren();
-				void shutdown(exitCodeForSignal(signal));
-			};
-			process.on(signal, handler);
-			signalCleanupHandlers.push(() => process.off(signal, handler));
-		}
-	};
-
 	await rebindSession();
-	registerSignalHandlers();
+	registerProcessSignalHandlers(
+		(code) => void shutdown(code),
+		signalCleanupHandlers,
+	);
 
-	const handleCommand = async (command: RpcCommand): Promise<RpcResponse | undefined> => {
+	const handleCommand = async (
+		command: RpcCommand,
+	): Promise<RpcResponse | undefined> => {
 		const id = command.id;
 
 		switch (command.type) {
 			case "prompt": {
-				// Reply once
 				let replied = false;
 
 				track(
@@ -431,9 +453,8 @@ export async function runRpcMode(runtimeHost: SessionRuntime): Promise<never> {
 							},
 						})
 						.catch((e) => {
-							output(error(id, "prompt", messageOf(e)));
+							output(error(id, "prompt", errorMessage(e)));
 							if (replied) {
-								// Settle run.
 								output({ type: "agent_settled" });
 							}
 						}),
@@ -442,16 +463,24 @@ export async function runRpcMode(runtimeHost: SessionRuntime): Promise<never> {
 			}
 
 			case "steer": {
-				const disposition = await session.steer(command.message, command.images, {
-					source: "rpc",
-				});
+				const disposition = await session.steer(
+					command.message,
+					command.images,
+					{
+						source: "rpc",
+					},
+				);
 				return success(id, "steer", { disposition });
 			}
 
 			case "follow_up": {
-				const disposition = await session.followUp(command.message, command.images, {
-					source: "rpc",
-				});
+				const disposition = await session.followUp(
+					command.message,
+					command.images,
+					{
+						source: "rpc",
+					},
+				);
 				return success(id, "follow_up", { disposition });
 			}
 
@@ -493,7 +522,8 @@ export async function runRpcMode(runtimeHost: SessionRuntime): Promise<never> {
 			case "set_model": {
 				const models = session.modelRuntime.getAvailableSnapshot();
 				const model = models.find(
-					(m) => m.provider === command.provider && m.id === command.modelId,
+					(m) =>
+						m.provider === command.provider && m.id === command.modelId,
 				);
 				if (!model) {
 					return error(
@@ -582,11 +612,15 @@ export async function runRpcMode(runtimeHost: SessionRuntime): Promise<never> {
 					return success(id, "bash", eventResult.result);
 				}
 
-				const result = await session.executeBash(command.command, undefined, {
-					excludeFromContext: command.excludeFromContext,
-					id,
-					operations: eventResult?.operations,
-				});
+				const result = await session.executeBash(
+					command.command,
+					undefined,
+					{
+						excludeFromContext: command.excludeFromContext,
+						id,
+						operations: eventResult?.operations,
+					},
+				);
 				return success(id, "bash", result);
 			}
 
@@ -636,13 +670,22 @@ export async function runRpcMode(runtimeHost: SessionRuntime): Promise<never> {
 				const sessionManager = session.sessionManager;
 				let entries = sessionManager.getEntries();
 				if (command.since !== undefined) {
-					const sinceIndex = entries.findIndex((e) => e.id === command.since);
+					const sinceIndex = entries.findIndex(
+						(e) => e.id === command.since,
+					);
 					if (sinceIndex === -1) {
-						return error(id, "get_entries", `Entry not found: ${command.since}`);
+						return error(
+							id,
+							"get_entries",
+							`Entry not found: ${command.since}`,
+						);
 					}
 					entries = entries.slice(sinceIndex + 1);
 				}
-				return success(id, "get_entries", { entries, leafId: sessionManager.getLeafId() });
+				return success(id, "get_entries", {
+					entries,
+					leafId: sessionManager.getLeafId(),
+				});
 			}
 
 			case "get_tree": {
@@ -706,7 +749,11 @@ export async function runRpcMode(runtimeHost: SessionRuntime): Promise<never> {
 
 			default: {
 				const unknownCommand = command as { type: string };
-				return error(id, unknownCommand.type, `Unknown command: ${unknownCommand.type}`);
+				return error(
+					id,
+					unknownCommand.type,
+					`Unknown command: ${unknownCommand.type}`,
+				);
 			}
 		}
 	};
@@ -750,7 +797,7 @@ export async function runRpcMode(runtimeHost: SessionRuntime): Promise<never> {
 			process.stdin.pause();
 			await flushRawStdout();
 		} catch {
-			// Best effort
+			// cleanup
 		} finally {
 			process.exit(exitCode);
 		}
@@ -766,7 +813,13 @@ export async function runRpcMode(runtimeHost: SessionRuntime): Promise<never> {
 		try {
 			parsed = JSON.parse(line);
 		} catch (parseError: unknown) {
-			output(error(undefined, "parse", `Parse failed: ${messageOf(parseError)}`));
+			output(
+				error(
+					undefined,
+					"parse",
+					`Parse failed: ${errorMessage(parseError)}`,
+				),
+			);
 			await waitForRawStdoutBackpressure();
 			return;
 		}
@@ -786,13 +839,7 @@ export async function runRpcMode(runtimeHost: SessionRuntime): Promise<never> {
 			return;
 		}
 
-		if (
-			typeof parsed !== "object" ||
-			parsed === null ||
-			Array.isArray(parsed) ||
-			!("type" in parsed) ||
-			typeof parsed.type !== "string"
-		) {
+		if (!isRecord(parsed) || typeof parsed.type !== "string") {
 			output(error(undefined, "parse", "Invalid command"));
 			await waitForRawStdoutBackpressure();
 			return;
@@ -807,16 +854,19 @@ export async function runRpcMode(runtimeHost: SessionRuntime): Promise<never> {
 			}
 			await checkShutdownRequested();
 		} catch (commandError: unknown) {
-			output(error(command.id, command.type, messageOf(commandError)));
+			output(error(command.id, command.type, errorMessage(commandError)));
 			await waitForRawStdoutBackpressure();
 		}
 	};
 
 	const onInputEnd = () => {
-		// Cancel dialogs
 		for (const [id, pending] of [...pendingExtensionRequests]) {
 			pendingExtensionRequests.delete(id);
-			pending.resolve({ type: "extension_ui_response", id, cancelled: true });
+			pending.resolve({
+				type: "extension_ui_response",
+				id,
+				cancelled: true,
+			});
 		}
 		void (async () => {
 			await drainPendingOutput(EOF_DRAIN_TIMEOUT_MS);
@@ -841,14 +891,18 @@ export async function runRpcMode(runtimeHost: SessionRuntime): Promise<never> {
 				.then(() => handleInputLine(line))
 				.catch((lineError: unknown) => {
 					try {
-						output(error(undefined, "input", messageOf(lineError)));
+						output(error(undefined, "input", errorMessage(lineError)));
 					} catch {
-						// Output closed
+						// best effort
 					}
 				});
 			track(inputChain);
 		};
-		const detachJsonl = attachJsonlLineReader(process.stdin, enqueue, onInputError);
+		const detachJsonl = attachJsonlLineReader(
+			process.stdin,
+			enqueue,
+			onInputError,
+		);
 		process.stdin.on("end", onInputEnd);
 		return () => {
 			detachJsonl();
