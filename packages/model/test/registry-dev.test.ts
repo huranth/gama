@@ -1,3 +1,5 @@
+// REGISTRY DEV ----------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import {
 	applyModelsDevMetadata,
@@ -5,6 +7,8 @@ import {
 	findModelsDevModel,
 	type ModelsDevCatalog,
 } from "../src/registry-dev.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const catalog: ModelsDevCatalog = {
 	"zai-org": {
@@ -32,7 +36,12 @@ const catalog: ModelsDevCatalog = {
 	},
 };
 
-function cancelableBody(): { body: ReadableStream<Uint8Array>; wasCanceled: () => boolean } {
+// cancelable body
+
+function cancelableBody(): {
+	body: ReadableStream<Uint8Array>;
+	wasCanceled: () => boolean;
+} {
 	let canceled = false;
 	const body = new ReadableStream<Uint8Array>({
 		start(controller) {
@@ -53,47 +62,72 @@ describe("findModelsDevModel", () => {
 	});
 
 	it("normalizes provider casing and vendor-prefixed model ids", () => {
-		const entry = findModelsDevModel(catalog, "ZAI-ORG", "zai-org/GLM-5.3-Flash");
+		const entry = findModelsDevModel(
+			catalog,
+			"ZAI-ORG",
+			"zai-org/GLM-5.3-Flash",
+		);
 		expect(entry?.limit?.context).toBe(200_000);
 	});
 
 	it("falls back to a model id match on another provider", () => {
-		const entry = findModelsDevModel(catalog, "openrouter", "anthropic/claude-sonnet-4.6");
+		const entry = findModelsDevModel(
+			catalog,
+			"openrouter",
+			"anthropic/claude-sonnet-4.6",
+		);
 		expect(entry?.limit?.context).toBe(1_000_000);
 	});
 
 	it("returns undefined for unknown models and empty catalogs", () => {
-		expect(findModelsDevModel(catalog, "zai-org", "unknown-model")).toBeUndefined();
-		expect(findModelsDevModel(undefined, "zai-org", "glm-5.3-flash")).toBeUndefined();
+		expect(
+			findModelsDevModel(catalog, "zai-org", "unknown-model"),
+		).toBeUndefined();
+		expect(
+			findModelsDevModel(undefined, "zai-org", "glm-5.3-flash"),
+		).toBeUndefined();
 	});
 });
 
 describe("applyModelsDevMetadata", () => {
-	it("fills missing context, output, reasoning, cost and image modality", () => {
-		const model: {
-			id: string;
-			provider: string;
-			contextWindow: number;
-			maxTokens?: number;
-			reasoning?: boolean;
-			input: string[];
-			cost: { input: number; output: number; cacheRead: number; cacheWrite: number };
-		} = {
-			id: "glm-5.3-flash",
-			provider: "zai-org",
-			contextWindow: 0,
-			input: ["text"],
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-		};
+	it(
+		"fills missing context, output, " + "reasoning, cost and image modality",
+		() => {
+			const model: {
+				id: string;
+				provider: string;
+				contextWindow: number;
+				maxTokens?: number;
+				reasoning?: boolean;
+				input: string[];
+				cost: {
+					input: number;
+					output: number;
+					cacheRead: number;
+					cacheWrite: number;
+				};
+			} = {
+				id: "glm-5.3-flash",
+				provider: "zai-org",
+				contextWindow: 0,
+				input: ["text"],
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			};
 
-		const enriched = applyModelsDevMetadata(model, catalog);
+			const enriched = applyModelsDevMetadata(model, catalog);
 
-		expect(enriched.contextWindow).toBe(200_000);
-		expect(enriched.maxTokens).toBe(32_000);
-		expect(enriched.reasoning).toBe(true);
-		expect(enriched.input).toEqual(["text", "image"]);
-		expect(enriched.cost).toEqual({ input: 0.5, output: 1.5, cacheRead: 0.1, cacheWrite: 0.5 });
-	});
+			expect(enriched.contextWindow).toBe(200_000);
+			expect(enriched.maxTokens).toBe(32_000);
+			expect(enriched.reasoning).toBe(true);
+			expect(enriched.input).toEqual(["text", "image"]);
+			expect(enriched.cost).toEqual({
+				input: 0.5,
+				output: 1.5,
+				cacheRead: 0.1,
+				cacheWrite: 0.5,
+			});
+		},
+	);
 
 	it("keeps explicit values instead of overwriting them", () => {
 		const model = {
@@ -111,7 +145,12 @@ describe("applyModelsDevMetadata", () => {
 		expect(enriched.contextWindow).toBe(128_000);
 		expect(enriched.maxTokens).toBe(8_192);
 		expect(enriched.reasoning).toBe(false);
-		expect(enriched.cost).toEqual({ input: 9, output: 12, cacheRead: 1, cacheWrite: 2 });
+		expect(enriched.cost).toEqual({
+			input: 9,
+			output: 12,
+			cacheRead: 1,
+			cacheWrite: 2,
+		});
 	});
 
 	it("returns the model untouched when the catalog has no match", () => {
@@ -125,7 +164,11 @@ describe("fetchModelsDevCatalog", () => {
 	it("parses a catalog response", async () => {
 		const fetched = await fetchModelsDevCatalog({
 			fetchImpl: async () =>
-				new Response(JSON.stringify({ openai: { models: { "gpt-5": { name: "GPT-5" } } } })),
+				new Response(
+					JSON.stringify({
+						openai: { models: { "gpt-5": { name: "GPT-5" } } },
+					}),
+				),
 		});
 
 		expect(fetched?.openai?.models?.["gpt-5"]?.name).toBe("GPT-5");
@@ -188,9 +231,13 @@ describe("fetchModelsDevCatalog", () => {
 			timeoutMs: 5,
 			fetchImpl: (_url, init) =>
 				new Promise<Response>((_resolve, reject) => {
-					init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), {
-						once: true,
-					});
+					init?.signal?.addEventListener(
+						"abort",
+						() => reject(new Error("aborted")),
+						{
+							once: true,
+						},
+					);
 				}),
 		});
 

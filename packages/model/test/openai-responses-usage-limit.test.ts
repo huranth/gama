@@ -1,3 +1,5 @@
+// OPENAI RESPONSES ------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import type { Model } from "../src/types.ts";
 import { normalizeContext } from "../src/utils/transcript.ts";
@@ -23,11 +25,17 @@ const model: Model<"openai-responses"> = {
 
 const context = normalizeContext({
 	systemPrompt: "",
-	messages: [{ role: "user", content: [{ type: "text", text: "hi" }], timestamp: 0 }],
+	messages: [
+		{ role: "user", content: [{ type: "text", text: "hi" }], timestamp: 0 },
+	],
 	tools: [],
 });
 
-async function getErrorMessage(response: Response): Promise<string | undefined> {
+// error message
+
+async function getErrorMessage(
+	response: Response,
+): Promise<string | undefined> {
 	const result = await streamOpenAIResponses(model, context, {
 		apiKey: "test",
 		fetch: async () => response,
@@ -39,7 +47,9 @@ async function getErrorMessage(response: Response): Promise<string | undefined> 
 describe("OpenAI Responses ChatGPT usage limit", () => {
 	it("links to ChatGPT usage when the request is rejected", async () => {
 		const response = new Response(
-			JSON.stringify({ error: { ...usageLimitError, type: "rate_limit_error" } }),
+			JSON.stringify({
+				error: { ...usageLimitError, type: "rate_limit_error" },
+			}),
 			{
 				status: 429,
 				headers: { "content-type": "application/json" },
@@ -48,7 +58,9 @@ describe("OpenAI Responses ChatGPT usage limit", () => {
 
 		const errorMessage = await getErrorMessage(response);
 
-		expect(errorMessage).toContain("subscription_sharing_usage_limit_exceeded");
+		expect(errorMessage).toContain(
+			"subscription_sharing_usage_limit_exceeded",
+		);
 		expect(errorMessage).toContain(
 			"Check your ChatGPT usage: https://chatgpt.com/settings/usage",
 		);
@@ -58,12 +70,19 @@ describe("OpenAI Responses ChatGPT usage limit", () => {
 		const event = {
 			type: "response.failed",
 			sequence_number: 0,
-			response: { id: "resp_failed", status: "failed", error: usageLimitError },
+			response: {
+				id: "resp_failed",
+				status: "failed",
+				error: usageLimitError,
+			},
 		};
-		const response = new Response(`event: response.failed\ndata: ${JSON.stringify(event)}\n\n`, {
-			status: 200,
-			headers: { "content-type": "text/event-stream" },
-		});
+		const response = new Response(
+			`event: response.failed\ndata: ${JSON.stringify(event)}\n\n`,
+			{
+				status: 200,
+				headers: { "content-type": "text/event-stream" },
+			},
+		);
 
 		const errorMessage = await getErrorMessage(response);
 

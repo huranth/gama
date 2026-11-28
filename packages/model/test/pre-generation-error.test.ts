@@ -1,3 +1,5 @@
+// PRE GENERATION --------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import type { Api, Model, ReplyStream } from "../src/types.ts";
 import { normalizeContext } from "../src/utils/transcript.ts";
@@ -8,6 +10,8 @@ import { streamSimple as streamMistral } from "../src/wire/mistral-conversations
 import { streamSimple as streamCodex } from "../src/wire/openai-codex-responses.ts";
 import { streamSimple as streamOpenAICompletions } from "../src/wire/openai-completions.ts";
 import { streamSimple as streamOpenAIResponses } from "../src/wire/openai-responses.ts";
+
+// model
 
 function model<TApi extends Api>(api: TApi): Model<TApi> {
 	return {
@@ -24,6 +28,8 @@ function model<TApi extends Api>(api: TApi): Model<TApi> {
 	};
 }
 
+// auth throws
+
 function expectMissingAuthThrows(create: () => ReplyStream): void {
 	expect(create).toThrow("No API key: test-provider");
 }
@@ -31,14 +37,26 @@ function expectMissingAuthThrows(create: () => ReplyStream): void {
 describe("direct API authentication", () => {
 	it("throws synchronously when auth is missing", () => {
 		const context = normalizeContext({ messages: [] });
-		expectMissingAuthThrows(() => streamAnthropic(model("anthropic-messages"), context, {}));
-		expectMissingAuthThrows(() => streamAzure(model("azure-openai-responses"), context, {}));
-		expectMissingAuthThrows(() => streamGoogle(model("google-generative-ai"), context, {}));
-		expectMissingAuthThrows(() => streamMistral(model("mistral-conversations"), context, {}));
-		expectMissingAuthThrows(() => streamCodex(model("openai-codex-responses"), context, {}));
+		expectMissingAuthThrows(() =>
+			streamAnthropic(model("anthropic-messages"), context, {}),
+		);
+		expectMissingAuthThrows(() =>
+			streamAzure(model("azure-openai-responses"), context, {}),
+		);
+		expectMissingAuthThrows(() =>
+			streamGoogle(model("google-generative-ai"), context, {}),
+		);
+		expectMissingAuthThrows(() =>
+			streamMistral(model("mistral-conversations"), context, {}),
+		);
+		expectMissingAuthThrows(() =>
+			streamCodex(model("openai-codex-responses"), context, {}),
+		);
 		expectMissingAuthThrows(() =>
 			streamOpenAICompletions(model("openai-completions"), context, {}),
 		);
-		expectMissingAuthThrows(() => streamOpenAIResponses(model("openai-responses"), context, {}));
+		expectMissingAuthThrows(() =>
+			streamOpenAIResponses(model("openai-responses"), context, {}),
+		);
 	});
 });

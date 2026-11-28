@@ -1,10 +1,18 @@
+// OPENAI RESPONSES ------------------------------------------------------------
+
 import type { ResponseStreamEvent } from "openai/resources/responses/responses.js";
 import { describe, expect, it, vi } from "vitest";
-import type { Api, AssistantMessage, AssistantMessageEvent, Model } from "../src/types.ts";
+import type {
+	Api,
+	AssistantMessage,
+	AssistantMessageEvent,
+	Model,
+} from "../src/types.ts";
 import { ReplyStream } from "../src/utils/event-stream.ts";
 import { normalizeContext } from "../src/utils/transcript.ts";
 import { stream as streamOpenAIResponses } from "../src/wire/openai-responses.ts";
 import { processResponsesStream } from "../src/wire/openai-responses-shared.ts";
+import { createOutput } from "./helpers.ts";
 
 vi.mock("openai", () => {
 	async function* createMockResponsesStream(): AsyncIterable<ResponseStreamEvent> {
@@ -53,6 +61,8 @@ vi.mock("openai", () => {
 	return { default: FakeOpenAI };
 });
 
+// create model
+
 function createModel(): Model<"openai-responses"> {
 	return {
 		id: "gpt-5-mini",
@@ -68,25 +78,7 @@ function createModel(): Model<"openai-responses"> {
 	};
 }
 
-function createOutput(model: Model<"openai-responses">): AssistantMessage {
-	return {
-		role: "assistant",
-		content: [],
-		api: model.api,
-		provider: model.provider,
-		model: model.id,
-		usage: {
-			input: 0,
-			output: 0,
-			cacheRead: 0,
-			cacheWrite: 0,
-			totalTokens: 0,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-		},
-		stopReason: "pending",
-		timestamp: Date.now(),
-	};
-}
+// create output
 
 async function* createEarlyEofEvents(): AsyncIterable<ResponseStreamEvent> {
 	yield {
@@ -160,7 +152,10 @@ async function* createFailedEvents(): AsyncIterable<ResponseStreamEvent> {
 }
 
 async function* createPhasedMessageEvents(
-	phases: readonly ["commentary" | "final_answer", "commentary" | "final_answer"],
+	phases: readonly [
+		"commentary" | "final_answer",
+		"commentary" | "final_answer",
+	],
 	terminalStatus: "completed" | "incomplete" = "completed",
 ): AsyncIterable<ResponseStreamEvent> {
 	yield {
@@ -225,7 +220,13 @@ async function* createUnfinishedToolCallEvents(): AsyncIterable<ResponseStreamEv
 		type: "response.output_item.added",
 		sequence_number: 0,
 		output_index: 0,
-		item: { type: "function_call", id: "fc_1", call_id: "call_1", name: "bash", arguments: "" },
+		item: {
+			type: "function_call",
+			id: "fc_1",
+			call_id: "call_1",
+			name: "bash",
+			arguments: "",
+		},
 	} as ResponseStreamEvent;
 	yield {
 		type: "response.function_call_arguments.delta",
@@ -249,13 +250,19 @@ async function* createToolCallsWithoutOutputIndexEvents(): AsyncIterable<Respons
 		name: "bash",
 	});
 	const events = [
-		{ type: "response.output_item.added", item: { ...call("a"), arguments: "" } },
+		{
+			type: "response.output_item.added",
+			item: { ...call("a"), arguments: "" },
+		},
 		{
 			type: "response.function_call_arguments.delta",
 			item_id: "fc_a",
 			delta: '{"command":"echo a"}',
 		},
-		{ type: "response.output_item.added", item: { ...call("b"), arguments: "" } },
+		{
+			type: "response.output_item.added",
+			item: { ...call("b"), arguments: "" },
+		},
 		{
 			type: "response.function_call_arguments.delta",
 			item_id: "fc_b",
@@ -269,7 +276,10 @@ async function* createToolCallsWithoutOutputIndexEvents(): AsyncIterable<Respons
 			type: "response.output_item.done",
 			item: { ...call("b"), arguments: '{"command":"echo b"}' },
 		},
-		{ type: "response.completed", response: { id: "resp_no_output_index", status: "completed" } },
+		{
+			type: "response.completed",
+			response: { id: "resp_no_output_index", status: "completed" },
+		},
 	];
 	for (const event of events) {
 		yield event as unknown as ResponseStreamEvent;
@@ -277,16 +287,24 @@ async function* createToolCallsWithoutOutputIndexEvents(): AsyncIterable<Respons
 }
 
 describe("OpenAI Responses terminal event handling", () => {
-	it("degrades an unknown terminal status to stop instead of failing", async () => {
-		const model = createModel();
-		const output = createOutput(model);
+	it(
+		"degrades an unknown terminal " + "status to stop instead of failing",
+		async () => {
+			const model = createModel();
+			const output = createOutput(model);
 
-		await processResponsesStream(createUnknownStatusEvents(), output, new ReplyStream(), model);
+			await processResponsesStream(
+				createUnknownStatusEvents(),
+				output,
+				new ReplyStream(),
+				model,
+			);
 
-		expect(output.stopReason).toBe("stop");
-		expect(output.errorMessage).toBeUndefined();
-		expect(output.usage.totalTokens).toBe(8);
-	});
+			expect(output.stopReason).toBe("stop");
+			expect(output.errorMessage).toBeUndefined();
+			expect(output.usage.totalTokens).toBe(8);
+		},
+	);
 
 	it("rejects streams that end before a terminal response event", async () => {
 		const model = createModel();
@@ -298,37 +316,51 @@ describe("OpenAI Responses terminal event handling", () => {
 		).rejects.toThrow("No terminal event");
 	});
 
-	it("rejects completed streams whose tool call never received output_item.done", async () => {
-		const model = createModel();
+	it(
+		"rejects completed streams whose tool call never received " +
+			"output_item.done",
+		async () => {
+			const model = createModel();
 
-		await expect(
-			processResponsesStream(
-				createUnfinishedToolCallEvents(),
-				createOutput(model),
-				new ReplyStream(),
-				model,
-			),
-		).rejects.toThrow("Unfinished tool call: bash");
-	});
+			await expect(
+				processResponsesStream(
+					createUnfinishedToolCallEvents(),
+					createOutput(model),
+					new ReplyStream(),
+					model,
+				),
+			).rejects.toThrow("Unfinished tool call: bash");
+		},
+	);
 
-	it("rejects parallel tool calls without output_index instead of mixing them up", async () => {
-		const model = createModel();
+	it(
+		"rejects parallel tool calls without output_index instead of mixing " +
+			"them up",
+		async () => {
+			const model = createModel();
 
-		await expect(
-			processResponsesStream(
-				createToolCallsWithoutOutputIndexEvents(),
-				createOutput(model),
-				new ReplyStream(),
-				model,
-			),
-		).rejects.toThrow("Unfinished tool call: bash");
-	});
+			await expect(
+				processResponsesStream(
+					createToolCallsWithoutOutputIndexEvents(),
+					createOutput(model),
+					new ReplyStream(),
+					model,
+				),
+			).rejects.toThrow("Unfinished tool call: bash");
+		},
+	);
 
 	it("forwards parsed provider stream events in order", async () => {
 		const model = createModel();
 		const context = normalizeContext({
 			systemPrompt: "",
-			messages: [{ role: "user", content: [{ type: "text", text: "hi" }], timestamp: 0 }],
+			messages: [
+				{
+					role: "user",
+					content: [{ type: "text", text: "hi" }],
+					timestamp: 0,
+				},
+			],
 			tools: [],
 		});
 		const providerEvents: unknown[] = [];
@@ -345,7 +377,9 @@ describe("OpenAI Responses terminal event handling", () => {
 		await stream.result();
 
 		expect(providerEvents).toHaveLength(3);
-		expect(providerEvents.map((event) => (event as ResponseStreamEvent).type)).toEqual([
+		expect(
+			providerEvents.map((event) => (event as ResponseStreamEvent).type),
+		).toEqual([
 			"response.created",
 			"response.output_item.added",
 			"response.reasoning_text.delta",
@@ -353,79 +387,155 @@ describe("OpenAI Responses terminal event handling", () => {
 		expect(eventModels).toEqual([model, model, model]);
 	});
 
-	it("emits an error result when the wrapper stream ends before a terminal event", async () => {
-		const model = createModel();
-		const context = normalizeContext({
-			systemPrompt: "",
-			messages: [{ role: "user", content: [{ type: "text", text: "hi" }], timestamp: 0 }],
-			tools: [],
-		});
-		const stream = streamOpenAIResponses(model, context, { apiKey: "test" });
-		const events: AssistantMessageEvent[] = [];
-		let initialStopReason: AssistantMessage["stopReason"] | undefined;
+	it(
+		"emits an error result when the wrapper stream ends before a terminal " +
+			"event",
+		async () => {
+			const model = createModel();
+			const context = normalizeContext({
+				systemPrompt: "",
+				messages: [
+					{
+						role: "user",
+						content: [{ type: "text", text: "hi" }],
+						timestamp: 0,
+					},
+				],
+				tools: [],
+			});
+			const stream = streamOpenAIResponses(model, context, {
+				apiKey: "test",
+			});
+			const events: AssistantMessageEvent[] = [];
+			let initialStopReason: AssistantMessage["stopReason"] | undefined;
 
-		for await (const event of stream) {
-			if (event.type === "start") initialStopReason = event.partial.stopReason;
-			events.push(event);
-		}
+			for await (const event of stream) {
+				if (event.type === "start")
+					initialStopReason = event.partial.stopReason;
+				events.push(event);
+			}
 
-		const result = await stream.result();
-		const lastEvent = events.at(-1);
-		expect(initialStopReason).toBe("pending");
-		expect(lastEvent?.type).toBe("error");
-		expect(result.stopReason).toBe("error");
-		expect(result.errorMessage).toBe("No terminal event");
-	});
+			const result = await stream.result();
+			const lastEvent = events.at(-1);
+			expect(initialStopReason).toBe("pending");
+			expect(lastEvent?.type).toBe("error");
+			expect(result.stopReason).toBe("error");
+			expect(result.errorMessage).toBe("No terminal event");
+		},
+	);
 
 	it.each([
-		{ phases: ["commentary", "commentary"], expected: ["pending", "pending"] },
+		{
+			phases: ["commentary", "commentary"],
+			expected: ["pending", "pending"],
+		},
 		{ phases: ["final_answer", "final_answer"], expected: ["stop", "stop"] },
 		{ phases: ["commentary", "final_answer"], expected: ["pending", "stop"] },
-	] as const)("tracks message phases $phases", async ({ phases, expected }) => {
-		const model = createModel();
-		const output = createOutput(model);
-		const stream = new ReplyStream();
-		const observedStopReasons: AssistantMessage["stopReason"][] = [];
-		const push = stream.push.bind(stream);
-		stream.push = (event) => {
-			if ("partial" in event) observedStopReasons.push(event.partial.stopReason);
-			push(event);
-		};
+	] as const)(
+		"tracks message phases $phases",
+		async ({ phases, expected }) => {
+			const model = createModel();
+			const output = createOutput(model);
+			const stream = new ReplyStream();
+			const observedStopReasons: AssistantMessage["stopReason"][] = [];
+			const push = stream.push.bind(stream);
+			stream.push = (event) => {
+				if ("partial" in event)
+					observedStopReasons.push(event.partial.stopReason);
+				push(event);
+			};
 
-		await processResponsesStream(createPhasedMessageEvents(phases), output, stream, model);
+			await processResponsesStream(
+				createPhasedMessageEvents(phases),
+				output,
+				stream,
+				model,
+			);
 
-		expect(observedStopReasons).toEqual(expected);
-		expect(output.stopReason).toBe("stop");
-	});
+			expect(observedStopReasons).toEqual(expected);
+			expect(output.stopReason).toBe("stop");
+		},
+	);
 
-	it("replaces a provisional final-answer stop with an incomplete terminal reason", async () => {
-		const model = createModel();
-		const output = createOutput(model);
-		const stream = new ReplyStream();
-		const observedStopReasons: AssistantMessage["stopReason"][] = [];
-		const push = stream.push.bind(stream);
-		stream.push = (event) => {
-			if ("partial" in event) observedStopReasons.push(event.partial.stopReason);
-			push(event);
-		};
+	it.each([
+		{
+			phases: ["commentary", "commentary"] as const,
+			expected: ["commentary"],
+		},
+		{ phases: ["final_answer", "final_answer"] as const, expected: ["done"] },
+	])(
+		"tags streamed text with its message phase $phases",
+		async ({ phases, expected }) => {
+			const model = createModel();
+			const output = createOutput(model);
+			const stream = new ReplyStream();
+			const observed: unknown[] = [];
+			const push = stream.push.bind(stream);
+			stream.push = (event) => {
+				if (event.type === "text_start") {
+					const block = event.partial.content[event.contentIndex];
+					if (block?.type === "text" && block.textSignature) {
+						observed.push(
+							(JSON.parse(block.textSignature) as { phase?: unknown })
+								.phase,
+						);
+					}
+				}
+				push(event);
+			};
 
-		await processResponsesStream(
-			createPhasedMessageEvents(["final_answer", "final_answer"], "incomplete"),
-			output,
-			stream,
-			model,
-		);
+			await processResponsesStream(
+				createPhasedMessageEvents(phases),
+				output,
+				stream,
+				model,
+			);
 
-		expect(observedStopReasons).toEqual(["stop", "stop"]);
-		expect(output.stopReason).toBe("length");
-	});
+			expect(observed).toEqual(expected);
+		},
+	);
+
+	it(
+		"replaces a provisional final-answer stop with an incomplete terminal " +
+			"reason",
+		async () => {
+			const model = createModel();
+			const output = createOutput(model);
+			const stream = new ReplyStream();
+			const observedStopReasons: AssistantMessage["stopReason"][] = [];
+			const push = stream.push.bind(stream);
+			stream.push = (event) => {
+				if ("partial" in event)
+					observedStopReasons.push(event.partial.stopReason);
+				push(event);
+			};
+
+			await processResponsesStream(
+				createPhasedMessageEvents(
+					["final_answer", "final_answer"],
+					"incomplete",
+				),
+				output,
+				stream,
+				model,
+			);
+
+			expect(observedStopReasons).toEqual(["stop", "stop"]);
+			expect(output.stopReason).toBe("length");
+		},
+	);
 
 	it("finalizes completed terminal events as stop", async () => {
 		const model = createModel();
 		const output = createOutput(model);
 		const stream = new ReplyStream();
 
-		await processResponsesStream(createCompletedEvents(), output, stream, model);
+		await processResponsesStream(
+			createCompletedEvents(),
+			output,
+			stream,
+			model,
+		);
 
 		expect(output.responseId).toBe("resp_completed");
 		expect(output.stopReason).toBe("stop");
@@ -444,7 +554,12 @@ describe("OpenAI Responses terminal event handling", () => {
 		const output = createOutput(model);
 		const stream = new ReplyStream();
 
-		await processResponsesStream(createIncompleteEvents(), output, stream, model);
+		await processResponsesStream(
+			createIncompleteEvents(),
+			output,
+			stream,
+			model,
+		);
 
 		expect(output.responseId).toBe("resp_incomplete");
 		expect(output.stopReason).toBe("length");
@@ -458,29 +573,51 @@ describe("OpenAI Responses terminal event handling", () => {
 		});
 	});
 
-	it("finalizes content-filtered incomplete responses as non-retryable errors", async () => {
-		const model = createModel();
-		const output = createOutput(model);
-		const stream = new ReplyStream();
+	it(
+		"finalizes content-filtered incomplete responses as non-retryable " +
+			"errors",
+		async () => {
+			const model = createModel();
+			const output = createOutput(model);
+			const stream = new ReplyStream();
 
-		await processResponsesStream(createIncompleteEvents("content_filter"), output, stream, model);
+			await processResponsesStream(
+				createIncompleteEvents("content_filter"),
+				output,
+				stream,
+				model,
+			);
 
-		expect(output.stopReason).toBe("error");
-		expect(output.rawStopReason).toBe("incomplete.content_filter");
-		expect(output.errorMessage).toBe("Response incomplete: content_filter");
-	});
+			expect(output.stopReason).toBe("error");
+			expect(output.rawStopReason).toBe("incomplete.content_filter");
+			expect(output.errorMessage).toBe(
+				"Response incomplete: content_filter",
+			);
+		},
+	);
 
-	it("preserves unknown provider incomplete reasons as non-retryable errors", async () => {
-		const model = createModel();
-		const output = createOutput(model);
-		const stream = new ReplyStream();
+	it(
+		"preserves unknown provider incomplete " +
+			"reasons as non-retryable errors",
+		async () => {
+			const model = createModel();
+			const output = createOutput(model);
+			const stream = new ReplyStream();
 
-		await processResponsesStream(createIncompleteEvents("max_time_limit"), output, stream, model);
+			await processResponsesStream(
+				createIncompleteEvents("max_time_limit"),
+				output,
+				stream,
+				model,
+			);
 
-		expect(output.stopReason).toBe("error");
-		expect(output.rawStopReason).toBe("incomplete.max_time_limit");
-		expect(output.errorMessage).toBe("Response incomplete: max_time_limit");
-	});
+			expect(output.stopReason).toBe("error");
+			expect(output.rawStopReason).toBe("incomplete.max_time_limit");
+			expect(output.errorMessage).toBe(
+				"Response incomplete: max_time_limit",
+			);
+		},
+	);
 
 	it("rejects failed terminal events with the provider error", async () => {
 		const model = createModel();

@@ -1,7 +1,14 @@
+// PROVIDER RETRY --------------------------------------------------------------
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { retryProviderRequest } from "../src/utils/provider-retry.ts";
 
-function providerError(status: number | undefined, headers?: Record<string, string>): Error {
+// provider error
+
+function providerError(
+	status: number | undefined,
+	headers?: Record<string, string>,
+): Error {
 	return Object.assign(new Error(`Provider error: ${status}`), {
 		status,
 		headers: new Headers(headers),
@@ -28,7 +35,9 @@ describe("provider request retries", () => {
 		vi.useFakeTimers();
 		const request = vi
 			.fn<() => Promise<string>>()
-			.mockRejectedValueOnce(providerError(429, { "retry-after-ms": "1000" }))
+			.mockRejectedValueOnce(
+				providerError(429, { "retry-after-ms": "1000" }),
+			)
 			.mockResolvedValue("ok");
 
 		const result = retryProviderRequest(request, { maxRetries: 1 });
@@ -45,7 +54,9 @@ describe("provider request retries", () => {
 		const request = vi.fn<() => Promise<string>>().mockRejectedValue(error);
 
 		await expect(
-			retryProviderRequest(request, { maxRetries: Number.POSITIVE_INFINITY }),
+			retryProviderRequest(request, {
+				maxRetries: Number.POSITIVE_INFINITY,
+			}),
 		).rejects.toBe(error);
 		expect(request).toHaveBeenCalledTimes(1);
 	});
@@ -56,7 +67,9 @@ describe("provider request retries", () => {
 			.mockRejectedValueOnce(providerError(429, { "retry-after-ms": "0" }))
 			.mockResolvedValue("ok");
 
-		await expect(retryProviderRequest(request, { maxRetries: 1.9 })).resolves.toBe("ok");
+		await expect(
+			retryProviderRequest(request, { maxRetries: 1.9 }),
+		).resolves.toBe("ok");
 		expect(request).toHaveBeenCalledTimes(2);
 	});
 
@@ -64,7 +77,9 @@ describe("provider request retries", () => {
 		vi.useFakeTimers();
 		const request = vi
 			.fn<() => Promise<string>>()
-			.mockRejectedValueOnce(providerError(429, { "retry-after-ms": "-100" }))
+			.mockRejectedValueOnce(
+				providerError(429, { "retry-after-ms": "-100" }),
+			)
 			.mockResolvedValue("ok");
 
 		const result = retryProviderRequest(request, { maxRetries: 1 });
@@ -76,11 +91,34 @@ describe("provider request retries", () => {
 		expect(request).toHaveBeenCalledTimes(2);
 	});
 
+	it(
+		"does not retry a terminal quota " + "error with a retryable status",
+		async () => {
+			const error = Object.assign(
+				new Error(
+					'429: {"message":"Your free allowance for \':free\' models is ' +
+						'used up."}',
+				),
+				{ status: 429, headers: new Headers() },
+			);
+			const request = vi
+				.fn<() => Promise<string>>()
+				.mockRejectedValue(error);
+
+			await expect(
+				retryProviderRequest(request, { maxRetries: 2 }),
+			).rejects.toBe(error);
+			expect(request).toHaveBeenCalledTimes(1);
+		},
+	);
+
 	it("does not retry errors the provider marks as non-retryable", async () => {
 		const error = providerError(429, { "x-should-retry": "false" });
 		const request = vi.fn<() => Promise<string>>().mockRejectedValue(error);
 
-		await expect(retryProviderRequest(request, { maxRetries: 2 })).rejects.toBe(error);
+		await expect(
+			retryProviderRequest(request, { maxRetries: 2 }),
+		).rejects.toBe(error);
 		expect(request).toHaveBeenCalledTimes(1);
 	});
 
@@ -90,7 +128,10 @@ describe("provider request retries", () => {
 			.mockRejectedValue(providerError(429, { "retry-after": "277403" }));
 
 		await expect(
-			retryProviderRequest(request, { maxRetries: 1, maxRetryDelayMs: 1000 }),
+			retryProviderRequest(request, {
+				maxRetries: 1,
+				maxRetryDelayMs: 1000,
+			}),
 		).rejects.toThrow("Delay too long: 277403s (max: 1s)");
 		expect(request).toHaveBeenCalledTimes(1);
 	});
@@ -102,7 +143,10 @@ describe("provider request retries", () => {
 			.mockRejectedValueOnce(providerError(429, { "retry-after": "2" }))
 			.mockResolvedValue("ok");
 
-		const result = retryProviderRequest(request, { maxRetries: 1, maxRetryDelayMs: 0 });
+		const result = retryProviderRequest(request, {
+			maxRetries: 1,
+			maxRetryDelayMs: 0,
+		});
 		await vi.advanceTimersByTimeAsync(1999);
 		expect(request).toHaveBeenCalledTimes(1);
 		await vi.advanceTimersByTimeAsync(1);

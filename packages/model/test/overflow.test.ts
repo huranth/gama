@@ -1,8 +1,18 @@
+// OVERFLOW --------------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import type { AssistantMessage } from "../src/types.ts";
-import { isContextOverflow, isRecoverableLength } from "../src/utils/overflow.ts";
+import {
+	isContextOverflow,
+	isRecoverableLength,
+} from "../src/utils/overflow.ts";
 
-function createErrorMessage(errorMessage: string, provider = "ollama"): AssistantMessage {
+// error message
+
+function createErrorMessage(
+	errorMessage: string,
+	provider = "ollama",
+): AssistantMessage {
 	return {
 		role: "assistant",
 		content: [],
@@ -38,7 +48,10 @@ describe("isContextOverflow", () => {
 	});
 
 	it("detects z.ai prompt-too-long errors", () => {
-		const message = createErrorMessage('400 {"code":"1261","message":"Prompt too long"}', "zai");
+		const message = createErrorMessage(
+			'400 {"code":"1261","message":"Prompt too long"}',
+			"zai",
+		);
 		expect(isContextOverflow(message, 1048576)).toBe(true);
 	});
 
@@ -52,30 +65,39 @@ describe("isContextOverflow", () => {
 
 	it("detects Together AI context length errors", () => {
 		const message = createErrorMessage(
-			"400 The input (516368 tokens) is longer than the model's context length (262144 tokens).",
+			"400 The input (516368 tokens) is longer than the model's context " +
+				"length (262144 tokens).",
 		);
 		expect(isContextOverflow(message, 262144)).toBe(true);
 	});
 
 	it("detects LiteLLM-wrapped OpenAI maximum context length errors", () => {
 		const message = createErrorMessage(
-			"Error: 503 litellm.ServiceUnavailableError: litellm.MidStreamFallbackError: " +
-				"litellm.APIConnectionError: APIConnectionError: OpenAIException - Requested token count " +
+			"Error: 503 litellm.ServiceUnavailableError: " +
+				"litellm.MidStreamFallbackError: " +
+				"litellm.APIConnectionError: APIConnectionError: OpenAIException " +
+				"- Requested token count " +
 				"exceeds the model's maximum context length of 131072 tokens.",
 		);
 		expect(isContextOverflow(message, 131072)).toBe(true);
 	});
 
-	it("detects OpenAI-compatible parenthesized maximum context length errors", () => {
-		const message = createErrorMessage(
-			"Error: 400 Input length (265330) exceeds model's maximum context length (262144).",
-		);
-		expect(isContextOverflow(message, 262144)).toBe(true);
-	});
+	it(
+		"detects OpenAI-compatible parenthesized " +
+			"maximum context length errors",
+		() => {
+			const message = createErrorMessage(
+				"Error: 400 Input length (265330) exceeds model's maximum context " +
+					"length (262144).",
+			);
+			expect(isContextOverflow(message, 262144)).toBe(true);
+		},
+	);
 
 	it("detects OpenRouter Poolside maximum allowed input length errors", () => {
 		const message = createErrorMessage(
-			"Provider returned error: Input length 131393 exceeds the maximum allowed " +
+			"Provider returned error: Input length 131393 exceeds the maximum " +
+				"allowed " +
 				"input length of 131040 tokens.",
 		);
 		expect(isContextOverflow(message, 131072)).toBe(true);
@@ -83,27 +105,49 @@ describe("isContextOverflow", () => {
 
 	it("detects DS4 configured context size errors", () => {
 		const message = createErrorMessage(
-			"400 Prompt has 256468 tokens, but the configured context size is 256000 tokens",
+			"400 Prompt has 256468 tokens, but the configured context size is " +
+				"256000 tokens",
 		);
 		expect(isContextOverflow(message, 256000)).toBe(true);
 
 		const commaMessage = createErrorMessage(
-			"Prompt has 5,958,968 tokens, but the configured context size is 256,000 tokens",
+			"Prompt has 5,958,968 tokens, but the configured context size is " +
+				"256,000 tokens",
 		);
 		expect(isContextOverflow(commaMessage, 256000)).toBe(true);
 	});
 
 	it("does not treat generic non-overflow Ollama errors as overflow", () => {
-		const message = createErrorMessage("500 `model runner crashed unexpectedly`");
+		const message = createErrorMessage(
+			"500 `model runner crashed unexpectedly`",
+		);
 		expect(isContextOverflow(message, 32768)).toBe(false);
 	});
 
-	it("only treats bodyless 400 and 413 errors as overflow for Cerebras", () => {
-		for (const errorMessage of ["400 status code (no body)", "413 status code (no body)"]) {
-			expect(isContextOverflow(createErrorMessage(errorMessage, "cerebras"), 131072)).toBe(true);
-			expect(isContextOverflow(createErrorMessage(errorMessage, "opencode-go"), 1000000)).toBe(
-				false,
-			);
+	it("treats bodyless 400 and 413 errors as overflow for any provider", () => {
+		for (const provider of [
+			"cerebras",
+			"opencode-go",
+			"some-future-provider",
+		]) {
+			for (const errorMessage of [
+				"400 status code (no body)",
+				"413 status code (no body)",
+			]) {
+				const message = createErrorMessage(errorMessage, provider);
+				expect(isContextOverflow(message, 131072)).toBe(true);
+			}
+		}
+	});
+
+	it("does not treat other bodyless errors as overflow", () => {
+		for (const errorMessage of [
+			"429 status code (no body)",
+			"500 status code (no body)",
+		]) {
+			expect(
+				isContextOverflow(createErrorMessage(errorMessage), 131072),
+			).toBe(false);
 		}
 	});
 
@@ -122,12 +166,16 @@ describe("isContextOverflow", () => {
 	});
 
 	it("does not treat generic rate limit errors as overflow", () => {
-		const message = createErrorMessage("Rate limit exceeded, please retry after 30 seconds.");
+		const message = createErrorMessage(
+			"Rate limit exceeded, please retry after 30 seconds.",
+		);
 		expect(isContextOverflow(message, 200000)).toBe(false);
 	});
 
 	it("does not treat HTTP 429 style errors as overflow", () => {
-		const message = createErrorMessage("Too many requests. Please slow down.");
+		const message = createErrorMessage(
+			"Too many requests. Please slow down.",
+		);
 		expect(isContextOverflow(message, 200000)).toBe(false);
 	});
 
@@ -152,55 +200,100 @@ describe("isContextOverflow", () => {
 				output: options.output,
 				cacheRead: options.cacheRead,
 				cacheWrite,
-				totalTokens: options.input + options.cacheRead + cacheWrite + options.output,
-				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+				totalTokens:
+					options.input + options.cacheRead + cacheWrite + options.output,
+				cost: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					total: 0,
+				},
 			},
 			stopReason: "length",
 			timestamp: Date.now(),
 		};
 	}
 
-	it("detects Xiaomi-style overflow (length stop with zero output and filled context)", () => {
-		const message = createLengthStopMessage({
-			input: 58,
-			cacheRead: 1048512,
-			output: 0,
-			provider: "xiaomi",
-			model: "mimo-v2.5-pro",
-		});
-		expect(isContextOverflow(message, 1048576)).toBe(true);
-	});
+	it(
+		"detects Xiaomi-style overflow (length stop with zero output and filled " +
+			"context)",
+		() => {
+			const message = createLengthStopMessage({
+				input: 58,
+				cacheRead: 1048512,
+				output: 0,
+				provider: "xiaomi",
+				model: "mimo-v2.5-pro",
+			});
+			expect(isContextOverflow(message, 1048576)).toBe(true);
+		},
+	);
 
-	it("treats a length stop below the desired output limit as recoverable", () => {
-		const message = createLengthStopMessage({
-			input: 3,
-			cacheRead: 253584,
-			cacheWrite: 25554,
-			output: 16,
-			api: "openai-responses",
-			provider: "openai",
-			model: "gpt-5.6-sol",
-		});
-		expect(isRecoverableLength(message, 128000)).toBe(true);
-	});
+	it(
+		"treats a length stop below the " + "desired output limit as recoverable",
+		() => {
+			const message = createLengthStopMessage({
+				input: 3,
+				cacheRead: 253584,
+				cacheWrite: 25554,
+				output: 16,
+				api: "openai-responses",
+				provider: "openai",
+				model: "gpt-5.6-sol",
+			});
+			expect(isRecoverableLength(message, 128000)).toBe(true);
+		},
+	);
 
-	it("does not recover a length stop that reached the desired output limit", () => {
-		const message = createLengthStopMessage({ input: 4062, cacheRead: 0, output: 1024 });
-		expect(isRecoverableLength(message, 1024)).toBe(false);
-	});
+	it(
+		"does not recover a length stop that " +
+			"reached the desired output limit",
+		() => {
+			const message = createLengthStopMessage({
+				input: 4062,
+				cacheRead: 0,
+				output: 1024,
+			});
+			expect(isRecoverableLength(message, 1024)).toBe(false);
+		},
+	);
 
-	it("treats zero-output length stops as recoverable without context metadata", () => {
-		const message = createLengthStopMessage({ input: 100, cacheRead: 0, output: 0 });
-		expect(isRecoverableLength(message, 128000)).toBe(true);
-	});
+	it(
+		"treats zero-output length stops as recoverable without context " +
+			"metadata",
+		() => {
+			const message = createLengthStopMessage({
+				input: 100,
+				cacheRead: 0,
+				output: 0,
+			});
+			expect(isRecoverableLength(message, 128000)).toBe(true);
+		},
+	);
 
-	it("does not treat normal length stops with output as context overflow", () => {
-		const message = createLengthStopMessage({ input: 1000, cacheRead: 0, output: 4096 });
-		expect(isContextOverflow(message, 200000)).toBe(false);
-	});
+	it(
+		"does not treat normal length stops " + "with output as context overflow",
+		() => {
+			const message = createLengthStopMessage({
+				input: 1000,
+				cacheRead: 0,
+				output: 4096,
+			});
+			expect(isContextOverflow(message, 200000)).toBe(false);
+		},
+	);
 
-	it("does not treat zero-output length stops far below context as context overflow", () => {
-		const message = createLengthStopMessage({ input: 100, cacheRead: 0, output: 0 });
-		expect(isContextOverflow(message, 200000)).toBe(false);
-	});
+	it(
+		"does not treat zero-output length stops far below context as context " +
+			"overflow",
+		() => {
+			const message = createLengthStopMessage({
+				input: 100,
+				cacheRead: 0,
+				output: 0,
+			});
+			expect(isContextOverflow(message, 200000)).toBe(false);
+		},
+	);
 });
