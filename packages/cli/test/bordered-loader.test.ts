@@ -1,3 +1,5 @@
+// BORDERED LOADER -------------------------------------------------------------
+
 import { setKeybindings, type TUI } from "@huranth/gama-tui";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { Keymap } from "../src/core/hotkeys.ts";
@@ -6,6 +8,8 @@ import { initTheme, theme } from "../src/term/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
 
 const ui = { requestRender: () => {} } as unknown as TUI;
+
+// render
 
 function render(loader: BorderedLoader): string {
 	return stripAnsi(loader.render(80).join("\n"));

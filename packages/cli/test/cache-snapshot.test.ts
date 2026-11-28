@@ -1,20 +1,18 @@
-import type { Api, Model } from "@huranth/gama-ai";
-import type { Usage } from "@huranth/gama-ai/compat";
-import { describe, expect, it } from "vitest";
-import { buildCacheSnapshot, cacheRatesOf, cacheWindowOf } from "../src/core/cache/session.ts";
-import type { SessionEntry } from "../src/core/sessions.ts";
+// CACHE SNAPSHOT --------------------------------------------------------------
 
-function usage(partial: Partial<Usage> = {}): Usage {
-	return {
-		input: 0,
-		output: 0,
-		cacheRead: 0,
-		cacheWrite: 0,
-		totalTokens: 0,
-		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-		...partial,
-	};
-}
+import type { Api, Model } from "@huranth/gama-ai";
+import { describe, expect, it } from "vitest";
+import {
+	buildCacheSnapshot,
+	cacheRatesOf,
+	cacheWindowOf,
+} from "../src/core/cache/session.ts";
+import type { SessionEntry } from "../src/core/sessions.ts";
+import { usage } from "./test-helpers.ts";
+
+// usage
+
+// model
 
 function model(overrides: Partial<Model<Api>> = {}): Model<Api> {
 	return {
@@ -31,6 +29,8 @@ function model(overrides: Partial<Model<Api>> = {}): Model<Api> {
 		...overrides,
 	} as Model<Api>;
 }
+
+// entry
 
 function entry(overrides: {
 	id?: string;
@@ -73,7 +73,12 @@ describe("buildCacheSnapshot", () => {
 					model: "m",
 					usage: usage(),
 				},
-				entry({ message: { model: "m2", usage: usage({ input: 10, cacheRead: 90 }) } }),
+				entry({
+					message: {
+						model: "m2",
+						usage: usage({ input: 10, cacheRead: 90 }),
+					},
+				}),
 			],
 			resolveModel: () => model(),
 		});
@@ -85,7 +90,9 @@ describe("buildCacheSnapshot", () => {
 	it("ignores hands usage in the hit rate", () => {
 		const snapshot = buildCacheSnapshot({
 			entries: [
-				entry({ message: { usage: usage({ input: 100, cacheRead: 900 }) } }),
+				entry({
+					message: { usage: usage({ input: 100, cacheRead: 900 }) },
+				}),
 				{
 					type: "usage",
 					id: "u1",
@@ -145,8 +152,15 @@ describe("buildCacheSnapshot", () => {
 
 	it("leaves the forecast undefined when the model has no prices", () => {
 		const snapshot = buildCacheSnapshot({
-			entries: [entry({ message: { usage: usage({ input: 100, cacheRead: 900 }) } })],
-			resolveModel: () => model({ cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }),
+			entries: [
+				entry({
+					message: { usage: usage({ input: 100, cacheRead: 900 }) },
+				}),
+			],
+			resolveModel: () =>
+				model({
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+				}),
 		});
 
 		expect(snapshot.nextWarm).toBeUndefined();
@@ -157,17 +171,30 @@ describe("buildCacheSnapshot", () => {
 	it("forecasts the next request when prices exist", () => {
 		const snapshot = buildCacheSnapshot({
 			entries: [
-				entry({ message: { usage: usage({ input: 100, cacheRead: 900, output: 100 }) } }),
+				entry({
+					message: {
+						usage: usage({ input: 100, cacheRead: 900, output: 100 }),
+					},
+				}),
 			],
 			resolveModel: () => model(),
 		});
 
-		expect(snapshot.nextWarm).toBeCloseTo((1000 * 0.2 + 100 * 10) / 1_000_000, 9);
-		expect(snapshot.nextCold).toBeCloseTo((1000 * 2.5 + 100 * 10) / 1_000_000, 9);
+		expect(snapshot.nextWarm).toBeCloseTo(
+			(1000 * 0.2 + 100 * 10) / 1_000_000,
+			9,
+		);
+		expect(snapshot.nextCold).toBeCloseTo(
+			(1000 * 2.5 + 100 * 10) / 1_000_000,
+			9,
+		);
 	});
 
 	it("returns zeros for an empty session", () => {
-		const snapshot = buildCacheSnapshot({ entries: [], resolveModel: () => model() });
+		const snapshot = buildCacheSnapshot({
+			entries: [],
+			resolveModel: () => model(),
+		});
 
 		expect(snapshot.rates).toEqual([]);
 		expect(snapshot.latest).toBe(0);
@@ -177,10 +204,18 @@ describe("buildCacheSnapshot", () => {
 
 	it("reads rates from the input price alone", () => {
 		expect(
-			cacheRatesOf(model({ cost: { input: 2, output: 0, cacheRead: 0, cacheWrite: 2.5 } })),
+			cacheRatesOf(
+				model({
+					cost: { input: 2, output: 0, cacheRead: 0, cacheWrite: 2.5 },
+				}),
+			),
 		).toEqual({ input: 2, cacheRead: 0, cacheWrite: 2.5 });
 		expect(
-			cacheRatesOf(model({ cost: { input: 0, output: 10, cacheRead: 0.2, cacheWrite: 2.5 } })),
+			cacheRatesOf(
+				model({
+					cost: { input: 0, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
+				}),
+			),
 		).toBeUndefined();
 		expect(cacheWindowOf(model())).toBeUndefined();
 	});

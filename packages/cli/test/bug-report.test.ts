@@ -1,3 +1,5 @@
+// BUG REPORT ------------------------------------------------------------------
+
 import {
 	Container,
 	Editor,
@@ -48,13 +50,16 @@ describe("bug report prompt", () => {
 			if (!(descriptionEditor instanceof ExtensionEditorComponent))
 				throw new Error("Missing description editor");
 			descriptionEditor.handleInput(
-				"\x1b[200~Request failed\r\n  ↳ gama exiting...\r\nstack trace\x1b[201~",
+				"\x1b[200~Request failed\r\n  ↳ gama exiting...\r\nstack " +
+					"trace\x1b[201~",
 			);
 			descriptionEditor.handleInput("\r");
 			expect(editorContainer.children[0]).toBe(editor);
 
 			await vi.waitFor(() =>
-				expect(editorContainer.children[0]).toBeInstanceOf(ExtensionSelectorComponent),
+				expect(editorContainer.children[0]).toBeInstanceOf(
+					ExtensionSelectorComponent,
+				),
 			);
 			const transcriptSelector = editorContainer.children[0];
 			if (!(transcriptSelector instanceof ExtensionSelectorComponent))
@@ -67,28 +72,42 @@ describe("bug report prompt", () => {
 			expect(editorContainer.children[0]).toBe(editor);
 
 			await vi.waitFor(() =>
-				expect(editorContainer.children[0]).toBeInstanceOf(ExtensionSelectorComponent),
+				expect(editorContainer.children[0]).toBeInstanceOf(
+					ExtensionSelectorComponent,
+				),
 			);
 			const summarySelector = editorContainer.children[0];
 			if (!(summarySelector instanceof ExtensionSelectorComponent))
 				throw new Error("Missing summary selector");
-			expect(summarySelector.render(120).join("\n")).toContain("Attach a summary written by");
+			expect(summarySelector.render(120).join("\n")).toContain(
+				"Attach a summary instead?",
+			);
 			summarySelector.handleInput("j");
 			summarySelector.handleInput("\r");
 			expect(editorContainer.children[0]).toBe(editor);
 
 			await vi.waitFor(() =>
-				expect(editorContainer.children[0]).toBeInstanceOf(ExtensionSelectorComponent),
+				expect(editorContainer.children[0]).toBeInstanceOf(
+					ExtensionSelectorComponent,
+				),
 			);
 			const deliverySelector = editorContainer.children[0];
 			if (!(deliverySelector instanceof ExtensionSelectorComponent))
 				throw new Error("Missing delivery selector");
-			const deliveryLines = deliverySelector.render(120).map(stripTerminalSequences);
-			expect(deliveryLines.some((line) => line.includes("Description: Request failed"))).toBe(
-				true,
-			);
-			expect(deliveryLines.some((line) => line.includes("↳ gama exiting..."))).toBe(true);
-			expect(deliveryLines.some((line) => line.includes("stack trace"))).toBe(true);
+			const deliveryLines = deliverySelector
+				.render(120)
+				.map(stripTerminalSequences);
+			expect(
+				deliveryLines.some((line) =>
+					line.includes("Description: Request failed"),
+				),
+			).toBe(true);
+			expect(
+				deliveryLines.some((line) => line.includes("↳ gama exiting...")),
+			).toBe(true);
+			expect(
+				deliveryLines.some((line) => line.includes("stack trace")),
+			).toBe(true);
 
 			deliverySelector.handleInput("j");
 			deliverySelector.handleInput("j");

@@ -1,4 +1,5 @@
-import type { Usage } from "@huranth/gama-ai/compat";
+// CACHE RATE ------------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import {
 	billedCost,
@@ -10,6 +11,9 @@ import {
 	savedCost,
 	uncachedCost,
 } from "../src/core/cache/rate.ts";
+import { usage } from "./test-helpers.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const RATES: CacheRates = {
 	input: 2,
@@ -17,17 +21,7 @@ const RATES: CacheRates = {
 	cacheWrite: 2.5,
 };
 
-function usage(partial: Partial<Usage> = {}): Usage {
-	return {
-		input: 0,
-		output: 0,
-		cacheRead: 0,
-		cacheWrite: 0,
-		totalTokens: 0,
-		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-		...partial,
-	};
-}
+// usage
 
 describe("hitRate", () => {
 	it("returns zero for an empty prompt", () => {
@@ -39,18 +33,26 @@ describe("hitRate", () => {
 	});
 
 	it("measures cache reads against the whole prompt", () => {
-		expect(hitRate(usage({ input: 30, cacheRead: 970 }))).toBeCloseTo(0.97, 6);
+		expect(hitRate(usage({ input: 30, cacheRead: 970 }))).toBeCloseTo(
+			0.97,
+			6,
+		);
 	});
 
 	it("counts input, reads, and writes in the prompt", () => {
-		expect(promptTokens(usage({ input: 10, cacheRead: 20, cacheWrite: 30 }))).toBe(60);
+		expect(
+			promptTokens(usage({ input: 10, cacheRead: 20, cacheWrite: 30 })),
+		).toBe(60);
 	});
 });
 
 describe("cost", () => {
 	it("prices every prompt bucket at its own rate", () => {
 		const turn = usage({ input: 100, cacheRead: 900 });
-		expect(billedCost(turn, RATES)).toBeCloseTo((100 * 2 + 900 * 0.2) / 1_000_000, 9);
+		expect(billedCost(turn, RATES)).toBeCloseTo(
+			(100 * 2 + 900 * 0.2) / 1_000_000,
+			9,
+		);
 	});
 
 	it("prices a cold prompt at the input rate", () => {
@@ -63,9 +65,12 @@ describe("cost", () => {
 		expect(savedCost(turn, RATES)).toBeCloseTo((2000 - 380) / 1_000_000, 9);
 	});
 
-	it("clamps savings at zero when writing costs more than a cold prompt", () => {
-		expect(savedCost(usage({ cacheWrite: 1000 }), RATES)).toBe(0);
-	});
+	it(
+		"clamps savings at zero when writing " + "costs more than a cold prompt",
+		() => {
+			expect(savedCost(usage({ cacheWrite: 1000 }), RATES)).toBe(0);
+		},
+	);
 
 	it("falls back to reported costs without rates", () => {
 		const turn = usage({
@@ -78,12 +83,21 @@ describe("cost", () => {
 	});
 
 	it("forecasts the next request with the warm or cold rate", () => {
-		const base = { rates: RATES, prompt: 1000, output: 100, outputRate: 10, added: 250 };
+		const base = {
+			rates: RATES,
+			prompt: 1000,
+			output: 100,
+			outputRate: 10,
+			added: 250,
+		};
 		expect(projectCost({ ...base, warm: true })).toBeCloseTo(
 			(1000 * 0.2 + 250 * 2 + 1000) / 1_000_000,
 			9,
 		);
-		expect(projectCost({ ...base, warm: false })).toBeCloseTo((1250 * 2.5 + 1000) / 1_000_000, 9);
+		expect(projectCost({ ...base, warm: false })).toBeCloseTo(
+			(1250 * 2.5 + 1000) / 1_000_000,
+			9,
+		);
 	});
 });
 

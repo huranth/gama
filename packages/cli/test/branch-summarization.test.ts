@@ -1,3 +1,5 @@
+// BRANCH SUMMARIZATION --------------------------------------------------------
+
 import type { StreamFn } from "@huranth/gama-agent-core";
 import {
 	type AssistantMessage,
@@ -9,6 +11,8 @@ import {
 import { describe, expect, it } from "vitest";
 import { generateBranchSummary } from "../src/core/comp/index.ts";
 import type { SessionEntry } from "../src/core/sessions.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const model: Model<"anthropic-messages"> = {
 	id: "test-model",
@@ -32,6 +36,8 @@ const entries: SessionEntry[] = [
 		message: { role: "user", content: "Abandoned request", timestamp: 1 },
 	},
 ];
+
+// response
 
 function response(content: AssistantMessage["content"]): AssistantMessage {
 	return {
@@ -129,7 +135,10 @@ describe("branch summarization", () => {
 				stream.push({
 					type: "done",
 					reason: "length",
-					message: { ...response([{ type: "text", text: "partial" }]), stopReason: "length" },
+					message: {
+						...response([{ type: "text", text: "partial" }]),
+						stopReason: "length",
+					},
 				}),
 			);
 			return stream;
@@ -142,7 +151,8 @@ describe("branch summarization", () => {
 		});
 
 		expect(result.error).toBe(
-			"Branch summarization failed: generation hit the token cap and the summary is incomplete",
+			"Branch summarization failed: generation hit the token cap and the " +
+				"summary is incomplete",
 		);
 	});
 
