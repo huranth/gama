@@ -1,4 +1,12 @@
+// RESTORE SANDBOX -------------------------------------------------------------
+
 import { readFileSync } from "node:fs";
+
+// CONSTANTS -------------------------------------------------------------------
+
+const ENVIRON_PATH = "/proc/self/environ";
+
+// sandbox env
 
 export function restoreSandboxEnv(): void {
 	if (!process.versions?.bun) return;
@@ -6,7 +14,7 @@ export function restoreSandboxEnv(): void {
 	if (Object.keys(process.env).length > 0) return;
 
 	try {
-		const data = readFileSync("/proc/self/environ", "utf-8");
+		const data = readFileSync(ENVIRON_PATH, "utf-8");
 
 		for (const entry of data.split("\0")) {
 			const separator = entry.indexOf("=");
@@ -15,6 +23,6 @@ export function restoreSandboxEnv(): void {
 			}
 		}
 	} catch {
-		// Unreadable
+		// best effort
 	}
 }
