@@ -1,4 +1,8 @@
+// THEMED TEXT -----------------------------------------------------------------
+
 import { Text } from "@huranth/gama-tui";
+
+// themed text
 
 export class ThemedText extends Text {
 	private readonly build: () => string;

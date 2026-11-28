@@ -1,3 +1,5 @@
+// THEME SELECTOR --------------------------------------------------------------
+
 import {
 	Container,
 	type SelectItem,
@@ -7,10 +9,14 @@ import {
 import { getAvailableThemes, getSelectListTheme } from "../theme/theme.ts";
 import { DynamicBorder } from "./dynamic-border.ts";
 
+const MAX_VISIBLE = 10;
+
 const THEME_SELECT_LIST_LAYOUT: SelectListLayoutOptions = {
 	minPrimaryColumnWidth: 12,
 	maxPrimaryColumnWidth: 32,
 };
+
+// selector component
 
 export class ThemeSelectorComponent extends Container {
 	private selectList: SelectList;
@@ -37,7 +43,7 @@ export class ThemeSelectorComponent extends Container {
 
 		this.selectList = new SelectList(
 			themeItems,
-			10,
+			MAX_VISIBLE,
 			getSelectListTheme(),
 			THEME_SELECT_LIST_LAYOUT,
 		);

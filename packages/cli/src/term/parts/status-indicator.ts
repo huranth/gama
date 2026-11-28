@@ -1,12 +1,31 @@
-import { type Component, Loader, type TUI, truncateToWidth } from "@huranth/gama-tui";
+// STATUS INDICATOR ------------------------------------------------------------
+
+import {
+	type Component,
+	Loader,
+	type TUI,
+	truncateToWidth,
+} from "@huranth/gama-tui";
 import type { WorkingIndicatorOptions } from "../../core/ext/index.ts";
 import { theme } from "../theme/theme.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const BORDER_PADDING = 2;
 
-export type StatusIndicatorKind = "working" | "retry" | "compaction" | "branchSummary";
+// INDICATORS ------------------------------------------------------------------
+
+export type StatusIndicatorKind =
+	| "working"
+	| "retry"
+	| "compaction"
+	| "branchSummary";
+
+// status reason
 
 export type CompactionStatusReason = "manual" | "threshold" | "overflow";
+
+// status indicator
 
 export class StatusIndicator extends Loader {
 	readonly kind: StatusIndicatorKind;
@@ -23,12 +42,14 @@ export class StatusIndicator extends Loader {
 		this.kind = kind;
 	}
 
+	// render ---------------------------------------------------------------------
+
 	renderInBorder(width: number): string {
-		// Second row
 		const line = super.render(width + BORDER_PADDING)[1] ?? "";
 
-		// Trim padding
-		const trimmed = line.replace(/^\s+/, "").replace(/\s+(?=(?:\x1b\[[0-9;]*m|\s)*$)/g, "");
+		const trimmed = line
+			.replace(/^\s+/, "")
+			.replace(/\s+(?=(?:\x1b\[[0-9;]*m|\s)*$)/g, "");
 
 		return truncateToWidth(trimmed, width, "");
 	}
@@ -41,6 +62,8 @@ export class StatusIndicator extends Loader {
 		this.stop();
 	}
 }
+
+// CLASSES ---------------------------------------------------------------------
 
 export class WorkingStatusIndicator extends StatusIndicator {
 	constructor(
@@ -60,19 +83,36 @@ export class WorkingStatusIndicator extends StatusIndicator {
 	}
 }
 
-export class RetryStatusIndicator extends StatusIndicator {
-	constructor(ui: TUI, attempt: number, maxAttempts: number) {
+// simple status
+
+class SimpleStatusIndicator extends StatusIndicator {
+	constructor(
+		ui: TUI,
+		kind: StatusIndicatorKind,
+		color: "accent" | "warning",
+		message: string,
+	) {
 		super(
-			"retry",
+			kind,
 			ui,
-			(spinner) => theme.fg("warning", spinner),
+			(spinner) => theme.fg(color, spinner),
 			(text) => theme.fg("muted", text),
-			`Retrying ${attempt}/${maxAttempts}`,
+			message,
 		);
 	}
 }
 
-export class CompactionStatusIndicator extends StatusIndicator {
+// status indicator
+
+export class RetryStatusIndicator extends SimpleStatusIndicator {
+	constructor(ui: TUI, attempt: number, maxAttempts: number) {
+		super(ui, "retry", "warning", `Retrying ${attempt}/${maxAttempts}`);
+	}
+}
+
+// status indicator
+
+export class CompactionStatusIndicator extends SimpleStatusIndicator {
 	constructor(ui: TUI, reason: CompactionStatusReason) {
 		let label = "Auto-compacting";
 		if (reason === "manual") {
@@ -81,27 +121,19 @@ export class CompactionStatusIndicator extends StatusIndicator {
 			label = "Context overflow, auto-compacting";
 		}
 
-		super(
-			"compaction",
-			ui,
-			(spinner) => theme.fg("accent", spinner),
-			(text) => theme.fg("muted", text),
-			label,
-		);
+		super(ui, "compaction", "accent", label);
 	}
 }
 
-export class BranchSummaryStatusIndicator extends StatusIndicator {
+// status indicator
+
+export class BranchSummaryStatusIndicator extends SimpleStatusIndicator {
 	constructor(ui: TUI) {
-		super(
-			"branchSummary",
-			ui,
-			(spinner) => theme.fg("accent", spinner),
-			(text) => theme.fg("muted", text),
-			"Summarizing branch",
-		);
+		super(ui, "branchSummary", "accent", "Summarizing branch");
 	}
 }
+
+// idle status
 
 export class IdleStatus implements Component {
 	invalidate(): void {}

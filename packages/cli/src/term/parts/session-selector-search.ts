@@ -1,9 +1,18 @@
+// SESSION SELECTOR ------------------------------------------------------------
+
 import { fuzzyMatch } from "@huranth/gama-tui";
 import type { SessionInfo } from "../../core/sessions.ts";
+import { errorMessage } from "../../utils/errors.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 export type SortMode = "threaded" | "recent" | "relevance";
 
+// name filter
+
 export type NameFilter = "all" | "named";
+
+// search query
 
 export interface ParsedSearchQuery {
 	mode: "tokens" | "regex";
@@ -12,18 +21,29 @@ export interface ParsedSearchQuery {
 	error?: string;
 }
 
+// match result
+
 export interface MatchResult {
 	matches: boolean;
 	score: number;
 }
 
+// MATH ------------------------------------------------------------------------
+
 function normalizeWhitespaceLower(text: string): string {
 	return text.toLowerCase().replace(/\s+/g, " ").trim();
 }
 
+// READER ----------------------------------------------------------------------
+
 function getSessionSearchText(session: SessionInfo): string {
-	return `${session.id} ${session.name ?? ""} ${session.allMessagesText} ${session.cwd}`;
+	return (
+		`${session.id} ${session.name ?? ""} ${session.allMessagesText} ` +
+		`${session.cwd}`
+	);
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 function matchesNameFilter(session: SessionInfo, filter: NameFilter): boolean {
 	if (filter === "all") {
@@ -33,9 +53,13 @@ function matchesNameFilter(session: SessionInfo, filter: NameFilter): boolean {
 	return hasSessionName(session);
 }
 
+// GUARDS ----------------------------------------------------------------------
+
 export function hasSessionName(session: SessionInfo): boolean {
 	return Boolean(session.name?.trim());
 }
+
+// SEARCH ----------------------------------------------------------------------
 
 export function parseSearchQuery(query: string): ParsedSearchQuery {
 	const trimmed = query.trim();
@@ -46,12 +70,17 @@ export function parseSearchQuery(query: string): ParsedSearchQuery {
 	if (trimmed.startsWith("re:")) {
 		const pattern = trimmed.slice(3).trim();
 		if (!pattern) {
-			return { mode: "regex", tokens: [], regex: null, error: "Empty regex" };
+			return {
+				mode: "regex",
+				tokens: [],
+				regex: null,
+				error: "Empty regex",
+			};
 		}
 		try {
 			return { mode: "regex", tokens: [], regex: new RegExp(pattern, "i") };
 		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
+			const msg = errorMessage(err);
 			return { mode: "regex", tokens: [], regex: null, error: msg };
 		}
 	}
@@ -114,7 +143,12 @@ export function parseSearchQuery(query: string): ParsedSearchQuery {
 	return { mode: "tokens", tokens, regex: null };
 }
 
-export function matchSession(session: SessionInfo, parsed: ParsedSearchQuery): MatchResult {
+// API -------------------------------------------------------------------------
+
+export function matchSession(
+	session: SessionInfo,
+	parsed: ParsedSearchQuery,
+): MatchResult {
 	const text = getSessionSearchText(session);
 
 	if (parsed.mode === "regex") {
@@ -166,6 +200,8 @@ export function matchSession(session: SessionInfo, parsed: ParsedSearchQuery): M
 	return { matches: true, score: totalScore };
 }
 
+// sort sessions
+
 export function filterAndSortSessions(
 	sessions: SessionInfo[],
 	query: string,
@@ -187,7 +223,9 @@ export function filterAndSortSessions(
 	}
 
 	if (sortMode === "recent") {
-		return nameFiltered.filter((session) => matchSession(session, parsed).matches);
+		return nameFiltered.filter(
+			(session) => matchSession(session, parsed).matches,
+		);
 	}
 
 	const scored: { session: SessionInfo; score: number }[] = [];

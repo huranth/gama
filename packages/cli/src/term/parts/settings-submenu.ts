@@ -1,3 +1,5 @@
+// SETTINGS SUBMENU ------------------------------------------------------------
+
 import {
 	type Component,
 	Container,
@@ -12,15 +14,21 @@ import {
 } from "@huranth/gama-tui";
 import { getSelectListTheme, theme } from "../theme/theme.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const SUBMENU_SELECT_LIST_LAYOUT: SelectListLayoutOptions = {
 	minPrimaryColumnWidth: 12,
 	maxPrimaryColumnWidth: 32,
 };
 
+// TYPES -----------------------------------------------------------------------
+
 export interface SelectSubmenuOptions {
 	searchable?: boolean;
 	layout?: SelectListLayoutOptions;
 }
+
+// submenu step
 
 export interface SteppedSubmenuStep {
 	key: string;
@@ -32,11 +40,15 @@ export interface SteppedSubmenuStep {
 	layout?: SelectListLayoutOptions;
 }
 
+// submenu options
+
 interface SteppedSubmenuOptions {
 	startAtStep?: number;
 	initialContext?: Record<string, string>;
 	loop?: boolean;
 }
+
+// SUBMENUS --------------------------------------------------------------------
 
 export class SelectSubmenu extends Container {
 	private selectList: SelectList;
@@ -92,12 +104,15 @@ export class SelectSubmenu extends Container {
 
 		this.addChild(new Spacer(1));
 		const hint = submenuOptions?.searchable
-			? "  Type to filter \u00b7 Enter to select \u00b7 Esc to go back"
-			: "  Enter to select \u00b7 Esc to go back";
+			? "  Type, Enter select, Esc back"
+			: "  Enter select, Esc back";
 		this.addChild(new Text(theme.fg("dim", hint), 0, 0));
 	}
 
-	private buildSelectList(options: SelectItem[], preselect: string): SelectList {
+	private buildSelectList(
+		options: SelectItem[],
+		preselect: string,
+	): SelectList {
 		const list = new SelectList(
 			options,
 			Math.min(options.length, 10),
@@ -119,9 +134,15 @@ export class SelectSubmenu extends Container {
 		return list;
 	}
 
+	// helpers --------------------------------------------------------------------
+
 	private applyFilter(query: string): void {
 		const filtered = query
-			? fuzzyFilter(this.allOptions, query, (item) => `${item.label} ${item.description ?? ""}`)
+			? fuzzyFilter(
+					this.allOptions,
+					query,
+					(item) => `${item.label} ${item.description ?? ""}`,
+				)
 			: this.allOptions;
 
 		const newList = this.buildSelectList(filtered, "");
@@ -149,6 +170,8 @@ export class SelectSubmenu extends Container {
 	}
 }
 
+// stepped submenu
+
 export class SteppedSubmenu extends Container {
 	private readonly steps: SteppedSubmenuStep[];
 	private readonly onComplete: (context: Record<string, string>) => void;
@@ -172,14 +195,22 @@ export class SteppedSubmenu extends Container {
 		this.activeComponent = this.buildStep(opts.startAtStep ?? 0);
 	}
 
+	// render ---------------------------------------------------------------------
+
 	private buildStep(stepIndex: number): Component {
 		const step = this.steps[stepIndex];
 		const total = this.steps.length;
-		const stepLabel = total > 1 ? `Step ${stepIndex + 1}/${total} \u00b7 ` : "";
+		const stepLabel =
+			total > 1 ? `Step ${stepIndex + 1}/${total} \u00b7 ` : "";
 
-		const title = typeof step.title === "function" ? step.title(this.context) : step.title;
+		const title =
+			typeof step.title === "function"
+				? step.title(this.context)
+				: step.title;
 		const desc =
-			typeof step.description === "function" ? step.description(this.context) : step.description;
+			typeof step.description === "function"
+				? step.description(this.context)
+				: step.description;
 		const items = step.options(this.context);
 		const preselect = step.preselect?.(this.context) ?? "";
 

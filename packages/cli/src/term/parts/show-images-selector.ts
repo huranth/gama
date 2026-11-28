@@ -1,3 +1,5 @@
+// SHOW IMAGES -----------------------------------------------------------------
+
 import {
 	Container,
 	type SelectItem,
@@ -12,15 +14,29 @@ const SHOW_IMAGES_SELECT_LIST_LAYOUT: SelectListLayoutOptions = {
 	maxPrimaryColumnWidth: 32,
 };
 
+// selector component
+
 export class ShowImagesSelectorComponent extends Container {
 	private selectList: SelectList;
 
-	constructor(currentValue: boolean, onSelect: (show: boolean) => void, onCancel: () => void) {
+	constructor(
+		currentValue: boolean,
+		onSelect: (show: boolean) => void,
+		onCancel: () => void,
+	) {
 		super();
 
 		const items: SelectItem[] = [
-			{ value: "yes", label: "Yes", description: "Show images inline in terminal" },
-			{ value: "no", label: "No", description: "Show text placeholder instead" },
+			{
+				value: "yes",
+				label: "Yes",
+				description: "Show images inline in terminal",
+			},
+			{
+				value: "no",
+				label: "No",
+				description: "Show text placeholder instead",
+			},
 		];
 
 		this.addChild(new DynamicBorder());

@@ -1,9 +1,21 @@
-import { Container, Markdown, type MarkdownTheme, Spacer, Text } from "@huranth/gama-tui";
+// THINKING BLOCK --------------------------------------------------------------
+
+import {
+	Container,
+	Markdown,
+	type MarkdownTheme,
+	Spacer,
+	Text,
+} from "@huranth/gama-tui";
 import type { MarkdownTransformer } from "../../core/ext/types.ts";
+import { MS_PER_SECOND } from "../../utils/time.ts";
 import { theme } from "../theme/theme.ts";
+import { chip } from "./chip.ts";
 import { createMarkdownTransform } from "./markdown-transform.ts";
 
 const CHIP_BG = "userMessageBg";
+
+// THINKING --------------------------------------------------------------------
 
 export interface ThinkingBlockOptions {
 	text: string;
@@ -17,23 +29,31 @@ export interface ThinkingBlockOptions {
 	markdownTransformers: readonly MarkdownTransformer[];
 }
 
+// elapsed seconds
+
 function elapsedSeconds(options: ThinkingBlockOptions): number | undefined {
 	if (options.startedAt === undefined) return undefined;
 
-	const endedAt = options.endedAt ?? (options.streaming ? Date.now() : undefined);
+	const endedAt =
+		options.endedAt ?? (options.streaming ? Date.now() : undefined);
 	if (endedAt === undefined) return undefined;
 
-	return Math.max(1, Math.ceil((endedAt - options.startedAt) / 1000));
+	return Math.max(1, Math.ceil((endedAt - options.startedAt) / MS_PER_SECOND));
 }
+
+// thinking label
 
 function thinkingLabel(options: ThinkingBlockOptions): string {
 	const seconds = elapsedSeconds(options);
 	const verb = options.streaming ? options.label : "Thought";
 	const tone = options.streaming ? "accent" : "muted";
-	const duration = seconds === undefined ? "" : theme.fg("dim", ` ${seconds}s`);
+	const duration =
+		seconds === undefined ? "" : theme.fg("dim", ` ${seconds}s`);
 
-	return theme.bg(CHIP_BG, ` ${theme.fg(tone, verb)}${duration} `);
+	return chip(`${theme.fg(tone, verb)}${duration}`, CHIP_BG);
 }
+
+// thinking header
 
 class ThinkingHeader extends Text {
 	private readonly build: () => string;
@@ -49,13 +69,17 @@ class ThinkingHeader extends Text {
 	}
 }
 
+// block component
+
 export class ThinkingBlockComponent extends Container {
 	constructor(options: ThinkingBlockOptions) {
 		super();
 
-		this.addChild(new ThinkingHeader(() => thinkingLabel(options), options.outputPad));
+		this.addChild(
+			new ThinkingHeader(() => thinkingLabel(options), options.outputPad),
+		);
 
-		if (!options.expanded) return;
+		if (!options.expanded || options.text.length === 0) return;
 
 		this.addChild(new Spacer(1));
 		this.addChild(
