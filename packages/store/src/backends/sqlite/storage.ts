@@ -1,6 +1,16 @@
+// STORAGE ---------------------------------------------------------------------
+
 import type { Context, JsonValue } from "@huranth/gama-bus";
 import { apply, type Op } from "@huranth/gama-bus/delta";
-import { asStorageRejected, StorageRejected } from "../../errors.ts";
+import {
+	asStorageRejected,
+	duplicateDocument,
+	entryIdRequired,
+	errorMessage,
+	invalidStorageCursor,
+	StorageRejected,
+	unknownConversation,
+} from "../../errors.ts";
 import { idFromNumber, seqFromNumber } from "../../ids.ts";
 import type {
 	ConversationId,
@@ -31,18 +41,35 @@ import type {
 	TaskQuery,
 	TaskRecord,
 } from "../../types.ts";
-import type { SqliteDatabase, SqliteExecutor, SqliteValue } from "./database.ts";
+import { isAliveAt, isCurrentOnly, mintId } from "../record-state.ts";
+import type {
+	SqliteDatabase,
+	SqliteExecutor,
+	SqliteValue,
+} from "./database.ts";
 import { applySqliteMigrations } from "./migrations.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 type StoredTask = TaskRecord<JsonValue, JsonValue, JsonValue>;
 
+// table name
+
 type TableName = "conversation" | "entry" | "task" | "submission" | "document";
+
+// id row
 
 type RecordIdRow = { readonly record_type: TableName };
 
+// json row
+
 type JsonRow = { readonly record: string };
 
+// entry row
+
 type EntryJsonRow = { readonly record: string; readonly commit_seq: number };
+
+// revision row
 
 type RevisionRow = {
 	readonly seq: number;
@@ -51,9 +78,15 @@ type RevisionRow = {
 	readonly content: string;
 };
 
+// key row
+
 type IdRow = { readonly id: number };
 
+// metadata row
+
 type MetadataRow = { readonly next_id: string; readonly next_seq: number };
+
+// IMPLEMENTATION --------------------------------------------------------------
 
 type DocumentAction = {
 	create?: DocumentCreate;
@@ -62,30 +95,36 @@ type DocumentAction = {
 	retire: boolean;
 };
 
+// scope columns
+
 type ScopeColumns = {
 	readonly scopeKind: DocumentRecord["scope"]["kind"];
 	readonly ownerId: number;
 };
 
+// CONSTANTS -------------------------------------------------------------------
+
 const parseJson = <T>(value: string): T => {
 	try {
 		return JSON.parse(value) as T;
 	} catch (error) {
-		throw new StorageRejected(error instanceof Error ? error.message : String(error), {
-			cause: error,
-		});
+		throw new StorageRejected(errorMessage(error), { cause: error });
 	}
 };
 
 const encodeJson = (value: unknown): string => JSON.stringify(value) as string;
 
-const cursorId = <I extends Id<string>>(cursor: Cursor | undefined): I | undefined => {
+const cursorId = <I extends Id<string>>(
+	cursor: Cursor | undefined,
+): I | undefined => {
 	const after = cursor?.after;
 	if (after === undefined) return undefined;
 	if (typeof after !== "number" || !Number.isSafeInteger(after))
-		throw new TypeError("Invalid storage cursor");
+		throw invalidStorageCursor();
 	return idFromNumber<I>(after);
 };
+
+// INTERNALS -------------------------------------------------------------------
 
 const page = <T extends { readonly id: Id<string> }>(
 	values: readonly T[],
@@ -100,6 +139,31 @@ const page = <T extends { readonly id: Id<string> }>(
 
 const encodeIndexedString = (value: string): string => JSON.stringify(value);
 
+// record queries
+
+const recordSql = {
+	conversations: "SELECT record FROM conversations WHERE id = ?",
+	tasks: "SELECT record FROM tasks WHERE id = ?",
+	submissions: "SELECT record FROM submissions WHERE id = ?",
+	documents: "SELECT record FROM documents WHERE id = ?",
+} as const;
+
+// record table
+
+type RecordTable = keyof typeof recordSql;
+
+// scan queries
+
+const scanSql = {
+	conversations: "SELECT record FROM conversations",
+	tasks: "SELECT record FROM tasks",
+	submissions: "SELECT record FROM submissions",
+} as const;
+
+// scan filter
+
+type ScanFilter = { clause: string; value: SqliteValue | undefined };
+
 const scopeColumns = (scope: DocumentRecord["scope"]): ScopeColumns => {
 	switch (scope.kind) {
 		case "session":
@@ -111,7 +175,11 @@ const scopeColumns = (scope: DocumentRecord["scope"]): ScopeColumns => {
 	}
 };
 
-const addressParts = (address: DocumentAddress | DocumentCreate | DocumentRecord) => {
+// address parts
+
+const addressParts = (
+	address: DocumentAddress | DocumentCreate | DocumentRecord,
+) => {
 	const scope = scopeColumns(address.scope);
 	return {
 		kind: encodeIndexedString(address.kind),
@@ -121,7 +189,9 @@ const addressParts = (address: DocumentAddress | DocumentCreate | DocumentRecord
 	};
 };
 
-const addressKey = (address: DocumentAddress | DocumentCreate | DocumentRecord): string => {
+const addressKey = (
+	address: DocumentAddress | DocumentCreate | DocumentRecord,
+): string => {
 	const parts = addressParts(address);
 	return JSON.stringify([
 		parts.kind,
@@ -131,14 +201,6 @@ const addressKey = (address: DocumentAddress | DocumentCreate | DocumentRecord):
 		parts.keyValue,
 	]);
 };
-
-const isAliveAt = (record: DocumentRecord, at: DocumentPoint): boolean => {
-	if (at === "current") return record.retiredAt === undefined;
-	return record.createdAt <= at && (record.retiredAt === undefined || at < record.retiredAt);
-};
-
-const isCurrentOnly = (record: DocumentRecord): boolean =>
-	record.scope.kind !== "conversation" || record.history === "latest";
 
 const writeId = (write: StorageWrite): Id<string> | undefined => {
 	switch (write.type) {
@@ -155,6 +217,8 @@ const writeId = (write: StorageWrite): Id<string> | undefined => {
 			return undefined;
 	}
 };
+
+// sqlite storage
 
 export class SqliteStorage implements Storage {
 	private readonly db: SqliteDatabase;
@@ -173,19 +237,25 @@ export class SqliteStorage implements Storage {
 		try {
 			await applySqliteMigrations(db);
 			const metadata = await db.get<MetadataRow>(
-				"SELECT next_id, next_seq FROM durable_metadata WHERE singleton = 1",
+				"SELECT next_id, next_seq FROM durable_metadata WHERE singleton = " +
+					"1",
 			);
 			if (metadata === undefined) throw new Error("Missing metadata");
 			return new SqliteStorage(db, Number(metadata.next_id));
 		} catch (error) {
 			try {
 				await db.close();
-			} catch {}
+			} catch {
+				// cleanup
+			}
 			throw error;
 		}
 	}
 
-	async commit(writes: readonly StorageWrite[], _context: Context): Promise<Seq> {
+	async commit(
+		writes: readonly StorageWrite[],
+		_context: Context,
+	): Promise<Seq> {
 		this.assertOpen();
 		let candidateNextId: number;
 		let seq: Seq;
@@ -194,7 +264,8 @@ export class SqliteStorage implements Storage {
 			candidateNextId = this.candidateNextId(writes);
 			seq = await this.db.transaction(async (transaction) => {
 				const metadata = await transaction.get<MetadataRow>(
-					"SELECT next_id, next_seq FROM durable_metadata WHERE singleton = 1",
+					"SELECT next_id, next_seq FROM durable_metadata WHERE " +
+						"singleton = 1",
 				);
 				if (metadata === undefined) throw new Error("Missing metadata");
 				const committedSeq = seqFromNumber(metadata.next_seq);
@@ -202,9 +273,14 @@ export class SqliteStorage implements Storage {
 				await this.checkDocumentActions(transaction, documentActions);
 				for (const write of writes)
 					await this.applyTableWrite(transaction, write, committedSeq);
-				await this.applyDocumentActions(transaction, documentActions, committedSeq);
+				await this.applyDocumentActions(
+					transaction,
+					documentActions,
+					committedSeq,
+				);
 				await transaction.run(
-					"UPDATE durable_metadata SET next_id = ?, next_seq = ? WHERE singleton = 1",
+					"UPDATE durable_metadata SET next_id = ?, next_seq = ? WHERE " +
+						"singleton = 1",
 					String(Math.max(Number(metadata.next_id), candidateNextId)),
 					committedSeq + 1,
 				);
@@ -220,21 +296,16 @@ export class SqliteStorage implements Storage {
 
 	async mintId<I extends Id<string>>(): Promise<I> {
 		this.assertOpen();
-		if (!Number.isSafeInteger(this.nextId)) throw new Error("ID exhausted");
-		return idFromNumber<I>(this.nextId++);
+		return mintId<I>(this.nextId++);
 	}
 
 	async conversation(
 		id: ConversationId,
 		_context: Context,
 	): Promise<ConversationRecord | undefined> {
-		return this.admitRead(async () => {
-			const row = await this.db.get<JsonRow>(
-				"SELECT record FROM conversations WHERE id = ?",
-				id,
-			);
-			return row === undefined ? undefined : parseJson<ConversationRecord>(row.record);
-		});
+		return this.admitRead(() =>
+			this.readRecord<ConversationRecord>("conversations", id),
+		);
 	}
 
 	async scanConversations(
@@ -243,44 +314,45 @@ export class SqliteStorage implements Storage {
 		cursor: Cursor | undefined,
 		_context: Context,
 	): Promise<Page<ConversationRecord, Cursor>> {
-		return this.admitRead(async () => {
-			const clauses = ["id > ?"];
-			const params: SqliteValue[] = [cursorId(cursor) ?? -1];
-			if (query.ownerConversationId !== undefined) {
-				clauses.push("owner_conversation_id = ?");
-				params.push(query.ownerConversationId);
-			}
-			if (query.ownerTaskId !== undefined) {
-				clauses.push("owner_task_id = ?");
-				params.push(query.ownerTaskId);
-			}
-			params.push(limit + 1);
-			const rows = await this.db.all<JsonRow>(
-				`SELECT record FROM conversations WHERE ${clauses.join(" AND ")} ORDER BY id LIMIT ?`,
-				...params,
-			);
-			return page(
-				rows.map((row) => parseJson<ConversationRecord>(row.record)),
+		return this.admitRead(() =>
+			this.scanRecords<ConversationRecord>(
+				scanSql.conversations,
+				[
+					{
+						clause: "owner_conversation_id = ?",
+						value: query.ownerConversationId,
+					},
+					{ clause: "owner_task_id = ?", value: query.ownerTaskId },
+				],
+				cursor,
 				limit,
-			);
-		});
+			),
+		);
 	}
 
 	entry(
 		id: EntryId,
 		context: Context,
-	): Promise<{ readonly entry: EntryRecord; readonly commitSeq: Seq } | undefined>;
+	): Promise<
+		{ readonly entry: EntryRecord; readonly commitSeq: Seq } | undefined
+	>;
 	entry(
 		conversationId: ConversationId,
 		id: EntryId,
 		context: Context,
-	): Promise<{ readonly entry: EntryRecord; readonly commitSeq: Seq } | undefined>;
+	): Promise<
+		{ readonly entry: EntryRecord; readonly commitSeq: Seq } | undefined
+	>;
 	entry(
 		idOrConversationId: EntryId | ConversationId,
 		idOrContext: EntryId | Context,
 		context?: Context,
-	): Promise<{ readonly entry: EntryRecord; readonly commitSeq: Seq } | undefined> {
-		return this.admitRead(() => this.readEntry(idOrConversationId, idOrContext, context));
+	): Promise<
+		{ readonly entry: EntryRecord; readonly commitSeq: Seq } | undefined
+	> {
+		return this.admitRead(() =>
+			this.readEntry(idOrConversationId, idOrContext, context),
+		);
 	}
 
 	findLatestHeadMarker(
@@ -288,7 +360,9 @@ export class SqliteStorage implements Storage {
 		atOrBeforeEntryId: EntryId | undefined,
 		_context: Context,
 	): Promise<(EntryRecord & { readonly head: EntryId }) | undefined> {
-		return this.admitRead(() => this.readLatestHeadMarker(conversationId, atOrBeforeEntryId));
+		return this.admitRead(() =>
+			this.readLatestHeadMarker(conversationId, atOrBeforeEntryId),
+		);
 	}
 
 	scanEntries(
@@ -304,19 +378,23 @@ export class SqliteStorage implements Storage {
 		idOrConversationId: EntryId | ConversationId,
 		idOrContext: EntryId | Context,
 		context?: Context,
-	): Promise<{ readonly entry: EntryRecord; readonly commitSeq: Seq } | undefined> {
+	): Promise<
+		{ readonly entry: EntryRecord; readonly commitSeq: Seq } | undefined
+	> {
 		let id: EntryId | undefined;
 		if (context === undefined) {
 			id = idFromNumber<EntryId>(idOrConversationId);
 		} else if (typeof idOrContext === "number") {
 			id = idFromNumber<EntryId>(idOrContext);
 		}
-		if (id === undefined) throw new TypeError("Storage.entry() requires an entry ID");
+		if (id === undefined) throw entryIdRequired();
 		let conversation: ConversationRecord | undefined;
 		if (context !== undefined) {
-			const conversationId = idFromNumber<ConversationId>(idOrConversationId);
+			const conversationId =
+				idFromNumber<ConversationId>(idOrConversationId);
 			conversation = await this.readConversation(conversationId);
-			if (conversation === undefined) throw new Error(`Unknown conversation: ${conversationId}`);
+			if (conversation === undefined)
+				throw unknownConversation(conversationId);
 		}
 		const row = await this.db.get<EntryJsonRow>(
 			"SELECT record, commit_seq FROM entries WHERE id = ?",
@@ -329,7 +407,9 @@ export class SqliteStorage implements Storage {
 			while (conversation.id !== entry.conversationId) {
 				if (conversation.parent === undefined) return undefined;
 				upperEntryId = Math.min(upperEntryId, conversation.parent.at);
-				conversation = await this.requireConversation(conversation.parent.conversationId);
+				conversation = await this.requireConversation(
+					conversation.parent.conversationId,
+				);
 			}
 			if (entry.id > upperEntryId) return undefined;
 		}
@@ -341,28 +421,36 @@ export class SqliteStorage implements Storage {
 		atOrBeforeEntryId: EntryId | undefined,
 	): Promise<(EntryRecord & { readonly head: EntryId }) | undefined> {
 		let conversation = await this.readConversation(conversationId);
-		if (conversation === undefined) throw new Error(`Unknown conversation: ${conversationId}`);
+		if (conversation === undefined) throw unknownConversation(conversationId);
 		let upper: number | undefined = atOrBeforeEntryId;
 		while (true) {
 			const row =
 				upper === undefined
 					? await this.db.get<JsonRow>(
-							"SELECT record FROM entries WHERE conversation_id = ? AND head IS NOT NULL " +
+							"SELECT record FROM entries WHERE conversation_id = ? " +
+								"AND head IS NOT NULL " +
 								"ORDER BY id DESC LIMIT 1",
 							conversation.id,
 						)
 					: await this.db.get<JsonRow>(
-							"SELECT record FROM entries WHERE conversation_id = ? AND head IS NOT NULL " +
+							"SELECT record FROM entries WHERE conversation_id = ? " +
+								"AND head IS NOT NULL " +
 								"AND id <= ? ORDER BY id DESC LIMIT 1",
 							conversation.id,
 							upper,
 						);
 			if (row !== undefined)
-				return parseJson<EntryRecord & { readonly head: EntryId }>(row.record);
+				return parseJson<EntryRecord & { readonly head: EntryId }>(
+					row.record,
+				);
 			if (conversation.parent === undefined) return undefined;
 			upper =
-				upper === undefined ? conversation.parent.at : Math.min(upper, conversation.parent.at);
-			conversation = await this.requireConversation(conversation.parent.conversationId);
+				upper === undefined
+					? conversation.parent.at
+					: Math.min(upper, conversation.parent.at);
+			conversation = await this.requireConversation(
+				conversation.parent.conversationId,
+			);
 		}
 	}
 
@@ -373,10 +461,11 @@ export class SqliteStorage implements Storage {
 	): Promise<Page<EntryRecord, Cursor>> {
 		let conversation = await this.readConversation(query.conversationId);
 		if (conversation === undefined)
-			throw new Error(`Unknown conversation: ${query.conversationId}`);
+			throw unknownConversation(query.conversationId);
 		const after = cursorId(cursor);
 		let upper: number | undefined = query.maxEntryId;
-		if (after !== undefined) upper = Math.min(upper ?? Number.MAX_SAFE_INTEGER, after - 1);
+		if (after !== undefined)
+			upper = Math.min(upper ?? Number.MAX_SAFE_INTEGER, after - 1);
 		const values: EntryRecord[] = [];
 		while (true) {
 			const clauses = ["conversation_id = ?"];
@@ -391,24 +480,26 @@ export class SqliteStorage implements Storage {
 			}
 			params.push(limit + 1 - values.length);
 			const rows = await this.db.all<JsonRow>(
-				`SELECT record FROM entries WHERE ${clauses.join(" AND ")} ORDER BY id DESC LIMIT ?`,
+				`SELECT record FROM entries WHERE ${clauses.join(" AND ")} ORDER ` +
+					`BY id DESC LIMIT ?`,
 				...params,
 			);
 			values.push(...rows.map((row) => parseJson<EntryRecord>(row.record)));
 			if (values.length > limit || conversation.parent === undefined) break;
 			upper =
-				upper === undefined ? conversation.parent.at : Math.min(upper, conversation.parent.at);
+				upper === undefined
+					? conversation.parent.at
+					: Math.min(upper, conversation.parent.at);
 			if (query.minEntryId !== undefined && upper < query.minEntryId) break;
-			conversation = await this.requireConversation(conversation.parent.conversationId);
+			conversation = await this.requireConversation(
+				conversation.parent.conversationId,
+			);
 		}
 		return page(values, limit);
 	}
 
 	async task(id: TaskId, _context: Context): Promise<StoredTask | undefined> {
-		return this.admitRead(async () => {
-			const row = await this.db.get<JsonRow>("SELECT record FROM tasks WHERE id = ?", id);
-			return row === undefined ? undefined : parseJson<StoredTask>(row.record);
-		});
+		return this.admitRead(() => this.readRecord<StoredTask>("tasks", id));
 	}
 
 	async scanTasks(
@@ -417,46 +508,51 @@ export class SqliteStorage implements Storage {
 		cursor: Cursor | undefined,
 		_context: Context,
 	): Promise<Page<StoredTask, Cursor>> {
-		return this.admitRead(async () => {
-			const clauses = ["id > ?"];
-			const params: SqliteValue[] = [cursorId(cursor) ?? -1];
-			if (query.conversationId !== undefined) {
-				clauses.push("conversation_id = ?");
-				params.push(query.conversationId);
-			}
-			if (query.kind !== undefined) {
-				clauses.push("kind = ?");
-				params.push(encodeIndexedString(query.kind));
-			}
-			if (query.status !== undefined) {
-				clauses.push("status = ?");
-				params.push(query.status);
-			}
-			if (query.abortRequested !== undefined) {
-				clauses.push("abort_requested = ?");
-				params.push(query.abortRequested ? 1 : 0);
-			}
-			if (query.background !== undefined) {
-				clauses.push("background = ?");
-				params.push(query.background ? 1 : 0);
-			}
-			params.push(limit + 1);
-			const rows = await this.db.all<JsonRow>(
-				`SELECT record FROM tasks WHERE ${clauses.join(" AND ")} ORDER BY id LIMIT ?`,
-				...params,
-			);
-			return page(
-				rows.map((row) => parseJson<StoredTask>(row.record)),
+		return this.admitRead(() =>
+			this.scanRecords<StoredTask>(
+				scanSql.tasks,
+				[
+					{ clause: "conversation_id = ?", value: query.conversationId },
+					{
+						clause: "kind = ?",
+						value:
+							query.kind === undefined
+								? undefined
+								: encodeIndexedString(query.kind),
+					},
+					{ clause: "status = ?", value: query.status },
+					{
+						clause: "abort_requested = ?",
+						value:
+							query.abortRequested === undefined
+								? undefined
+								: query.abortRequested
+									? 1
+									: 0,
+					},
+					{
+						clause: "background = ?",
+						value:
+							query.background === undefined
+								? undefined
+								: query.background
+									? 1
+									: 0,
+					},
+				],
+				cursor,
 				limit,
-			);
-		});
+			),
+		);
 	}
 
-	async submission(id: SubmissionId, _context: Context): Promise<SubmissionRecord | undefined> {
-		return this.admitRead(async () => {
-			const row = await this.db.get<JsonRow>("SELECT record FROM submissions WHERE id = ?", id);
-			return row === undefined ? undefined : parseJson<SubmissionRecord>(row.record);
-		});
+	async submission(
+		id: SubmissionId,
+		_context: Context,
+	): Promise<SubmissionRecord | undefined> {
+		return this.admitRead(() =>
+			this.readRecord<SubmissionRecord>("submissions", id),
+		);
 	}
 
 	async scanSubmissions(
@@ -465,27 +561,17 @@ export class SqliteStorage implements Storage {
 		cursor: Cursor | undefined,
 		_context: Context,
 	): Promise<Page<SubmissionRecord, Cursor>> {
-		return this.admitRead(async () => {
-			const clauses = ["id > ?"];
-			const params: SqliteValue[] = [cursorId(cursor) ?? -1];
-			if (query.conversationId !== undefined) {
-				clauses.push("conversation_id = ?");
-				params.push(query.conversationId);
-			}
-			if (query.status !== undefined) {
-				clauses.push("status = ?");
-				params.push(query.status);
-			}
-			params.push(limit + 1);
-			const rows = await this.db.all<JsonRow>(
-				`SELECT record FROM submissions WHERE ${clauses.join(" AND ")} ORDER BY id LIMIT ?`,
-				...params,
-			);
-			return page(
-				rows.map((row) => parseJson<SubmissionRecord>(row.record)),
+		return this.admitRead(() =>
+			this.scanRecords<SubmissionRecord>(
+				scanSql.submissions,
+				[
+					{ clause: "conversation_id = ?", value: query.conversationId },
+					{ clause: "status = ?", value: query.status },
+				],
+				cursor,
 				limit,
-			);
-		});
+			),
+		);
 	}
 
 	async submissionByRequest(
@@ -495,11 +581,14 @@ export class SqliteStorage implements Storage {
 	): Promise<SubmissionRecord | undefined> {
 		return this.admitRead(async () => {
 			const row = await this.db.get<JsonRow>(
-				"SELECT record FROM submissions WHERE conversation_id = ? AND request_id = ?",
+				"SELECT record FROM submissions WHERE conversation_id = ? AND " +
+					"request_id = ?",
 				conversationId,
 				encodeIndexedString(requestId),
 			);
-			return row === undefined ? undefined : parseJson<SubmissionRecord>(row.record);
+			return row === undefined
+				? undefined
+				: parseJson<SubmissionRecord>(row.record);
 		});
 	}
 
@@ -528,7 +617,9 @@ export class SqliteStorage implements Storage {
 			];
 			if (at !== "current") params.push(at, at);
 			const row = await this.db.get<JsonRow>(sql, ...params);
-			return row === undefined ? undefined : parseJson<DocumentRecord>(row.record);
+			return row === undefined
+				? undefined
+				: parseJson<DocumentRecord>(row.record);
 		});
 	}
 
@@ -538,7 +629,9 @@ export class SqliteStorage implements Storage {
 		_context: Context,
 	): Promise<StoredDocument | undefined> {
 		return this.admitRead(() =>
-			this.db.transaction((transaction) => this.materializeDocument(transaction, id, at)),
+			this.db.transaction((transaction) =>
+				this.materializeDocument(transaction, id, at),
+			),
 		);
 	}
 
@@ -551,7 +644,11 @@ export class SqliteStorage implements Storage {
 		return this.admitRead(async () => {
 			const scope = scopeColumns(query.scope);
 			const clauses = ["scope_kind = ?", "owner_id = ?", "id > ?"];
-			const params: SqliteValue[] = [scope.scopeKind, scope.ownerId, cursorId(cursor) ?? -1];
+			const params: SqliteValue[] = [
+				scope.scopeKind,
+				scope.ownerId,
+				cursorId(cursor) ?? -1,
+			];
 			if (query.kind !== undefined) {
 				clauses.push("kind = ?");
 				params.push(encodeIndexedString(query.kind));
@@ -559,12 +656,16 @@ export class SqliteStorage implements Storage {
 			if (query.at === "current") {
 				clauses.push("retired_at IS NULL");
 			} else {
-				clauses.push("created_at <= ?", "(retired_at IS NULL OR retired_at > ?)");
+				clauses.push(
+					"created_at <= ?",
+					"(retired_at IS NULL OR retired_at > ?)",
+				);
 				params.push(query.at, query.at);
 			}
 			params.push(limit + 1);
 			const rows = await this.db.all<JsonRow>(
-				`SELECT record FROM documents WHERE ${clauses.join(" AND ")} ORDER BY id LIMIT ?`,
+				`SELECT record FROM documents WHERE ${clauses.join(" AND ")} ` +
+					`ORDER BY id LIMIT ?`,
 				...params,
 			);
 			return page(
@@ -601,14 +702,62 @@ export class SqliteStorage implements Storage {
 		}
 	}
 
-	private async readConversation(id: ConversationId): Promise<ConversationRecord | undefined> {
-		const row = await this.db.get<JsonRow>("SELECT record FROM conversations WHERE id = ?", id);
-		return row === undefined ? undefined : parseJson<ConversationRecord>(row.record);
+	private readConversation(
+		id: ConversationId,
+	): Promise<ConversationRecord | undefined> {
+		return this.readRecord<ConversationRecord>("conversations", id);
 	}
 
-	private async requireConversation(id: ConversationId): Promise<ConversationRecord> {
+	private async readRecord<T>(
+		table: RecordTable,
+		id: number,
+	): Promise<T | undefined> {
+		const row = await this.db.get<JsonRow>(recordSql[table], id);
+		return row === undefined ? undefined : parseJson<T>(row.record);
+	}
+
+	private async scanRecords<T extends { readonly id: Id<string> }>(
+		sql: string,
+		filters: ScanFilter[],
+		cursor: Cursor | undefined,
+		limit: number,
+	): Promise<Page<T, Cursor>> {
+		const clauses = ["id > ?"];
+		const params: SqliteValue[] = [cursorId(cursor) ?? -1];
+
+		for (const filter of filters) {
+			if (filter.value === undefined) continue;
+
+			clauses.push(filter.clause);
+			params.push(filter.value);
+		}
+
+		params.push(limit + 1);
+
+		return this.readPage<T>(
+			`${sql} WHERE ${clauses.join(" AND ")} ORDER BY id LIMIT ?`,
+			params,
+			limit,
+		);
+	}
+
+	private async readPage<T extends { readonly id: Id<string> }>(
+		sql: string,
+		params: SqliteValue[],
+		limit: number,
+	): Promise<Page<T, Cursor>> {
+		const rows = await this.db.all<JsonRow>(sql, ...params);
+		return page(
+			rows.map((row) => parseJson<T>(row.record)),
+			limit,
+		);
+	}
+
+	private async requireConversation(
+		id: ConversationId,
+	): Promise<ConversationRecord> {
 		const conversation = await this.readConversation(id);
-		if (conversation === undefined) throw new Error(`Unknown conversation: ${id}`);
+		if (conversation === undefined) throw unknownConversation(id);
 		return conversation;
 	}
 
@@ -617,7 +766,7 @@ export class SqliteStorage implements Storage {
 		id: DocumentId,
 		at: DocumentPoint,
 	): Promise<StoredDocument | undefined> {
-		const row = await executor.get<JsonRow>("SELECT record FROM documents WHERE id = ?", id);
+		const row = await executor.get<JsonRow>(recordSql.documents, id);
 		if (row === undefined) return undefined;
 		const record = parseJson<DocumentRecord>(row.record);
 		if (at !== "current" && isCurrentOnly(record)) {
@@ -644,9 +793,17 @@ export class SqliteStorage implements Storage {
 			if (revision.kind !== "delta" || revision.version !== base.version) {
 				throw new Error(`Missing base: ${id}`);
 			}
-			value = apply(value, parseJson<readonly Op[]>(revision.content)) as JsonObject;
+			value = apply(
+				value,
+				parseJson<readonly Op[]>(revision.content),
+			) as JsonObject;
 		}
-		return { record, version: base.version, value, deltasSinceBase: tail.length };
+		return {
+			record,
+			version: base.version,
+			value,
+			deltasSinceBase: tail.length,
+		};
 	}
 
 	private candidateNextId(writes: readonly StorageWrite[]): number {
@@ -664,15 +821,27 @@ export class SqliteStorage implements Storage {
 	): Promise<void> {
 		const claimed = new Map<Id<string>, TableName>();
 		for (const write of writes) {
-			if (write.type === "document.change" || write.type === "document.retire") continue;
-			const document = write.type === "document.create" || write.type === "document.copy";
+			if (
+				write.type === "document.change" ||
+				write.type === "document.retire"
+			)
+				continue;
+			const document =
+				write.type === "document.create" || write.type === "document.copy";
 			const table: TableName = document ? "document" : write.type;
 			const id = document ? write.record.id : write.value.id;
 			const existing = (
-				await executor.get<RecordIdRow>("SELECT record_type FROM record_ids WHERE id = ?", id)
+				await executor.get<RecordIdRow>(
+					"SELECT record_type FROM record_ids WHERE id = ?",
+					id,
+				)
 			)?.record_type;
 			const earlier = claimed.get(id);
-			if (table === "conversation" || table === "entry" || table === "document") {
+			if (
+				table === "conversation" ||
+				table === "entry" ||
+				table === "document"
+			) {
 				if (existing !== undefined) throw new Error(`Duplicate ID: ${id}`);
 				if (earlier !== undefined) throw new Error(`Duplicate ID: ${id}`);
 			} else {
@@ -749,25 +918,36 @@ export class SqliteStorage implements Storage {
 		executor: SqliteExecutor,
 		actions: ReadonlyMap<DocumentId, DocumentAction>,
 	): Promise<void> {
-		// Net batch
 		const liveCounts = new Map<
 			string,
-			{ base: number; currentId?: DocumentId; created: number; retired: number }
+			{
+				base: number;
+				currentId?: DocumentId;
+				created: number;
+				retired: number;
+			}
 		>();
 		for (const [id, action] of actions) {
 			if (action.copy !== undefined && actions.has(action.copy.id)) {
-				throw new StorageRejected(`Document copy ${id} source is changed in the copy batch`);
+				throw new StorageRejected(
+					`Document copy ${id} source is changed in the copy batch`,
+				);
 			}
-			const row = await executor.get<JsonRow>("SELECT record FROM documents WHERE id = ?", id);
-			const existing = row === undefined ? undefined : parseJson<DocumentRecord>(row.record);
+			const row = await executor.get<JsonRow>(recordSql.documents, id);
+			const existing =
+				row === undefined
+					? undefined
+					: parseJson<DocumentRecord>(row.record);
 			if (action.create === undefined && existing === undefined)
 				throw new Error(`Unknown document: ${id}`);
 			if (action.create !== undefined && existing !== undefined)
-				throw new Error(`Duplicate document: ${id}`);
-			if (existing?.retiredAt !== undefined) throw new Error(`Retired document: ${id}`);
+				throw duplicateDocument(id);
+			if (existing?.retiredAt !== undefined)
+				throw new Error(`Retired document: ${id}`);
 			if (action.content?.kind === "delta") {
 				const previous = await executor.get<{ readonly version: number }>(
-					"SELECT version FROM document_revisions WHERE document_id = ? ORDER BY seq DESC LIMIT 1",
+					"SELECT version FROM document_revisions WHERE document_id = ? " +
+						"ORDER BY seq DESC LIMIT 1",
 					id,
 				);
 				if (previous === undefined) throw new Error(`Missing base: ${id}`);
@@ -780,11 +960,20 @@ export class SqliteStorage implements Storage {
 			let counts = liveCounts.get(key);
 			if (counts === undefined) {
 				const currentId = await this.currentDocumentId(executor, record);
-				counts = { base: currentId === undefined ? 0 : 1, currentId, created: 0, retired: 0 };
+				counts = {
+					base: currentId === undefined ? 0 : 1,
+					currentId,
+					created: 0,
+					retired: 0,
+				};
 				liveCounts.set(key, counts);
 			}
 			if (action.create !== undefined && !action.retire) counts.created++;
-			if (action.create === undefined && action.retire && counts.currentId === id) {
+			if (
+				action.create === undefined &&
+				action.retire &&
+				counts.currentId === id
+			) {
 				counts.retired++;
 			}
 		}
@@ -825,7 +1014,8 @@ export class SqliteStorage implements Storage {
 			case "conversation":
 				await this.claimId(executor, write.value.id, "conversation");
 				await executor.run(
-					"INSERT INTO conversations (id, owner_conversation_id, owner_task_id, record) " +
+					"INSERT INTO conversations (id, owner_conversation_id, " +
+						"owner_task_id, record) " +
 						"VALUES (?, ?, ?, ?)",
 					write.value.id,
 					write.value.owner?.conversationId ?? null,
@@ -836,7 +1026,8 @@ export class SqliteStorage implements Storage {
 			case "entry":
 				await this.claimId(executor, write.value.id, "entry");
 				await executor.run(
-					"INSERT INTO entries (id, conversation_id, head, commit_seq, record) VALUES (?, ?, ?, ?, ?)",
+					"INSERT INTO entries (id, conversation_id, head, commit_seq, " +
+						"record) VALUES (?, ?, ?, ?, ?)",
 					write.value.id,
 					write.value.conversationId,
 					write.value.head ?? null,
@@ -917,7 +1108,8 @@ export class SqliteStorage implements Storage {
 						action.copy.id,
 						action.copy.at,
 					);
-					if (stored === undefined) throw new Error(`Unreadable source: ${action.copy.id}`);
+					if (stored === undefined)
+						throw new Error(`Unreadable source: ${action.copy.id}`);
 					const create = action.create!;
 					if (
 						stored.record.scope.kind !== "conversation" ||
@@ -929,10 +1121,16 @@ export class SqliteStorage implements Storage {
 					) {
 						throw new Error(`Source mismatch: ${action.copy.id}`);
 					}
-					content = { kind: "base", version: stored.version, value: stored.value };
+					content = {
+						kind: "base",
+						version: stored.version,
+						value: stored.value,
+					};
 				} catch (error) {
 					if (error instanceof StorageRejected) throw error;
-					throw new StorageRejected(`Document copy ${id} was rejected`, { cause: error });
+					throw new StorageRejected(`Document copy ${id} was rejected`, {
+						cause: error,
+					});
 				}
 			}
 			let record: DocumentRecord;
@@ -959,21 +1157,24 @@ export class SqliteStorage implements Storage {
 					encodeJson(record),
 				);
 			} else {
-				const row = (await executor.get<JsonRow>(
-					"SELECT record FROM documents WHERE id = ?",
-					id,
-				))!;
+				const row = (await executor.get<JsonRow>(recordSql.documents, id))!;
 				record = parseJson<DocumentRecord>(row.record);
 			}
 
 			if (content !== undefined) {
 				if (content.kind === "base" && isCurrentOnly(record)) {
-					await executor.run("DELETE FROM document_revisions WHERE document_id = ?", id);
+					await executor.run(
+						"DELETE FROM document_revisions WHERE document_id = ?",
+						id,
+					);
 				}
 				const encodedContent =
-					content.kind === "base" ? encodeJson(content.value) : encodeJson(content.ops);
+					content.kind === "base"
+						? encodeJson(content.value)
+						: encodeJson(content.ops);
 				await executor.run(
-					"INSERT INTO document_revisions (document_id, seq, kind, version, content) " +
+					"INSERT INTO document_revisions (document_id, seq, kind, " +
+						"version, content) " +
 						"VALUES (?, ?, ?, ?, ?)",
 					id,
 					seq,
@@ -987,14 +1188,18 @@ export class SqliteStorage implements Storage {
 				if (action.create === undefined) {
 					record = { ...record, retiredAt: seq };
 					await executor.run(
-						"UPDATE documents SET retired_at = ?, record = ? WHERE id = ?",
+						"UPDATE documents SET retired_at = ?, record = ? WHERE id = " +
+							"?",
 						seq,
 						encodeJson(record),
 						id,
 					);
 				}
 				if (isCurrentOnly(record)) {
-					await executor.run("DELETE FROM document_revisions WHERE document_id = ?", id);
+					await executor.run(
+						"DELETE FROM document_revisions WHERE document_id = ?",
+						id,
+					);
 				}
 			}
 		}

@@ -1,22 +1,36 @@
+// NODE ------------------------------------------------------------------------
+
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { StatementSync } from "node:sqlite";
 import { DatabaseSync } from "node:sqlite";
-import type { SqliteDatabase, SqliteExecutor, SqliteValue } from "./database.ts";
+import type {
+	SqliteDatabase,
+	SqliteExecutor,
+	SqliteValue,
+} from "./database.ts";
 import { SqliteStorage } from "./storage.ts";
+
+// storage options
 
 export type NodeSqliteStorageOptions = {
 	readonly walAutoCheckpointPages?: number;
 	readonly busyTimeoutMs?: number;
 };
 
+// transaction scope
+
 type TransactionScope = { active: boolean };
+
+// CONSTANTS -------------------------------------------------------------------
 
 const DEFAULT_WAL_AUTO_CHECKPOINT_PAGES = 1_000;
 
 const DEFAULT_BUSY_TIMEOUT_MS = 5_000;
 
 const ignore = (): void => {};
+
+// IMPLEMENTATION --------------------------------------------------------------
 
 export async function openNodeSqliteStorage(
 	path: string,
@@ -25,11 +39,14 @@ export async function openNodeSqliteStorage(
 	return SqliteStorage.open(await openNodeSqliteDatabase(path, options));
 }
 
+// OPENING ---------------------------------------------------------------------
+
 export async function openNodeSqliteDatabase(
 	path: string,
 	options: NodeSqliteStorageOptions = {},
 ): Promise<NodeSqliteDatabase> {
-	const checkpointPages = options.walAutoCheckpointPages ?? DEFAULT_WAL_AUTO_CHECKPOINT_PAGES;
+	const checkpointPages =
+		options.walAutoCheckpointPages ?? DEFAULT_WAL_AUTO_CHECKPOINT_PAGES;
 	const timeout = options.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS;
 	if (path !== ":memory:") await mkdir(dirname(path), { recursive: true });
 	const database = new DatabaseSync(path, { timeout });
@@ -42,10 +59,14 @@ export async function openNodeSqliteDatabase(
 	} catch (error) {
 		try {
 			await adapter.close();
-		} catch {}
+		} catch {
+			// cleanup
+		}
 		throw error;
 	}
 }
+
+// CLASSES ---------------------------------------------------------------------
 
 abstract class NodeSqliteExecutor implements SqliteExecutor {
 	protected readonly database: DatabaseSync;
@@ -68,8 +89,13 @@ abstract class NodeSqliteExecutor implements SqliteExecutor {
 		});
 	}
 
-	get<T extends object>(sql: string, ...params: SqliteValue[]): Promise<T | undefined> {
-		return this.runOperation(() => this.statement(sql).get(...params) as T | undefined);
+	get<T extends object>(
+		sql: string,
+		...params: SqliteValue[]
+	): Promise<T | undefined> {
+		return this.runOperation(
+			() => this.statement(sql).get(...params) as T | undefined,
+		);
 	}
 
 	all<T extends object>(sql: string, ...params: SqliteValue[]): Promise<T[]> {
@@ -87,6 +113,8 @@ abstract class NodeSqliteExecutor implements SqliteExecutor {
 		return statement;
 	}
 }
+
+// sqlite transaction
 
 class NodeSqliteTransaction extends NodeSqliteExecutor {
 	private readonly scope: TransactionScope;
@@ -106,6 +134,8 @@ class NodeSqliteTransaction extends NodeSqliteExecutor {
 	}
 }
 
+// operation queue
+
 class SerialOperationQueue {
 	private tail: Promise<void> = Promise.resolve();
 	private pending = 0;
@@ -122,7 +152,8 @@ class SerialOperationQueue {
 	runAsync<T>(operation: () => Promise<T>): Promise<T> {
 		if (this.pending > 0) return this.enqueue(operation);
 		this.pending++;
-		const { promise: barrier, resolve: releaseBarrier } = Promise.withResolvers<void>();
+		const { promise: barrier, resolve: releaseBarrier } =
+			Promise.withResolvers<void>();
 		this.tail = barrier;
 		let started: Promise<T>;
 		try {
@@ -150,7 +181,12 @@ class SerialOperationQueue {
 	}
 }
 
-export class NodeSqliteDatabase extends NodeSqliteExecutor implements SqliteDatabase {
+// ADAPTER ---------------------------------------------------------------------
+
+export class NodeSqliteDatabase
+	extends NodeSqliteExecutor
+	implements SqliteDatabase
+{
 	private readonly access = new SerialOperationQueue();
 	private closed = false;
 
@@ -158,7 +194,9 @@ export class NodeSqliteDatabase extends NodeSqliteExecutor implements SqliteData
 		super(database, new Map());
 	}
 
-	transaction<T>(callback: (transaction: SqliteExecutor) => Promise<T>): Promise<T> {
+	transaction<T>(
+		callback: (transaction: SqliteExecutor) => Promise<T>,
+	): Promise<T> {
 		return this.access.runAsync(async () => {
 			this.database.exec("BEGIN IMMEDIATE");
 			const scope = { active: true };

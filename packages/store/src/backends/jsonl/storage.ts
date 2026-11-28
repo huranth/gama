@@ -1,5 +1,7 @@
+// STORAGE ---------------------------------------------------------------------
+
 import type { Context, JsonValue } from "@huranth/gama-bus";
-import { asStorageRejected } from "../../errors.ts";
+import { asStorageRejected, entryIdRequired } from "../../errors.ts";
 import { idFromNumber, seqFromNumber } from "../../ids.ts";
 import type { FileError, FileSystem } from "../../system/index.ts";
 import type {
@@ -25,18 +27,43 @@ import type {
 	TaskRecord,
 } from "../../types.ts";
 import { MemoryStorage, type PreparedMemoryCommit } from "../memory.ts";
+import { isCurrentOnly } from "../record-state.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 type StoredTask = TaskRecord<JsonValue, JsonValue, JsonValue>;
+
+// main operation
 
 type MainOperation =
 	| Extract<
 			StorageWrite,
-			{ readonly type: "conversation" | "entry" | "submission" | "document.retire" }
+			{
+				readonly type:
+					| "conversation"
+					| "entry"
+					| "submission"
+					| "document.retire";
+			}
 	  >
 	| { readonly type: "task"; readonly value: StoredTask }
-	| { readonly type: "task.sidecar"; readonly id: TaskId; readonly ordinal: number }
-	| { readonly type: "document.create"; readonly record: DocumentCreate; readonly ordinal: number }
-	| { readonly type: "document.change"; readonly id: DocumentId; readonly ordinal: number };
+	| {
+			readonly type: "task.sidecar";
+			readonly id: TaskId;
+			readonly ordinal: number;
+	  }
+	| {
+			readonly type: "document.create";
+			readonly record: DocumentCreate;
+			readonly ordinal: number;
+	  }
+	| {
+			readonly type: "document.change";
+			readonly id: DocumentId;
+			readonly ordinal: number;
+	  };
+
+// main marker
 
 type MainMarker = {
 	readonly format: typeof FORMAT_VERSION;
@@ -45,9 +72,17 @@ type MainMarker = {
 	readonly writes: readonly MainOperation[];
 };
 
+// sidecar payload
+
 type SidecarPayload =
 	| { readonly type: "task"; readonly value: StoredTask }
-	| { readonly type: "document"; readonly id: DocumentId; readonly content: DocumentContent };
+	| {
+			readonly type: "document";
+			readonly id: DocumentId;
+			readonly content: DocumentContent;
+	  };
+
+// sidecar record
 
 type SidecarRecord = {
 	readonly format: typeof FORMAT_VERSION;
@@ -57,31 +92,47 @@ type SidecarRecord = {
 	readonly payload: SidecarPayload;
 };
 
+// parsed line
+
 type ParsedLine<T> = {
 	readonly value: T;
 	readonly start: number;
 };
+
+// parsed file
 
 type ParsedFile<T> = {
 	readonly path: string;
 	readonly lines: readonly ParsedLine<T>[];
 };
 
+// encoded commit
+
 type EncodedCommit = {
 	readonly marker: string;
 	readonly sidecars: ReadonlyMap<string, string>;
 };
 
+// storage options
+
 export type JsonlStorageOptions = {
 	readonly fsync?: boolean;
 };
+
+// CONSTANTS -------------------------------------------------------------------
 
 const RECLAIM_SUFFIX = ".reclaim";
 
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
 
-const sidecarFileName = (kind: "doc" | "task", id: DocumentId | TaskId): string =>
-	`${kind}-${id}.jsonl`;
+const READ_CHUNK_BYTES = 1024 * 1024;
+
+const NEWLINE_BYTE = 0x0a;
+
+const sidecarFileName = (
+	kind: "doc" | "task",
+	id: DocumentId | TaskId,
+): string => `${kind}-${id}.jsonl`;
 
 const isSidecarFileName = (name: string): boolean =>
 	/^(?:doc|task)-(?:0|[1-9]\d*)\.jsonl$/.test(name);
@@ -89,10 +140,13 @@ const isSidecarFileName = (name: string): boolean =>
 const isReclaimFileName = (name: string): boolean =>
 	/^(?:doc|task)-(?:0|[1-9]\d*)\.jsonl\.reclaim$/.test(name);
 
+// IMPLEMENTATION --------------------------------------------------------------
+
 const sidecarKey = (file: string, seq: Seq, ordinal: number): string =>
 	JSON.stringify([file, seq, ordinal]);
 
-const jsonLine = (value: MainMarker | SidecarRecord): string => `${JSON.stringify(value)}\n`;
+const jsonLine = (value: MainMarker | SidecarRecord): string =>
+	`${JSON.stringify(value)}\n`;
 
 const errorFromFile = (action: string, error: FileError): Error =>
 	new Error(`JSONL failed: ${action}`, { cause: error });
@@ -101,7 +155,10 @@ const MAIN_FILE = "main.jsonl";
 
 const FORMAT_VERSION = 1;
 
-const isSafeInteger = (value: unknown): value is number => Number.isSafeInteger(value);
+const isSafeInteger = (value: unknown): value is number =>
+	Number.isSafeInteger(value);
+
+// FAILURES --------------------------------------------------------------------
 
 export class JsonlCorruptionError extends Error {
 	constructor(message: string, cause?: Error) {
@@ -110,6 +167,8 @@ export class JsonlCorruptionError extends Error {
 	}
 }
 
+// poisoned error
+
 export class JsonlStoragePoisonedError extends Error {
 	constructor(cause: Error) {
 		super("JSONL storage is poisoned and must be reopened", { cause });
@@ -117,8 +176,7 @@ export class JsonlStoragePoisonedError extends Error {
 	}
 }
 
-const isCurrentOnly = (record: DocumentCreate): boolean =>
-	record.scope.kind !== "conversation" || record.history === "latest";
+// INTERNALS -------------------------------------------------------------------
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
 	value !== null && typeof value === "object" && !Array.isArray(value);
@@ -134,16 +192,27 @@ const parseJson = (text: string, description: string): unknown => {
 	}
 };
 
-const validateDocumentContent = (value: unknown, description: string): DocumentContent => {
+const validateDocumentContent = (
+	value: unknown,
+	description: string,
+): DocumentContent => {
 	if (!isObject(value) || !isSafeInteger(value.version) || value.version < 1) {
-		throw new JsonlCorruptionError(`Invalid document content in ${description}`);
+		throw new JsonlCorruptionError(
+			`Invalid document content in ${description}`,
+		);
 	}
-	if (value.kind === "base" && isObject(value.value)) return value as DocumentContent;
-	if (value.kind === "delta" && Array.isArray(value.ops)) return value as DocumentContent;
+	if (value.kind === "base" && isObject(value.value))
+		return value as DocumentContent;
+	if (value.kind === "delta" && Array.isArray(value.ops))
+		return value as DocumentContent;
 	throw new JsonlCorruptionError(`Invalid document content in ${description}`);
 };
 
-const parseSidecarRecord = (text: string, file: string, line: number): SidecarRecord => {
+const parseSidecarRecord = (
+	text: string,
+	file: string,
+	line: number,
+): SidecarRecord => {
 	const description = `${file} line ${line}`;
 	const value = parseJson(text, description);
 	if (
@@ -157,7 +226,9 @@ const parseSidecarRecord = (text: string, file: string, line: number): SidecarRe
 		!isObject(value.payload) ||
 		typeof value.payload.type !== "string"
 	) {
-		throw new JsonlCorruptionError(`Invalid sidecar record in ${description}`);
+		throw new JsonlCorruptionError(
+			`Invalid sidecar record in ${description}`,
+		);
 	}
 	if (value.payload.type === "task") {
 		if (
@@ -166,20 +237,29 @@ const parseSidecarRecord = (text: string, file: string, line: number): SidecarRe
 			!isObject(value.payload.value.state) ||
 			value.payload.value.state.status === "terminal"
 		) {
-			throw new JsonlCorruptionError(`Invalid live task record in ${description}`);
+			throw new JsonlCorruptionError(
+				`Invalid live task record in ${description}`,
+			);
 		}
 	} else if (value.payload.type === "document") {
 		if (!isSafeInteger(value.payload.id)) {
-			throw new JsonlCorruptionError(`Invalid document record in ${description}`);
+			throw new JsonlCorruptionError(
+				`Invalid document record in ${description}`,
+			);
 		}
 		validateDocumentContent(value.payload.content, description);
 	} else {
-		throw new JsonlCorruptionError(`Unknown sidecar record type in ${description}`);
+		throw new JsonlCorruptionError(
+			`Unknown sidecar record type in ${description}`,
+		);
 	}
 	return value as SidecarRecord;
 };
 
-const validateMainOperation = (value: unknown, description: string): MainOperation => {
+const validateMainOperation = (
+	value: unknown,
+	description: string,
+): MainOperation => {
 	if (!isObject(value) || typeof value.type !== "string") {
 		throw new JsonlCorruptionError(`Invalid write in ${description}`);
 	}
@@ -188,7 +268,9 @@ const validateMainOperation = (value: unknown, description: string): MainOperati
 		case "entry":
 		case "submission":
 			if (!isObject(value.value) || !isSafeInteger(value.value.id)) {
-				throw new JsonlCorruptionError(`Invalid ${value.type} write in ${description}`);
+				throw new JsonlCorruptionError(
+					`Invalid ${value.type} write in ${description}`,
+				);
 			}
 			return value as MainOperation;
 		case "task":
@@ -198,16 +280,26 @@ const validateMainOperation = (value: unknown, description: string): MainOperati
 				!isObject(value.value.state) ||
 				value.value.state.status !== "terminal"
 			) {
-				throw new JsonlCorruptionError(`Invalid terminal task write in ${description}`);
+				throw new JsonlCorruptionError(
+					`Invalid terminal task write in ${description}`,
+				);
 			}
 			return value as MainOperation;
 		case "document.retire":
 			if (!isSafeInteger(value.id))
-				throw new JsonlCorruptionError(`Invalid document retirement in ${description}`);
+				throw new JsonlCorruptionError(
+					`Invalid document retirement in ${description}`,
+				);
 			return value as MainOperation;
 		case "task.sidecar":
-			if (!isSafeInteger(value.id) || !isSafeInteger(value.ordinal) || value.ordinal < 0) {
-				throw new JsonlCorruptionError(`Invalid task sidecar write in ${description}`);
+			if (
+				!isSafeInteger(value.id) ||
+				!isSafeInteger(value.ordinal) ||
+				value.ordinal < 0
+			) {
+				throw new JsonlCorruptionError(
+					`Invalid task sidecar write in ${description}`,
+				);
 			}
 			return value as MainOperation;
 		case "document.create":
@@ -217,12 +309,20 @@ const validateMainOperation = (value: unknown, description: string): MainOperati
 				!isSafeInteger(value.ordinal) ||
 				value.ordinal < 0
 			) {
-				throw new JsonlCorruptionError(`Invalid document creation in ${description}`);
+				throw new JsonlCorruptionError(
+					`Invalid document creation in ${description}`,
+				);
 			}
 			return value as MainOperation;
 		case "document.change":
-			if (!isSafeInteger(value.id) || !isSafeInteger(value.ordinal) || value.ordinal < 0) {
-				throw new JsonlCorruptionError(`Invalid document change in ${description}`);
+			if (
+				!isSafeInteger(value.id) ||
+				!isSafeInteger(value.ordinal) ||
+				value.ordinal < 0
+			) {
+				throw new JsonlCorruptionError(
+					`Invalid document change in ${description}`,
+				);
 			}
 			return value as MainOperation;
 		default:
@@ -247,9 +347,13 @@ const parseMainMarker = (text: string, line: number): MainMarker => {
 		format: FORMAT_VERSION,
 		type: "commit",
 		seq: seqFromNumber(value.seq),
-		writes: value.writes.map((write) => validateMainOperation(write, description)),
+		writes: value.writes.map((write) =>
+			validateMainOperation(write, description),
+		),
 	};
 };
+
+// jsonl storage
 
 export class JsonlStorage implements Storage {
 	private readonly fs: FileSystem;
@@ -274,7 +378,7 @@ export class JsonlStorage implements Storage {
 		this.fs = fs;
 		this.directory = directory;
 		this.mainPath = mainPath;
-		this.fsync = options.fsync ?? false;
+		this.fsync = options.fsync ?? true;
 	}
 
 	static async open(
@@ -285,16 +389,32 @@ export class JsonlStorage implements Storage {
 	): Promise<JsonlStorage> {
 		const absolute = await fs.absolutePath(directory, context);
 		if (!absolute.ok) throw errorFromFile("path resolution", absolute.error);
-		const created = await fs.createDir(absolute.value, { recursive: true }, context);
+		const created = await fs.createDir(
+			absolute.value,
+			{ recursive: true },
+			context,
+		);
 		if (!created.ok) throw errorFromFile("directory creation", created.error);
-		const mainPathResult = await fs.joinPath([absolute.value, MAIN_FILE], context);
-		if (!mainPathResult.ok) throw errorFromFile("path join", mainPathResult.error);
-		const storage = new JsonlStorage(fs, absolute.value, mainPathResult.value, options);
+		const mainPathResult = await fs.joinPath(
+			[absolute.value, MAIN_FILE],
+			context,
+		);
+		if (!mainPathResult.ok)
+			throw errorFromFile("path join", mainPathResult.error);
+		const storage = new JsonlStorage(
+			fs,
+			absolute.value,
+			mainPathResult.value,
+			options,
+		);
 		await storage.recover(context);
 		return storage;
 	}
 
-	async commit(writes: readonly StorageWrite[], context: Context): Promise<Seq> {
+	async commit(
+		writes: readonly StorageWrite[],
+		context: Context,
+	): Promise<Seq> {
 		if (this.closing) throw new Error("JsonlStorage closed");
 		const previous = this.commitQueue;
 		let release!: () => void;
@@ -309,7 +429,10 @@ export class JsonlStorage implements Storage {
 		}
 	}
 
-	private async commitLocked(writes: readonly StorageWrite[], context: Context): Promise<Seq> {
+	private async commitLocked(
+		writes: readonly StorageWrite[],
+		context: Context,
+	): Promise<Seq> {
 		this.assertUsable();
 		let prepared: PreparedMemoryCommit;
 		let encoded: EncodedCommit;
@@ -327,27 +450,44 @@ export class JsonlStorage implements Storage {
 				})),
 			);
 		} catch (error) {
-			// Before write
 			throw asStorageRejected(error);
 		}
 
 		for (const sidecar of sidecars) {
-			const result = await this.fs.appendFile(sidecar.path, sidecar.content, context);
+			const result = await this.fs.appendFile(
+				sidecar.path,
+				sidecar.content,
+				context,
+			);
 			if (!result.ok)
-				throw this.poison(errorFromFile(`append to ${sidecar.file}`, result.error));
+				throw this.poison(
+					errorFromFile(`append to ${sidecar.file}`, result.error),
+				);
 		}
 		if (this.fsync) {
 			for (const sidecar of sidecars) {
 				const result = await this.fs.flushFile(sidecar.path, context);
 				if (!result.ok)
-					throw this.poison(errorFromFile(`flush of ${sidecar.file}`, result.error));
+					throw this.poison(
+						errorFromFile(`flush of ${sidecar.file}`, result.error),
+					);
 			}
 		}
-		const marker = await this.fs.appendFile(this.mainPath, encoded.marker, context);
-		if (!marker.ok) throw this.poison(errorFromFile(`append to ${MAIN_FILE}`, marker.error));
+		const marker = await this.fs.appendFile(
+			this.mainPath,
+			encoded.marker,
+			context,
+		);
+		if (!marker.ok)
+			throw this.poison(
+				errorFromFile(`append to ${MAIN_FILE}`, marker.error),
+			);
 		if (this.fsync && reclamations.size === 0) {
 			const flushed = await this.fs.flushFile(this.mainPath, context);
-			if (!flushed.ok) throw this.poison(errorFromFile(`flush of ${MAIN_FILE}`, flushed.error));
+			if (!flushed.ok)
+				throw this.poison(
+					errorFromFile(`flush of ${MAIN_FILE}`, flushed.error),
+				);
 		}
 		const seq = prepared.apply();
 		this.adoptSidecarState(prepared.writes);
@@ -384,9 +524,11 @@ export class JsonlStorage implements Storage {
 		context?: Context,
 	) {
 		if (context === undefined)
-			return this.store.entry(idFromNumber<EntryId>(idOrConversationId), idOrContext as Context);
-		if (typeof idOrContext !== "number")
-			throw new TypeError("Storage.entry() requires an entry ID");
+			return this.store.entry(
+				idFromNumber<EntryId>(idOrConversationId),
+				idOrContext as Context,
+			);
+		if (typeof idOrContext !== "number") throw entryIdRequired();
 		return this.store.entry(
 			idFromNumber<ConversationId>(idOrConversationId),
 			idFromNumber<EntryId>(idOrContext),
@@ -399,7 +541,11 @@ export class JsonlStorage implements Storage {
 		atOrBeforeEntryId: EntryId | undefined,
 		context: Context,
 	) {
-		return this.store.findLatestHeadMarker(conversationId, atOrBeforeEntryId, context);
+		return this.store.findLatestHeadMarker(
+			conversationId,
+			atOrBeforeEntryId,
+			context,
+		);
 	}
 
 	async scanEntries(
@@ -415,7 +561,12 @@ export class JsonlStorage implements Storage {
 		return this.store.task(id, context);
 	}
 
-	async scanTasks(query: TaskQuery, limit: number, cursor: Cursor | undefined, context: Context) {
+	async scanTasks(
+		query: TaskQuery,
+		limit: number,
+		cursor: Cursor | undefined,
+		context: Context,
+	) {
 		return this.store.scanTasks(query, limit, cursor, context);
 	}
 
@@ -432,11 +583,19 @@ export class JsonlStorage implements Storage {
 		return this.store.scanSubmissions(query, limit, cursor, context);
 	}
 
-	async submissionByRequest(conversationId: ConversationId, requestId: string, context: Context) {
+	async submissionByRequest(
+		conversationId: ConversationId,
+		requestId: string,
+		context: Context,
+	) {
 		return this.store.submissionByRequest(conversationId, requestId, context);
 	}
 
-	async findDocument(address: DocumentAddress, at: DocumentPoint, context: Context) {
+	async findDocument(
+		address: DocumentAddress,
+		at: DocumentPoint,
+		context: Context,
+	) {
 		return this.store.findDocument(address, at, context);
 	}
 
@@ -465,7 +624,10 @@ export class JsonlStorage implements Storage {
 		return this.closePromise;
 	}
 
-	private encodeCommit(seq: Seq, writes: readonly StorageWrite[]): EncodedCommit {
+	private encodeCommit(
+		seq: Seq,
+		writes: readonly StorageWrite[],
+	): EncodedCommit {
 		const mainWrites: MainOperation[] = [];
 		const records = new Map<string, SidecarRecord[]>();
 		let nextOrdinal = 0;
@@ -476,7 +638,13 @@ export class JsonlStorage implements Storage {
 				fileRecords = [];
 				records.set(file, fileRecords);
 			}
-			fileRecords.push({ format: FORMAT_VERSION, type: "record", seq, ordinal, payload });
+			fileRecords.push({
+				format: FORMAT_VERSION,
+				type: "record",
+				seq,
+				ordinal,
+				payload,
+			});
 			return ordinal;
 		};
 
@@ -489,22 +657,37 @@ export class JsonlStorage implements Storage {
 					mainWrites.push(write);
 					break;
 				case "task":
-					if (write.value.state.status === "terminal") mainWrites.push(write);
+					if (write.value.state.status === "terminal")
+						mainWrites.push(write);
 					else {
-						const ordinal = addSidecar(sidecarFileName("task", write.value.id), {
-							type: "task",
-							value: write.value,
+						const ordinal = addSidecar(
+							sidecarFileName("task", write.value.id),
+							{
+								type: "task",
+								value: write.value,
+							},
+						);
+						mainWrites.push({
+							type: "task.sidecar",
+							id: write.value.id,
+							ordinal,
 						});
-						mainWrites.push({ type: "task.sidecar", id: write.value.id, ordinal });
 					}
 					break;
 				case "document.create": {
-					const ordinal = addSidecar(sidecarFileName("doc", write.record.id), {
-						type: "document",
-						id: write.record.id,
-						content: write.content,
+					const ordinal = addSidecar(
+						sidecarFileName("doc", write.record.id),
+						{
+							type: "document",
+							id: write.record.id,
+							content: write.content,
+						},
+					);
+					mainWrites.push({
+						type: "document.create",
+						record: write.record,
+						ordinal,
 					});
-					mainWrites.push({ type: "document.create", record: write.record, ordinal });
 					break;
 				}
 				case "document.change": {
@@ -513,7 +696,11 @@ export class JsonlStorage implements Storage {
 						id: write.id,
 						content: write.content,
 					});
-					mainWrites.push({ type: "document.change", id: write.id, ordinal });
+					mainWrites.push({
+						type: "document.change",
+						id: write.id,
+						ordinal,
+					});
 					break;
 				}
 			}
@@ -521,7 +708,10 @@ export class JsonlStorage implements Storage {
 
 		const sidecars = new Map<string, string>();
 		for (const [file, fileRecords] of records) {
-			sidecars.set(file, fileRecords.map((record) => jsonLine(record)).join(""));
+			sidecars.set(
+				file,
+				fileRecords.map((record) => jsonLine(record)).join(""),
+			);
 		}
 		const marker: MainMarker = {
 			format: FORMAT_VERSION,
@@ -543,7 +733,8 @@ export class JsonlStorage implements Storage {
 		for (const write of writes) {
 			switch (write.type) {
 				case "document.create":
-					if (isCurrentOnly(write.record)) createdCurrentOnlyDocuments.add(write.record.id);
+					if (isCurrentOnly(write.record))
+						createdCurrentOnlyDocuments.add(write.record.id);
 					break;
 				case "document.change":
 					if (write.content.kind === "base") baseDocuments.add(write.id);
@@ -559,9 +750,11 @@ export class JsonlStorage implements Storage {
 
 		const replacements = new Map<string, string>();
 		const isCurrentOnlyDocument = (id: DocumentId): boolean =>
-			this.currentOnlyDocuments.has(id) || createdCurrentOnlyDocuments.has(id);
+			this.currentOnlyDocuments.has(id) ||
+			createdCurrentOnlyDocuments.has(id);
 		for (const id of retiredDocuments) {
-			if (isCurrentOnlyDocument(id)) replacements.set(sidecarFileName("doc", id), "");
+			if (isCurrentOnlyDocument(id))
+				replacements.set(sidecarFileName("doc", id), "");
 		}
 		for (const id of baseDocuments) {
 			if (!isCurrentOnlyDocument(id) || retiredDocuments.has(id)) continue;
@@ -572,7 +765,8 @@ export class JsonlStorage implements Storage {
 		for (const [id, task] of finalTasks) {
 			if (
 				task.state.status === "terminal" &&
-				(this.liveTaskSidecars.has(id) || encoded.sidecars.has(sidecarFileName("task", id)))
+				(this.liveTaskSidecars.has(id) ||
+					encoded.sidecars.has(sidecarFileName("task", id)))
 			) {
 				replacements.set(sidecarFileName("task", id), "");
 			}
@@ -583,7 +777,8 @@ export class JsonlStorage implements Storage {
 	private adoptSidecarState(writes: readonly StorageWrite[]): void {
 		for (const write of writes) {
 			if (write.type === "document.create") {
-				if (isCurrentOnly(write.record)) this.currentOnlyDocuments.add(write.record.id);
+				if (isCurrentOnly(write.record))
+					this.currentOnlyDocuments.add(write.record.id);
 			} else if (write.type === "task") {
 				if (write.value.state.status === "terminal")
 					this.liveTaskSidecars.delete(write.value.id);
@@ -592,6 +787,7 @@ export class JsonlStorage implements Storage {
 		}
 	}
 
+	// best effort
 	private async reclaimSidecars(
 		replacements: ReadonlyMap<string, string>,
 		context: Context,
@@ -606,7 +802,11 @@ export class JsonlStorage implements Storage {
 		}
 	}
 
-	private async replaceSidecar(file: string, content: string, context: Context): Promise<void> {
+	private async replaceSidecar(
+		file: string,
+		content: string,
+		context: Context,
+	): Promise<void> {
 		const path = await this.fs.joinPath([this.directory, file], context);
 		if (!path.ok) return;
 		if (content === "") {
@@ -618,7 +818,11 @@ export class JsonlStorage implements Storage {
 			context,
 		);
 		if (!temporaryPath.ok) return;
-		const written = await this.fs.writeFile(temporaryPath.value, content, context);
+		const written = await this.fs.writeFile(
+			temporaryPath.value,
+			content,
+			context,
+		);
 		if (!written.ok) return;
 		if (this.fsync) {
 			const flushed = await this.fs.flushFile(temporaryPath.value, context);
@@ -681,12 +885,18 @@ export class JsonlStorage implements Storage {
 				if (
 					previous !== undefined &&
 					(line.value.seq < previous.seq ||
-						(line.value.seq === previous.seq && line.value.ordinal <= previous.ordinal))
+						(line.value.seq === previous.seq &&
+							line.value.ordinal <= previous.ordinal))
 				) {
-					throw new JsonlCorruptionError(`Sidecar records are out of order in ${file}`);
+					throw new JsonlCorruptionError(
+						`Sidecar records are out of order in ${file}`,
+					);
 				}
 				previous = line.value;
-				recordByKey.set(sidecarKey(file, line.value.seq, line.value.ordinal), line);
+				recordByKey.set(
+					sidecarKey(file, line.value.seq, line.value.ordinal),
+					line,
+				);
 			}
 		}
 
@@ -696,7 +906,8 @@ export class JsonlStorage implements Storage {
 		for (const { value: marker } of main.lines) {
 			for (const operation of marker.writes) {
 				if (operation.type === "document.create") {
-					if (isCurrentOnly(operation.record)) currentOnlyDocuments.add(operation.record.id);
+					if (isCurrentOnly(operation.record))
+						currentOnlyDocuments.add(operation.record.id);
 				} else if (operation.type === "document.retire") {
 					retiredDocuments.add(operation.id);
 				} else if (operation.type === "task") {
@@ -713,12 +924,22 @@ export class JsonlStorage implements Storage {
 		const latestBases = new Map<DocumentId, SidecarRecord>();
 		for (const { value: marker } of main.lines) {
 			for (const operation of marker.writes) {
-				if (operation.type !== "document.create" && operation.type !== "document.change")
+				if (
+					operation.type !== "document.create" &&
+					operation.type !== "document.change"
+				)
 					continue;
-				const id = operation.type === "document.create" ? operation.record.id : operation.id;
+				const id =
+					operation.type === "document.create"
+						? operation.record.id
+						: operation.id;
 				if (!currentOnlyDocuments.has(id)) continue;
 				const record = recordByKey.get(
-					sidecarKey(sidecarFileName("doc", id), marker.seq, operation.ordinal),
+					sidecarKey(
+						sidecarFileName("doc", id),
+						marker.seq,
+						operation.ordinal,
+					),
 				)?.value;
 				if (
 					record?.payload.type !== "document" ||
@@ -731,17 +952,23 @@ export class JsonlStorage implements Storage {
 				if (
 					previous === undefined ||
 					record.seq > previous.seq ||
-					(record.seq === previous.seq && record.ordinal > previous.ordinal)
+					(record.seq === previous.seq &&
+						record.ordinal > previous.ordinal)
 				) {
 					latestBases.set(id, record);
 				}
 			}
 		}
 
-		const isBeforeLatestBase = (id: DocumentId, seq: Seq, ordinal: number): boolean => {
+		const isBeforeLatestBase = (
+			id: DocumentId,
+			seq: Seq,
+			ordinal: number,
+		): boolean => {
 			const base = latestBases.get(id);
 			return (
-				base !== undefined && (seq < base.seq || (seq === base.seq && ordinal < base.ordinal))
+				base !== undefined &&
+				(seq < base.seq || (seq === base.seq && ordinal < base.ordinal))
 			);
 		};
 		const terminalTasks = new Set(
@@ -776,17 +1003,24 @@ export class JsonlStorage implements Storage {
 								record.payload.value.id !== operation.id
 							) {
 								throw new JsonlCorruptionError(
-									`Confirmed task sidecar data does not match commit ${marker.seq}`,
+									`Confirmed task sidecar data does not match commit ` +
+										`${marker.seq}`,
 								);
 							}
-							if (!optional) writes.push({ type: "task", value: record.payload.value });
+							if (!optional)
+								writes.push({
+									type: "task",
+									value: record.payload.value,
+								});
 						}
 						break;
 					}
 					case "document.create":
 					case "document.change": {
 						const id =
-							operation.type === "document.create" ? operation.record.id : operation.id;
+							operation.type === "document.create"
+								? operation.record.id
+								: operation.id;
 						const reclaimed =
 							retiredCurrentOnlyDocuments.has(id) ||
 							isBeforeLatestBase(id, marker.seq, operation.ordinal);
@@ -800,9 +1034,13 @@ export class JsonlStorage implements Storage {
 						);
 						let content: DocumentContent | undefined;
 						if (record !== undefined) {
-							if (record.payload.type !== "document" || record.payload.id !== id) {
+							if (
+								record.payload.type !== "document" ||
+								record.payload.id !== id
+							) {
 								throw new JsonlCorruptionError(
-									`Confirmed document sidecar data does not match commit ${marker.seq}`,
+									`Confirmed document sidecar data does not match ` +
+										`commit ${marker.seq}`,
 								);
 							}
 							content = record.payload.content;
@@ -810,7 +1048,8 @@ export class JsonlStorage implements Storage {
 						if (operation.type === "document.create") {
 							if (content !== undefined && content.kind !== "base") {
 								throw new JsonlCorruptionError(
-									`Document creation lacks a confirmed base in commit ${marker.seq}`,
+									`Document creation lacks a confirmed base in ` +
+										`commit ${marker.seq}`,
 								);
 							}
 							writes.push({
@@ -854,16 +1093,29 @@ export class JsonlStorage implements Storage {
 				}
 			}
 			if (unconfirmedAt !== undefined) {
-				const truncated = await fs.truncateFile(parsed.path, unconfirmedAt, context);
-				if (!truncated.ok) throw errorFromFile(`tail truncation of ${file}`, truncated.error);
+				const truncated = await fs.truncateFile(
+					parsed.path,
+					unconfirmedAt,
+					context,
+				);
+				if (!truncated.ok)
+					throw errorFromFile(
+						`tail truncation of ${file}`,
+						truncated.error,
+					);
 			}
 
-			const numericId = Number(file.slice(file.indexOf("-") + 1, -".jsonl".length));
+			const numericId = Number(
+				file.slice(file.indexOf("-") + 1, -".jsonl".length),
+			);
 			const confirmedLines = parsed.lines.filter((line) =>
 				confirmed.has(sidecarKey(file, line.value.seq, line.value.ordinal)),
 			);
 			let retainedLines: readonly ParsedLine<SidecarRecord>[] | undefined;
-			if (file.startsWith("task-") && terminalTasks.has(idFromNumber<TaskId>(numericId))) {
+			if (
+				file.startsWith("task-") &&
+				terminalTasks.has(idFromNumber<TaskId>(numericId))
+			) {
 				retainedLines = [];
 			} else if (file.startsWith("doc-")) {
 				const documentId = idFromNumber<DocumentId>(numericId);
@@ -871,15 +1123,24 @@ export class JsonlStorage implements Storage {
 					retainedLines = [];
 				} else if (latestBases.has(documentId)) {
 					retainedLines = confirmedLines.filter(
-						(line) => !isBeforeLatestBase(documentId, line.value.seq, line.value.ordinal),
+						(line) =>
+							!isBeforeLatestBase(
+								documentId,
+								line.value.seq,
+								line.value.ordinal,
+							),
 					);
 				}
 			}
 			if (
 				retainedLines !== undefined &&
-				(retainedLines.length < confirmedLines.length || retainedLines.length === 0)
+				(retainedLines.length < confirmedLines.length ||
+					retainedLines.length === 0)
 			) {
-				reclamations.set(file, retainedLines.map((line) => jsonLine(line.value)).join(""));
+				reclamations.set(
+					file,
+					retainedLines.map((line) => jsonLine(line.value)).join(""),
+				);
 			}
 		}
 		await this.reclaimSidecars(reclamations, context);
@@ -902,12 +1163,15 @@ export class JsonlStorage implements Storage {
 	): SidecarRecord | undefined {
 		const key = sidecarKey(file, marker.seq, ordinal);
 		if (confirmed.has(key))
-			throw new JsonlCorruptionError(`Sidecar record is confirmed more than once`);
+			throw new JsonlCorruptionError(
+				`Sidecar record is confirmed more than once`,
+			);
 		const line = recordByKey.get(key);
 		if (line === undefined) {
 			if (optional) return undefined;
 			throw new JsonlCorruptionError(
-				`Missing confirmed sidecar record ${file} at sequence ${marker.seq}`,
+				`Missing confirmed sidecar record ${file} at sequence ` +
+					`${marker.seq}`,
 			);
 		}
 		confirmed.add(key);
@@ -915,6 +1179,100 @@ export class JsonlStorage implements Storage {
 	}
 
 	private static async readLines<T>(
+		fs: FileSystem,
+		path: string,
+		name: string,
+		context: Context,
+		parse: (text: string, line: number) => T,
+	): Promise<ParsedFile<T>> {
+		if (fs.readBinaryFileRange) {
+			return JsonlStorage.readRangeLines(fs, path, name, context, parse);
+		}
+
+		return JsonlStorage.readFullLines(fs, path, name, context, parse);
+	}
+
+	private static async readRangeLines<T>(
+		fs: FileSystem,
+		path: string,
+		name: string,
+		context: Context,
+		parse: (text: string, line: number) => T,
+	): Promise<ParsedFile<T>> {
+		const readRange = fs.readBinaryFileRange!.bind(fs);
+		const lines: ParsedLine<T>[] = [];
+		let lineNumber = 1;
+		let offset = 0;
+		let pending = new Uint8Array(0);
+
+		while (true) {
+			const read = await readRange(path, offset, READ_CHUNK_BYTES, context);
+			if (!read.ok) {
+				if (read.error.code === "not_found" && offset === 0)
+					return { path, lines: [] };
+				throw errorFromFile(`read of ${name}`, read.error);
+			}
+			if (read.value.length === 0) break;
+
+			const combined = new Uint8Array(pending.length + read.value.length);
+			combined.set(pending);
+			combined.set(read.value, pending.length);
+			const combinedStart = offset - pending.length;
+			let start = 0;
+
+			for (let end = 0; end < combined.length; end++) {
+				if (combined[end] !== NEWLINE_BYTE) continue;
+
+				let text: string;
+				try {
+					text = textDecoder.decode(combined.subarray(start, end));
+				} catch (error) {
+					throw new JsonlCorruptionError(
+						`Invalid UTF-8 in complete ${name} line ${lineNumber}`,
+						error instanceof Error ? error : undefined,
+					);
+				}
+				lines.push({
+					value: parse(text, lineNumber),
+					start: combinedStart + start,
+				});
+				start = end + 1;
+				lineNumber++;
+			}
+
+			pending = combined.subarray(start);
+			offset += read.value.length;
+		}
+
+		if (pending.length > 0) {
+			const tailStart = offset - pending.length;
+			let valid = false;
+			try {
+				const text = textDecoder.decode(pending);
+				lines.push({ value: parse(text, lineNumber), start: tailStart });
+				valid = true;
+			} catch {
+				// bad data
+			}
+
+			if (valid) {
+				const repaired = await fs.appendFile(path, "\n", context);
+				if (!repaired.ok)
+					throw errorFromFile(`newline repair of ${name}`, repaired.error);
+			} else {
+				const truncated = await fs.truncateFile(path, tailStart, context);
+				if (!truncated.ok)
+					throw errorFromFile(
+						`torn-line truncation of ${name}`,
+						truncated.error,
+					);
+			}
+		}
+
+		return { path, lines };
+	}
+
+	private static async readFullLines<T>(
 		fs: FileSystem,
 		path: string,
 		name: string,
@@ -929,15 +1287,15 @@ export class JsonlStorage implements Storage {
 		const bytes = read.value;
 		let completeSize = bytes.length;
 		let tailStart: number | undefined;
-		if (completeSize > 0 && bytes[completeSize - 1] !== 0x0a) {
-			tailStart = bytes.lastIndexOf(0x0a) + 1;
+		if (completeSize > 0 && bytes[completeSize - 1] !== NEWLINE_BYTE) {
+			tailStart = bytes.lastIndexOf(NEWLINE_BYTE) + 1;
 			completeSize = tailStart;
 		}
 		const lines: ParsedLine<T>[] = [];
 		let start = 0;
 		let lineNumber = 1;
 		for (let end = 0; end < completeSize; end++) {
-			if (bytes[end] !== 0x0a) continue;
+			if (bytes[end] !== NEWLINE_BYTE) continue;
 			let text: string;
 			try {
 				text = textDecoder.decode(bytes.subarray(start, end));
@@ -952,21 +1310,30 @@ export class JsonlStorage implements Storage {
 			lineNumber++;
 		}
 		if (tailStart !== undefined) {
-			// Tail guard
 			let valid = false;
 			try {
 				const text = textDecoder.decode(bytes.subarray(tailStart));
 				lines.push({ value: parse(text, lineNumber), start: tailStart });
 				valid = true;
-			} catch {}
+			} catch {
+				// bad data
+			}
 
 			if (valid) {
 				const repaired = await fs.appendFile(path, "\n", context);
-				if (!repaired.ok) throw errorFromFile(`newline repair of ${name}`, repaired.error);
+				if (!repaired.ok)
+					throw errorFromFile(`newline repair of ${name}`, repaired.error);
 			} else {
-				const truncated = await fs.truncateFile(path, completeSize, context);
+				const truncated = await fs.truncateFile(
+					path,
+					completeSize,
+					context,
+				);
 				if (!truncated.ok)
-					throw errorFromFile(`torn-line truncation of ${name}`, truncated.error);
+					throw errorFromFile(
+						`torn-line truncation of ${name}`,
+						truncated.error,
+					);
 			}
 		}
 		return { path, lines };

@@ -1,4 +1,10 @@
-export type { SqliteDatabase, SqliteExecutor, SqliteValue } from "./database.ts";
+// SQLITE ----------------------------------------------------------------------
+
+export type {
+	SqliteDatabase,
+	SqliteExecutor,
+	SqliteValue,
+} from "./database.ts";
 
 export {
 	applySqliteMigrations,

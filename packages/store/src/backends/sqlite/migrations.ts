@@ -1,11 +1,19 @@
+// MIGRATIONS ------------------------------------------------------------------
+
 import type { SqliteDatabase } from "./database.ts";
+
+// SCHEMA ----------------------------------------------------------------------
 
 export type SqliteMigration = {
 	readonly version: number;
 	readonly statements: readonly string[];
 };
 
+// TYPES -----------------------------------------------------------------------
+
 type SchemaRow = { readonly version: number };
+
+// CONSTANTS -------------------------------------------------------------------
 
 const INITIAL_SCHEMA: readonly string[] = [
 	`CREATE TABLE durable_metadata (
@@ -13,7 +21,8 @@ const INITIAL_SCHEMA: readonly string[] = [
 		next_id TEXT NOT NULL,
 		next_seq INTEGER NOT NULL
 	) STRICT`,
-	`INSERT INTO durable_metadata (singleton, next_id, next_seq) VALUES (1, '2', 1)`,
+	`INSERT INTO durable_metadata (singleton, next_id, next_seq) VALUES (1, ` +
+		`'2', 1)`,
 	`CREATE TABLE record_ids (
 		id INTEGER PRIMARY KEY,
 		record_type TEXT NOT NULL CHECK (
@@ -26,8 +35,10 @@ const INITIAL_SCHEMA: readonly string[] = [
 		owner_task_id INTEGER,
 		record TEXT NOT NULL CHECK (json_valid(record))
 	) STRICT`,
-	"CREATE INDEX conversations_by_owner_conversation ON conversations (owner_conversation_id, id)",
-	"CREATE INDEX conversations_by_owner_task ON conversations (owner_task_id, id)",
+	"CREATE INDEX conversations_by_owner_conversation ON conversations " +
+		"(owner_conversation_id, id)",
+	"CREATE INDEX conversations_by_owner_task ON conversations (owner_task_id, " +
+		"id)",
 	`CREATE TABLE entries (
 		id INTEGER PRIMARY KEY,
 		conversation_id INTEGER NOT NULL,
@@ -36,7 +47,8 @@ const INITIAL_SCHEMA: readonly string[] = [
 		record TEXT NOT NULL CHECK (json_valid(record))
 	) STRICT`,
 	"CREATE INDEX entries_by_conversation ON entries (conversation_id, id DESC)",
-	"CREATE INDEX entry_heads_by_conversation ON entries (conversation_id, id DESC) " +
+	"CREATE INDEX entry_heads_by_conversation ON entries (conversation_id, id " +
+		"DESC) " +
 		"WHERE head IS NOT NULL",
 	`CREATE TABLE tasks (
 		id INTEGER PRIMARY KEY,
@@ -61,8 +73,10 @@ const INITIAL_SCHEMA: readonly string[] = [
 		status TEXT NOT NULL CHECK (status IN ('queued', 'placed', 'done', 'unanswered')),
 		record TEXT NOT NULL CHECK (json_valid(record))
 	) STRICT`,
-	"CREATE INDEX submissions_by_request ON submissions (conversation_id, request_id)",
-	"CREATE INDEX submissions_by_conversation ON submissions (conversation_id, id)",
+	"CREATE INDEX submissions_by_request ON submissions (conversation_id, " +
+		"request_id)",
+	"CREATE INDEX submissions_by_conversation ON submissions (conversation_id, " +
+		"id)",
 	"CREATE INDEX submissions_by_status ON submissions (status, id)",
 	`CREATE TABLE documents (
 		id INTEGER PRIMARY KEY,
@@ -78,7 +92,8 @@ const INITIAL_SCHEMA: readonly string[] = [
 	`CREATE INDEX documents_by_address
 		ON documents (kind, scope_kind, owner_id, family, key_value, created_at DESC, retired_at)`,
 	"CREATE INDEX documents_by_scope ON documents (scope_kind, owner_id, id)",
-	"CREATE INDEX documents_by_scope_kind ON documents (scope_kind, owner_id, kind, id)",
+	"CREATE INDEX documents_by_scope_kind ON documents (scope_kind, owner_id, " +
+		"kind, id)",
 	`CREATE TABLE document_revisions (
 		document_id INTEGER NOT NULL,
 		seq INTEGER NOT NULL,
@@ -87,14 +102,20 @@ const INITIAL_SCHEMA: readonly string[] = [
 		content TEXT NOT NULL CHECK (json_valid(content)),
 		PRIMARY KEY (document_id, seq)
 	) STRICT`,
-	"CREATE INDEX document_revisions_by_kind ON document_revisions (document_id, kind, seq DESC)",
+	"CREATE INDEX document_revisions_by_kind ON document_revisions " +
+		"(document_id, kind, seq DESC)",
 ];
 
 export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = [
 	{ version: 1, statements: INITIAL_SCHEMA },
 ];
 
-export const CURRENT_SQLITE_SCHEMA_VERSION = SQLITE_MIGRATIONS.at(-1)?.version ?? 0;
+// IMPLEMENTATION --------------------------------------------------------------
+
+export const CURRENT_SQLITE_SCHEMA_VERSION =
+	SQLITE_MIGRATIONS.at(-1)?.version ?? 0;
+
+// UPGRADE ---------------------------------------------------------------------
 
 export async function applySqliteMigrations(
 	database: SqliteDatabase,
@@ -112,7 +133,8 @@ export async function applySqliteMigrations(
 			version INTEGER NOT NULL CHECK (version >= 0)
 		) STRICT`);
 		await transaction.run(
-			"INSERT OR IGNORE INTO durable_schema (singleton, version) VALUES (1, 0)",
+			"INSERT OR IGNORE INTO durable_schema (singleton, version) VALUES " +
+				"(1, 0)",
 		);
 
 		const row = await transaction.get<SchemaRow>(

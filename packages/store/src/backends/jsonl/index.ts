@@ -1,3 +1,5 @@
+// JSONL -----------------------------------------------------------------------
+
 export {
 	JsonlCorruptionError,
 	JsonlStorage,
