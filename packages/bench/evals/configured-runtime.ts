@@ -1,3 +1,5 @@
+// CONFIGURED RUNTIME ----------------------------------------------------------
+
 import { join } from "node:path";
 import {
 	type Api,
@@ -8,38 +10,60 @@ import {
 } from "@huranth/gama-ai";
 import { ModelHub } from "@huranth/gama-harness";
 
+// TYPES -----------------------------------------------------------------------
+
 type ModelFields = {
 	id: string;
 	name: string;
 	provider: string;
 	reasoning: boolean;
 	input: Array<"text" | "image">;
-	cost: { input: number; output: number; cacheRead: number; cacheWrite: number };
+	cost: {
+		input: number;
+		output: number;
+		cacheRead: number;
+		cacheWrite: number;
+	};
 	contextWindow: number;
 	maxTokens: number;
 };
+
+// runtime output
 
 export type ProviderRuntimeOutput = {
 	result:
 		| {
 				validRequestReceived: boolean;
 				model: ModelFields;
-				response: { text: string; stopReason: string; inputTokens: number; outputTokens: number };
+				response: {
+					text: string;
+					stopReason: string;
+					inputTokens: number;
+					outputTokens: number;
+				};
 		  }
 		| { error: string };
 };
 
+// model output
+
 export type AddedModelOutput = {
-	result: { model: ModelFields; existingModelsPreserved: boolean } | { error: string };
+	result:
+		| { model: ModelFields; existingModelsPreserved: boolean }
+		| { error: string };
 };
 
-export type ProviderScenario = {
+// provider scenario
+
+type ProviderScenario = {
 	providerId: string;
 	modelId: string;
 	createContext(): Context;
 	options?: ModelsSimpleStreamOptions;
 	validRequestReceived(): boolean;
 };
+
+// model fields
 
 function modelFields(model: Model<Api>): ModelFields {
 	return {
@@ -59,7 +83,11 @@ function modelFields(model: Model<Api>): ModelFields {
 	};
 }
 
-export function loadConfiguredModelRuntime(agentDir: string): Promise<ModelHub> {
+// model runtime
+
+export function loadConfiguredModelRuntime(
+	agentDir: string,
+): Promise<ModelHub> {
 	return ModelHub.create({
 		modelsPath: join(agentDir, "models.json"),
 		authPath: join(agentDir, "auth.json"),
@@ -67,6 +95,8 @@ export function loadConfiguredModelRuntime(agentDir: string): Promise<ModelHub> 
 		allowModelNetwork: false,
 	});
 }
+
+// inspect provider
 
 export async function inspectProvider(
 	runtime: ModelHub,
@@ -77,11 +107,17 @@ export async function inspectProvider(
 	if (configurationError) return { result: { error: configurationError } };
 	const model = runtime.getModel(scenario.providerId, scenario.modelId);
 	if (!model) {
-		const error = `Model ${scenario.providerId}/${scenario.modelId} is unavailable after reload.`;
+		const error =
+			`Model ${scenario.providerId}/${scenario.modelId} is ` +
+			`unavailable after reload.`;
 		return { result: { error } };
 	}
 	try {
-		const response = await runtime.completeSimple(model, scenario.createContext(), scenario.options);
+		const response = await runtime.completeSimple(
+			model,
+			scenario.createContext(),
+			scenario.options,
+		);
 		return {
 			result: {
 				validRequestReceived: scenario.validRequestReceived(),
@@ -95,9 +131,15 @@ export async function inspectProvider(
 			},
 		};
 	} catch (error) {
-		return { result: { error: error instanceof Error ? error.message : String(error) } };
+		return {
+			result: {
+				error: error instanceof Error ? error.message : String(error),
+			},
+		};
 	}
 }
+
+// added model
 
 export async function inspectAddedModel(
 	runtime: ModelHub,
@@ -110,7 +152,13 @@ export async function inspectAddedModel(
 	if (configurationError) return { result: { error: configurationError } };
 	const model = runtime.getModel(providerId, modelId);
 	if (!model) {
-		return { result: { error: `Model ${providerId}/${modelId} is unavailable after reload.` } };
+		return {
+			result: {
+				error:
+					`Model ${providerId}/${modelId} is unavailable after ` +
+					`reload.`,
+			},
+		};
 	}
 	return {
 		result: {

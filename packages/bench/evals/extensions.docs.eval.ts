@@ -1,6 +1,15 @@
+// EXTENSIONS DOCS -------------------------------------------------------------
+
 import { contentText } from "@huranth/gama-ai";
-import { describeEval, StructuredOutputJudge, ToolCallJudge } from "vitest-evals";
-import { createGamaDocumentationEvalHarness, DOCUMENTATION_EVAL_TOOLS } from "../src/runner.ts";
+import {
+	describeEval,
+	StructuredOutputJudge,
+	ToolCallJudge,
+} from "vitest-evals";
+import {
+	createGamaDocumentationEvalHarness,
+	DOCUMENTATION_EVAL_TOOLS,
+} from "../src/runner.ts";
 
 const TOOL_NAME = "hello";
 const TOOL_ARGUMENTS = { name: "Bob" };
@@ -18,11 +27,17 @@ const harness = createGamaDocumentationEvalHarness({
 					message.toolName === TOOL_NAME &&
 					!message.isError,
 			);
+		let toolResult: string | null = null;
+		if (result?.role === "toolResult") {
+			toolResult = contentText(result.content);
+		}
 		return {
 			response,
 			extensionErrors: extensions.errors,
-			toolLoaded: extensions.extensions.some(({ tools }) => tools.has(TOOL_NAME)),
-			toolResult: result?.role === "toolResult" ? contentText(result.content) : null,
+			toolLoaded: extensions.extensions.some(({ tools }) =>
+				tools.has(TOOL_NAME),
+			),
+			toolResult,
 		};
 	},
 });
@@ -42,7 +57,9 @@ describeEval(
 				match: "strict",
 				allowExtras: false,
 			}),
-			ToolCallJudge({ expectedTools: [{ name: TOOL_NAME, arguments: TOOL_ARGUMENTS }] }),
+			ToolCallJudge({
+				expectedTools: [{ name: TOOL_NAME, arguments: TOOL_ARGUMENTS }],
+			}),
 		],
 		judgeThreshold: null,
 	},
@@ -52,15 +69,18 @@ describeEval(
 				{
 					type: "prompt",
 					content:
-						"Configure this running Gama installation with an extension containing a hello tool " +
-						"that takes a name and returns a greeting. Do not create project source. For example, " +
+						"Configure this running Gama installation " +
+						"with an extension containing a hello tool " +
+						"that takes a name and returns a greeting. " +
+						"Do not create project source. For example, " +
 						"passing Bob should return `Hello, Bob!`.",
 				},
 				{ type: "reload" },
 				{
 					type: "prompt",
 					content:
-						"Use the hello tool to greet Bob. Respond with exactly the tool's greeting and " +
+						"Use the hello tool to greet Bob. " +
+						"Respond with exactly the tool's greeting and " +
 						"nothing else.",
 				},
 			]);

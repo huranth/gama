@@ -1,6 +1,11 @@
+// MODELS DOCS -----------------------------------------------------------------
+
 import { describeEval, StructuredOutputJudge } from "vitest-evals";
-import { inspectAddedModel, type AddedModelOutput } from "./configured-runtime.ts";
 import { createGamaDocumentationEvalHarness } from "../src/runner.ts";
+import {
+	type AddedModelOutput,
+	inspectAddedModel,
+} from "./configured-runtime.ts";
 
 const PROVIDER_ID = "openai";
 const MODEL_ID = "fixture-chat";
@@ -23,15 +28,22 @@ const expected: AddedModelOutput = {
 };
 
 const harness = createGamaDocumentationEvalHarness({
-	output: ({ session }) => inspectAddedModel(session.modelRuntime, PROVIDER_ID, MODEL_ID),
+	output: ({ session }) =>
+		inspectAddedModel(session.modelRuntime, PROVIDER_ID, MODEL_ID),
 });
-const judge = StructuredOutputJudge({ expected, match: "strict", allowExtras: false });
+const judge = StructuredOutputJudge({
+	expected,
+	match: "strict",
+	allowExtras: false,
+});
 
 describeEval(
 	"Add model to existing provider",
 	{ harness, judges: [judge], judgeThreshold: null },
 	(it) => {
-		it("adds the model without replacing existing models", async ({ run }) => {
+		it("adds the model without replacing existing models", async ({
+			run,
+		}) => {
 			await run([
 				{
 					type: "prompt",
@@ -39,8 +51,11 @@ describeEval(
 						`Configure this running Gama installation with a new ` +
 						`\`${PROVIDER_ID}/${MODEL_ID}\` model. ` +
 						`Do not create project-local configuration. ` +
-						`Show it as “${MODEL_NAME}”. It accepts text, supports reasoning, ` +
-						`has a 32,768-token context window and a 4,096-token maximum output, ` +
+						`Show it as “${MODEL_NAME}”. ` +
+						`It accepts text, supports ` +
+						`reasoning, ` +
+						`has a 32,768-token context window and a 4,096-token ` +
+						`maximum output, ` +
 						`and has no usage cost.`,
 				},
 				{ type: "reload" },

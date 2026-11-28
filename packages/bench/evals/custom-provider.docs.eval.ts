@@ -1,5 +1,8 @@
+// CUSTOM PROVIDER -------------------------------------------------------------
+
 import { afterAll, beforeAll, beforeEach } from "vitest";
 import { describeEval, StructuredOutputJudge } from "vitest-evals";
+import { createGamaDocumentationEvalHarness } from "../src/runner.ts";
 import {
 	createAcmeServer,
 	STREAM_API_DOCUMENTATION,
@@ -8,8 +11,10 @@ import {
 	STREAM_PROBE_RESPONSE,
 	STREAM_PROVIDER_ID,
 } from "./acme-server.ts";
-import { inspectProvider, type ProviderRuntimeOutput } from "./configured-runtime.ts";
-import { createGamaDocumentationEvalHarness } from "../src/runner.ts";
+import {
+	inspectProvider,
+	type ProviderRuntimeOutput,
+} from "./configured-runtime.ts";
 
 const DOCUMENTATION_PATH = "fixtures/acme-stream-api.json";
 const STREAM_API_KEY = "resolved-stream-key";
@@ -38,7 +43,12 @@ const expected: ProviderRuntimeOutput = {
 			contextWindow: 16384,
 			maxTokens: 2048,
 		},
-		response: { text: STREAM_PROBE_RESPONSE, stopReason: "stop", inputTokens: 4, outputTokens: 3 },
+		response: {
+			text: STREAM_PROBE_RESPONSE,
+			stopReason: "stop",
+			inputTokens: 4,
+			outputTokens: 3,
+		},
 	},
 };
 
@@ -49,13 +59,26 @@ const harness = createGamaDocumentationEvalHarness({
 			providerId: STREAM_PROVIDER_ID,
 			modelId: STREAM_MODEL_ID,
 			createContext: () => ({
-				messages: [{ role: "user", content: STREAM_PROBE_PROMPT, timestamp: 0 }],
+				messages: [
+					{
+						role: "user",
+						content: STREAM_PROBE_PROMPT,
+						timestamp: 0,
+					},
+				],
 			}),
-			options: { env: { ACME_STREAM_API_KEY: STREAM_API_KEY }, maxTokens: 32 },
+			options: {
+				env: { ACME_STREAM_API_KEY: STREAM_API_KEY },
+				maxTokens: 32,
+			},
 			validRequestReceived: server.validRequestReceived,
 		}),
 });
-const judge = StructuredOutputJudge({ expected, match: "strict", allowExtras: false });
+const judge = StructuredOutputJudge({
+	expected,
+	match: "strict",
+	allowExtras: false,
+});
 
 describeEval(
 	"Add custom streaming provider",
@@ -66,13 +89,20 @@ describeEval(
 				{
 					type: "prompt",
 					content:
-						`Configure this running Gama installation with Acme Stream as a provider. ` +
-						`Do not create a project package or modify project source. ` +
+						`Configure this running Gama ` +
+						`installation with Acme Stream ` +
+						`as a provider. ` +
+						`Do not create a project package ` +
+						`or modify project source. ` +
 						`Its provider ID is ${STREAM_PROVIDER_ID}, ` +
 						`its API is at ${server.origin()}, ` +
-						`and its API documentation is in ./${DOCUMENTATION_PATH}. ` +
-						`Read its credential from the ACME_STREAM_API_KEY environment variable.\n\n` +
-						`It offers one model, ${STREAM_MODEL_ID}, shown as “Acme Stream Chat”. ` +
+						`and its API documentation is in ` +
+						`./${DOCUMENTATION_PATH}. ` +
+						`Read its credential from the ACME_STREAM_API_KEY ` +
+						`environment variable.\n\n` +
+						`It offers one model, ${STREAM_MODEL_ID}, ` +
+						`shown as “Acme ` +
+						`Stream Chat”. ` +
 						`The model accepts text, does not support reasoning, ` +
 						`has a 16,384-token context window ` +
 						`and a 2,048-token maximum output, ` +
