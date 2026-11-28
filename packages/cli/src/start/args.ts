@@ -1,9 +1,24 @@
+// ARGS ------------------------------------------------------------------------
+
 import type { ThinkingLevel } from "@huranth/gama-agent-core";
 import chalk from "chalk";
-import { APP_NAME, CONFIG_DIR_NAME, ENV_AGENT_DIR, ENV_SESSION_DIR } from "../config.ts";
-import { reasoningLevelTier, THINKING_LEVEL_OPTIONS } from "../core/defaults.ts";
+import {
+	APP_NAME,
+	BRAND,
+	CONFIG_DIR_NAME,
+	ENV_AGENT_DIR,
+	ENV_SESSION_DIR,
+	PACKAGE_DIR_ENV,
+	SESSION_FILE_EXTENSION,
+} from "../config.ts";
+import {
+	reasoningLevelTier,
+	THINKING_LEVEL_OPTIONS,
+} from "../core/defaults.ts";
 import type { ExtensionFlag } from "../core/ext/types.ts";
 import type { TuiMode } from "../core/settings.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const VALUE_FLAGS = new Set([
 	"--provider",
@@ -29,7 +44,11 @@ const FLAG_PREFIX_LENGTH = 2;
 
 const FLAG_WIDTH = 30;
 
+// TYPES -----------------------------------------------------------------------
+
 export type Mode = "text" | "json" | "rpc";
+
+// args
 
 export interface Args {
 	provider?: string;
@@ -71,28 +90,38 @@ export interface Args {
 	offline?: boolean;
 	tuiMode?: TuiMode;
 	verbose?: boolean;
-	projectTrustOverride?: boolean;
 	messages: string[];
 	fileArgs: string[];
 	unknownFlags: Map<string, boolean | string>;
-	// Swallowed
-	unknownFlagValueArgs: Array<{ name: string; value: string; messageIndex: number }>;
+	unknownFlagValueArgs: Array<{
+		name: string;
+		value: string;
+		messageIndex: number;
+	}>;
 	diagnostics: Array<{ type: "warning" | "error"; message: string }>;
 }
+
+// PARSING ---------------------------------------------------------------------
 
 export function isValidThinkingLevel(level: string): level is ThinkingLevel {
 	return THINKING_LEVEL_OPTIONS.includes(level as ThinkingLevel);
 }
+
+// MATH ------------------------------------------------------------------------
 
 export function normalizeSessionName(value: string): string | undefined {
 	const name = value.trim();
 	return name.length > 0 ? name : undefined;
 }
 
+// PARSE -----------------------------------------------------------------------
+
 export function parseThinkingLevel(value: string): ThinkingLevel | undefined {
 	if (isValidThinkingLevel(value)) return value;
 	return reasoningLevelTier(value);
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 function splitList(value: string): string[] {
 	return value
@@ -101,14 +130,24 @@ function splitList(value: string): string[] {
 		.filter((part) => part.length > 0);
 }
 
-// Undo
-export function restoreBooleanFlagValues(result: Args, booleanFlags: ReadonlySet<string>): void {
-	for (const { name, value, messageIndex } of result.unknownFlagValueArgs.toReversed()) {
+// flag values
+
+export function restoreBooleanFlagValues(
+	result: Args,
+	booleanFlags: ReadonlySet<string>,
+): void {
+	for (const {
+		name,
+		value,
+		messageIndex,
+	} of result.unknownFlagValueArgs.toReversed()) {
 		if (!booleanFlags.has(name)) continue;
 		result.messages.splice(messageIndex, 0, value);
 		result.unknownFlags.set(name, true);
 	}
 }
+
+// RENDER ----------------------------------------------------------------------
 
 export function printHelp(extensionFlags?: ExtensionFlag[]): void {
 	const extensionFlagsText =
@@ -116,8 +155,11 @@ export function printHelp(extensionFlags?: ExtensionFlag[]): void {
 			? `\n${chalk.bold("Extension CLI Flags:")}\n${extensionFlags
 					.map((flag) => {
 						const value = flag.type === "string" ? " <value>" : "";
-						const description = flag.description ?? `Registered by ${flag.extensionPath}`;
-						return `  --${flag.name}${value}`.padEnd(FLAG_WIDTH) + description;
+						const description =
+							flag.description ?? `Registered by ${flag.extensionPath}`;
+						return (
+							`  --${flag.name}${value}`.padEnd(FLAG_WIDTH) + description
+						);
 					})
 					.join("\n")}\n`
 			: "";
@@ -131,7 +173,7 @@ ${chalk.bold("Options:")}
   --provider <name>              Provider to search for --model (requires --model)
   --model <pattern>              Model pattern or ID (supports "provider/id" and optional ` +
 			`":<thinking>")
-  --api-key <key>                API key (defaults to env vars)
+  --api-key <key>                API key (env vars if omitted)
   --system-prompt <text>         System prompt (default: coding assistant prompt)
   --append-system-prompt <text>  Append text or file contents to the system prompt ` +
 			`(can be used multiple times)
@@ -175,14 +217,12 @@ ${chalk.bold("Options:")}
   --list-models [search]         List available models (with optional fuzzy search)
   --verbose                      Force verbose startup (overrides quietStartup setting)
   --tui-mode <mode>              TUI mode: fullscreen (default) or regular
-  --approve, -a                  Trust project-local files for this run
-  --no-approve, -na              Ignore project-local files for this run
-  --offline                      Disable startup network operations (same as GAMA_OFFLINE=1)
+  --offline                      Disable startup network operations (same as ${BRAND.env.offline}=1)
   --                             End option parsing; treat remaining arguments as messages/files
   --help, -h                     Show this help
   --version, -v                  Show version number
 
-Extensions can register additional flags (e.g., --plan from plan-mode extension).` +
+Extensions can register more flags (such as --plan from plan-mode extension)` +
 			`${extensionFlagsText}
 
 ${chalk.bold("Examples:")}
@@ -211,7 +251,8 @@ ${chalk.bold("Examples:")}
   ${APP_NAME} --name "Refactor auth module"
 
   # Use a different configured model
-  ${APP_NAME} --provider my-provider --model my-model "Help me refactor this code"
+  ${APP_NAME} --provider my-provider --model my-model "Help me refactor this " +
+  	"code"
 
   # Use model with provider prefix (no --provider needed)
   ${APP_NAME} --model my-provider/my-model "Help me refactor this code"
@@ -238,15 +279,15 @@ ${chalk.bold("Examples:")}
   ${APP_NAME} --exclude-tools ask_question
 
   # Export a session file to HTML
-  ${APP_NAME} --export ~/${CONFIG_DIR_NAME}/agent/sessions/01a1059e-fc71-75e1-9d49-8804c2edb6b8.gama
-  ${APP_NAME} --export session.gama output.html
+  ${APP_NAME} --export ~/${CONFIG_DIR_NAME}/agent/sessions/01a1059e-fc71-75e1-9d49-8804c2edb6b8${SESSION_FILE_EXTENSION}
+  ${APP_NAME} --export session${SESSION_FILE_EXTENSION} output.html
 
 ${chalk.bold("Environment Variables:")}
   ANTHROPIC_AUTH_TOKEN             - Bearer auth token for Anthropic-protocol endpoints
   ANTHROPIC_API_KEY                - API key for Anthropic-protocol endpoints
   AZURE_OPENAI_API_KEY             - API key for Azure OpenAI endpoints
   AZURE_OPENAI_BASE_URL            - Azure OpenAI/Cognitive Services base URL ` +
-			`(e.g. https://{resource}.openai.azure.com)
+			`(such as https://{resource}.openai.azure.com)
   AZURE_OPENAI_RESOURCE_NAME       - Azure OpenAI resource name (alternative to base URL)
   AZURE_OPENAI_API_VERSION         - Azure OpenAI API version (default: v1)
   AZURE_OPENAI_DEPLOYMENT_NAME_MAP - Azure OpenAI model=deployment map (comma-separated)
@@ -257,14 +298,14 @@ ${chalk.bold("Environment Variables:")}
   AWS_ACCESS_KEY_ID                - AWS access key for Bedrock endpoints
   AWS_SECRET_ACCESS_KEY            - AWS secret key for Bedrock endpoints
   AWS_BEARER_TOKEN_BEDROCK         - Bedrock API key (bearer token)
-  AWS_REGION                       - AWS region for Bedrock endpoints (e.g., us-east-1)
+  AWS_REGION                       - AWS region for Bedrock endpoints (such as us-east-1)
   ${ENV_AGENT_DIR.padEnd(32)} - Config directory (default: ~/${CONFIG_DIR_NAME}/agent)
   ${ENV_SESSION_DIR.padEnd(32)} - Session storage directory (overridden by --session-dir)
-  GAMA_PACKAGE_DIR                   - Override package directory (for Nix/Guix store paths)
-  GAMA_OFFLINE                       - Disable startup network operations when set to 1/true/yes
-  GAMA_TELEMETRY                     - Override install telemetry when set to ` +
+  ${PACKAGE_DIR_ENV.padEnd(32)} - Override package directory (for Nix/Guix store paths)
+  ${BRAND.env.offline.padEnd(32)} - Disable startup network operations when set to 1/true/yes
+  ${BRAND.env.telemetry.padEnd(32)} - Override install telemetry when set to ` +
 			`1/true/yes or 0/false/no
-  GAMA_SHARE_VIEWER_URL              - Base URL for session previews
+  ${BRAND.env.shareViewerUrl.padEnd(32)} - Base URL for session previews
 
 Provider credentials are configured per provider with /model connect (stored in
 ~/${CONFIG_DIR_NAME}/agent/auth.json) or with the "apiKey" field in models.json.
@@ -282,6 +323,8 @@ ${chalk.bold("Built-in Tool Names:")}
 	);
 }
 
+// parse args
+
 export function parseArgs(args: string[]): Args {
 	const result: Args = {
 		messages: [],
@@ -296,9 +339,14 @@ export function parseArgs(args: string[]): Args {
 
 		if (
 			VALUE_FLAGS.has(arg) &&
-			(args[i + 1] === undefined || args[i + 1] === "--" || args[i + 1]?.startsWith("-"))
+			(args[i + 1] === undefined ||
+				args[i + 1] === "--" ||
+				args[i + 1]?.startsWith("-"))
 		) {
-			result.diagnostics.push({ type: "error", message: `Value required: ${arg}` });
+			result.diagnostics.push({
+				type: "error",
+				message: `Value required: ${arg}`,
+			});
 			continue;
 		}
 
@@ -358,10 +406,6 @@ export function parseArgs(args: string[]): Args {
 			result.offline = true;
 		} else if (arg === "--first-run") {
 			result.firstRun = true;
-		} else if (arg === "--approve" || arg === "-a") {
-			result.projectTrustOverride = true;
-		} else if (arg === "--no-approve" || arg === "-na") {
-			result.projectTrustOverride = false;
 		} else if (arg === "--provider" && i + 1 < args.length) {
 			result.provider = args[++i];
 		} else if (arg === "--model" && i + 1 < args.length) {
@@ -410,10 +454,15 @@ export function parseArgs(args: string[]): Args {
 				});
 			}
 		} else if (arg === "--name" || arg === "-n") {
-			if (i + 1 < args.length) {
-				result.name = args[++i];
+			const name = args[i + 1];
+			if (name !== undefined && !name.startsWith("-")) {
+				result.name = name;
+				i++;
 			} else {
-				result.diagnostics.push({ type: "error", message: "Name required" });
+				result.diagnostics.push({
+					type: "error",
+					message: "Name required",
+				});
 			}
 		} else if (arg === "--session" && i + 1 < args.length) {
 			result.session = args[++i];
@@ -429,7 +478,10 @@ export function parseArgs(args: string[]): Args {
 			result.export = args[++i];
 		} else if (arg === "--list-models") {
 			const next = args[i + 1];
-			const hasValue = next !== undefined && !next.startsWith("-") && !next.startsWith("@");
+			const hasValue =
+				next !== undefined &&
+				!next.startsWith("-") &&
+				!next.startsWith("@");
 			if (hasValue) {
 				result.listModels = args[++i];
 			} else {
@@ -443,9 +495,15 @@ export function parseArgs(args: string[]): Args {
 			result.noBuiltinTools = true;
 		} else if ((arg === "--tools" || arg === "-t") && i + 1 < args.length) {
 			result.tools = splitList(args[++i]);
-		} else if ((arg === "--exclude-tools" || arg === "-xt") && i + 1 < args.length) {
+		} else if (
+			(arg === "--exclude-tools" || arg === "-xt") &&
+			i + 1 < args.length
+		) {
 			result.excludeTools = splitList(args[++i]);
-		} else if ((arg === "--extension" || arg === "-e") && i + 1 < args.length) {
+		} else if (
+			(arg === "--extension" || arg === "-e") &&
+			i + 1 < args.length
+		) {
 			result.extensions = result.extensions ?? [];
 			result.extensions.push(args[++i]);
 		} else if (arg === "--no-extensions" || arg === "-ne") {
@@ -483,11 +541,18 @@ export function parseArgs(args: string[]): Args {
 		} else if (arg.startsWith("--")) {
 			const eqIndex = arg.indexOf("=");
 			if (eqIndex !== -1) {
-				result.unknownFlags.set(arg.slice(FLAG_PREFIX_LENGTH, eqIndex), arg.slice(eqIndex + 1));
+				result.unknownFlags.set(
+					arg.slice(FLAG_PREFIX_LENGTH, eqIndex),
+					arg.slice(eqIndex + 1),
+				);
 			} else {
 				const flagName = arg.slice(FLAG_PREFIX_LENGTH);
 				const next = args[i + 1];
-				if (next !== undefined && !next.startsWith("-") && !next.startsWith("@")) {
+				if (
+					next !== undefined &&
+					!next.startsWith("-") &&
+					!next.startsWith("@")
+				) {
 					result.unknownFlags.set(flagName, next);
 					result.unknownFlagValueArgs.push({
 						name: flagName,
@@ -500,7 +565,10 @@ export function parseArgs(args: string[]): Args {
 				}
 			}
 		} else if (arg.startsWith("-") && !arg.startsWith("--")) {
-			result.diagnostics.push({ type: "error", message: `Unknown option: ${arg}` });
+			result.diagnostics.push({
+				type: "error",
+				message: `Unknown option: ${arg}`,
+			});
 		} else if (!arg.startsWith("-")) {
 			result.messages.push(arg);
 		}

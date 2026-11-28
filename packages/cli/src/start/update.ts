@@ -1,3 +1,5 @@
+// UPDATE ----------------------------------------------------------------------
+
 import { spawn } from "cross-spawn";
 import { valid } from "semver";
 import {
@@ -9,7 +11,12 @@ import {
 	VERSION,
 } from "../config.ts";
 import type { LatestGamaRelease } from "../utils/version-check.ts";
-import { getLatestGamaRelease, isNewerPackageVersion } from "../utils/version-check.ts";
+import {
+	getLatestGamaRelease,
+	isNewerPackageVersion,
+} from "../utils/version-check.ts";
+
+// TYPES AND CONSTANTS ---------------------------------------------------------
 
 export interface UpdateCommandOptions {
 	currentVersion?: string;
@@ -19,6 +26,8 @@ export interface UpdateCommandOptions {
 	run?: (command: string, args: string[]) => Promise<number>;
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 export const UPDATE_USAGE = `Usage: ${APP_NAME} update [--check]
 
 Update ${APP_NAME} to the latest published release.
@@ -26,6 +35,8 @@ Update ${APP_NAME} to the latest published release.
 Options:
   --check   Check the update service without installing
   --help    Show this help`;
+
+// HELPERS ---------------------------------------------------------------------
 
 function runStep(command: string, args: string[]): Promise<number> {
 	return new Promise((resolve) => {
@@ -36,9 +47,13 @@ function runStep(command: string, args: string[]): Promise<number> {
 	});
 }
 
+// error suffix
+
 function errorSuffix(error: unknown): string {
 	return error instanceof Error && error.message ? `: ${error.message}` : "";
 }
+
+// default command
 
 function defaultGetCommand(version: string): SelfUpdateCommand | undefined {
 	return getSelfUpdateCommand(PACKAGE_NAME, undefined, {
@@ -47,7 +62,11 @@ function defaultGetCommand(version: string): SelfUpdateCommand | undefined {
 	});
 }
 
-export async function runUpdateCommand(options: UpdateCommandOptions = {}): Promise<number> {
+// API -------------------------------------------------------------------------
+
+export async function runUpdateCommand(
+	options: UpdateCommandOptions = {},
+): Promise<number> {
 	const currentVersion = options.currentVersion ?? VERSION;
 	const fetchLatest = options.fetchLatest ?? getLatestGamaRelease;
 	const getCommand = options.getCommand ?? defaultGetCommand;
@@ -105,6 +124,8 @@ export async function runUpdateCommand(options: UpdateCommandOptions = {}): Prom
 		return 1;
 	}
 
-	console.log(`Updated ${currentVersion} -> ${release.version}. Restart ${APP_NAME}`);
+	console.log(
+		`Updated ${currentVersion} -> ${release.version}. Restart ${APP_NAME}`,
+	);
 	return 0;
 }

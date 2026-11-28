@@ -1,3 +1,5 @@
+// UI --------------------------------------------------------------------------
+
 import {
 	MainScreen,
 	ProcessTerminal,
@@ -7,9 +9,11 @@ import {
 } from "@huranth/gama-tui";
 import { getAgentDir } from "../config.ts";
 import { Keymap } from "../core/hotkeys.ts";
-import { DefaultPackageManager, type ResolvedResource } from "../core/package-manager.ts";
+import {
+	DefaultPackageManager,
+	type ResolvedResource,
+} from "../core/package-manager.ts";
 import { SettingsStore } from "../core/settings.ts";
-import { ExtensionInputComponent } from "../term/parts/extension-input.ts";
 import { ExtensionSelectorComponent } from "../term/parts/extension-selector.ts";
 import {
 	DEFAULT_THEME_NAME,
@@ -25,7 +29,11 @@ import {
 } from "../term/theme/theme.ts";
 import { requestTerminalColors } from "../term/theme/theme-controller.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const FLUSH_MS = 25;
+
+// THEMES AND LIFECYCLE --------------------------------------------------------
 
 function loadThemes(resources: ResolvedResource[]): Theme[] {
 	const themes: Theme[] = [];
@@ -43,17 +51,21 @@ function loadThemes(resources: ResolvedResource[]): Theme[] {
 
 			themes.push(loadedTheme);
 		} catch {
-			// Unreadable
+			// best effort
 		}
 	}
 
 	return themes;
 }
 
-async function loadStartupThemes(settingsManager: SettingsStore): Promise<Theme[]> {
-	const globalSettingsManager = SettingsStore.inMemory(settingsManager.getGlobalSettings(), {
-		projectTrusted: false,
-	});
+// startup themes
+
+async function loadStartupThemes(
+	settingsManager: SettingsStore,
+): Promise<Theme[]> {
+	const globalSettingsManager = SettingsStore.inMemory(
+		settingsManager.getGlobalSettings(),
+	);
 	const packageManager = new DefaultPackageManager({
 		cwd: process.cwd(),
 		agentDir: getAgentDir(),
@@ -64,6 +76,8 @@ async function loadStartupThemes(settingsManager: SettingsStore): Promise<Theme[
 	return loadThemes(resolvedPaths.themes);
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function queryStartupTerminalColors(ui: TUI, onColors: () => void): void {
 	void requestTerminalColors(ui, (colors) => {
 		setTerminalColors(colors);
@@ -73,19 +87,27 @@ function queryStartupTerminalColors(ui: TUI, onColors: () => void): void {
 	});
 }
 
+// startup tui
+
 async function clearStartupTui(ui: TUI): Promise<void> {
 	ui.clear();
 	ui.requestRender();
 	await new Promise((resolve) => setTimeout(resolve, FLUSH_MS));
 }
 
-export async function createStartupTui(settingsManager: SettingsStore): Promise<TUI> {
+// SETUP -----------------------------------------------------------------------
+
+export async function createStartupTui(
+	settingsManager: SettingsStore,
+): Promise<TUI> {
 	setCapabilityOverrides(settingsManager.getTerminalCapabilityOverrides());
 	setRegisteredThemes(await loadStartupThemes(settingsManager));
 	markTerminalColorsPending();
 	initTheme(
-		resolveThemeSetting(settingsManager.getThemeSetting(), getTerminalTheme()) ??
-			DEFAULT_THEME_NAME,
+		resolveThemeSetting(
+			settingsManager.getThemeSetting(),
+			getTerminalTheme(),
+		) ?? DEFAULT_THEME_NAME,
 	);
 	setKeybindings(Keymap.create());
 
@@ -98,13 +120,20 @@ export async function createStartupTui(settingsManager: SettingsStore): Promise<
 	return ui;
 }
 
+// startup tui
+
 export function startStartupTui(ui: TUI, settingsManager: SettingsStore): void {
 	ui.start();
 	const themeSetting = settingsManager.getThemeSetting();
 	queryStartupTerminalColors(ui, () => {
-		setTheme(resolveThemeSetting(themeSetting, getTerminalTheme()) ?? DEFAULT_THEME_NAME);
+		setTheme(
+			resolveThemeSetting(themeSetting, getTerminalTheme()) ??
+				DEFAULT_THEME_NAME,
+		);
 	});
 }
+
+// PROMPTS ---------------------------------------------------------------------
 
 export async function showStartupSelector<T>(
 	settingsManager: SettingsStore,
@@ -125,45 +154,13 @@ export async function showStartupSelector<T>(
 		const selector = new ExtensionSelectorComponent(
 			title,
 			options.map((option) => option.label),
-			(option) => void finish(options.find((entry) => entry.label === option)?.value),
+			(option) =>
+				void finish(options.find((entry) => entry.label === option)?.value),
 			() => void finish(undefined),
 			{ tui: ui },
 		);
 		ui.addChild(selector);
 		ui.setFocus(selector);
-		startStartupTui(ui, settingsManager);
-	});
-}
-
-export async function showStartupInput(
-	settingsManager: SettingsStore,
-	title: string,
-	placeholder?: string,
-): Promise<string | undefined> {
-	const ui = await createStartupTui(settingsManager);
-	return new Promise((resolve) => {
-		let settled = false;
-		const finish = async (result: string | undefined) => {
-			if (settled) return;
-			settled = true;
-			input.dispose();
-			await clearStartupTui(ui);
-			ui.stop();
-			resolve(result);
-		};
-
-		const input = new ExtensionInputComponent(
-			title,
-			placeholder,
-			(value) => void finish(value),
-			() => void finish(undefined),
-			{
-				tui: ui,
-			},
-		);
-
-		ui.addChild(input);
-		ui.setFocus(input);
 		startStartupTui(ui, settingsManager);
 	});
 }

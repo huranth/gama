@@ -1,14 +1,31 @@
+// MODELS ----------------------------------------------------------------------
+
 import { fuzzyFilter } from "@huranth/gama-tui";
 import chalk from "chalk";
 import { formatNoModelsAvailableMessage } from "../core/auth-guidance.ts";
 import type { ModelHub } from "../core/model-run.ts";
 import { formatNotice } from "../core/notices.ts";
 
-const COLUMNS = ["provider", "model", "context", "maxOut", "thinking", "images"] as const;
+// CONSTANTS -------------------------------------------------------------------
+
+const COLUMNS = [
+	"provider",
+	"model",
+	"context",
+	"maxOut",
+	"thinking",
+	"images",
+] as const;
+
+// column
 
 type Column = (typeof COLUMNS)[number];
 
+// row
+
 type Row = Record<Column, string>;
+
+// token count
 
 function formatTokenCount(count: number): string {
 	if (count >= 1_000_000) {
@@ -22,9 +39,13 @@ function formatTokenCount(count: number): string {
 	return count.toString();
 }
 
+// column width
+
 function columnWidth(header: string, values: string[]): number {
 	return Math.max(header.length, ...values.map((value) => value.length));
 }
+
+// list models
 
 export async function listModels(
 	modelRuntime: ModelHub,
@@ -33,7 +54,11 @@ export async function listModels(
 ): Promise<void> {
 	const loadError = modelRuntime.getError();
 	if (loadError) {
-		console.error(chalk.yellow(`Warning: ${formatNotice(`Models failed: ${loadError}`)}`));
+		console.error(
+			chalk.yellow(
+				`Warning: ${formatNotice(`Models failed: ${loadError}`)}`,
+			),
+		);
 	}
 
 	const models = [...(await modelRuntime.getAvailable(undefined, { signal }))];
@@ -45,7 +70,11 @@ export async function listModels(
 
 	let filteredModels = models;
 	if (searchPattern) {
-		filteredModels = fuzzyFilter(models, searchPattern, (m) => `${m.provider} ${m.id}`);
+		filteredModels = fuzzyFilter(
+			models,
+			searchPattern,
+			(m) => `${m.provider} ${m.id}`,
+		);
 	}
 
 	if (filteredModels.length === 0) {

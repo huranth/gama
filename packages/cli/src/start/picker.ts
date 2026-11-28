@@ -1,3 +1,5 @@
+// PICKER ----------------------------------------------------------------------
+
 import { getKeybindings, setKeybindings } from "@huranth/gama-tui";
 import { Keymap } from "../core/hotkeys.ts";
 import type { SessionInfo, SessionListProgress } from "../core/sessions.ts";
@@ -5,10 +7,14 @@ import type { SettingsStore } from "../core/settings.ts";
 import { SessionSelectorComponent } from "../term/parts/session-selector.ts";
 import { createStartupTui, startStartupTui } from "./ui.ts";
 
+// sessions loader
+
 type SessionsLoader = (
 	onProgress?: SessionListProgress,
 	signal?: AbortSignal,
 ) => Promise<SessionInfo[]>;
+
+// select session
 
 export async function selectSession(
 	currentSessionsLoader: SessionsLoader,
@@ -22,7 +28,6 @@ export async function selectSession(
 		setKeybindings(keybindings);
 		let settled = false;
 
-		// Settle once
 		const finish = (path: string | null) => {
 			if (settled) return;
 			settled = true;

@@ -1,5 +1,9 @@
+// MESSAGE ---------------------------------------------------------------------
+
 import type { ImageContent } from "@huranth/gama-ai";
 import type { Args } from "./args.ts";
+
+// message input
 
 export interface InitialMessageInput {
 	parsed: Args;
@@ -8,10 +12,14 @@ export interface InitialMessageInput {
 	stdinContent?: string;
 }
 
+// message result
+
 export interface InitialMessageResult {
 	initialMessage?: string;
 	initialImages?: ImageContent[];
 }
+
+// initial message
 
 export function buildInitialMessage({
 	parsed,
@@ -21,7 +29,6 @@ export function buildInitialMessage({
 }: InitialMessageInput): InitialMessageResult {
 	const parts: string[] = [];
 
-	// Join parts
 	const append = (part: string) => {
 		if (part.length === 0) return;
 		const previous = parts[parts.length - 1];
@@ -44,6 +51,7 @@ export function buildInitialMessage({
 
 	return {
 		initialMessage: parts.length > 0 ? parts.join("") : undefined,
-		initialImages: fileImages && fileImages.length > 0 ? fileImages : undefined,
+		initialImages:
+			fileImages && fileImages.length > 0 ? fileImages : undefined,
 	};
 }
