@@ -1,3 +1,5 @@
+// LEGACY STORE ----------------------------------------------------------------
+
 import {
 	existsSync,
 	mkdirSync,
@@ -19,6 +21,8 @@ afterEach(() => {
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+// dir name
 
 function legacyDirName(cwd: string): string {
 	return `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;

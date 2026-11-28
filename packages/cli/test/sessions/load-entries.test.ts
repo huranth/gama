@@ -1,9 +1,20 @@
+// LOAD ENTRIES ----------------------------------------------------------------
+
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { FileEntry, SessionEntry, SessionMessageEntry } from "../../src/core/sessions.ts";
+import type {
+	FileEntry,
+	SessionEntry,
+	SessionMessageEntry,
+} from "../../src/core/sessions.ts";
 import { SessionStore } from "../../src/core/sessions.ts";
 
-const UUID_V7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+// CONSTANTS -------------------------------------------------------------------
+
+const UUID_V7_RE =
+	/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+// user message
 
 function userMessage(text: string) {
 	return {
@@ -12,6 +23,8 @@ function userMessage(text: string) {
 		timestamp: Date.now(),
 	};
 }
+
+// stored entries
 
 function storedEntries(build: (source: SessionStore) => void): SessionEntry[] {
 	const source = SessionStore.inMemory("/project");
@@ -101,9 +114,15 @@ describe("SessionStore.inMemory with preloaded entries", () => {
 	});
 
 	it("creates a header from the options when the entries carry none", () => {
-		const entries = storedEntries((source) => source.appendMessage(userMessage("hello")));
+		const entries = storedEntries((source) =>
+			source.appendMessage(userMessage("hello")),
+		);
 
-		const session = SessionStore.inMemory("/project", { id: "restored-session" }, entries);
+		const session = SessionStore.inMemory(
+			"/project",
+			{ id: "restored-session" },
+			entries,
+		);
 
 		expect(session.getSessionId()).toBe("restored-session");
 		expect(session.getHeader()!.id).toBe("restored-session");
@@ -111,7 +130,9 @@ describe("SessionStore.inMemory with preloaded entries", () => {
 	});
 
 	it("generates a session id when the options carry none", () => {
-		const entries = storedEntries((source) => source.appendMessage(userMessage("hello")));
+		const entries = storedEntries((source) =>
+			source.appendMessage(userMessage("hello")),
+		);
 
 		const session = SessionStore.inMemory("/project", undefined, entries);
 
@@ -120,7 +141,9 @@ describe("SessionStore.inMemory with preloaded entries", () => {
 	});
 
 	it("stays off the filesystem", () => {
-		const entries = storedEntries((source) => source.appendMessage(userMessage("hello")));
+		const entries = storedEntries((source) =>
+			source.appendMessage(userMessage("hello")),
+		);
 
 		const session = SessionStore.inMemory("/project", undefined, entries);
 		session.appendMessage(userMessage("continued"));
@@ -130,7 +153,11 @@ describe("SessionStore.inMemory with preloaded entries", () => {
 	});
 
 	it("starts an empty session when the entries are empty", () => {
-		const session = SessionStore.inMemory("/project", { id: "empty-session" }, []);
+		const session = SessionStore.inMemory(
+			"/project",
+			{ id: "empty-session" },
+			[],
+		);
 
 		expect(session.getSessionId()).toBe("empty-session");
 		expect(session.getEntries()).toEqual([]);
@@ -138,7 +165,9 @@ describe("SessionStore.inMemory with preloaded entries", () => {
 	});
 
 	it("takes the session identity from a header among the entries", () => {
-		const body = storedEntries((source) => source.appendMessage(userMessage("hello")));
+		const body = storedEntries((source) =>
+			source.appendMessage(userMessage("hello")),
+		);
 		const entries: FileEntry[] = [
 			{
 				type: "session",
@@ -150,7 +179,11 @@ describe("SessionStore.inMemory with preloaded entries", () => {
 			...body,
 		];
 
-		const session = SessionStore.inMemory("/project", { id: "ignored" }, entries);
+		const session = SessionStore.inMemory(
+			"/project",
+			{ id: "ignored" },
+			entries,
+		);
 
 		expect(session.getSessionId()).toBe("stored-session");
 		expect(session.getHeader()!.cwd).toBe("/stored");
@@ -170,7 +203,11 @@ describe("SessionStore.inMemory with preloaded entries", () => {
 				id: "abc12345",
 				parentId: null,
 				timestamp: "2026-01-01T00:00:01Z",
-				message: { role: "hookMessage", content: "from a hook", timestamp: 1 },
+				message: {
+					role: "hookMessage",
+					content: "from a hook",
+					timestamp: 1,
+				},
 			} as unknown as SessionMessageEntry,
 		];
 
@@ -182,20 +219,28 @@ describe("SessionStore.inMemory with preloaded entries", () => {
 		expect(restored.id).toBe("abc12345");
 	});
 
-	it("adopts headerless entries as current-version without migrating them", () => {
-		const entries: SessionEntry[] = [
-			{
-				type: "message",
-				id: "abc12345",
-				parentId: null,
-				timestamp: "2026-01-01T00:00:01Z",
-				message: { role: "hookMessage", content: "from a hook", timestamp: 1 },
-			} as unknown as SessionMessageEntry,
-		];
+	it(
+		"adopts headerless entries as " +
+			"current-version without migrating them",
+		() => {
+			const entries: SessionEntry[] = [
+				{
+					type: "message",
+					id: "abc12345",
+					parentId: null,
+					timestamp: "2026-01-01T00:00:01Z",
+					message: {
+						role: "hookMessage",
+						content: "from a hook",
+						timestamp: 1,
+					},
+				} as unknown as SessionMessageEntry,
+			];
 
-		const session = SessionStore.inMemory("/project", undefined, entries);
-		const restored = session.getEntries()[0] as SessionMessageEntry;
+			const session = SessionStore.inMemory("/project", undefined, entries);
+			const restored = session.getEntries()[0] as SessionMessageEntry;
 
-		expect(restored.message.role).toBe("hookMessage");
-	});
+			expect(restored.message.role).toBe("hookMessage");
+		},
+	);
 });

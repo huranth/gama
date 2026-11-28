@@ -1,3 +1,5 @@
+// BUILD CONTEXT ---------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import {
 	type BranchSummaryEntry,
@@ -11,13 +13,20 @@ import {
 	type ThinkingLevelChangeEntry,
 } from "../../src/core/sessions.ts";
 
+// msg
+
 function msg(
 	id: string,
 	parentId: string | null,
 	role: "user" | "assistant",
 	text: string,
 ): SessionMessageEntry {
-	const base = { type: "message" as const, id, parentId, timestamp: "2025-01-01T00:00:00Z" };
+	const base = {
+		type: "message" as const,
+		id,
+		parentId,
+		timestamp: "2025-01-01T00:00:00Z",
+	};
 	if (role === "user") {
 		return { ...base, message: { role, content: text, timestamp: 1 } };
 	}
@@ -35,13 +44,21 @@ function msg(
 				cacheRead: 0,
 				cacheWrite: 0,
 				totalTokens: 2,
-				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+				cost: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					total: 0,
+				},
 			},
 			stopReason: "stop",
 			timestamp: 1,
 		},
 	};
 }
+
+// compaction
 
 function compaction(
 	id: string,
@@ -60,6 +77,8 @@ function compaction(
 	};
 }
 
+// branch summary
+
 function branchSummary(
 	id: string,
 	parentId: string | null,
@@ -76,14 +95,25 @@ function branchSummary(
 	};
 }
 
+// custom
+
 function custom(
 	id: string,
 	parentId: string | null,
 	customType: string,
 	data?: unknown,
 ): CustomEntry {
-	return { type: "custom", id, parentId, timestamp: "2025-01-01T00:00:00Z", customType, data };
+	return {
+		type: "custom",
+		id,
+		parentId,
+		timestamp: "2025-01-01T00:00:00Z",
+		customType,
+		data,
+	};
 }
+
+// thinking level
 
 function thinkingLevel(
 	id: string,
@@ -98,6 +128,8 @@ function thinkingLevel(
 		thinkingLevel: level,
 	};
 }
+
+// model change
 
 function modelChange(
 	id: string,
@@ -165,7 +197,10 @@ describe("buildSessionContext", () => {
 				msg("2", "1", "assistant", "hi"),
 			];
 			const ctx = buildSessionContext(entries);
-			expect(ctx.model).toEqual({ provider: "anthropic", modelId: "claude-test" });
+			expect(ctx.model).toEqual({
+				provider: "anthropic",
+				modelId: "claude-test",
+			});
 		});
 
 		it("tracks model from model change entry", () => {
@@ -175,7 +210,10 @@ describe("buildSessionContext", () => {
 				msg("3", "2", "assistant", "hi"),
 			];
 			const ctx = buildSessionContext(entries);
-			expect(ctx.model).toEqual({ provider: "anthropic", modelId: "claude-test" });
+			expect(ctx.model).toEqual({
+				provider: "anthropic",
+				modelId: "claude-test",
+			});
 		});
 	});
 
@@ -193,7 +231,9 @@ describe("buildSessionContext", () => {
 			const ctx = buildSessionContext(entries);
 
 			expect(ctx.messages).toHaveLength(5);
-			expect((ctx.messages[0] as any).summary).toContain("Summary of first two turns");
+			expect((ctx.messages[0] as any).summary).toContain(
+				"Summary of first two turns",
+			);
 			expect((ctx.messages[1] as any).content).toBe("second");
 			expect((ctx.messages[2] as any).content[0].text).toBe("response2");
 			expect((ctx.messages[3] as any).content).toBe("third");
@@ -229,32 +269,32 @@ describe("buildSessionContext", () => {
 			expect((ctx.messages[0] as any).summary).toContain("Second summary");
 		});
 
-		it("buildContextEntries returns compaction-aware entries including custom entries", () => {
-			const entries: SessionEntry[] = [
-				msg("1", null, "user", "first"),
-				custom("2", "1", "old-state", { hidden: true }),
-				msg("3", "2", "assistant", "response1"),
-				custom("4", "3", "kept-card", { title: "Kept" }),
-				msg("5", "4", "user", "second"),
-				compaction("6", "5", "Summary", "4"),
-				custom("7", "6", "after-card", { title: "After" }),
-				msg("8", "7", "assistant", "response2"),
-			];
+		it(
+			"buildContextEntries returns compaction-aware entries including " +
+				"custom entries",
+			() => {
+				const entries: SessionEntry[] = [
+					msg("1", null, "user", "first"),
+					custom("2", "1", "old-state", { hidden: true }),
+					msg("3", "2", "assistant", "response1"),
+					custom("4", "3", "kept-card", { title: "Kept" }),
+					msg("5", "4", "user", "second"),
+					compaction("6", "5", "Summary", "4"),
+					custom("7", "6", "after-card", { title: "After" }),
+					msg("8", "7", "assistant", "response2"),
+				];
 
-			expect(buildContextEntries(entries).map((entry) => entry.id)).toEqual([
-				"6",
-				"4",
-				"5",
-				"7",
-				"8",
-			]);
-			const ctx = buildSessionContext(entries);
-			expect(ctx.messages.map((message) => message.role)).toEqual([
-				"compactionSummary",
-				"user",
-				"assistant",
-			]);
-		});
+				expect(
+					buildContextEntries(entries).map((entry) => entry.id),
+				).toEqual(["6", "4", "5", "7", "8"]);
+				const ctx = buildSessionContext(entries);
+				expect(ctx.messages.map((message) => message.role)).toEqual([
+					"compactionSummary",
+					"user",
+					"assistant",
+				]);
+			},
+		);
 
 		it("keeps settings from the full path after compaction", () => {
 			const entries: SessionEntry[] = [
@@ -267,7 +307,10 @@ describe("buildSessionContext", () => {
 
 			const ctx = buildSessionContext(entries);
 			expect(ctx.thinkingLevel).toBe("high");
-			expect(ctx.messages.map((message) => message.role)).toEqual(["compactionSummary", "user"]);
+			expect(ctx.messages.map((message) => message.role)).toEqual([
+				"compactionSummary",
+				"user",
+			]);
 		});
 	});
 
@@ -300,7 +343,9 @@ describe("buildSessionContext", () => {
 			const ctx = buildSessionContext(entries, "5");
 
 			expect(ctx.messages).toHaveLength(4);
-			expect((ctx.messages[2] as any).summary).toContain("Summary of abandoned work");
+			expect((ctx.messages[2] as any).summary).toContain(
+				"Summary of abandoned work",
+			);
 			expect((ctx.messages[3] as any).content).toBe("new direction");
 		});
 
@@ -321,7 +366,9 @@ describe("buildSessionContext", () => {
 
 			const ctxMain = buildSessionContext(entries, "7");
 			expect(ctxMain.messages).toHaveLength(5);
-			expect((ctxMain.messages[0] as any).summary).toContain("Compacted history");
+			expect((ctxMain.messages[0] as any).summary).toContain(
+				"Compacted history",
+			);
 			expect((ctxMain.messages[1] as any).content).toBe("q2");
 			expect((ctxMain.messages[2] as any).content[0].text).toBe("r2");
 			expect((ctxMain.messages[3] as any).content).toBe("q3");
@@ -332,7 +379,9 @@ describe("buildSessionContext", () => {
 			expect((ctxBranch.messages[0] as any).content).toBe("start");
 			expect((ctxBranch.messages[1] as any).content[0].text).toBe("r1");
 			expect((ctxBranch.messages[2] as any).content).toBe("q2");
-			expect((ctxBranch.messages[3] as any).summary).toContain("Tried wrong approach");
+			expect((ctxBranch.messages[3] as any).summary).toContain(
+				"Tried wrong approach",
+			);
 			expect((ctxBranch.messages[4] as any).content).toBe("better approach");
 		});
 	});

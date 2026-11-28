@@ -1,10 +1,15 @@
+// CUSTOM SESSION --------------------------------------------------------------
+
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { SessionStore } from "../../src/core/sessions.ts";
 
-const UUID_V7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+// CONSTANTS -------------------------------------------------------------------
+
+const UUID_V7_RE =
+	/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 describe("SessionStore.newSession with custom id", () => {
 	it("uses the provided id instead of generating one", () => {
@@ -14,7 +19,9 @@ describe("SessionStore.newSession with custom id", () => {
 	});
 
 	it("uses the provided id when creating an in-memory session", () => {
-		const session = SessionStore.inMemory(process.cwd(), { id: "memory-session-id" });
+		const session = SessionStore.inMemory(process.cwd(), {
+			id: "memory-session-id",
+		});
 		expect(session.getSessionId()).toBe("memory-session-id");
 		expect(session.getHeader()!.id).toBe("memory-session-id");
 		expect(session.getSessionFile()).toBeUndefined();
@@ -81,7 +88,9 @@ describe("SessionStore.newSession with custom id", () => {
 
 	it("uses the provided id when creating a persisted session", () => {
 		const tempDir = mkdtempSync(join(tmpdir(), "gama-session-manager-"));
-		const session = SessionStore.create(tempDir, tempDir, { id: "created-session-id" });
+		const session = SessionStore.create(tempDir, tempDir, {
+			id: "created-session-id",
+		});
 
 		expect(session.getSessionId()).toBe("created-session-id");
 		expect(session.getHeader()!.id).toBe("created-session-id");
@@ -135,7 +144,13 @@ describe("SessionStore.newSession with custom id", () => {
 							cacheRead: 0,
 							cacheWrite: 0,
 							totalTokens: 0,
-							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+							cost: {
+								input: 0,
+								output: 0,
+								cacheRead: 0,
+								cacheWrite: 0,
+								total: 0,
+							},
 						},
 						stopReason: "stop",
 						timestamp: Date.now(),
@@ -178,30 +193,35 @@ describe("SessionStore.newSession with custom id", () => {
 		expect(basename(sessionFile)).toBe("forked-session-id.gama");
 	});
 
-	it("refuses to overwrite another cwd's session file with the same id", () => {
-		const dir = mkdtempSync(join(tmpdir(), "gama-session-manager-"));
-		const cwdA = mkdtempSync(join(tmpdir(), "gama-cwd-a-"));
-		const cwdB = mkdtempSync(join(tmpdir(), "gama-cwd-b-"));
-		const first = SessionStore.create(cwdA, dir, { id: "shared-id" });
-		first.appendMessage({ role: "user", content: "from a", timestamp: 1 });
-		const before = readFileSync(first.getSessionFile()!, "utf8");
+	it(
+		"refuses to overwrite another cwd's " + "session file with the same id",
+		() => {
+			const dir = mkdtempSync(join(tmpdir(), "gama-session-manager-"));
+			const cwdA = mkdtempSync(join(tmpdir(), "gama-cwd-a-"));
+			const cwdB = mkdtempSync(join(tmpdir(), "gama-cwd-b-"));
+			const first = SessionStore.create(cwdA, dir, { id: "shared-id" });
+			first.appendMessage({ role: "user", content: "from a", timestamp: 1 });
+			const before = readFileSync(first.getSessionFile()!, "utf8");
 
-		expect(() => SessionStore.create(cwdB, dir, { id: "shared-id" })).toThrow(/Session exists/);
+			expect(() =>
+				SessionStore.create(cwdB, dir, { id: "shared-id" }),
+			).toThrow(/Session exists/);
 
-		const sourcePath = join(dir, "source.jsonl");
-		writeFileSync(
-			sourcePath,
-			`${JSON.stringify({
-				type: "session",
-				version: 3,
-				id: "source-id",
-				timestamp: new Date().toISOString(),
-				cwd: cwdB,
-			})}\n`,
-		);
-		expect(() => SessionStore.forkFrom(sourcePath, cwdB, dir, { id: "shared-id" })).toThrow(
-			/Session exists/,
-		);
-		expect(readFileSync(first.getSessionFile()!, "utf8")).toBe(before);
-	});
+			const sourcePath = join(dir, "source.jsonl");
+			writeFileSync(
+				sourcePath,
+				`${JSON.stringify({
+					type: "session",
+					version: 3,
+					id: "source-id",
+					timestamp: new Date().toISOString(),
+					cwd: cwdB,
+				})}\n`,
+			);
+			expect(() =>
+				SessionStore.forkFrom(sourcePath, cwdB, dir, { id: "shared-id" }),
+			).toThrow(/Session exists/);
+			expect(readFileSync(first.getSessionFile()!, "utf8")).toBe(before);
+		},
+	);
 });

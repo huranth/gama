@@ -1,3 +1,5 @@
+// SAVE ENTRY ------------------------------------------------------------------
+
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +10,11 @@ describe("SessionStore.saveCustomEntry", () => {
 	it("saves custom entries and includes them in tree traversal", () => {
 		const session = SessionStore.inMemory();
 
-		const msgId = session.appendMessage({ role: "user", content: "hello", timestamp: 1 });
+		const msgId = session.appendMessage({
+			role: "user",
+			content: "hello",
+			timestamp: 1,
+		});
 
 		const customId = session.appendCustomEntry("my_data", { foo: "bar" });
 
@@ -24,7 +30,13 @@ describe("SessionStore.saveCustomEntry", () => {
 				cacheRead: 0,
 				cacheWrite: 0,
 				totalTokens: 2,
-				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+				cost: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					total: 0,
+				},
 			},
 			stopReason: "stop",
 			timestamp: 2,
@@ -33,7 +45,9 @@ describe("SessionStore.saveCustomEntry", () => {
 		const entries = session.getEntries();
 		expect(entries).toHaveLength(3);
 
-		const customEntry = entries.find((e) => e.type === "custom") as CustomEntry;
+		const customEntry = entries.find(
+			(e) => e.type === "custom",
+		) as CustomEntry;
 		expect(customEntry).toBeDefined();
 		expect(customEntry.customType).toBe("my_data");
 		expect(customEntry.data).toEqual({ foo: "bar" });
@@ -58,7 +72,11 @@ describe("SessionStore persist failures", () => {
 		rmSync(join(dir, "sessions"), { recursive: true });
 
 		expect(() =>
-			session.appendMessage({ role: "user", content: "hello", timestamp: 1 }),
+			session.appendMessage({
+				role: "user",
+				content: "hello",
+				timestamp: 1,
+			}),
 		).toThrow();
 	});
 });

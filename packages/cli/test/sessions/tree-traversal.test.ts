@@ -1,9 +1,15 @@
+// TREE TRAVERSAL --------------------------------------------------------------
+
 import { existsSync, mkdirSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { describe, expect, it } from "vitest";
 import { type CustomEntry, SessionStore } from "../../src/core/sessions.ts";
-import { assistantMsg, readSessionFileRoles, userMsg } from "../test-helpers.ts";
+import {
+	assistantMsg,
+	readSessionFileRoles,
+	userMsg,
+} from "../test-helpers.ts";
 
 describe("SessionStore append and tree traversal", () => {
 	describe("append operations", () => {
@@ -38,7 +44,9 @@ describe("SessionStore append and tree traversal", () => {
 			const entries = session.getEntries();
 			expect(entries).toHaveLength(3);
 
-			const thinkingEntry = entries.find((e) => e.type === "thinking_level_change");
+			const thinkingEntry = entries.find(
+				(e) => e.type === "thinking_level_change",
+			);
 			expect(thinkingEntry).toBeDefined();
 			expect(thinkingEntry!.id).toBe(thinkingId);
 			expect(thinkingEntry!.parentId).toBe(msgId);
@@ -77,7 +85,13 @@ describe("SessionStore append and tree traversal", () => {
 				cacheRead: 30,
 				cacheWrite: 40,
 				totalTokens: 100,
-				cost: { input: 0.1, output: 0.2, cacheRead: 0.3, cacheWrite: 0.4, total: 1 },
+				cost: {
+					input: 0.1,
+					output: 0.2,
+					cacheRead: 0.3,
+					cacheWrite: 0.4,
+					total: 1,
+				},
 			};
 			const compactionId = session.appendCompaction(
 				"summary",
@@ -108,11 +122,15 @@ describe("SessionStore append and tree traversal", () => {
 			const session = SessionStore.inMemory();
 
 			const msgId = session.appendMessage(userMsg("hello"));
-			const customId = session.appendCustomEntry("my_data", { key: "value" });
+			const customId = session.appendCustomEntry("my_data", {
+				key: "value",
+			});
 			const _msg2Id = session.appendMessage(assistantMsg("response"));
 
 			const entries = session.getEntries();
-			const customEntry = entries.find((e) => e.type === "custom") as CustomEntry;
+			const customEntry = entries.find(
+				(e) => e.type === "custom",
+			) as CustomEntry;
 			expect(customEntry).toBeDefined();
 			expect(customEntry.id).toBe(customId);
 			expect(customEntry.parentId).toBe(msgId);
@@ -300,7 +318,9 @@ describe("SessionStore append and tree traversal", () => {
 			const session = SessionStore.inMemory();
 			session.appendMessage(userMsg("hello"));
 
-			expect(() => session.branch("nonexistent")).toThrow("Entry not found: nonexistent");
+			expect(() => session.branch("nonexistent")).toThrow(
+				"Entry not found: nonexistent",
+			);
 		});
 
 		it("new appends become children of branch point", () => {
@@ -319,49 +339,61 @@ describe("SessionStore append and tree traversal", () => {
 	});
 
 	describe("branchWithSummary", () => {
-		it("inserts branch summary with the source and destination and advances leaf", () => {
-			const session = SessionStore.inMemory();
+		it(
+			"inserts branch summary with the source and destination and advances " +
+				"leaf",
+			() => {
+				const session = SessionStore.inMemory();
 
-			const id1 = session.appendMessage(userMsg("1"));
-			const _id2 = session.appendMessage(assistantMsg("2"));
-			const id3 = session.appendMessage(userMsg("3"));
+				const id1 = session.appendMessage(userMsg("1"));
+				const _id2 = session.appendMessage(assistantMsg("2"));
+				const id3 = session.appendMessage(userMsg("3"));
 
-			const usage = {
-				input: 10,
-				output: 20,
-				cacheRead: 30,
-				cacheWrite: 40,
-				totalTokens: 100,
-				cost: { input: 0.1, output: 0.2, cacheRead: 0.3, cacheWrite: 0.4, total: 1 },
-			};
-			const summaryId = session.branchWithSummary(
-				id1,
-				"Summary of abandoned work",
-				undefined,
-				false,
-				usage,
-			);
+				const usage = {
+					input: 10,
+					output: 20,
+					cacheRead: 30,
+					cacheWrite: 40,
+					totalTokens: 100,
+					cost: {
+						input: 0.1,
+						output: 0.2,
+						cacheRead: 0.3,
+						cacheWrite: 0.4,
+						total: 1,
+					},
+				};
+				const summaryId = session.branchWithSummary(
+					id1,
+					"Summary of abandoned work",
+					undefined,
+					false,
+					usage,
+				);
 
-			expect(session.getLeafId()).toBe(summaryId);
+				expect(session.getLeafId()).toBe(summaryId);
 
-			const entries = session.getEntries();
-			const summaryEntry = entries.find((e) => e.type === "branch_summary");
-			expect(summaryEntry).toBeDefined();
-			expect(summaryEntry?.parentId).toBe(id1);
-			if (summaryEntry?.type === "branch_summary") {
-				expect(summaryEntry.fromId).toBe(id3);
-				expect(summaryEntry.summary).toBe("Summary of abandoned work");
-				expect(summaryEntry.usage).toEqual(usage);
-			}
-		});
+				const entries = session.getEntries();
+				const summaryEntry = entries.find(
+					(e) => e.type === "branch_summary",
+				);
+				expect(summaryEntry).toBeDefined();
+				expect(summaryEntry?.parentId).toBe(id1);
+				if (summaryEntry?.type === "branch_summary") {
+					expect(summaryEntry.fromId).toBe(id3);
+					expect(summaryEntry.summary).toBe("Summary of abandoned work");
+					expect(summaryEntry.usage).toEqual(usage);
+				}
+			},
+		);
 
 		it("throws for non-existent entry", () => {
 			const session = SessionStore.inMemory();
 			session.appendMessage(userMsg("hello"));
 
-			expect(() => session.branchWithSummary("nonexistent", "summary")).toThrow(
-				"Entry not found: nonexistent",
-			);
+			expect(() =>
+				session.branchWithSummary("nonexistent", "summary"),
+			).toThrow("Entry not found: nonexistent");
 		});
 	});
 
@@ -404,7 +436,10 @@ describe("SessionStore append and tree traversal", () => {
 
 			const entry2 = session.getEntry(id2);
 			expect(entry2).toBeDefined();
-			if (entry2?.type === "message" && entry2.message.role === "assistant") {
+			if (
+				entry2?.type === "message" &&
+				entry2.message.role === "assistant"
+			) {
 				expect((entry2.message.content as any)[0].text).toBe("second");
 			}
 		});
@@ -479,38 +514,45 @@ describe("createBranchedSession", () => {
 		expect(entries.map((e) => e.id)).toEqual([id1, id2, id4, id5]);
 	});
 
-	it("does not duplicate entries when forking from before the first user message", () => {
-		const tempDir = join(tmpdir(), `session-fork-dedup-${Date.now()}`);
-		mkdirSync(tempDir, { recursive: true });
+	it(
+		"does not duplicate entries when forking from before the first user " +
+			"message",
+		() => {
+			const tempDir = join(tmpdir(), `session-fork-dedup-${Date.now()}`);
+			mkdirSync(tempDir, { recursive: true });
 
-		try {
-			const session = SessionStore.create(tempDir, tempDir);
-			const modelChangeId = session.appendModelChange("anthropic", "claude-sonnet-4-5");
-			session.appendMessage(userMsg("first question"));
-			session.appendMessage(assistantMsg("first answer"));
+			try {
+				const session = SessionStore.create(tempDir, tempDir);
+				const modelChangeId = session.appendModelChange(
+					"anthropic",
+					"claude-sonnet-4-5",
+				);
+				session.appendMessage(userMsg("first question"));
+				session.appendMessage(assistantMsg("first answer"));
 
-			const newFile = session.createBranchedSession(modelChangeId);
-			expect(newFile).toBeDefined();
+				const newFile = session.createBranchedSession(modelChangeId);
+				expect(newFile).toBeDefined();
 
-			expect(existsSync(newFile!)).toBe(false);
+				expect(existsSync(newFile!)).toBe(false);
 
-			session.appendMessage(userMsg("new question"));
-			expect(existsSync(newFile!)).toBe(true);
+				session.appendMessage(userMsg("new question"));
+				expect(existsSync(newFile!)).toBe(true);
 
-			session.appendCustomEntry("preset-state", { name: "plan" });
-			session.appendMessage(assistantMsg("new answer"));
+				session.appendCustomEntry("preset-state", { name: "plan" });
+				session.appendMessage(assistantMsg("new answer"));
 
-			expect(readSessionFileRoles(newFile!)).toEqual([
-				"session",
-				"model_change",
-				"user",
-				"custom",
-				"assistant",
-			]);
-		} finally {
-			rmSync(tempDir, { recursive: true, force: true });
-		}
-	});
+				expect(readSessionFileRoles(newFile!)).toEqual([
+					"session",
+					"model_change",
+					"user",
+					"custom",
+					"assistant",
+				]);
+			} finally {
+				rmSync(tempDir, { recursive: true, force: true });
+			}
+		},
+	);
 
 	it("preserves tool and summary usage across a file-backed reload", () => {
 		const tempDir = join(tmpdir(), `session-usage-roundtrip-${Date.now()}`);
@@ -526,7 +568,13 @@ describe("createBranchedSession", () => {
 				cacheRead: 30,
 				cacheWrite: 40,
 				totalTokens: 100,
-				cost: { input: 0.1, output: 0.2, cacheRead: 0.3, cacheWrite: 0.4, total: 1 },
+				cost: {
+					input: 0.1,
+					output: 0.2,
+					cacheRead: 0.3,
+					cacheWrite: 0.4,
+					total: 1,
+				},
 			};
 			session.appendMessage({
 				role: "toolResult",
@@ -537,8 +585,21 @@ describe("createBranchedSession", () => {
 				usage,
 				timestamp: Date.now(),
 			});
-			session.appendCompaction("summary", rootId, 100, undefined, false, usage);
-			session.branchWithSummary(rootId, "branch summary", undefined, false, usage);
+			session.appendCompaction(
+				"summary",
+				rootId,
+				100,
+				undefined,
+				false,
+				usage,
+			);
+			session.branchWithSummary(
+				rootId,
+				"branch summary",
+				undefined,
+				false,
+				usage,
+			);
 
 			const file = session.getSessionFile();
 			expect(file).toBeDefined();
@@ -549,7 +610,10 @@ describe("createBranchedSession", () => {
 					expect.objectContaining({ type: "branch_summary", usage }),
 					expect.objectContaining({
 						type: "message",
-						message: expect.objectContaining({ role: "toolResult", usage }),
+						message: expect.objectContaining({
+							role: "toolResult",
+							usage,
+						}),
 					}),
 				]),
 			);
@@ -571,7 +635,11 @@ describe("createBranchedSession", () => {
 			expect(existsSync(newFile!)).toBe(true);
 
 			session.appendMessage(assistantMsg("new answer"));
-			expect(readSessionFileRoles(newFile!)).toEqual(["session", "user", "assistant"]);
+			expect(readSessionFileRoles(newFile!)).toEqual([
+				"session",
+				"user",
+				"assistant",
+			]);
 		} finally {
 			rmSync(tempDir, { recursive: true, force: true });
 		}

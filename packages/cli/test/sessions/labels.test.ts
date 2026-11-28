@@ -1,3 +1,5 @@
+// LABELS ----------------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import { type LabelEntry, SessionStore } from "../../src/core/sessions.ts";
 
@@ -5,7 +7,11 @@ describe("SessionStore labels", () => {
 	it("sets and gets labels", () => {
 		const session = SessionStore.inMemory();
 
-		const msgId = session.appendMessage({ role: "user", content: "hello", timestamp: 1 });
+		const msgId = session.appendMessage({
+			role: "user",
+			content: "hello",
+			timestamp: 1,
+		});
 
 		expect(session.getLabel(msgId)).toBeUndefined();
 
@@ -23,7 +29,11 @@ describe("SessionStore labels", () => {
 	it("clears labels with undefined", () => {
 		const session = SessionStore.inMemory();
 
-		const msgId = session.appendMessage({ role: "user", content: "hello", timestamp: 1 });
+		const msgId = session.appendMessage({
+			role: "user",
+			content: "hello",
+			timestamp: 1,
+		});
 
 		session.appendLabelChange(msgId, "checkpoint");
 		expect(session.getLabel(msgId)).toBe("checkpoint");
@@ -35,7 +45,11 @@ describe("SessionStore labels", () => {
 	it("last label wins", () => {
 		const session = SessionStore.inMemory();
 
-		const msgId = session.appendMessage({ role: "user", content: "hello", timestamp: 1 });
+		const msgId = session.appendMessage({
+			role: "user",
+			content: "hello",
+			timestamp: 1,
+		});
 
 		session.appendLabelChange(msgId, "first");
 		session.appendLabelChange(msgId, "second");
@@ -44,7 +58,9 @@ describe("SessionStore labels", () => {
 		expect(session.getLabel(msgId)).toBe("third");
 
 		const entries = session.getEntries();
-		const lastLabelEntry = entries.find((e) => e.id === lastLabelId) as LabelEntry;
+		const lastLabelEntry = entries.find(
+			(e) => e.id === lastLabelId,
+		) as LabelEntry;
 		const tree = session.getTree();
 		const msgNode = tree.find((n) => n.entry.id === msgId);
 		expect(msgNode?.labelTimestamp).toBe(lastLabelEntry.timestamp);
@@ -53,7 +69,11 @@ describe("SessionStore labels", () => {
 	it("labels are included in tree nodes", () => {
 		const session = SessionStore.inMemory();
 
-		const msg1Id = session.appendMessage({ role: "user", content: "hello", timestamp: 1 });
+		const msg1Id = session.appendMessage({
+			role: "user",
+			content: "hello",
+			timestamp: 1,
+		});
 		const msg2Id = session.appendMessage({
 			role: "assistant",
 			content: [{ type: "text", text: "hi" }],
@@ -66,7 +86,13 @@ describe("SessionStore labels", () => {
 				cacheRead: 0,
 				cacheWrite: 0,
 				totalTokens: 2,
-				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+				cost: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					total: 0,
+				},
 			},
 			stopReason: "stop",
 			timestamp: 2,
@@ -76,8 +102,12 @@ describe("SessionStore labels", () => {
 		const msg2LabelId = session.appendLabelChange(msg2Id, "response");
 
 		const entries = session.getEntries();
-		const msg1LabelEntry = entries.find((e) => e.id === msg1LabelId) as LabelEntry;
-		const msg2LabelEntry = entries.find((e) => e.id === msg2LabelId) as LabelEntry;
+		const msg1LabelEntry = entries.find(
+			(e) => e.id === msg1LabelId,
+		) as LabelEntry;
+		const msg2LabelEntry = entries.find(
+			(e) => e.id === msg2LabelId,
+		) as LabelEntry;
 		const tree = session.getTree();
 
 		const msg1Node = tree.find((n) => n.entry.id === msg1Id);
@@ -92,7 +122,11 @@ describe("SessionStore labels", () => {
 	it("labels are preserved in createBranchedSession", () => {
 		const session = SessionStore.inMemory();
 
-		const msg1Id = session.appendMessage({ role: "user", content: "hello", timestamp: 1 });
+		const msg1Id = session.appendMessage({
+			role: "user",
+			content: "hello",
+			timestamp: 1,
+		});
 		const msg2Id = session.appendMessage({
 			role: "assistant",
 			content: [{ type: "text", text: "hi" }],
@@ -105,7 +139,13 @@ describe("SessionStore labels", () => {
 				cacheRead: 0,
 				cacheWrite: 0,
 				totalTokens: 2,
-				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+				cost: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					total: 0,
+				},
 			},
 			stopReason: "stop",
 			timestamp: 2,
@@ -114,8 +154,12 @@ describe("SessionStore labels", () => {
 		const msg1LabelId = session.appendLabelChange(msg1Id, "important");
 		const msg2LabelId = session.appendLabelChange(msg2Id, "also-important");
 		const originalEntries = session.getEntries();
-		const msg1LabelEntry = originalEntries.find((e) => e.id === msg1LabelId) as LabelEntry;
-		const msg2LabelEntry = originalEntries.find((e) => e.id === msg2LabelId) as LabelEntry;
+		const msg1LabelEntry = originalEntries.find(
+			(e) => e.id === msg1LabelId,
+		) as LabelEntry;
+		const msg2LabelEntry = originalEntries.find(
+			(e) => e.id === msg2LabelId,
+		) as LabelEntry;
 
 		session.createBranchedSession(msg2Id);
 
@@ -123,7 +167,9 @@ describe("SessionStore labels", () => {
 		expect(session.getLabel(msg2Id)).toBe("also-important");
 
 		const entries = session.getEntries();
-		const labelEntries = entries.filter((e) => e.type === "label") as LabelEntry[];
+		const labelEntries = entries.filter(
+			(e) => e.type === "label",
+		) as LabelEntry[];
 		expect(labelEntries).toHaveLength(2);
 
 		const tree = session.getTree();
@@ -136,10 +182,21 @@ describe("SessionStore labels", () => {
 	it("rewires children of removed labels when forking", () => {
 		const session = SessionStore.inMemory();
 
-		const msg1Id = session.appendMessage({ role: "user", content: "hello", timestamp: 1 });
+		const msg1Id = session.appendMessage({
+			role: "user",
+			content: "hello",
+			timestamp: 1,
+		});
 		session.appendLabelChange(msg1Id, "checkpoint");
-		const modelChangeId = session.appendModelChange("anthropic", "claude-test");
-		const msg2Id = session.appendMessage({ role: "user", content: "followup", timestamp: 2 });
+		const modelChangeId = session.appendModelChange(
+			"anthropic",
+			"claude-test",
+		);
+		const msg2Id = session.appendMessage({
+			role: "user",
+			content: "followup",
+			timestamp: 2,
+		});
 
 		session.createBranchedSession(msg2Id);
 
@@ -149,7 +206,11 @@ describe("SessionStore labels", () => {
 	it("labels not on path are not preserved in createBranchedSession", () => {
 		const session = SessionStore.inMemory();
 
-		const msg1Id = session.appendMessage({ role: "user", content: "hello", timestamp: 1 });
+		const msg1Id = session.appendMessage({
+			role: "user",
+			content: "hello",
+			timestamp: 1,
+		});
 		const msg2Id = session.appendMessage({
 			role: "assistant",
 			content: [{ type: "text", text: "hi" }],
@@ -162,12 +223,22 @@ describe("SessionStore labels", () => {
 				cacheRead: 0,
 				cacheWrite: 0,
 				totalTokens: 2,
-				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+				cost: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					total: 0,
+				},
 			},
 			stopReason: "stop",
 			timestamp: 2,
 		});
-		const msg3Id = session.appendMessage({ role: "user", content: "followup", timestamp: 3 });
+		const msg3Id = session.appendMessage({
+			role: "user",
+			content: "followup",
+			timestamp: 3,
+		});
 
 		session.appendLabelChange(msg1Id, "first");
 		session.appendLabelChange(msg2Id, "second");
@@ -183,7 +254,11 @@ describe("SessionStore labels", () => {
 	it("labels are not included in buildSessionContext", () => {
 		const session = SessionStore.inMemory();
 
-		const msgId = session.appendMessage({ role: "user", content: "hello", timestamp: 1 });
+		const msgId = session.appendMessage({
+			role: "user",
+			content: "hello",
+			timestamp: 1,
+		});
 		session.appendLabelChange(msgId, "checkpoint");
 
 		const ctx = session.buildSessionContext();
