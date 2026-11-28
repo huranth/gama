@@ -1,3 +1,5 @@
+// IMAGE -----------------------------------------------------------------------
+
 import { readFileSync } from "fs";
 import { MainScreen } from "../src/main-screen.ts";
 import type { TUI } from "../src/screen.ts";

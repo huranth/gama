@@ -1,3 +1,5 @@
+// EDITOR HISTORY --------------------------------------------------------------
+
 import assert from "node:assert";
 import { afterEach, describe, it } from "node:test";
 import { Keymap, setKeybindings, TUI_KEYBINDINGS } from "../src/keybindings.ts";
@@ -18,7 +20,10 @@ describe("Editor prompt history keybindings", () => {
 				"tui.editor.historyNext": "ctrl+n",
 			}),
 		);
-		const editor = new Editor(new MainScreen(new VirtualTerminal()), defaultEditorTheme);
+		const editor = new Editor(
+			new MainScreen(new VirtualTerminal()),
+			defaultEditorTheme,
+		);
 		editor.addToHistory("older prompt");
 		editor.addToHistory("newer\nmultiline prompt");
 		editor.setText("draft");

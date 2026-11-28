@@ -1,3 +1,5 @@
+// CHAT SIMPLE -----------------------------------------------------------------
+
 import chalk from "chalk";
 import { CombinedAutocompleteProvider } from "../src/autocomplete.ts";
 import { MainScreen } from "../src/main-screen.ts";
@@ -92,9 +94,15 @@ editor.onSubmit = (value: string) => {
 				"Great point!",
 				"Thanks for sharing that.",
 			];
-			const randomResponse = responses[Math.floor(Math.random() * responses.length)];
+			const randomResponse =
+				responses[Math.floor(Math.random() * responses.length)];
 
-			const botMessage = new Markdown(randomResponse, 1, 1, defaultMarkdownTheme);
+			const botMessage = new Markdown(
+				randomResponse,
+				1,
+				1,
+				defaultMarkdownTheme,
+			);
 			children.splice(children.length - 1, 0, botMessage);
 
 			isResponding = false;

@@ -1,3 +1,5 @@
+// EDITOR ----------------------------------------------------------------------
+
 import assert from "node:assert";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,9 +18,13 @@ import { Editor, wordWrapLine } from "../src/view/editor.ts";
 import { defaultEditorTheme } from "./test-themes.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
 
+// test tui
+
 function createTestTUI(cols = 80, rows = 24): TUI {
 	return new MainScreen(new VirtualTerminal(cols, rows));
 }
+
+// apply completion
 
 function applyCompletion(
 	lines: string[],
@@ -39,6 +45,8 @@ function applyCompletion(
 	};
 }
 
+// flush autocomplete
+
 async function flushAutocomplete(): Promise<void> {
 	await Promise.resolve();
 	await new Promise((resolve) => setImmediate(resolve));
@@ -54,16 +62,20 @@ describe("Editor component", () => {
 			assert.strictEqual(editor.getText(), "");
 		});
 
-		it("shows most recent history entry on Up arrow when editor is empty", () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
+		it(
+			"shows most recent history entry " +
+				"on Up arrow when editor is empty",
+			() => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
 
-			editor.addToHistory("first prompt");
-			editor.addToHistory("second prompt");
+				editor.addToHistory("first prompt");
+				editor.addToHistory("second prompt");
 
-			editor.handleInput("\x1b[A");
+				editor.handleInput("\x1b[A");
 
-			assert.strictEqual(editor.getText(), "second prompt");
-		});
+				assert.strictEqual(editor.getText(), "second prompt");
+			},
+		);
 
 		it("cycles through history entries on repeated Up arrow", () => {
 			const editor = new Editor(createTestTUI(), defaultEditorTheme);
@@ -85,25 +97,28 @@ describe("Editor component", () => {
 			assert.strictEqual(editor.getText(), "first");
 		});
 
-		it("jumps to start before entering history from a non-empty draft", () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
+		it(
+			"jumps to start before entering " + "history from a non-empty draft",
+			() => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
 
-			editor.addToHistory("prompt");
-			editor.setText("draft");
-			editor.handleInput("\x1b[D");
-			editor.handleInput("\x1b[D");
+				editor.addToHistory("prompt");
+				editor.setText("draft");
+				editor.handleInput("\x1b[D");
+				editor.handleInput("\x1b[D");
 
-			editor.handleInput("\x1b[A");
-			assert.strictEqual(editor.getText(), "draft");
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 0 });
+				editor.handleInput("\x1b[A");
+				assert.strictEqual(editor.getText(), "draft");
+				assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 0 });
 
-			editor.handleInput("\x1b[A");
-			assert.strictEqual(editor.getText(), "prompt");
+				editor.handleInput("\x1b[A");
+				assert.strictEqual(editor.getText(), "prompt");
 
-			editor.handleInput("\x1b[B");
-			assert.strictEqual(editor.getText(), "draft");
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 0 });
-		});
+				editor.handleInput("\x1b[B");
+				assert.strictEqual(editor.getText(), "draft");
+				assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 0 });
+			},
+		);
 
 		it("navigates forward through history with Down arrow", () => {
 			const editor = new Editor(createTestTUI(), defaultEditorTheme);
@@ -197,18 +212,21 @@ describe("Editor component", () => {
 			assert.strictEqual(editor.getText(), "first");
 		});
 
-		it("uses cursor movement instead of history when editor has content", () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
+		it(
+			"uses cursor movement instead of " + "history when editor has content",
+			() => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
 
-			editor.addToHistory("history item");
-			editor.setText("line1\nline2");
+				editor.addToHistory("history item");
+				editor.setText("line1\nline2");
 
-			editor.handleInput("\x1b[A");
+				editor.handleInput("\x1b[A");
 
-			editor.handleInput("X");
+				editor.handleInput("X");
 
-			assert.strictEqual(editor.getText(), "line1X\nline2");
-		});
+				assert.strictEqual(editor.getText(), "line1X\nline2");
+			},
+		);
 
 		it("limits history to 100 entries", () => {
 			const editor = new Editor(createTestTUI(), defaultEditorTheme);
@@ -261,22 +279,26 @@ describe("Editor component", () => {
 			assert.strictEqual(editor.getText(), "newer entry");
 		});
 
-		it("allows opposite-direction cursor movement within multi-line history entry", () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
+		it(
+			"allows opposite-direction cursor movement within multi-line history " +
+				"entry",
+			() => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
 
-			editor.addToHistory("line1\nline2\nline3");
+				editor.addToHistory("line1\nline2\nline3");
 
-			editor.handleInput("\x1b[A");
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 0 });
+				editor.handleInput("\x1b[A");
+				assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 0 });
 
-			editor.handleInput("\x1b[B");
-			assert.strictEqual(editor.getText(), "line1\nline2\nline3");
-			assert.deepStrictEqual(editor.getCursor(), { line: 1, col: 0 });
+				editor.handleInput("\x1b[B");
+				assert.strictEqual(editor.getText(), "line1\nline2\nline3");
+				assert.deepStrictEqual(editor.getCursor(), { line: 1, col: 0 });
 
-			editor.handleInput("\x1b[A");
-			assert.strictEqual(editor.getText(), "line1\nline2\nline3");
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 0 });
-		});
+				editor.handleInput("\x1b[A");
+				assert.strictEqual(editor.getText(), "line1\nline2\nline3");
+				assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 0 });
+			},
+		);
 	});
 
 	describe("public state accessors", () => {
@@ -334,20 +356,24 @@ describe("Editor component", () => {
 			assert.strictEqual(editor.getText(), "\\x");
 		});
 
-		it("does not trigger newline when backslash is not immediately before cursor", () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
-			let submitted = false;
+		it(
+			"does not trigger newline when backslash is not immediately before " +
+				"cursor",
+			() => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
+				let submitted = false;
 
-			editor.onSubmit = () => {
-				submitted = true;
-			};
+				editor.onSubmit = () => {
+					submitted = true;
+				};
 
-			editor.handleInput("\\");
-			editor.handleInput("x");
-			editor.handleInput("\r");
+				editor.handleInput("\\");
+				editor.handleInput("x");
+				editor.handleInput("\r");
 
-			assert.strictEqual(submitted, true);
-		});
+				assert.strictEqual(submitted, true);
+			},
+		);
 
 		it("only removes one backslash when multiple are present", () => {
 			const editor = new Editor(createTestTUI(), defaultEditorTheme);
@@ -408,18 +434,22 @@ describe("Editor component", () => {
 			assert.strictEqual(text, "Hello äöü 😀");
 		});
 
-		it("deletes single-code-unit unicode characters (umlauts) with Backspace", () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
+		it(
+			"deletes single-code-unit unicode characters (umlauts) with " +
+				"Backspace",
+			() => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
 
-			editor.handleInput("ä");
-			editor.handleInput("ö");
-			editor.handleInput("ü");
+				editor.handleInput("ä");
+				editor.handleInput("ö");
+				editor.handleInput("ü");
 
-			editor.handleInput("\x7f");
+				editor.handleInput("\x7f");
 
-			const text = editor.getText();
-			assert.strictEqual(text, "äö");
-		});
+				const text = editor.getText();
+				assert.strictEqual(text, "äö");
+			},
+		);
 
 		it("deletes multi-code-unit emojis with single Backspace", () => {
 			const editor = new Editor(createTestTUI(), defaultEditorTheme);
@@ -433,38 +463,46 @@ describe("Editor component", () => {
 			assert.strictEqual(text, "😀");
 		});
 
-		it("inserts characters at the correct position after cursor movement over umlauts", () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
+		it(
+			"inserts characters at the correct position after cursor movement " +
+				"over umlauts",
+			() => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
 
-			editor.handleInput("ä");
-			editor.handleInput("ö");
-			editor.handleInput("ü");
+				editor.handleInput("ä");
+				editor.handleInput("ö");
+				editor.handleInput("ü");
 
-			editor.handleInput("\x1b[D");
-			editor.handleInput("\x1b[D");
+				editor.handleInput("\x1b[D");
+				editor.handleInput("\x1b[D");
 
-			editor.handleInput("x");
+				editor.handleInput("x");
 
-			const text = editor.getText();
-			assert.strictEqual(text, "äxöü");
-		});
+				const text = editor.getText();
+				assert.strictEqual(text, "äxöü");
+			},
+		);
 
-		it("moves cursor across multi-code-unit emojis with single arrow key", () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
+		it(
+			"moves cursor across multi-code-unit " +
+				"emojis with single arrow key",
+			() => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
 
-			editor.handleInput("😀");
-			editor.handleInput("👍");
-			editor.handleInput("🎉");
+				editor.handleInput("😀");
+				editor.handleInput("👍");
+				editor.handleInput("🎉");
 
-			editor.handleInput("\x1b[D");
+				editor.handleInput("\x1b[D");
 
-			editor.handleInput("\x1b[D");
+				editor.handleInput("\x1b[D");
 
-			editor.handleInput("x");
+				editor.handleInput("x");
 
-			const text = editor.getText();
-			assert.strictEqual(text, "😀x👍🎉");
-		});
+				const text = editor.getText();
+				assert.strictEqual(text, "😀x👍🎉");
+			},
+		);
 
 		it("preserves umlauts across line breaks", () => {
 			const editor = new Editor(createTestTUI(), defaultEditorTheme);
@@ -481,26 +519,34 @@ describe("Editor component", () => {
 			assert.strictEqual(text, "äöü\nÄÖÜ");
 		});
 
-		it("replaces the entire document with unicode text via setText (paste simulation)", () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
+		it(
+			"replaces the entire document with unicode text via setText (paste " +
+				"simulation)",
+			() => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
 
-			editor.setText("Hällö Wörld! 😀 äöüÄÖÜß");
+				editor.setText("Hällö Wörld! 😀 äöüÄÖÜß");
 
-			const text = editor.getText();
-			assert.strictEqual(text, "Hällö Wörld! 😀 äöüÄÖÜß");
-		});
+				const text = editor.getText();
+				assert.strictEqual(text, "Hällö Wörld! 😀 äöüÄÖÜß");
+			},
+		);
 
-		it("moves cursor to document start on Ctrl+A and inserts at the beginning", () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
+		it(
+			"moves cursor to document start on Ctrl+A and inserts at the " +
+				"beginning",
+			() => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
 
-			editor.handleInput("a");
-			editor.handleInput("b");
-			editor.handleInput("\x01");
-			editor.handleInput("x");
+				editor.handleInput("a");
+				editor.handleInput("b");
+				editor.handleInput("\x01");
+				editor.handleInput("x");
 
-			const text = editor.getText();
-			assert.strictEqual(text, "xab");
-		});
+				const text = editor.getText();
+				assert.strictEqual(text, "xab");
+			},
+		);
 
 		it("deletes words correctly with Ctrl+W and Alt+Backspace", () => {
 			const editor = new Editor(createTestTUI(), defaultEditorTheme);
@@ -654,7 +700,11 @@ describe("Editor component", () => {
 		it("centers scroll indicators on wide borders", () => {
 			const width = 40;
 			const editor = new Editor(createTestTUI(width), defaultEditorTheme);
-			editor.setText(Array.from({ length: 20 }, (_, index) => `line ${index}`).join("\n"));
+			editor.setText(
+				Array.from({ length: 20 }, (_, index) => `line ${index}`).join(
+					"\n",
+				),
+			);
 
 			editor.render(width);
 			for (let index = 0; index < 10; index++) {
@@ -672,33 +722,50 @@ describe("Editor component", () => {
 			);
 		});
 
-		it("keeps truncated scroll indicators within width and preserves their color (issue #6962)", () => {
-			const width = 10;
-			const borderColor = (text: string) => `\x1b[35m${text}\x1b[39m`;
-			const editor = new Editor(createTestTUI(width), { ...defaultEditorTheme, borderColor });
-			editor.setText(Array.from({ length: 20 }, (_, index) => `line ${index}`).join("\n"));
-
-			editor.render(width);
-			for (let index = 0; index < 10; index++) {
-				editor.handleInput("\x1b[A");
-			}
-
-			const lines = editor.render(width);
-			const topBorder = lines[0]!;
-			const bottomBorder = lines.at(-1)!;
-
-			assert.match(stripVTControlCharacters(topBorder), /^─── up/);
-			assert.match(stripVTControlCharacters(bottomBorder), /^─── dow/);
-			assert.strictEqual(topBorder, borderColor(stripVTControlCharacters(topBorder)));
-			assert.strictEqual(bottomBorder, borderColor(stripVTControlCharacters(bottomBorder)));
-			for (const line of lines) {
-				assert.strictEqual(
-					visibleWidth(line),
-					width,
-					`line exceeds width ${width}: ${JSON.stringify(line)}`,
+		it(
+			"keeps truncated scroll indicators within width and preserves their " +
+				"color (issue #6962)",
+			() => {
+				const width = 10;
+				const borderColor = (text: string) => `\x1b[35m${text}\x1b[39m`;
+				const editor = new Editor(createTestTUI(width), {
+					...defaultEditorTheme,
+					borderColor,
+				});
+				editor.setText(
+					Array.from({ length: 20 }, (_, index) => `line ${index}`).join(
+						"\n",
+					),
 				);
-			}
-		});
+
+				editor.render(width);
+				for (let index = 0; index < 10; index++) {
+					editor.handleInput("\x1b[A");
+				}
+
+				const lines = editor.render(width);
+				const topBorder = lines[0]!;
+				const bottomBorder = lines.at(-1)!;
+
+				assert.match(stripVTControlCharacters(topBorder), /^─── up/);
+				assert.match(stripVTControlCharacters(bottomBorder), /^─── dow/);
+				assert.strictEqual(
+					topBorder,
+					borderColor(stripVTControlCharacters(topBorder)),
+				);
+				assert.strictEqual(
+					bottomBorder,
+					borderColor(stripVTControlCharacters(bottomBorder)),
+				);
+				for (const line of lines) {
+					assert.strictEqual(
+						visibleWidth(line),
+						width,
+						`line exceeds width ${width}: ${JSON.stringify(line)}`,
+					);
+				}
+			},
+		);
 	});
 
 	describe("Grapheme-aware text wrapping", () => {
@@ -736,21 +803,24 @@ describe("Editor component", () => {
 			}
 		});
 
-		it("renders isolated Thai and Lao AM clusters without width drift", () => {
-			for (const text of ["ำabc", "ຳabc"]) {
-				const editor = new Editor(createTestTUI(), defaultEditorTheme);
-				const width = 8;
-				editor.setText(text);
+		it(
+			"renders isolated Thai and Lao " + "AM clusters without width drift",
+			() => {
+				for (const text of ["ำabc", "ຳabc"]) {
+					const editor = new Editor(createTestTUI(), defaultEditorTheme);
+					const width = 8;
+					editor.setText(text);
 
-				for (const line of editor.render(width)) {
-					assert.strictEqual(
-						visibleWidth(line),
-						width,
-						`line width drift for ${JSON.stringify(text)}: ${line}`,
-					);
+					for (const line of editor.render(width)) {
+						assert.strictEqual(
+							visibleWidth(line),
+							width,
+							`line width drift for ${JSON.stringify(text)}: ${line}`,
+						);
+					}
 				}
-			}
-		});
+			},
+		);
 
 		it("wraps CJK characters correctly (each is 2 columns wide)", () => {
 			const editor = new Editor(createTestTUI(), defaultEditorTheme);
@@ -768,7 +838,9 @@ describe("Editor component", () => {
 				);
 			}
 
-			const contentLines = lines.slice(1, -1).map((l) => stripVTControlCharacters(l).trim());
+			const contentLines = lines
+				.slice(1, -1)
+				.map((l) => stripVTControlCharacters(l).trim());
 			assert.strictEqual(contentLines.length, 2);
 			assert.strictEqual(contentLines[0], "日本語テス");
 			assert.strictEqual(contentLines[1], "ト");
@@ -796,7 +868,10 @@ describe("Editor component", () => {
 			const lines = editor.render(width);
 
 			const contentLine = lines[1]!;
-			assert.ok(contentLine.includes("\x1b[7m"), "Should have reverse video cursor");
+			assert.ok(
+				contentLine.includes("\x1b[7m"),
+				"Should have reverse video cursor",
+			);
 
 			assert.strictEqual(visibleWidth(contentLine), width);
 		});
@@ -810,23 +885,57 @@ describe("Editor component", () => {
 
 			for (let i = 1; i < lines.length - 1; i++) {
 				const lineWidth = visibleWidth(lines[i]!);
-				assert.ok(lineWidth <= width, `Line ${i} has width ${lineWidth}, exceeds max ${width}`);
+				assert.ok(
+					lineWidth <= width,
+					`Line ${i} has width ${lineWidth}, exceeds max ${width}`,
+				);
+			}
+		});
+
+		it("does not exceed width for wide characters at narrow widths", () => {
+			for (const width of [3, 4, 5]) {
+				for (const paddingX of [0, 1, 2]) {
+					const editor = new Editor(
+						createTestTUI(width + paddingX),
+						defaultEditorTheme,
+						{
+							paddingX,
+						},
+					);
+					editor.setText("日");
+
+					for (const line of editor.render(width + paddingX)) {
+						assert.ok(
+							visibleWidth(line) <= width + paddingX,
+							`width ${width} padding ${paddingX} produced ` +
+								`${visibleWidth(line)}`,
+						);
+					}
+				}
 			}
 		});
 
 		it("shows cursor at end of line before wrap, wraps on next char", () => {
 			const width = 10;
 			for (const paddingX of [0, 1]) {
-				const editor = new Editor(createTestTUI(width + paddingX), defaultEditorTheme, {
-					paddingX,
-				});
+				const editor = new Editor(
+					createTestTUI(width + paddingX),
+					defaultEditorTheme,
+					{
+						paddingX,
+					},
+				);
 
 				for (const ch of "aaaaaaaaa") {
 					editor.handleInput(ch);
 				}
 				let lines = editor.render(width + paddingX);
 				let contentLines = lines.slice(1, -1);
-				assert.strictEqual(contentLines.length, 1, "Should be 1 content line before wrap");
+				assert.strictEqual(
+					contentLines.length,
+					1,
+					"Should be 1 content line before wrap",
+				);
 				assert.ok(
 					contentLines[0]!.endsWith("\x1b[7m \x1b[0m"),
 					"Cursor should be at end of line",
@@ -835,7 +944,11 @@ describe("Editor component", () => {
 				editor.handleInput("a");
 				lines = editor.render(width + paddingX);
 				contentLines = lines.slice(1, -1);
-				assert.strictEqual(contentLines.length, 2, "Should wrap to 2 content lines");
+				assert.strictEqual(
+					contentLines.length,
+					2,
+					"Should wrap to 2 content lines",
+				);
 			}
 		});
 	});
@@ -845,10 +958,14 @@ describe("Editor component", () => {
 			const editor = new Editor(createTestTUI(), defaultEditorTheme);
 			const width = 40;
 
-			editor.setText("Hello world this is a test of word wrapping functionality");
+			editor.setText(
+				"Hello world this is a test of word wrapping functionality",
+			);
 			const lines = editor.render(width);
 
-			const contentLines = lines.slice(1, -1).map((l) => stripVTControlCharacters(l).trim());
+			const contentLines = lines
+				.slice(1, -1)
+				.map((l) => stripVTControlCharacters(l).trim());
 
 			assert.ok(
 				!contentLines[0]!.endsWith("-"),
@@ -889,7 +1006,9 @@ describe("Editor component", () => {
 			const editor = new Editor(createTestTUI(), defaultEditorTheme);
 			const width = 30;
 
-			editor.setText("Check https://example.com/very/long/path/that/exceeds/width here");
+			editor.setText(
+				"Check https://example.com/very/long/path/that/exceeds/width here",
+			);
 			const lines = editor.render(width);
 
 			for (let i = 1; i < lines.length - 1; i++) {
@@ -910,7 +1029,10 @@ describe("Editor component", () => {
 			const lines = editor.render(width);
 
 			const contentLine = stripVTControlCharacters(lines[1]!).trim();
-			assert.ok(contentLine.includes("Word1   Word2"), "Multiple spaces should be preserved");
+			assert.ok(
+				contentLine.includes("Word1   Word2"),
+				"Multiple spaces should be preserved",
+			);
 		});
 
 		it("handles empty string", () => {
@@ -932,16 +1054,22 @@ describe("Editor component", () => {
 
 			assert.strictEqual(lines.length, 3);
 			const contentLine = stripVTControlCharacters(lines[1]!);
-			assert.ok(contentLine.includes("1234567890"), "Content should contain the word");
+			assert.ok(
+				contentLine.includes("1234567890"),
+				"Content should contain the word",
+			);
 		});
 
-		it("wraps word to next line when it ends exactly at terminal width", () => {
-			const chunks = wordWrapLine("hello world test", 11);
+		it(
+			"wraps word to next line when it " + "ends exactly at terminal width",
+			() => {
+				const chunks = wordWrapLine("hello world test", 11);
 
-			assert.strictEqual(chunks.length, 2);
-			assert.strictEqual(chunks[0]!.text, "hello ");
-			assert.strictEqual(chunks[1]!.text, "world test");
-		});
+				assert.strictEqual(chunks.length, 2);
+				assert.strictEqual(chunks[0]!.text, "hello ");
+				assert.strictEqual(chunks[1]!.text, "world test");
+			},
+		);
 
 		it("keeps whitespace at terminal width boundary on same line", () => {
 			const chunks = wordWrapLine("hello world test", 12);
@@ -951,40 +1079,68 @@ describe("Editor component", () => {
 			assert.strictEqual(chunks[1]!.text, "test");
 		});
 
-		it("handles unbreakable word filling width exactly followed by space", () => {
-			const chunks = wordWrapLine("aaaaaaaaaaaa aaaa", 12);
+		it(
+			"handles unbreakable word filling " +
+				"width exactly followed by space",
+			() => {
+				const chunks = wordWrapLine("aaaaaaaaaaaa aaaa", 12);
 
-			assert.strictEqual(chunks.length, 2);
-			assert.strictEqual(chunks[0]!.text, "aaaaaaaaaaaa");
-			assert.strictEqual(chunks[1]!.text, " aaaa");
-		});
+				assert.strictEqual(chunks.length, 2);
+				assert.strictEqual(chunks[0]!.text, "aaaaaaaaaaaa");
+				assert.strictEqual(chunks[1]!.text, " aaaa");
+			},
+		);
 
-		it("wraps word to next line when it fits width but not remaining space", () => {
-			const chunks = wordWrapLine("      aaaaaaaaaaaa", 12);
+		it(
+			"wraps word to next line when it " +
+				"fits width but not remaining space",
+			() => {
+				const chunks = wordWrapLine("      aaaaaaaaaaaa", 12);
 
-			assert.strictEqual(chunks.length, 2);
-			assert.strictEqual(chunks[0]!.text, "      ");
-			assert.strictEqual(chunks[1]!.text, "aaaaaaaaaaaa");
-		});
+				assert.strictEqual(chunks.length, 2);
+				assert.strictEqual(chunks[0]!.text, "      ");
+				assert.strictEqual(chunks[1]!.text, "aaaaaaaaaaaa");
+			},
+		);
 
-		it("keeps word with multi-space and following word together when they fit", () => {
-			const chunks = wordWrapLine("Lorem ipsum dolor sit amet,    consectetur", 30);
+		it(
+			"keeps word with multi-space and following word together when they " +
+				"fit",
+			() => {
+				const chunks = wordWrapLine(
+					"Lorem ipsum dolor sit amet,    consectetur",
+					30,
+				);
 
-			assert.strictEqual(chunks.length, 2);
-			assert.strictEqual(chunks[0]!.text, "Lorem ipsum dolor sit ");
-			assert.strictEqual(chunks[1]!.text, "amet,    consectetur");
-		});
+				assert.strictEqual(chunks.length, 2);
+				assert.strictEqual(chunks[0]!.text, "Lorem ipsum dolor sit ");
+				assert.strictEqual(chunks[1]!.text, "amet,    consectetur");
+			},
+		);
 
-		it("keeps word with multi-space and following word when they fill width exactly", () => {
-			const chunks = wordWrapLine("Lorem ipsum dolor sit amet,              consectetur", 30);
+		it(
+			"keeps word with multi-space and following word when they fill width " +
+				"exactly",
+			() => {
+				const chunks = wordWrapLine(
+					"Lorem ipsum dolor sit amet,              consectetur",
+					30,
+				);
 
-			assert.strictEqual(chunks.length, 2);
-			assert.strictEqual(chunks[0]!.text, "Lorem ipsum dolor sit ");
-			assert.strictEqual(chunks[1]!.text, "amet,              consectetur");
-		});
+				assert.strictEqual(chunks.length, 2);
+				assert.strictEqual(chunks[0]!.text, "Lorem ipsum dolor sit ");
+				assert.strictEqual(
+					chunks[1]!.text,
+					"amet,              consectetur",
+				);
+			},
+		);
 
 		it("splits when word plus multi-space plus word exceeds width", () => {
-			const chunks = wordWrapLine("Lorem ipsum dolor sit amet,               consectetur", 30);
+			const chunks = wordWrapLine(
+				"Lorem ipsum dolor sit amet,               consectetur",
+				30,
+			);
 
 			assert.strictEqual(chunks.length, 3);
 			assert.strictEqual(chunks[0]!.text, "Lorem ipsum dolor sit ");
@@ -1018,7 +1174,8 @@ describe("Editor component", () => {
 
 		it("breaks whitespace spanning full lines", () => {
 			const chunks = wordWrapLine(
-				"Lorem ipsum dolor sit amet,                                     consectetur",
+				"Lorem ipsum dolor sit amet,                                     " +
+					"consectetur",
 				30,
 			);
 
@@ -1028,20 +1185,26 @@ describe("Editor component", () => {
 			assert.strictEqual(chunks[2]!.text, "            consectetur");
 		});
 
-		it("force-breaks when wide char after word boundary wrap still overflows", () => {
-			const line = ` ${"a".repeat(186)}你`;
-			const chunks = wordWrapLine(line, 187);
+		it(
+			"force-breaks when wide char after word boundary wrap still " +
+				"overflows",
+			() => {
+				const line = ` ${"a".repeat(186)}你`;
+				const chunks = wordWrapLine(line, 187);
 
-			for (const chunk of chunks) {
-				assert.ok(
-					visibleWidth(chunk.text) <= 187,
-					`chunk "${chunk.text.slice(0, 20)}..." has visible width ` +
-						`${visibleWidth(chunk.text)}, expected <= 187`,
-				);
-			}
-			const reconstructed = chunks.map((c) => line.slice(c.startIndex, c.endIndex)).join("");
-			assert.strictEqual(reconstructed, line);
-		});
+				for (const chunk of chunks) {
+					assert.ok(
+						visibleWidth(chunk.text) <= 187,
+						`chunk "${chunk.text.slice(0, 20)}..." has visible width ` +
+							`${visibleWidth(chunk.text)}, expected <= 187`,
+					);
+				}
+				const reconstructed = chunks
+					.map((c) => line.slice(c.startIndex, c.endIndex))
+					.join("");
+				assert.strictEqual(reconstructed, line);
+			},
+		);
 
 		it("splits oversized atomic segment across multiple chunks", () => {
 			const marker = "[paste #1 +20 lines]";
@@ -1057,11 +1220,14 @@ describe("Editor component", () => {
 			for (const chunk of chunks) {
 				assert.ok(
 					visibleWidth(chunk.text) <= 10,
-					`chunk "${chunk.text}" has visible width ${visibleWidth(chunk.text)}, expected <= 10`,
+					`chunk "${chunk.text}" has visible width ` +
+						`${visibleWidth(chunk.text)}, expected <= 10`,
 				);
 			}
 
-			const reconstructed = chunks.map((c) => line.slice(c.startIndex, c.endIndex)).join("");
+			const reconstructed = chunks
+				.map((c) => line.slice(c.startIndex, c.endIndex))
+				.join("");
 			assert.strictEqual(reconstructed, line);
 		});
 
@@ -1078,9 +1244,14 @@ describe("Editor component", () => {
 			for (const chunk of chunks) {
 				assert.ok(visibleWidth(chunk.text) <= 10);
 			}
-			assert.strictEqual(chunks[chunks.length - 1]!.text.includes("B"), true);
+			assert.strictEqual(
+				chunks[chunks.length - 1]!.text.includes("B"),
+				true,
+			);
 
-			const reconstructed = chunks.map((c) => line.slice(c.startIndex, c.endIndex)).join("");
+			const reconstructed = chunks
+				.map((c) => line.slice(c.startIndex, c.endIndex))
+				.join("");
 			assert.strictEqual(reconstructed, line);
 		});
 
@@ -1099,7 +1270,9 @@ describe("Editor component", () => {
 			}
 			assert.strictEqual(chunks[0]!.text, "A");
 
-			const reconstructed = chunks.map((c) => line.slice(c.startIndex, c.endIndex)).join("");
+			const reconstructed = chunks
+				.map((c) => line.slice(c.startIndex, c.endIndex))
+				.join("");
 			assert.strictEqual(reconstructed, line);
 		});
 
@@ -1117,11 +1290,14 @@ describe("Editor component", () => {
 			for (const chunk of chunks) {
 				assert.ok(
 					visibleWidth(chunk.text) <= 10,
-					`chunk "${chunk.text}" has visible width ${visibleWidth(chunk.text)}, expected <= 10`,
+					`chunk "${chunk.text}" has visible width ` +
+						`${visibleWidth(chunk.text)}, expected <= 10`,
 				);
 			}
 
-			const reconstructed = chunks.map((c) => line.slice(c.startIndex, c.endIndex)).join("");
+			const reconstructed = chunks
+				.map((c) => line.slice(c.startIndex, c.endIndex))
+				.join("");
 			assert.strictEqual(reconstructed, line);
 		});
 
@@ -1149,13 +1325,16 @@ describe("Editor component", () => {
 			for (const chunk of chunks) {
 				assert.ok(
 					visibleWidth(chunk.text) <= 10,
-					`chunk "${chunk.text}" has visible width ${visibleWidth(chunk.text)}, expected <= 10`,
+					`chunk "${chunk.text}" has visible width ` +
+						`${visibleWidth(chunk.text)}, expected <= 10`,
 				);
 			}
 
 			assert.strictEqual(chunks[chunks.length - 1]!.text, "world");
 
-			const reconstructed = chunks.map((c) => line.slice(c.startIndex, c.endIndex)).join("");
+			const reconstructed = chunks
+				.map((c) => line.slice(c.startIndex, c.endIndex))
+				.join("");
 			assert.strictEqual(reconstructed, line);
 		});
 	});
@@ -1303,22 +1482,26 @@ describe("Editor component", () => {
 			assert.strictEqual(editor.getText(), "line1\nline2\nline3");
 		});
 
-		it("backward deletions prepend, forward deletions append during accumulation", () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
+		it(
+			"backward deletions prepend, forward deletions append during " +
+				"accumulation",
+			() => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
 
-			editor.setText("prefix|suffix");
-			editor.handleInput("\x01");
-			for (let i = 0; i < 6; i++) {
-				editor.handleInput("\x1b[C");
-			}
+				editor.setText("prefix|suffix");
+				editor.handleInput("\x01");
+				for (let i = 0; i < 6; i++) {
+					editor.handleInput("\x1b[C");
+				}
 
-			editor.handleInput("\x0b");
-			editor.handleInput("\x0b");
-			assert.strictEqual(editor.getText(), "prefix");
+				editor.handleInput("\x0b");
+				editor.handleInput("\x0b");
+				assert.strictEqual(editor.getText(), "prefix");
 
-			editor.handleInput("\x19");
-			assert.strictEqual(editor.getText(), "prefix|suffix");
-		});
+				editor.handleInput("\x19");
+				assert.strictEqual(editor.getText(), "prefix|suffix");
+			},
+		);
 
 		it("non-delete actions break kill accumulation", () => {
 			const editor = new Editor(createTestTUI(), defaultEditorTheme);
@@ -1757,19 +1940,30 @@ describe("Editor component", () => {
 			};
 
 			editor.setAutocompleteProvider(mockProvider);
-			editor.handleInput("\x1b[200~look at @node_modules/react/index.js please\x1b[201~");
+			editor.handleInput(
+				"\x1b[200~look at @node_modules/react/index.js please\x1b[201~",
+			);
 
-			assert.strictEqual(editor.getText(), "look at @node_modules/react/index.js please");
+			assert.strictEqual(
+				editor.getText(),
+				"look at @node_modules/react/index.js please",
+			);
 			assert.strictEqual(suggestionCalls, 0);
 			assert.strictEqual(editor.isShowingAutocomplete(), false);
 		});
 
-		it("decodes CSI-u Ctrl+letter sequences inside bracketed paste (tmux popup)", () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
+		it(
+			"decodes CSI-u Ctrl+letter sequences inside bracketed paste (tmux " +
+				"popup)",
+			() => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
 
-			editor.handleInput("\x1b[200~line1\x1b[106;5uline2\x1b[106;5uline3\x1b[201~");
-			assert.strictEqual(editor.getText(), "line1\nline2\nline3");
-		});
+				editor.handleInput(
+					"\x1b[200~line1\x1b[106;5uline2\x1b[106;5uline3\x1b[201~",
+				);
+				assert.strictEqual(editor.getText(), "line1\nline2\nline3");
+			},
+		);
 
 		it("undoes multi-line paste atomically", () => {
 			const editor = new Editor(createTestTUI(), defaultEditorTheme);
@@ -1914,38 +2108,42 @@ describe("Editor component", () => {
 			assert.strictEqual(editor.getText(), "world");
 		});
 
-		it("undo restores to pre-history state even after multiple history navigations", () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
+		it(
+			"undo restores to pre-history state even after multiple history " +
+				"navigations",
+			() => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
 
-			editor.addToHistory("first");
-			editor.addToHistory("second");
-			editor.addToHistory("third");
+				editor.addToHistory("first");
+				editor.addToHistory("second");
+				editor.addToHistory("third");
 
-			editor.handleInput("c");
-			editor.handleInput("u");
-			editor.handleInput("r");
-			editor.handleInput("r");
-			editor.handleInput("e");
-			editor.handleInput("n");
-			editor.handleInput("t");
-			assert.strictEqual(editor.getText(), "current");
+				editor.handleInput("c");
+				editor.handleInput("u");
+				editor.handleInput("r");
+				editor.handleInput("r");
+				editor.handleInput("e");
+				editor.handleInput("n");
+				editor.handleInput("t");
+				assert.strictEqual(editor.getText(), "current");
 
-			editor.handleInput("\x17");
-			assert.strictEqual(editor.getText(), "");
+				editor.handleInput("\x17");
+				assert.strictEqual(editor.getText(), "");
 
-			editor.handleInput("\x1b[A");
-			assert.strictEqual(editor.getText(), "third");
-			editor.handleInput("\x1b[A");
-			assert.strictEqual(editor.getText(), "second");
-			editor.handleInput("\x1b[A");
-			assert.strictEqual(editor.getText(), "first");
+				editor.handleInput("\x1b[A");
+				assert.strictEqual(editor.getText(), "third");
+				editor.handleInput("\x1b[A");
+				assert.strictEqual(editor.getText(), "second");
+				editor.handleInput("\x1b[A");
+				assert.strictEqual(editor.getText(), "first");
 
-			editor.handleInput("\x1b[45;5u");
-			assert.strictEqual(editor.getText(), "");
+				editor.handleInput("\x1b[45;5u");
+				assert.strictEqual(editor.getText(), "");
 
-			editor.handleInput("\x1b[45;5u");
-			assert.strictEqual(editor.getText(), "current");
-		});
+				editor.handleInput("\x1b[45;5u");
+				assert.strictEqual(editor.getText(), "current");
+			},
+		);
 
 		it("cursor movement starts new undo unit", () => {
 			const editor = new Editor(createTestTUI(), defaultEditorTheme);
@@ -2033,119 +2231,142 @@ describe("Editor component", () => {
 	});
 
 	describe("Autocomplete", () => {
-		it("triggers and debounces symbol completion after CJK punctuation", async (t) => {
-			t.mock.timers.enable({ apis: ["setTimeout"] });
-			for (const before of [
-				"查看，",
-				"\u3000",
-				..."，．：；！？（）［］｛｝“”‘’…—。、「」『』《》【】",
-				"(",
-				"see (",
-				"`",
-				"[",
-			]) {
-				for (const trigger of ["@", "#", "$", "-"]) {
-					const editor = new Editor(createTestTUI(), defaultEditorTheme);
-					const requests: string[] = [];
-					editor.setAutocompleteProvider({
-						triggerCharacters: ["$", "-"],
-						getSuggestions: async (lines, cursorLine, cursorCol) => {
-							requests.push(lines[cursorLine]!.slice(0, cursorCol));
-							return null;
-						},
-						applyCompletion,
-					});
-					editor.setText(before);
-					editor.handleInput(trigger);
-					t.mock.timers.tick(19);
-					await flushAutocomplete();
-					assert.deepStrictEqual(requests, []);
-					t.mock.timers.tick(1);
-					await flushAutocomplete();
-					assert.deepStrictEqual(requests, [before + trigger]);
+		it(
+			"triggers and debounces symbol " + "completion after CJK punctuation",
+			async (t) => {
+				t.mock.timers.enable({ apis: ["setTimeout"] });
+				for (const before of [
+					"查看，",
+					"\u3000",
+					..."，．：；！？（）［］｛｝“”‘’…—。、「」『』《》【】",
+					"(",
+					"see (",
+					"`",
+					"[",
+				]) {
+					for (const trigger of ["@", "#", "$", "-"]) {
+						const editor = new Editor(
+							createTestTUI(),
+							defaultEditorTheme,
+						);
+						const requests: string[] = [];
+						editor.setAutocompleteProvider({
+							triggerCharacters: ["$", "-"],
+							getSuggestions: async (lines, cursorLine, cursorCol) => {
+								requests.push(lines[cursorLine]!.slice(0, cursorCol));
+								return null;
+							},
+							applyCompletion,
+						});
+						editor.setText(before);
+						editor.handleInput(trigger);
+						t.mock.timers.tick(19);
+						await flushAutocomplete();
+						assert.deepStrictEqual(requests, []);
+						t.mock.timers.tick(1);
+						await flushAutocomplete();
+						assert.deepStrictEqual(requests, [before + trigger]);
 
-					editor.handleInput("r");
-					editor.handleInput("e");
-					t.mock.timers.tick(19);
-					await flushAutocomplete();
-					assert.strictEqual(requests.length, 1);
-					t.mock.timers.tick(1);
-					await flushAutocomplete();
-					assert.deepStrictEqual(requests, [before + trigger, `${before}${trigger}re`]);
+						editor.handleInput("r");
+						editor.handleInput("e");
+						t.mock.timers.tick(19);
+						await flushAutocomplete();
+						assert.strictEqual(requests.length, 1);
+						t.mock.timers.tick(1);
+						await flushAutocomplete();
+						assert.deepStrictEqual(requests, [
+							before + trigger,
+							`${before}${trigger}re`,
+						]);
+					}
 				}
-			}
-		});
+			},
+		);
 
-		it("does not auto-trigger after CJK letters or for unprefixed paths", async (t) => {
-			t.mock.timers.enable({ apis: ["setTimeout"] });
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
-			let requests = 0;
-			editor.setAutocompleteProvider({
-				getSuggestions: async () => {
-					requests++;
-					return null;
-				},
-				applyCompletion,
-			});
-			for (const text of [
-				"user@example.com",
-				"张三@example.com",
-				"查看@src",
-				"あ@src",
-				"カ@src",
-				"한@src",
-				"ㄅ@src",
-				"𠮷@src",
-				"か\u3099@src",
-				"禰\u{e0100}@src",
-				"々@src",
-				"Ａ@src",
-				"文档@备份",
-				"prefix#123",
-				"foo(@src",
-				"问题#123",
-				"查看，/path/",
-				"查看，./文档/",
-				"src/index.ts",
-				"./文档/说明.md",
-				"文档/说明.md",
-				"查看src/index.ts",
-			]) {
-				editor.setText("");
+		it(
+			"does not auto-trigger after CJK " + "letters or for unprefixed paths",
+			async (t) => {
+				t.mock.timers.enable({ apis: ["setTimeout"] });
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
+				let requests = 0;
+				editor.setAutocompleteProvider({
+					getSuggestions: async () => {
+						requests++;
+						return null;
+					},
+					applyCompletion,
+				});
+				for (const text of [
+					"user@example.com",
+					"张三@example.com",
+					"查看@src",
+					"あ@src",
+					"カ@src",
+					"한@src",
+					"ㄅ@src",
+					"𠮷@src",
+					"か\u3099@src",
+					"禰\u{e0100}@src",
+					"々@src",
+					"Ａ@src",
+					"文档@备份",
+					"prefix#123",
+					"foo(@src",
+					"问题#123",
+					"查看，/path/",
+					"查看，./文档/",
+					"src/index.ts",
+					"./文档/说明.md",
+					"文档/说明.md",
+					"查看src/index.ts",
+				]) {
+					editor.setText("");
+					for (const char of text) {
+						editor.handleInput(char);
+					}
+					t.mock.timers.tick(20);
+					await flushAutocomplete();
+					assert.strictEqual(requests, 0, text);
+				}
+			},
+		);
+
+		it(
+			"requests path completion after " + "CJK punctuation only on Tab",
+			async (t) => {
+				t.mock.timers.enable({ apis: ["setTimeout"] });
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
+				const requests: Array<{
+					text: string;
+					force: boolean | undefined;
+				}> = [];
+				editor.setAutocompleteProvider({
+					getSuggestions: async (
+						lines,
+						cursorLine,
+						cursorCol,
+						options,
+					) => {
+						requests.push({
+							text: lines[cursorLine]!.slice(0, cursorCol),
+							force: options.force,
+						});
+						return null;
+					},
+					applyCompletion,
+				});
+				const text = "查看，/path/";
 				for (const char of text) {
 					editor.handleInput(char);
 				}
 				t.mock.timers.tick(20);
 				await flushAutocomplete();
-				assert.strictEqual(requests, 0, text);
-			}
-		});
-
-		it("requests path completion after CJK punctuation only on Tab", async (t) => {
-			t.mock.timers.enable({ apis: ["setTimeout"] });
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
-			const requests: Array<{ text: string; force: boolean | undefined }> = [];
-			editor.setAutocompleteProvider({
-				getSuggestions: async (lines, cursorLine, cursorCol, options) => {
-					requests.push({
-						text: lines[cursorLine]!.slice(0, cursorCol),
-						force: options.force,
-					});
-					return null;
-				},
-				applyCompletion,
-			});
-			const text = "查看，/path/";
-			for (const char of text) {
-				editor.handleInput(char);
-			}
-			t.mock.timers.tick(20);
-			await flushAutocomplete();
-			assert.deepStrictEqual(requests, []);
-			editor.handleInput("\t");
-			await flushAutocomplete();
-			assert.deepStrictEqual(requests, [{ text, force: true }]);
-		});
+				assert.deepStrictEqual(requests, []);
+				editor.handleInput("\t");
+				await flushAutocomplete();
+				assert.deepStrictEqual(requests, [{ text, force: true }]);
+			},
+		);
 
 		it("does not let a stuck suggestion run block later ones", async (t) => {
 			t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -2155,7 +2376,9 @@ describe("Editor component", () => {
 				getSuggestions: async () => {
 					calls++;
 					if (calls === 1) {
-						return await new Promise<AutocompleteSuggestions | null>(() => {});
+						return await new Promise<AutocompleteSuggestions | null>(
+							() => {},
+						);
 					}
 					return {
 						prefix: "@a",
@@ -2181,218 +2404,297 @@ describe("Editor component", () => {
 			assert.strictEqual(editor.isShowingAutocomplete(), true);
 		});
 
-		it("survives a throwing autocomplete provider and keeps autocomplete working", async () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
-			let calls = 0;
-			editor.setAutocompleteProvider({
-				getSuggestions: async () => {
-					calls++;
-					if (calls === 1) throw new Error("extension provider failed");
-					return {
-						prefix: "src/",
-						items: [
-							{ value: "src/a", label: "a" },
-							{ value: "src/b", label: "b" },
-						],
-					};
-				},
-				applyCompletion,
-			});
-			editor.setText("src/");
-			editor.handleInput("\t");
-			await flushAutocomplete();
-			assert.strictEqual(calls, 1);
-			assert.strictEqual(editor.isShowingAutocomplete(), false);
-
-			editor.handleInput("\t");
-			await flushAutocomplete();
-			assert.strictEqual(calls, 2);
-			assert.strictEqual(editor.isShowingAutocomplete(), true);
-		});
-
-		it("drops the completion when the provider's applyCompletion throws", async () => {
-			const items = [
-				{ value: "src/a", label: "a" },
-				{ value: "src/b", label: "b" },
-			];
-			const throwing = (suggestionItems: typeof items) => ({
-				getSuggestions: async () => ({ prefix: "src/", items: suggestionItems }),
-				applyCompletion: () => {
-					throw new Error("extension provider failed");
-				},
-			});
-
-			for (const key of ["\t", "\r"]) {
+		it(
+			"survives a throwing autocomplete provider and keeps autocomplete " +
+				"working",
+			async () => {
 				const editor = new Editor(createTestTUI(), defaultEditorTheme);
-				editor.setAutocompleteProvider(throwing(items));
+				let calls = 0;
+				editor.setAutocompleteProvider({
+					getSuggestions: async () => {
+						calls++;
+						if (calls === 1) throw new Error("extension provider failed");
+						return {
+							prefix: "src/",
+							items: [
+								{ value: "src/a", label: "a" },
+								{ value: "src/b", label: "b" },
+							],
+						};
+					},
+					applyCompletion,
+				});
 				editor.setText("src/");
 				editor.handleInput("\t");
 				await flushAutocomplete();
-				assert.strictEqual(editor.isShowingAutocomplete(), true);
-
-				assert.doesNotThrow(() => editor.handleInput(key));
-				assert.strictEqual(editor.getText(), "src/");
+				assert.strictEqual(calls, 1);
 				assert.strictEqual(editor.isShowingAutocomplete(), false);
-				editor.handleInput("x");
-				assert.strictEqual(editor.getText(), "src/x");
-			}
 
-			const single = new Editor(createTestTUI(), defaultEditorTheme);
-			single.setAutocompleteProvider(throwing(items.slice(0, 1)));
-			single.setText("src/");
-			assert.doesNotThrow(() => single.handleInput("\t"));
-			await flushAutocomplete();
-			assert.strictEqual(single.getText(), "src/");
-			single.handleInput("x");
-			assert.strictEqual(single.getText(), "src/x");
-		});
-
-		it("completes Chinese path prefixes after whitespace or CJK punctuation with Tab", async (t) => {
-			const baseDir = mkdtempSync(join(tmpdir(), "gama-editor-autocomplete-"));
-			t.after(() => rmSync(baseDir, { recursive: true, force: true }));
-			mkdirSync(join(baseDir, "文档"));
-			writeFileSync(join(baseDir, "文档", "说明.md"), "text");
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
-			editor.setAutocompleteProvider(new CombinedAutocompleteProvider([], baseDir));
-			for (const separator of [" ", "\t", "\u3000", "\u00a0", "，", "。"]) {
-				editor.setText(`查看${separator}`);
-				const before = editor.getText();
-				editor.handleInput("文");
 				editor.handleInput("\t");
 				await flushAutocomplete();
-				assert.strictEqual(editor.getText(), `${before}文档/`);
-				editor.handleInput("说");
-				editor.handleInput("\t");
-				await flushAutocomplete();
-				assert.strictEqual(editor.getText(), `${before}文档/说明.md`);
-				assert.deepStrictEqual(editor.getCursor(), { line: 0, col: editor.getText().length });
-			}
-		});
+				assert.strictEqual(calls, 2);
+				assert.strictEqual(editor.isShowingAutocomplete(), true);
+			},
+		);
 
-		it("ends unquoted trigger and debounce contexts at whitespace or CJK punctuation", async (t) => {
-			t.mock.timers.enable({ apis: ["setTimeout"] });
-			for (const separator of [" ", "\u3000", "，", "。"]) {
-				for (const trigger of ["@", "#", "$"]) {
+		it(
+			"drops the completion when the " + "provider's applyCompletion throws",
+			async () => {
+				const items = [
+					{ value: "src/a", label: "a" },
+					{ value: "src/b", label: "b" },
+				];
+				const throwing = (suggestionItems: typeof items) => ({
+					getSuggestions: async () => ({
+						prefix: "src/",
+						items: suggestionItems,
+					}),
+					applyCompletion: () => {
+						throw new Error("extension provider failed");
+					},
+				});
+
+				for (const key of ["\t", "\r"]) {
 					const editor = new Editor(createTestTUI(), defaultEditorTheme);
-					const requests: string[] = [];
-					const prefix = `${trigger}src`;
+					editor.setAutocompleteProvider(throwing(items));
+					editor.setText("src/");
+					editor.handleInput("\t");
+					await flushAutocomplete();
+					assert.strictEqual(editor.isShowingAutocomplete(), true);
+
+					assert.doesNotThrow(() => editor.handleInput(key));
+					assert.strictEqual(editor.getText(), "src/");
+					assert.strictEqual(editor.isShowingAutocomplete(), false);
+					editor.handleInput("x");
+					assert.strictEqual(editor.getText(), "src/x");
+				}
+
+				const single = new Editor(createTestTUI(), defaultEditorTheme);
+				single.setAutocompleteProvider(throwing(items.slice(0, 1)));
+				single.setText("src/");
+				assert.doesNotThrow(() => single.handleInput("\t"));
+				await flushAutocomplete();
+				assert.strictEqual(single.getText(), "src/");
+				single.handleInput("x");
+				assert.strictEqual(single.getText(), "src/x");
+			},
+		);
+
+		it(
+			"completes Chinese path prefixes after whitespace or CJK punctuation " +
+				"with Tab",
+			async (t) => {
+				const baseDir = mkdtempSync(
+					join(tmpdir(), "gama-editor-autocomplete-"),
+				);
+				t.after(() => rmSync(baseDir, { recursive: true, force: true }));
+				mkdirSync(join(baseDir, "文档"));
+				writeFileSync(join(baseDir, "文档", "说明.md"), "text");
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
+				editor.setAutocompleteProvider(
+					new CombinedAutocompleteProvider([], baseDir),
+				);
+				for (const separator of [
+					" ",
+					"\t",
+					"\u3000",
+					"\u00a0",
+					"，",
+					"。",
+				]) {
+					editor.setText(`查看${separator}`);
+					const before = editor.getText();
+					editor.handleInput("文");
+					editor.handleInput("\t");
+					await flushAutocomplete();
+					assert.strictEqual(editor.getText(), `${before}文档/`);
+					editor.handleInput("说");
+					editor.handleInput("\t");
+					await flushAutocomplete();
+					assert.strictEqual(editor.getText(), `${before}文档/说明.md`);
+					assert.deepStrictEqual(editor.getCursor(), {
+						line: 0,
+						col: editor.getText().length,
+					});
+				}
+			},
+		);
+
+		it(
+			"ends unquoted trigger and debounce contexts at whitespace or CJK " +
+				"punctuation",
+			async (t) => {
+				t.mock.timers.enable({ apis: ["setTimeout"] });
+				for (const separator of [" ", "\u3000", "，", "。"]) {
+					for (const trigger of ["@", "#", "$"]) {
+						const editor = new Editor(
+							createTestTUI(),
+							defaultEditorTheme,
+						);
+						const requests: string[] = [];
+						const prefix = `${trigger}src`;
+						editor.setAutocompleteProvider({
+							triggerCharacters: ["$"],
+							getSuggestions: async (lines, cursorLine, cursorCol) => {
+								const text = lines[cursorLine]!.slice(0, cursorCol);
+								requests.push(text);
+								return text === prefix
+									? {
+											prefix,
+											items: [
+												{ value: `${prefix}/`, label: "src/" },
+											],
+										}
+									: null;
+							},
+							applyCompletion,
+						});
+						editor.setText(`${trigger}sr`);
+						editor.handleInput("c");
+						t.mock.timers.tick(20);
+						await flushAutocomplete();
+						assert.strictEqual(editor.isShowingAutocomplete(), true);
+						editor.handleInput(separator);
+						await flushAutocomplete();
+						assert.deepStrictEqual(requests, [
+							prefix,
+							prefix + separator,
+						]);
+						assert.strictEqual(editor.isShowingAutocomplete(), false);
+						editor.handleInput("文");
+						t.mock.timers.tick(20);
+						await flushAutocomplete();
+						assert.deepStrictEqual(requests, [
+							prefix,
+							prefix + separator,
+						]);
+					}
+				}
+			},
+		);
+
+		it(
+			"re-triggers CJK path completion after accepting directories and " +
+				"deleting",
+			async (t) => {
+				t.mock.timers.enable({ apis: ["setTimeout"] });
+				const provider = new CombinedAutocompleteProvider(
+					[],
+					process.cwd(),
+				);
+				for (const directory of ["文档", "我的 文档", "资料，归档"]) {
+					const quoted = directory !== "文档";
+					const initial = quoted ? `@"${directory.slice(0, 2)}` : "@文";
+					const directoryValue = quoted
+						? `@"${directory}/"`
+						: `@${directory}/`;
+					const fileValue = quoted
+						? `@"${directory}/说明.md"`
+						: `@${directory}/说明.md`;
+					const filePrefix = quoted
+						? `@"${directory}/说`
+						: `@${directory}/说`;
+					const editor = new Editor(createTestTUI(), defaultEditorTheme);
 					editor.setAutocompleteProvider({
-						triggerCharacters: ["$"],
 						getSuggestions: async (lines, cursorLine, cursorCol) => {
-							const text = lines[cursorLine]!.slice(0, cursorCol);
-							requests.push(text);
-							return text === prefix
-								? { prefix, items: [{ value: `${prefix}/`, label: "src/" }] }
+							const before = lines[cursorLine]!.slice(0, cursorCol);
+							const prefix = before.slice(before.indexOf("@"));
+							if (prefix === initial) {
+								return {
+									prefix,
+									items: [
+										{ value: directoryValue, label: `${directory}/` },
+									],
+								};
+							}
+							return prefix === filePrefix
+								? {
+										prefix,
+										items: [{ value: fileValue, label: "说明.md" }],
+									}
 								: null;
 						},
-						applyCompletion,
+						applyCompletion: (...args) =>
+							provider.applyCompletion(...args),
 					});
-					editor.setText(`${trigger}sr`);
-					editor.handleInput("c");
+					editor.setText(`查看：${initial}`);
+					editor.handleInput("\t");
+					await flushAutocomplete();
+					assert.strictEqual(editor.getText(), `查看：${directoryValue}`);
+					assert.strictEqual(editor.isShowingAutocomplete(), false);
+
+					editor.handleInput("说");
 					t.mock.timers.tick(20);
 					await flushAutocomplete();
 					assert.strictEqual(editor.isShowingAutocomplete(), true);
-					editor.handleInput(separator);
-					await flushAutocomplete();
-					assert.deepStrictEqual(requests, [prefix, prefix + separator]);
-					assert.strictEqual(editor.isShowingAutocomplete(), false);
-					editor.handleInput("文");
-					t.mock.timers.tick(20);
-					await flushAutocomplete();
-					assert.deepStrictEqual(requests, [prefix, prefix + separator]);
-				}
-			}
-		});
 
-		it("re-triggers CJK path completion after accepting directories and deleting", async (t) => {
-			t.mock.timers.enable({ apis: ["setTimeout"] });
-			const provider = new CombinedAutocompleteProvider([], process.cwd());
-			for (const directory of ["文档", "我的 文档", "资料，归档"]) {
-				const quoted = directory !== "文档";
-				const initial = quoted ? `@"${directory.slice(0, 2)}` : "@文";
-				const directoryValue = quoted ? `@"${directory}/"` : `@${directory}/`;
-				const fileValue = quoted ? `@"${directory}/说明.md"` : `@${directory}/说明.md`;
-				const filePrefix = quoted ? `@"${directory}/说` : `@${directory}/说`;
+					for (const deletion of ["\x7f", "\x1b[3~"]) {
+						editor.handleInput("错");
+						t.mock.timers.tick(20);
+						await flushAutocomplete();
+						assert.strictEqual(editor.isShowingAutocomplete(), false);
+						if (deletion === "\x1b[3~") editor.handleInput("\x1b[D");
+						editor.handleInput(deletion);
+						t.mock.timers.tick(20);
+						await flushAutocomplete();
+						assert.strictEqual(editor.isShowingAutocomplete(), true);
+					}
+
+					editor.handleInput("\t");
+					assert.strictEqual(editor.getText(), `查看：${fileValue} `);
+					assert.deepStrictEqual(editor.getCursor(), {
+						line: 0,
+						col: editor.getText().length,
+					});
+				}
+			},
+		);
+
+		it(
+			"auto-applies single force-file " + "suggestion without showing menu",
+			async () => {
 				const editor = new Editor(createTestTUI(), defaultEditorTheme);
-				editor.setAutocompleteProvider({
-					getSuggestions: async (lines, cursorLine, cursorCol) => {
-						const before = lines[cursorLine]!.slice(0, cursorCol);
-						const prefix = before.slice(before.indexOf("@"));
-						if (prefix === initial) {
-							return { prefix, items: [{ value: directoryValue, label: `${directory}/` }] };
+
+				const mockProvider: AutocompleteProvider = {
+					getSuggestions: async (
+						lines,
+						_cursorLine,
+						cursorCol,
+						options,
+					) => {
+						if (!options.force) {
+							return null;
 						}
-						return prefix === filePrefix
-							? { prefix, items: [{ value: fileValue, label: "说明.md" }] }
-							: null;
+						const text = lines[0] || "";
+						const prefix = text.slice(0, cursorCol);
+						if (prefix === "Work") {
+							return {
+								items: [{ value: "Workspace/", label: "Workspace/" }],
+								prefix: "Work",
+							};
+						}
+						return null;
 					},
-					applyCompletion: (...args) => provider.applyCompletion(...args),
-				});
-				editor.setText(`查看：${initial}`);
+					applyCompletion,
+				};
+
+				editor.setAutocompleteProvider(mockProvider);
+
+				editor.handleInput("W");
+				editor.handleInput("o");
+				editor.handleInput("r");
+				editor.handleInput("k");
+				assert.strictEqual(editor.getText(), "Work");
+
 				editor.handleInput("\t");
 				await flushAutocomplete();
-				assert.strictEqual(editor.getText(), `查看：${directoryValue}`);
+				assert.strictEqual(editor.getText(), "Workspace/");
 				assert.strictEqual(editor.isShowingAutocomplete(), false);
 
-				editor.handleInput("说");
-				t.mock.timers.tick(20);
-				await flushAutocomplete();
-				assert.strictEqual(editor.isShowingAutocomplete(), true);
-
-				for (const deletion of ["\x7f", "\x1b[3~"]) {
-					editor.handleInput("错");
-					t.mock.timers.tick(20);
-					await flushAutocomplete();
-					assert.strictEqual(editor.isShowingAutocomplete(), false);
-					if (deletion === "\x1b[3~") editor.handleInput("\x1b[D");
-					editor.handleInput(deletion);
-					t.mock.timers.tick(20);
-					await flushAutocomplete();
-					assert.strictEqual(editor.isShowingAutocomplete(), true);
-				}
-
-				editor.handleInput("\t");
-				assert.strictEqual(editor.getText(), `查看：${fileValue} `);
-				assert.deepStrictEqual(editor.getCursor(), { line: 0, col: editor.getText().length });
-			}
-		});
-
-		it("auto-applies single force-file suggestion without showing menu", async () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
-
-			const mockProvider: AutocompleteProvider = {
-				getSuggestions: async (lines, _cursorLine, cursorCol, options) => {
-					if (!options.force) {
-						return null;
-					}
-					const text = lines[0] || "";
-					const prefix = text.slice(0, cursorCol);
-					if (prefix === "Work") {
-						return {
-							items: [{ value: "Workspace/", label: "Workspace/" }],
-							prefix: "Work",
-						};
-					}
-					return null;
-				},
-				applyCompletion,
-			};
-
-			editor.setAutocompleteProvider(mockProvider);
-
-			editor.handleInput("W");
-			editor.handleInput("o");
-			editor.handleInput("r");
-			editor.handleInput("k");
-			assert.strictEqual(editor.getText(), "Work");
-
-			editor.handleInput("\t");
-			await flushAutocomplete();
-			assert.strictEqual(editor.getText(), "Workspace/");
-			assert.strictEqual(editor.isShowingAutocomplete(), false);
-
-			editor.handleInput("\x1b[45;5u");
-			assert.strictEqual(editor.getText(), "Work");
-		});
+				editor.handleInput("\x1b[45;5u");
+				assert.strictEqual(editor.getText(), "Work");
+			},
+		);
 
 		it("shows menu when force-file has multiple suggestions", async () => {
 			const editor = new Editor(createTestTUI(), defaultEditorTheme);
@@ -2435,55 +2737,67 @@ describe("Editor component", () => {
 			assert.strictEqual(editor.isShowingAutocomplete(), false);
 		});
 
-		it("keeps suggestions open when typing in force mode (Tab-triggered)", async () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
+		it(
+			"keeps suggestions open when typing " +
+				"in force mode (Tab-triggered)",
+			async () => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
 
-			const allFiles = [
-				{ value: "readme.md", label: "readme.md" },
-				{ value: "package.json", label: "package.json" },
-				{ value: "src/", label: "src/" },
-				{ value: "dist/", label: "dist/" },
-			];
+				const allFiles = [
+					{ value: "readme.md", label: "readme.md" },
+					{ value: "package.json", label: "package.json" },
+					{ value: "src/", label: "src/" },
+					{ value: "dist/", label: "dist/" },
+				];
 
-			const mockProvider: AutocompleteProvider = {
-				getSuggestions: async (lines, _cursorLine, cursorCol, options) => {
-					const text = lines[0] || "";
-					const prefix = text.slice(0, cursorCol);
-					const shouldMatch = options.force || prefix.includes("/") || prefix.startsWith(".");
-					if (!shouldMatch) {
+				const mockProvider: AutocompleteProvider = {
+					getSuggestions: async (
+						lines,
+						_cursorLine,
+						cursorCol,
+						options,
+					) => {
+						const text = lines[0] || "";
+						const prefix = text.slice(0, cursorCol);
+						const shouldMatch =
+							options.force ||
+							prefix.includes("/") ||
+							prefix.startsWith(".");
+						if (!shouldMatch) {
+							return null;
+						}
+						const filtered = allFiles.filter((f) =>
+							f.value.toLowerCase().startsWith(prefix.toLowerCase()),
+						);
+						if (filtered.length > 0) {
+							return { items: filtered, prefix };
+						}
 						return null;
-					}
-					const filtered = allFiles.filter((f) =>
-						f.value.toLowerCase().startsWith(prefix.toLowerCase()),
-					);
-					if (filtered.length > 0) {
-						return { items: filtered, prefix };
-					}
-					return null;
-				},
-				applyCompletion,
-			};
+					},
+					applyCompletion,
+				};
 
-			editor.setAutocompleteProvider(mockProvider);
+				editor.setAutocompleteProvider(mockProvider);
 
-			editor.handleInput("\t");
-			await flushAutocomplete();
-			assert.strictEqual(editor.isShowingAutocomplete(), true);
+				editor.handleInput("\t");
+				await flushAutocomplete();
+				assert.strictEqual(editor.isShowingAutocomplete(), true);
 
-			editor.handleInput("r");
-			await flushAutocomplete();
-			assert.strictEqual(editor.getText(), "r");
-			assert.strictEqual(editor.isShowingAutocomplete(), true);
+				editor.handleInput("r");
+				await flushAutocomplete();
+				assert.strictEqual(editor.getText(), "r");
+				assert.strictEqual(editor.isShowingAutocomplete(), true);
 
-			editor.handleInput("e");
-			await flushAutocomplete();
-			assert.strictEqual(editor.getText(), "re");
-			assert.strictEqual(editor.isShowingAutocomplete(), true);
+				editor.handleInput("e");
+				await flushAutocomplete();
+				assert.strictEqual(editor.getText(), "re");
+				assert.strictEqual(editor.isShowingAutocomplete(), true);
 
-			editor.handleInput("\t");
-			assert.strictEqual(editor.getText(), "readme.md");
-			assert.strictEqual(editor.isShowingAutocomplete(), false);
-		});
+				editor.handleInput("\t");
+				assert.strictEqual(editor.getText(), "readme.md");
+				assert.strictEqual(editor.isShowingAutocomplete(), false);
+			},
+		);
 
 		it("debounces @ autocomplete while typing", async () => {
 			const editor = new Editor(createTestTUI(), defaultEditorTheme);
@@ -2518,58 +2832,68 @@ describe("Editor component", () => {
 			assert.strictEqual(editor.isShowingAutocomplete(), true);
 		});
 
-		it("re-queries the autocomplete picker when the cursor moves back into the command name", async () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
+		it(
+			"re-queries the autocomplete picker when the cursor moves back into " +
+				"the command name",
+			async () => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
 
-			const mockProvider: AutocompleteProvider = {
-				getSuggestions: async (lines, _cursorLine, cursorCol) => {
-					const before = (lines[0] || "").slice(0, cursorCol);
-					if (!before.startsWith("/")) return null;
-					if (before.includes(" ")) {
+				const mockProvider: AutocompleteProvider = {
+					getSuggestions: async (lines, _cursorLine, cursorCol) => {
+						const before = (lines[0] || "").slice(0, cursorCol);
+						if (!before.startsWith("/")) return null;
+						if (before.includes(" ")) {
+							return {
+								items: [
+									{ value: "repo", label: "repo" },
+									{ value: "message", label: "message" },
+									{ value: "help", label: "help" },
+								],
+								prefix: before.slice(before.indexOf(" ") + 1),
+							};
+						}
 						return {
-							items: [
-								{ value: "repo", label: "repo" },
-								{ value: "message", label: "message" },
-								{ value: "help", label: "help" },
-							],
-							prefix: before.slice(before.indexOf(" ") + 1),
+							items: [{ value: "cmd", label: "cmd" }],
+							prefix: before,
 						};
-					}
-					return { items: [{ value: "cmd", label: "cmd" }], prefix: before };
-				},
-				applyCompletion,
-			};
+					},
+					applyCompletion,
+				};
 
-			editor.setAutocompleteProvider(mockProvider);
+				editor.setAutocompleteProvider(mockProvider);
 
-			for (const ch of "/cmd ") {
-				editor.handleInput(ch);
+				for (const ch of "/cmd ") {
+					editor.handleInput(ch);
+					await flushAutocomplete();
+				}
+				assert.strictEqual(editor.getText(), "/cmd ");
+				assert.strictEqual(editor.isShowingAutocomplete(), true);
+				const atArg = editor
+					.render(80)
+					.map((l) => stripVTControlCharacters(l))
+					.join("\n");
+				assert.ok(
+					atArg.includes("repo"),
+					"argument menu should be visible at `/cmd `",
+				);
+
+				editor.handleInput("\x1b[D");
 				await flushAutocomplete();
-			}
-			assert.strictEqual(editor.getText(), "/cmd ");
-			assert.strictEqual(editor.isShowingAutocomplete(), true);
-			const atArg = editor
-				.render(80)
-				.map((l) => stripVTControlCharacters(l))
-				.join("\n");
-			assert.ok(atArg.includes("repo"), "argument menu should be visible at `/cmd `");
 
-			editor.handleInput("\x1b[D");
-			await flushAutocomplete();
-
-			const afterMove = editor
-				.render(80)
-				.map((l) => stripVTControlCharacters(l))
-				.join("\n");
-			assert.ok(
-				!afterMove.includes("repo"),
-				"stale argument menu must not survive the cursor move",
-			);
-			assert.ok(
-				!afterMove.includes("message"),
-				"stale argument menu must not survive the cursor move",
-			);
-		});
+				const afterMove = editor
+					.render(80)
+					.map((l) => stripVTControlCharacters(l))
+					.join("\n");
+				assert.ok(
+					!afterMove.includes("repo"),
+					"stale argument menu must not survive the cursor move",
+				);
+				assert.ok(
+					!afterMove.includes("message"),
+					"stale argument menu must not survive the cursor move",
+				);
+			},
+		);
 
 		it("debounces # autocomplete while typing", async () => {
 			const editor = new Editor(createTestTUI(), defaultEditorTheme);
@@ -2604,31 +2928,37 @@ describe("Editor component", () => {
 			assert.strictEqual(editor.isShowingAutocomplete(), true);
 		});
 
-		it("debounces custom triggerCharacters autocomplete while typing", async () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
-			let suggestionCalls = 0;
+		it(
+			"debounces custom triggerCharacters " + "autocomplete while typing",
+			async () => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
+				let suggestionCalls = 0;
 
-			editor.setAutocompleteProvider({
-				triggerCharacters: ["$"],
-				getSuggestions: async (lines, _cursorLine, cursorCol) => {
-					suggestionCalls += 1;
-					const prefix = (lines[0] || "").slice(0, cursorCol);
-					return { items: [{ value: "$skill-name", label: "skill-name" }], prefix };
-				},
-				applyCompletion,
-			});
+				editor.setAutocompleteProvider({
+					triggerCharacters: ["$"],
+					getSuggestions: async (lines, _cursorLine, cursorCol) => {
+						suggestionCalls += 1;
+						const prefix = (lines[0] || "").slice(0, cursorCol);
+						return {
+							items: [{ value: "$skill-name", label: "skill-name" }],
+							prefix,
+						};
+					},
+					applyCompletion,
+				});
 
-			editor.handleInput("$");
-			editor.handleInput("s");
-			editor.handleInput("k");
+				editor.handleInput("$");
+				editor.handleInput("s");
+				editor.handleInput("k");
 
-			assert.strictEqual(suggestionCalls, 0);
-			await new Promise((resolve) => setTimeout(resolve, 50));
-			await flushAutocomplete();
+				assert.strictEqual(suggestionCalls, 0);
+				await new Promise((resolve) => setTimeout(resolve, 50));
+				await flushAutocomplete();
 
-			assert.strictEqual(suggestionCalls, 1);
-			assert.strictEqual(editor.isShowingAutocomplete(), true);
-		});
+				assert.strictEqual(suggestionCalls, 1);
+				assert.strictEqual(editor.isShowingAutocomplete(), true);
+			},
+		);
 
 		it("resets custom triggerCharacters when provider changes", async () => {
 			const editor = new Editor(createTestTUI(), defaultEditorTheme);
@@ -2645,7 +2975,10 @@ describe("Editor component", () => {
 			editor.setAutocompleteProvider({
 				getSuggestions: async () => {
 					suggestionCalls += 1;
-					return { items: [{ value: "$skill-name", label: "skill-name" }], prefix: "$" };
+					return {
+						items: [{ value: "$skill-name", label: "skill-name" }],
+						prefix: "$",
+					};
 				},
 				applyCompletion,
 			});
@@ -2664,10 +2997,18 @@ describe("Editor component", () => {
 			let aborts = 0;
 
 			const mockProvider: AutocompleteProvider = {
-				getSuggestions: async (_lines, _cursorLine, _cursorCol, options) => {
+				getSuggestions: async (
+					_lines,
+					_cursorLine,
+					_cursorCol,
+					options,
+				) => {
 					return await new Promise((resolve) => {
 						const timeout = setTimeout(() => {
-							resolve({ items: [{ value: "@main.ts", label: "main.ts" }], prefix: "@main" });
+							resolve({
+								items: [{ value: "@main.ts", label: "main.ts" }],
+								prefix: "@main",
+							});
 						}, 500);
 						options.signal.addEventListener(
 							"abort",
@@ -2696,182 +3037,214 @@ describe("Editor component", () => {
 			assert.strictEqual(aborts, 1);
 		});
 
-		it("hides autocomplete when backspacing slash command to empty", async () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
+		it(
+			"hides autocomplete when " + "backspacing slash command to empty",
+			async () => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
 
-			const mockProvider: AutocompleteProvider = {
-				getSuggestions: async (lines, _cursorLine, cursorCol) => {
-					const text = lines[0] || "";
-					const prefix = text.slice(0, cursorCol);
-					if (prefix.startsWith("/")) {
-						const commands = [
-							{ value: "/model", label: "model", description: "Change model" },
-							{ value: "/help", label: "help", description: "Show help" },
-						];
-						const query = prefix.slice(1);
-						const filtered = commands.filter((c) => c.value.startsWith(query));
-						if (filtered.length > 0) {
-							return { items: filtered, prefix };
+				const mockProvider: AutocompleteProvider = {
+					getSuggestions: async (lines, _cursorLine, cursorCol) => {
+						const text = lines[0] || "";
+						const prefix = text.slice(0, cursorCol);
+						if (prefix.startsWith("/")) {
+							const commands = [
+								{
+									value: "/model",
+									label: "model",
+									description: "Change model",
+								},
+								{
+									value: "/help",
+									label: "help",
+									description: "Show help",
+								},
+							];
+							const query = prefix.slice(1);
+							const filtered = commands.filter((c) =>
+								c.value.startsWith(query),
+							);
+							if (filtered.length > 0) {
+								return { items: filtered, prefix };
+							}
 						}
-					}
-					return null;
-				},
-				applyCompletion,
-			};
+						return null;
+					},
+					applyCompletion,
+				};
 
-			editor.setAutocompleteProvider(mockProvider);
+				editor.setAutocompleteProvider(mockProvider);
 
-			editor.handleInput("/");
-			await flushAutocomplete();
-			assert.strictEqual(editor.getText(), "/");
-			assert.strictEqual(editor.isShowingAutocomplete(), true);
+				editor.handleInput("/");
+				await flushAutocomplete();
+				assert.strictEqual(editor.getText(), "/");
+				assert.strictEqual(editor.isShowingAutocomplete(), true);
 
-			editor.handleInput("\x7f");
-			await flushAutocomplete();
-			assert.strictEqual(editor.getText(), "");
-			assert.strictEqual(editor.isShowingAutocomplete(), false);
-		});
+				editor.handleInput("\x7f");
+				await flushAutocomplete();
+				assert.strictEqual(editor.getText(), "");
+				assert.strictEqual(editor.isShowingAutocomplete(), false);
+			},
+		);
 
-		it("applies exact typed slash-argument value on Enter even when first item is highlighted", async () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
+		it(
+			"applies exact typed slash-argument value on Enter even when first " +
+				"item is highlighted",
+			async () => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
 
-			const mockProvider: AutocompleteProvider = {
-				getSuggestions: async (lines, _cursorLine, cursorCol) => {
-					const text = lines[0] || "";
-					const beforeCursor = text.slice(0, cursorCol);
+				const mockProvider: AutocompleteProvider = {
+					getSuggestions: async (lines, _cursorLine, cursorCol) => {
+						const text = lines[0] || "";
+						const beforeCursor = text.slice(0, cursorCol);
 
-					const argtestMatch = beforeCursor.match(/^\/argtest\s+(\S+)$/);
-					if (argtestMatch) {
-						const argumentText = argtestMatch[1]!;
-						const allArguments = [
-							{ value: "one", label: "one" },
-							{ value: "two", label: "two" },
-							{ value: "three", label: "three" },
-						];
-						const filtered = allArguments.filter((arg) => arg.value.startsWith(argumentText));
-						if (filtered.length > 0) {
-							return { items: filtered, prefix: argumentText };
+						const argtestMatch =
+							beforeCursor.match(/^\/argtest\s+(\S+)$/);
+						if (argtestMatch) {
+							const argumentText = argtestMatch[1]!;
+							const allArguments = [
+								{ value: "one", label: "one" },
+								{ value: "two", label: "two" },
+								{ value: "three", label: "three" },
+							];
+							const filtered = allArguments.filter((arg) =>
+								arg.value.startsWith(argumentText),
+							);
+							if (filtered.length > 0) {
+								return { items: filtered, prefix: argumentText };
+							}
 						}
-					}
-					return null;
-				},
-				applyCompletion,
-			};
+						return null;
+					},
+					applyCompletion,
+				};
 
-			editor.setAutocompleteProvider(mockProvider);
+				editor.setAutocompleteProvider(mockProvider);
 
-			editor.handleInput("/");
-			editor.handleInput("a");
-			editor.handleInput("r");
-			editor.handleInput("g");
-			editor.handleInput("t");
-			editor.handleInput("e");
-			editor.handleInput("s");
-			editor.handleInput("t");
-			editor.handleInput(" ");
-			editor.handleInput("t");
-			editor.handleInput("w");
-			editor.handleInput("o");
+				editor.handleInput("/");
+				editor.handleInput("a");
+				editor.handleInput("r");
+				editor.handleInput("g");
+				editor.handleInput("t");
+				editor.handleInput("e");
+				editor.handleInput("s");
+				editor.handleInput("t");
+				editor.handleInput(" ");
+				editor.handleInput("t");
+				editor.handleInput("w");
+				editor.handleInput("o");
 
-			assert.strictEqual(editor.getText(), "/argtest two");
-			await flushAutocomplete();
-			assert.strictEqual(editor.isShowingAutocomplete(), true);
+				assert.strictEqual(editor.getText(), "/argtest two");
+				await flushAutocomplete();
+				assert.strictEqual(editor.isShowingAutocomplete(), true);
 
-			editor.handleInput("\r");
+				editor.handleInput("\r");
 
-			assert.strictEqual(editor.getText(), "/argtest two");
-		});
+				assert.strictEqual(editor.getText(), "/argtest two");
+			},
+		);
 
-		it("selects first prefix match on Enter when typed arg is not exact match", async () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
+		it(
+			"selects first prefix match on Enter when typed arg is not exact " +
+				"match",
+			async () => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
 
-			const mockProvider: AutocompleteProvider = {
-				getSuggestions: async (lines, _cursorLine, cursorCol) => {
-					const text = lines[0] || "";
-					const beforeCursor = text.slice(0, cursorCol);
+				const mockProvider: AutocompleteProvider = {
+					getSuggestions: async (lines, _cursorLine, cursorCol) => {
+						const text = lines[0] || "";
+						const beforeCursor = text.slice(0, cursorCol);
 
-					const argtestMatch = beforeCursor.match(/^\/argtest\s+(\S+)$/);
-					if (argtestMatch) {
-						const argumentText = argtestMatch[1]!;
-						const allArguments = [
-							{ value: "two", label: "two" },
-							{ value: "three", label: "three" },
-							{ value: "twelve", label: "twelve" },
-						];
-						const filtered = allArguments.filter((arg) => arg.value.startsWith(argumentText));
-						if (filtered.length > 0) {
-							return { items: filtered, prefix: argumentText };
+						const argtestMatch =
+							beforeCursor.match(/^\/argtest\s+(\S+)$/);
+						if (argtestMatch) {
+							const argumentText = argtestMatch[1]!;
+							const allArguments = [
+								{ value: "two", label: "two" },
+								{ value: "three", label: "three" },
+								{ value: "twelve", label: "twelve" },
+							];
+							const filtered = allArguments.filter((arg) =>
+								arg.value.startsWith(argumentText),
+							);
+							if (filtered.length > 0) {
+								return { items: filtered, prefix: argumentText };
+							}
 						}
-					}
-					return null;
-				},
-				applyCompletion,
-			};
+						return null;
+					},
+					applyCompletion,
+				};
 
-			editor.setAutocompleteProvider(mockProvider);
+				editor.setAutocompleteProvider(mockProvider);
 
-			editor.handleInput("/");
-			editor.handleInput("a");
-			editor.handleInput("r");
-			editor.handleInput("g");
-			editor.handleInput("t");
-			editor.handleInput("e");
-			editor.handleInput("s");
-			editor.handleInput("t");
-			editor.handleInput(" ");
-			editor.handleInput("t");
+				editor.handleInput("/");
+				editor.handleInput("a");
+				editor.handleInput("r");
+				editor.handleInput("g");
+				editor.handleInput("t");
+				editor.handleInput("e");
+				editor.handleInput("s");
+				editor.handleInput("t");
+				editor.handleInput(" ");
+				editor.handleInput("t");
 
-			await flushAutocomplete();
-			assert.strictEqual(editor.isShowingAutocomplete(), true);
+				await flushAutocomplete();
+				assert.strictEqual(editor.isShowingAutocomplete(), true);
 
-			editor.handleInput("\r");
-			assert.strictEqual(editor.getText(), "/argtest two");
-		});
+				editor.handleInput("\r");
+				assert.strictEqual(editor.getText(), "/argtest two");
+			},
+		);
 
-		it("highlights unique prefix match as user types (before full exact match)", async () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
+		it(
+			"highlights unique prefix match as user types (before full exact " +
+				"match)",
+			async () => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
 
-			const mockProvider: AutocompleteProvider = {
-				getSuggestions: async (lines, _cursorLine, cursorCol) => {
-					const text = lines[0] || "";
-					const beforeCursor = text.slice(0, cursorCol);
+				const mockProvider: AutocompleteProvider = {
+					getSuggestions: async (lines, _cursorLine, cursorCol) => {
+						const text = lines[0] || "";
+						const beforeCursor = text.slice(0, cursorCol);
 
-					const argtestMatch = beforeCursor.match(/^\/argtest\s+(\S+)$/);
-					if (argtestMatch) {
-						const argumentText = argtestMatch[1]!;
-						const allArguments = [
-							{ value: "one", label: "one" },
-							{ value: "two", label: "two" },
-							{ value: "three", label: "three" },
-						];
-						return { items: allArguments, prefix: argumentText };
-					}
-					return null;
-				},
-				applyCompletion,
-			};
+						const argtestMatch =
+							beforeCursor.match(/^\/argtest\s+(\S+)$/);
+						if (argtestMatch) {
+							const argumentText = argtestMatch[1]!;
+							const allArguments = [
+								{ value: "one", label: "one" },
+								{ value: "two", label: "two" },
+								{ value: "three", label: "three" },
+							];
+							return { items: allArguments, prefix: argumentText };
+						}
+						return null;
+					},
+					applyCompletion,
+				};
 
-			editor.setAutocompleteProvider(mockProvider);
+				editor.setAutocompleteProvider(mockProvider);
 
-			editor.handleInput("/");
-			editor.handleInput("a");
-			editor.handleInput("r");
-			editor.handleInput("g");
-			editor.handleInput("t");
-			editor.handleInput("e");
-			editor.handleInput("s");
-			editor.handleInput("t");
-			editor.handleInput(" ");
-			editor.handleInput("t");
-			editor.handleInput("w");
+				editor.handleInput("/");
+				editor.handleInput("a");
+				editor.handleInput("r");
+				editor.handleInput("g");
+				editor.handleInput("t");
+				editor.handleInput("e");
+				editor.handleInput("s");
+				editor.handleInput("t");
+				editor.handleInput(" ");
+				editor.handleInput("t");
+				editor.handleInput("w");
 
-			assert.strictEqual(editor.getText(), "/argtest tw");
-			await flushAutocomplete();
-			assert.strictEqual(editor.isShowingAutocomplete(), true);
+				assert.strictEqual(editor.getText(), "/argtest tw");
+				await flushAutocomplete();
+				assert.strictEqual(editor.isShowingAutocomplete(), true);
 
-			editor.handleInput("\r");
-			assert.strictEqual(editor.getText(), "/argtest two");
-		});
+				editor.handleInput("\r");
+				assert.strictEqual(editor.getText(), "/argtest two");
+			},
+		);
 
 		it("selects first prefix match when multiple items match", async () => {
 			const editor = new Editor(createTestTUI(), defaultEditorTheme);
@@ -2916,61 +3289,67 @@ describe("Editor component", () => {
 			assert.strictEqual(editor.getText(), "/argtest two");
 		});
 
-		it("works for built-in-style command argument completion path (model-like)", async () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
+		it(
+			"works for built-in-style command argument completion path " +
+				"(model-like)",
+			async () => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
 
-			const mockProvider: AutocompleteProvider = {
-				getSuggestions: async (lines, _cursorLine, cursorCol) => {
-					const text = lines[0] || "";
-					const beforeCursor = text.slice(0, cursorCol);
+				const mockProvider: AutocompleteProvider = {
+					getSuggestions: async (lines, _cursorLine, cursorCol) => {
+						const text = lines[0] || "";
+						const beforeCursor = text.slice(0, cursorCol);
 
-					const modelMatch = beforeCursor.match(/^\/model\s+(\S+)$/);
-					if (modelMatch) {
-						const modelText = modelMatch[1]!;
-						const allModels = [
-							{ value: "gpt-4o", label: "gpt-4o" },
-							{ value: "gpt-4o-mini", label: "gpt-4o-mini" },
-							{ value: "claude-sonnet", label: "claude-sonnet" },
-						];
-						const filtered = allModels.filter((m) => m.value.startsWith(modelText));
-						if (filtered.length > 0) {
-							return { items: filtered, prefix: modelText };
+						const modelMatch = beforeCursor.match(/^\/model\s+(\S+)$/);
+						if (modelMatch) {
+							const modelText = modelMatch[1]!;
+							const allModels = [
+								{ value: "gpt-4o", label: "gpt-4o" },
+								{ value: "gpt-4o-mini", label: "gpt-4o-mini" },
+								{ value: "claude-sonnet", label: "claude-sonnet" },
+							];
+							const filtered = allModels.filter((m) =>
+								m.value.startsWith(modelText),
+							);
+							if (filtered.length > 0) {
+								return { items: filtered, prefix: modelText };
+							}
 						}
-					}
-					return null;
-				},
-				applyCompletion,
-			};
+						return null;
+					},
+					applyCompletion,
+				};
 
-			editor.setAutocompleteProvider(mockProvider);
+				editor.setAutocompleteProvider(mockProvider);
 
-			editor.handleInput("/");
-			editor.handleInput("m");
-			editor.handleInput("o");
-			editor.handleInput("d");
-			editor.handleInput("e");
-			editor.handleInput("l");
-			editor.handleInput(" ");
-			editor.handleInput("g");
-			editor.handleInput("p");
-			editor.handleInput("t");
-			editor.handleInput("-");
-			editor.handleInput("4");
-			editor.handleInput("o");
-			editor.handleInput("-");
-			editor.handleInput("m");
-			editor.handleInput("i");
-			editor.handleInput("n");
-			editor.handleInput("i");
+				editor.handleInput("/");
+				editor.handleInput("m");
+				editor.handleInput("o");
+				editor.handleInput("d");
+				editor.handleInput("e");
+				editor.handleInput("l");
+				editor.handleInput(" ");
+				editor.handleInput("g");
+				editor.handleInput("p");
+				editor.handleInput("t");
+				editor.handleInput("-");
+				editor.handleInput("4");
+				editor.handleInput("o");
+				editor.handleInput("-");
+				editor.handleInput("m");
+				editor.handleInput("i");
+				editor.handleInput("n");
+				editor.handleInput("i");
 
-			assert.strictEqual(editor.getText(), "/model gpt-4o-mini");
-			await flushAutocomplete();
-			assert.strictEqual(editor.isShowingAutocomplete(), true);
+				assert.strictEqual(editor.getText(), "/model gpt-4o-mini");
+				await flushAutocomplete();
+				assert.strictEqual(editor.isShowingAutocomplete(), true);
 
-			editor.handleInput("\r");
+				editor.handleInput("\r");
 
-			assert.strictEqual(editor.getText(), "/model gpt-4o-mini");
-		});
+				assert.strictEqual(editor.getText(), "/model gpt-4o-mini");
+			},
+		);
 
 		it("awaits async slash command argument completions", async () => {
 			const editor = new Editor(createTestTUI(), defaultEditorTheme);
@@ -2980,7 +3359,9 @@ describe("Editor component", () => {
 						name: "load-skills",
 						description: "Load skills",
 						getArgumentCompletions: async (prefix) =>
-							prefix.startsWith("s") ? [{ value: "skill-a", label: "skill-a" }] : null,
+							prefix.startsWith("s")
+								? [{ value: "skill-a", label: "skill-a" }]
+								: null,
 					},
 				],
 				process.cwd(),
@@ -2997,54 +3378,64 @@ describe("Editor component", () => {
 			assert.strictEqual(editor.isShowingAutocomplete(), false);
 		});
 
-		it("ignores invalid slash command argument completion results", async () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
-			const provider = new CombinedAutocompleteProvider(
-				[
-					{
-						name: "load-skills",
-						description: "Load skills",
-						getArgumentCompletions: (() => "not-an-array") as unknown as (
-							argumentPrefix: string,
-						) => Promise<{ value: string; label: string }[] | null>,
-					},
-				],
-				process.cwd(),
-			);
-			editor.setAutocompleteProvider(provider);
-			editor.setText("/load-skills ");
+		it(
+			"ignores invalid slash command " + "argument completion results",
+			async () => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
+				const provider = new CombinedAutocompleteProvider(
+					[
+						{
+							name: "load-skills",
+							description: "Load skills",
+							getArgumentCompletions: (() =>
+								"not-an-array") as unknown as (
+								argumentPrefix: string,
+							) => Promise<{ value: string; label: string }[] | null>,
+						},
+					],
+					process.cwd(),
+				);
+				editor.setAutocompleteProvider(provider);
+				editor.setText("/load-skills ");
 
-			editor.handleInput("s");
-			await flushAutocomplete();
-			assert.strictEqual(editor.isShowingAutocomplete(), false);
-			assert.strictEqual(editor.getText(), "/load-skills s");
-		});
+				editor.handleInput("s");
+				await flushAutocomplete();
+				assert.strictEqual(editor.isShowingAutocomplete(), false);
+				assert.strictEqual(editor.getText(), "/load-skills s");
+			},
+		);
 
-		it("does not show argument completions when command has no argument completer", async () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
-			const provider = new CombinedAutocompleteProvider(
-				[
-					{ name: "help", description: "Show help" },
-					{
-						name: "model",
-						description: "Switch model",
-						getArgumentCompletions: () => [{ value: "claude-opus", label: "claude-opus" }],
-					},
-				],
-				process.cwd(),
-			);
-			editor.setAutocompleteProvider(provider);
+		it(
+			"does not show argument completions when command has no argument " +
+				"completer",
+			async () => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
+				const provider = new CombinedAutocompleteProvider(
+					[
+						{ name: "help", description: "Show help" },
+						{
+							name: "model",
+							description: "Switch model",
+							getArgumentCompletions: () => [
+								{ value: "claude-opus", label: "claude-opus" },
+							],
+						},
+					],
+					process.cwd(),
+				);
+				editor.setAutocompleteProvider(provider);
 
-			editor.handleInput("/");
-			editor.handleInput("h");
-			editor.handleInput("e");
-			await flushAutocomplete();
-			assert.strictEqual(editor.isShowingAutocomplete(), true);
+				editor.handleInput("/");
+				editor.handleInput("h");
+				editor.handleInput("e");
+				await flushAutocomplete();
+				assert.strictEqual(editor.isShowingAutocomplete(), true);
 
-			editor.handleInput("\t");
-			assert.strictEqual(editor.getText(), "/help ");
-			assert.strictEqual(editor.isShowingAutocomplete(), false);
-		});
+				editor.handleInput("\t");
+				assert.strictEqual(editor.getText(), "/help ");
+				assert.strictEqual(editor.isShowingAutocomplete(), false);
+			},
+		);
 	});
 
 	describe("Character jump (Ctrl+])", () => {
@@ -3092,17 +3483,20 @@ describe("Editor component", () => {
 			assert.deepStrictEqual(editor.getCursor(), { line: 2, col: 0 });
 		});
 
-		it("jumps backward to first occurrence before cursor on same line", () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
+		it(
+			"jumps backward to first occurrence " + "before cursor on same line",
+			() => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
 
-			editor.setText("hello world");
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 11 });
+				editor.setText("hello world");
+				assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 11 });
 
-			editor.handleInput("\x1b\x1d");
-			editor.handleInput("o");
+				editor.handleInput("\x1b\x1d");
+				editor.handleInput("o");
 
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 7 });
-		});
+				assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 7 });
+			},
+		);
 
 		it("jumps backward across multiple lines", () => {
 			const editor = new Editor(createTestTUI(), defaultEditorTheme);
@@ -3269,44 +3663,50 @@ describe("Editor component", () => {
 			}
 		}
 
-		it("preserves target column when moving up through a shorter line", () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
+		it(
+			"preserves target column when " + "moving up through a shorter line",
+			() => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
 
-			editor.setText("2222222222x222\n\n1111111111_111111111111");
+				editor.setText("2222222222x222\n\n1111111111_111111111111");
 
-			assert.deepStrictEqual(editor.getCursor(), { line: 2, col: 23 });
-			editor.handleInput("\x01");
-			for (let i = 0; i < 10; i++) {
-				editor.handleInput("\x1b[C");
-			}
-			assert.deepStrictEqual(editor.getCursor(), { line: 2, col: 10 });
+				assert.deepStrictEqual(editor.getCursor(), { line: 2, col: 23 });
+				editor.handleInput("\x01");
+				for (let i = 0; i < 10; i++) {
+					editor.handleInput("\x1b[C");
+				}
+				assert.deepStrictEqual(editor.getCursor(), { line: 2, col: 10 });
 
-			editor.handleInput("\x1b[A");
-			assert.deepStrictEqual(editor.getCursor(), { line: 1, col: 0 });
+				editor.handleInput("\x1b[A");
+				assert.deepStrictEqual(editor.getCursor(), { line: 1, col: 0 });
 
-			editor.handleInput("\x1b[A");
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 10 });
-		});
+				editor.handleInput("\x1b[A");
+				assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 10 });
+			},
+		);
 
-		it("preserves target column when moving down through a shorter line", () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
+		it(
+			"preserves target column when " + "moving down through a shorter line",
+			() => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
 
-			editor.setText("1111111111_111\n\n2222222222x222222222222");
+				editor.setText("1111111111_111\n\n2222222222x222222222222");
 
-			editor.handleInput("\x1b[A");
-			editor.handleInput("\x1b[A");
-			editor.handleInput("\x01");
-			for (let i = 0; i < 10; i++) {
-				editor.handleInput("\x1b[C");
-			}
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 10 });
+				editor.handleInput("\x1b[A");
+				editor.handleInput("\x1b[A");
+				editor.handleInput("\x01");
+				for (let i = 0; i < 10; i++) {
+					editor.handleInput("\x1b[C");
+				}
+				assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 10 });
 
-			editor.handleInput("\x1b[B");
-			assert.deepStrictEqual(editor.getCursor(), { line: 1, col: 0 });
+				editor.handleInput("\x1b[B");
+				assert.deepStrictEqual(editor.getCursor(), { line: 1, col: 0 });
 
-			editor.handleInput("\x1b[B");
-			assert.deepStrictEqual(editor.getCursor(), { line: 2, col: 10 });
-		});
+				editor.handleInput("\x1b[B");
+				assert.deepStrictEqual(editor.getCursor(), { line: 2, col: 10 });
+			},
+		);
 
 		it("resets sticky column on horizontal movement (left arrow)", () => {
 			const editor = new Editor(createTestTUI(), defaultEditorTheme);
@@ -3540,24 +3940,28 @@ describe("Editor component", () => {
 			assert.deepStrictEqual(editor.getCursor(), { line: 4, col: 7 });
 		});
 
-		it("moves correctly through wrapped visual lines without getting stuck", () => {
-			const tui = createTestTUI(15, 24);
-			const editor = new Editor(tui, defaultEditorTheme);
+		it(
+			"moves correctly through wrapped " +
+				"visual lines without getting stuck",
+			() => {
+				const tui = createTestTUI(15, 24);
+				const editor = new Editor(tui, defaultEditorTheme);
 
-			editor.setText("short\n123456789012345678901234567890");
-			editor.render(15);
+				editor.setText("short\n123456789012345678901234567890");
+				editor.render(15);
 
-			assert.deepStrictEqual(editor.getCursor(), { line: 1, col: 30 });
+				assert.deepStrictEqual(editor.getCursor(), { line: 1, col: 30 });
 
-			editor.handleInput("\x1b[A");
-			assert.strictEqual(editor.getCursor().line, 1);
+				editor.handleInput("\x1b[A");
+				assert.strictEqual(editor.getCursor().line, 1);
 
-			editor.handleInput("\x1b[A");
-			assert.strictEqual(editor.getCursor().line, 1);
+				editor.handleInput("\x1b[A");
+				assert.strictEqual(editor.getCursor().line, 1);
 
-			editor.handleInput("\x1b[A");
-			assert.strictEqual(editor.getCursor().line, 0);
-		});
+				editor.handleInput("\x1b[A");
+				assert.strictEqual(editor.getCursor().line, 0);
+			},
+		);
 
 		it("handles setText resetting sticky column", () => {
 			const editor = new Editor(createTestTUI(), defaultEditorTheme);
@@ -3578,78 +3982,90 @@ describe("Editor component", () => {
 			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 10 });
 		});
 
-		it("sets preferredVisualCol when pressing right at end of prompt (last line)", () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
+		it(
+			"sets preferredVisualCol when pressing right at end of prompt (last " +
+				"line)",
+			() => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
 
-			editor.setText("111111111x1111111111\n\n333333333_");
+				editor.setText("111111111x1111111111\n\n333333333_");
 
-			editor.handleInput("\x1b[A");
-			editor.handleInput("\x1b[A");
-			editor.handleInput("\x05");
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 20 });
+				editor.handleInput("\x1b[A");
+				editor.handleInput("\x1b[A");
+				editor.handleInput("\x05");
+				assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 20 });
 
-			editor.handleInput("\x1b[B");
-			editor.handleInput("\x1b[B");
-			assert.deepStrictEqual(editor.getCursor(), { line: 2, col: 10 });
+				editor.handleInput("\x1b[B");
+				editor.handleInput("\x1b[B");
+				assert.deepStrictEqual(editor.getCursor(), { line: 2, col: 10 });
 
-			editor.handleInput("\x1b[C");
-			assert.deepStrictEqual(editor.getCursor(), { line: 2, col: 10 });
-
-			editor.handleInput("\x1b[A");
-			editor.handleInput("\x1b[A");
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 10 });
-		});
-
-		it("handles editor resizes when preferredVisualCol is on the same line", () => {
-			const tui = createTestTUI(80, 24);
-			const editor = new Editor(tui, defaultEditorTheme);
-
-			editor.setText("12345678901234567890\n\n12345678901234567890");
-
-			editor.handleInput("\x01");
-			for (let i = 0; i < 15; i++) {
 				editor.handleInput("\x1b[C");
-			}
+				assert.deepStrictEqual(editor.getCursor(), { line: 2, col: 10 });
 
-			editor.handleInput("\x1b[A");
-			editor.handleInput("\x1b[A");
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 15 });
+				editor.handleInput("\x1b[A");
+				editor.handleInput("\x1b[A");
+				assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 10 });
+			},
+		);
 
-			editor.render(12);
+		it(
+			"handles editor resizes when " +
+				"preferredVisualCol is on the same line",
+			() => {
+				const tui = createTestTUI(80, 24);
+				const editor = new Editor(tui, defaultEditorTheme);
 
-			editor.handleInput("\x1b[B");
-			editor.handleInput("\x1b[B");
-			assert.equal(editor.getCursor().col, 4);
-		});
+				editor.setText("12345678901234567890\n\n12345678901234567890");
 
-		it("handles editor resizes when preferredVisualCol is on a different line", () => {
-			const tui = createTestTUI(80, 24);
-			const editor = new Editor(tui, defaultEditorTheme);
+				editor.handleInput("\x01");
+				for (let i = 0; i < 15; i++) {
+					editor.handleInput("\x1b[C");
+				}
 
-			editor.setText("short\n12345678901234567890");
+				editor.handleInput("\x1b[A");
+				editor.handleInput("\x1b[A");
+				assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 15 });
 
-			editor.handleInput("\x01");
-			for (let i = 0; i < 15; i++) {
-				editor.handleInput("\x1b[C");
-			}
-			assert.deepStrictEqual(editor.getCursor(), { line: 1, col: 15 });
+				editor.render(12);
 
-			editor.handleInput("\x1b[A");
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 5 });
+				editor.handleInput("\x1b[B");
+				editor.handleInput("\x1b[B");
+				assert.equal(editor.getCursor().col, 4);
+			},
+		);
 
-			editor.render(10);
+		it(
+			"handles editor resizes when preferredVisualCol is on a different " +
+				"line",
+			() => {
+				const tui = createTestTUI(80, 24);
+				const editor = new Editor(tui, defaultEditorTheme);
 
-			editor.handleInput("\x1b[B");
-			assert.deepStrictEqual(editor.getCursor(), { line: 1, col: 8 });
+				editor.setText("short\n12345678901234567890");
 
-			editor.handleInput("\x1b[A");
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 5 });
+				editor.handleInput("\x01");
+				for (let i = 0; i < 15; i++) {
+					editor.handleInput("\x1b[C");
+				}
+				assert.deepStrictEqual(editor.getCursor(), { line: 1, col: 15 });
 
-			editor.render(80);
+				editor.handleInput("\x1b[A");
+				assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 5 });
 
-			editor.handleInput("\x1b[B");
-			assert.deepStrictEqual(editor.getCursor(), { line: 1, col: 15 });
-		});
+				editor.render(10);
+
+				editor.handleInput("\x1b[B");
+				assert.deepStrictEqual(editor.getCursor(), { line: 1, col: 8 });
+
+				editor.handleInput("\x1b[A");
+				assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 5 });
+
+				editor.render(80);
+
+				editor.handleInput("\x1b[B");
+				assert.deepStrictEqual(editor.getCursor(), { line: 1, col: 15 });
+			},
+		);
 
 		it("rewrapped lines: target fits current visual column", () => {
 			const tui = createTestTUI(80, 24);
@@ -3724,11 +4140,19 @@ describe("Editor component", () => {
 			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 1 });
 
 			editor.handleInput("\x1b[C");
-			const marker = editor.getText().match(/\[paste #\d+ \+\d+ lines\]/)![0];
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 1 + marker.length });
+			const marker = editor
+				.getText()
+				.match(/\[paste #\d+ \+\d+ lines\]/)![0];
+			assert.deepStrictEqual(editor.getCursor(), {
+				line: 0,
+				col: 1 + marker.length,
+			});
 
 			editor.handleInput("\x1b[C");
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 1 + marker.length + 1 });
+			assert.deepStrictEqual(editor.getCursor(), {
+				line: 0,
+				col: 1 + marker.length + 1,
+			});
 		});
 
 		it("treats paste marker as single unit for left arrow", () => {
@@ -3740,7 +4164,10 @@ describe("Editor component", () => {
 			editor.handleInput("\x1b[D");
 			const text = editor.getText();
 			const marker = text.match(/\[paste #\d+ \+\d+ lines\]/)![0];
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 1 + marker.length });
+			assert.deepStrictEqual(editor.getCursor(), {
+				line: 0,
+				col: 1 + marker.length,
+			});
 
 			editor.handleInput("\x1b[D");
 			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 1 });
@@ -3761,7 +4188,10 @@ describe("Editor component", () => {
 			editor.handleInput("\x01");
 			editor.handleInput("\x1b[C");
 			editor.handleInput("\x1b[C");
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 1 + marker.length });
+			assert.deepStrictEqual(editor.getCursor(), {
+				line: 0,
+				col: 1 + marker.length,
+			});
 
 			editor.handleInput("\x7f");
 			assert.strictEqual(editor.getText(), "AB");
@@ -3799,7 +4229,10 @@ describe("Editor component", () => {
 			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 1 });
 
 			editor.handleInput("\x1b[1;5C");
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 2 + marker.length });
+			assert.deepStrictEqual(editor.getCursor(), {
+				line: 0,
+				col: 2 + marker.length,
+			});
 		});
 
 		it("undo restores marker after backspace deletion", () => {
@@ -3836,62 +4269,74 @@ describe("Editor component", () => {
 			assert.strictEqual(submitted, paste);
 		});
 
-		it("undo after deleting the first of two paste markers restores both registry entries", () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
-			let submitted = "";
-			editor.onSubmit = (t) => {
-				submitted = t;
-			};
+		it(
+			"undo after deleting the first of two paste markers restores both " +
+				"registry entries",
+			() => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
+				let submitted = "";
+				editor.onSubmit = (t) => {
+					submitted = t;
+				};
 
-			const pasteA = bigPaste("alpha");
-			const pasteB = bigPaste("beta");
-			editor.handleInput(`\x1b[200~${pasteA}\x1b[201~`);
-			editor.handleInput(`\x1b[200~${pasteB}\x1b[201~`);
-			editor.handleInput("\x01");
-			editor.handleInput("\x1b[C");
-			editor.handleInput("\x7f");
-			editor.handleInput("\x1b[45;5u");
-			editor.handleInput("\r");
-			assert.strictEqual(submitted, pasteA + pasteB);
-		});
-
-		it("renumbers the paste registry in ascending id order when markers are out of order in text", () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
-			let submitted = "";
-			editor.onSubmit = (t) => {
-				submitted = t;
-			};
-
-			const pasteA = bigPaste("alpha");
-			const pasteB = bigPaste("beta");
-			const pasteC = bigPaste("gamma");
-			editor.handleInput(`\x1b[200~${pasteA}\x1b[201~`);
-			editor.handleInput("\x01");
-			editor.handleInput(`\x1b[200~${pasteB}\x1b[201~`);
-			editor.handleInput("\x01");
-			editor.handleInput(`\x1b[200~${pasteC}\x1b[201~`);
-			editor.handleInput("\x05");
-			editor.handleInput("\x7f");
-			editor.handleInput("\r");
-			assert.strictEqual(submitted, pasteC + pasteB);
-		});
-
-		it("keeps the cursor on the marker boundary when renumbering shortens a marker", () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
-			const paste = bigPaste("alpha");
-
-			for (let index = 0; index < 10; index++) {
-				editor.handleInput(`\x1b[200~${paste}\x1b[201~`);
+				const pasteA = bigPaste("alpha");
+				const pasteB = bigPaste("beta");
+				editor.handleInput(`\x1b[200~${pasteA}\x1b[201~`);
+				editor.handleInput(`\x1b[200~${pasteB}\x1b[201~`);
 				editor.handleInput("\x01");
-			}
-			assert.match(editor.getText(), /^\[paste #10 /);
+				editor.handleInput("\x1b[C");
+				editor.handleInput("\x7f");
+				editor.handleInput("\x1b[45;5u");
+				editor.handleInput("\r");
+				assert.strictEqual(submitted, pasteA + pasteB);
+			},
+		);
 
-			editor.handleInput("\x05");
-			editor.handleInput("\x7f");
+		it(
+			"renumbers the paste registry in ascending id order when markers are " +
+				"out of order in text",
+			() => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
+				let submitted = "";
+				editor.onSubmit = (t) => {
+					submitted = t;
+				};
 
-			assert.match(editor.getText(), /^\[paste #9 /);
-			assert.strictEqual(editor.getCursor().col, editor.getText().length);
-		});
+				const pasteA = bigPaste("alpha");
+				const pasteB = bigPaste("beta");
+				const pasteC = bigPaste("gamma");
+				editor.handleInput(`\x1b[200~${pasteA}\x1b[201~`);
+				editor.handleInput("\x01");
+				editor.handleInput(`\x1b[200~${pasteB}\x1b[201~`);
+				editor.handleInput("\x01");
+				editor.handleInput(`\x1b[200~${pasteC}\x1b[201~`);
+				editor.handleInput("\x05");
+				editor.handleInput("\x7f");
+				editor.handleInput("\r");
+				assert.strictEqual(submitted, pasteC + pasteB);
+			},
+		);
+
+		it(
+			"keeps the cursor on the marker boundary when renumbering shortens a " +
+				"marker",
+			() => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
+				const paste = bigPaste("alpha");
+
+				for (let index = 0; index < 10; index++) {
+					editor.handleInput(`\x1b[200~${paste}\x1b[201~`);
+					editor.handleInput("\x01");
+				}
+				assert.match(editor.getText(), /^\[paste #10 /);
+
+				editor.handleInput("\x05");
+				editor.handleInput("\x7f");
+
+				assert.match(editor.getText(), /^\[paste #9 /);
+				assert.strictEqual(editor.getCursor().col, editor.getText().length);
+			},
+		);
 
 		it("undo after setText restores paste markers and registry", () => {
 			const editor = new Editor(createTestTUI(), defaultEditorTheme);
@@ -3921,10 +4366,16 @@ describe("Editor component", () => {
 			editor.handleInput("\x01");
 
 			editor.handleInput("\x1b[C");
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: markers[0]![0].length });
+			assert.deepStrictEqual(editor.getCursor(), {
+				line: 0,
+				col: markers[0]![0].length,
+			});
 
 			editor.handleInput("\x1b[C");
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: markers[0]![0].length + 1 });
+			assert.deepStrictEqual(editor.getCursor(), {
+				line: 0,
+				col: markers[0]![0].length + 1,
+			});
 
 			editor.handleInput("\x1b[C");
 			assert.deepStrictEqual(editor.getCursor(), {
@@ -3933,109 +4384,134 @@ describe("Editor component", () => {
 			});
 		});
 
-		it("does not treat manually typed marker-like text as atomic (no valid paste ID)", () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
-			const fakeMarker = "[paste #99 +5 lines]";
-			for (const ch of fakeMarker) {
-				editor.handleInput(ch);
-			}
+		it(
+			"does not treat manually typed marker-like text as atomic (no valid " +
+				"paste ID)",
+			() => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
+				const fakeMarker = "[paste #99 +5 lines]";
+				for (const ch of fakeMarker) {
+					editor.handleInput(ch);
+				}
 
-			assert.strictEqual(editor.getText(), fakeMarker);
+				assert.strictEqual(editor.getText(), fakeMarker);
 
-			editor.handleInput("\x01");
-			editor.handleInput("\x1b[C");
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 1 });
-		});
+				editor.handleInput("\x01");
+				editor.handleInput("\x1b[C");
+				assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 1 });
+			},
+		);
 
-		it("leaves typed marker-like text untouched when deleting a real paste", () => {
-			const editor = new Editor(createTestTUI(), defaultEditorTheme);
-			for (const ch of "[paste #99]") {
-				editor.handleInput(ch);
-			}
-			editor.handleInput(`\x1b[200~${bigPaste("beta")}\x1b[201~`);
+		it(
+			"leaves typed marker-like text " +
+				"untouched when deleting a real paste",
+			() => {
+				const editor = new Editor(createTestTUI(), defaultEditorTheme);
+				for (const ch of "[paste #99]") {
+					editor.handleInput(ch);
+				}
+				editor.handleInput(`\x1b[200~${bigPaste("beta")}\x1b[201~`);
 
-			editor.handleInput("\x7f");
-			assert.strictEqual(editor.getText(), "[paste #99]");
-		});
+				editor.handleInput("\x7f");
+				assert.strictEqual(editor.getText(), "[paste #99]");
+			},
+		);
 
-		it("does not crash when paste marker is wider than terminal width", () => {
-			const tui = createTestTUI();
-			const editor = new Editor(tui, defaultEditorTheme);
-			const bigContent = "line\n".repeat(47).trimEnd();
-			editor.handleInput(`\x1b[200~${bigContent}\x1b[201~`);
+		it(
+			"does not crash when paste marker " + "is wider than terminal width",
+			() => {
+				const tui = createTestTUI();
+				const editor = new Editor(tui, defaultEditorTheme);
+				const bigContent = "line\n".repeat(47).trimEnd();
+				editor.handleInput(`\x1b[200~${bigContent}\x1b[201~`);
 
-			const text = editor.getText();
-			const marker = text.match(/\[paste #\d+ \+\d+ lines\]/);
-			assert.ok(marker, "paste marker should be created");
-			assert.ok(visibleWidth(marker[0]) > 8, "marker should be wider than render width");
-
-			const lines = editor.render(8);
-			for (const line of lines) {
+				const text = editor.getText();
+				const marker = text.match(/\[paste #\d+ \+\d+ lines\]/);
+				assert.ok(marker, "paste marker should be created");
 				assert.ok(
-					visibleWidth(line) <= 8,
-					`line exceeds width 8: visible=${visibleWidth(line)} text=${JSON.stringify(line)}`,
+					visibleWidth(marker[0]) > 8,
+					"marker should be wider than render width",
 				);
-			}
-		});
 
-		it("does not crash when text + paste marker exceeds terminal width with cursor on marker", () => {
-			const tui = createTestTUI();
-			const editor = new Editor(tui, defaultEditorTheme);
+				const lines = editor.render(8);
+				for (const line of lines) {
+					assert.ok(
+						visibleWidth(line) <= 8,
+						`line exceeds width 8: visible=${visibleWidth(line)} ` +
+							`text=${JSON.stringify(line)}`,
+					);
+				}
+			},
+		);
 
-			for (let i = 0; i < 35; i++) {
-				editor.handleInput("b");
-			}
+		it(
+			"does not crash when text + paste marker exceeds terminal width with " +
+				"cursor on marker",
+			() => {
+				const tui = createTestTUI();
+				const editor = new Editor(tui, defaultEditorTheme);
 
-			const bigContent = "line\n".repeat(27).trimEnd();
-			editor.handleInput(`\x1b[200~${bigContent}\x1b[201~`);
+				for (let i = 0; i < 35; i++) {
+					editor.handleInput("b");
+				}
 
-			for (let i = 0; i < 4; i++) {
-				editor.handleInput("b");
-			}
+				const bigContent = "line\n".repeat(27).trimEnd();
+				editor.handleInput(`\x1b[200~${bigContent}\x1b[201~`);
 
-			editor.handleInput("\x1b[D");
-			editor.handleInput("\x1b[D");
-			editor.handleInput("\x1b[D");
-			editor.handleInput("\x1b[D");
-			editor.handleInput("\x1b[D");
+				for (let i = 0; i < 4; i++) {
+					editor.handleInput("b");
+				}
 
-			const renderWidth = 54;
-			const lines = editor.render(renderWidth);
-			for (const line of lines) {
-				assert.ok(
-					visibleWidth(line) <= renderWidth,
-					`line exceeds width ${renderWidth}: visible=${visibleWidth(line)} ` +
-						`text=${JSON.stringify(line)}`,
-				);
-			}
-		});
+				editor.handleInput("\x1b[D");
+				editor.handleInput("\x1b[D");
+				editor.handleInput("\x1b[D");
+				editor.handleInput("\x1b[D");
+				editor.handleInput("\x1b[D");
 
-		it("wordWrapLine re-checks overflow after backtracking to wrap opportunity", () => {
-			const tui = createTestTUI();
-			const editor = new Editor(tui, defaultEditorTheme);
+				const renderWidth = 54;
+				const lines = editor.render(renderWidth);
+				for (const line of lines) {
+					assert.ok(
+						visibleWidth(line) <= renderWidth,
+						`line exceeds width ${renderWidth}: ` +
+							`visible=${visibleWidth(line)} ` +
+							`text=${JSON.stringify(line)}`,
+					);
+				}
+			},
+		);
 
-			editor.handleInput(" ");
-			for (let i = 0; i < 35; i++) {
-				editor.handleInput("b");
-			}
+		it(
+			"wordWrapLine re-checks overflow after backtracking to wrap " +
+				"opportunity",
+			() => {
+				const tui = createTestTUI();
+				const editor = new Editor(tui, defaultEditorTheme);
 
-			const bigContent = "line\n".repeat(27).trimEnd();
-			editor.handleInput(`\x1b[200~${bigContent}\x1b[201~`);
+				editor.handleInput(" ");
+				for (let i = 0; i < 35; i++) {
+					editor.handleInput("b");
+				}
 
-			for (let i = 0; i < 4; i++) {
-				editor.handleInput("b");
-			}
+				const bigContent = "line\n".repeat(27).trimEnd();
+				editor.handleInput(`\x1b[200~${bigContent}\x1b[201~`);
 
-			const renderWidth = 54;
-			const lines = editor.render(renderWidth);
-			for (const line of lines) {
-				assert.ok(
-					visibleWidth(line) <= renderWidth,
-					`line exceeds width ${renderWidth}: visible=${visibleWidth(line)} ` +
-						`text=${JSON.stringify(line)}`,
-				);
-			}
-		});
+				for (let i = 0; i < 4; i++) {
+					editor.handleInput("b");
+				}
+
+				const renderWidth = 54;
+				const lines = editor.render(renderWidth);
+				for (const line of lines) {
+					assert.ok(
+						visibleWidth(line) <= renderWidth,
+						`line exceeds width ${renderWidth}: ` +
+							`visible=${visibleWidth(line)} ` +
+							`text=${JSON.stringify(line)}`,
+					);
+				}
+			},
+		);
 
 		it("expands large pasted content literally in getExpandedText", () => {
 			const editor = new Editor(createTestTUI(), defaultEditorTheme);
@@ -4086,128 +4562,146 @@ describe("Editor component", () => {
 			assert.deepStrictEqual(editor.getCursor(), { line: 2, col: 6 });
 		});
 
-		it("preserves sticky column when navigating through paste marker line", () => {
-			const tui = createTestTUI(30, 24);
-			const editor = new Editor(tui, defaultEditorTheme);
+		it(
+			"preserves sticky column when " +
+				"navigating through paste marker line",
+			() => {
+				const tui = createTestTUI(30, 24);
+				const editor = new Editor(tui, defaultEditorTheme);
 
-			for (const ch of "1234567890123456") {
-				editor.handleInput(ch);
-			}
-			editor.handleInput("\n");
-			editor.handleInput("\n");
-			editor.handleInput(`\x1b[200~${"x".repeat(2000)}\x1b[201~`);
-			editor.handleInput("\n");
-			editor.handleInput("\n");
-			for (const ch of "abcdefghijklmnop") {
-				editor.handleInput(ch);
-			}
-			editor.render(30);
+				for (const ch of "1234567890123456") {
+					editor.handleInput(ch);
+				}
+				editor.handleInput("\n");
+				editor.handleInput("\n");
+				editor.handleInput(`\x1b[200~${"x".repeat(2000)}\x1b[201~`);
+				editor.handleInput("\n");
+				editor.handleInput("\n");
+				for (const ch of "abcdefghijklmnop") {
+					editor.handleInput(ch);
+				}
+				editor.render(30);
 
-			for (let i = 0; i < 4; i++) {
+				for (let i = 0; i < 4; i++) {
+					editor.handleInput("\x1b[A");
+				}
+				editor.handleInput("\x01");
+				for (let i = 0; i < 10; i++) {
+					editor.handleInput("\x1b[C");
+				}
+				assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 10 });
+
+				editor.handleInput("\x1b[B");
+				assert.deepStrictEqual(editor.getCursor(), { line: 1, col: 0 });
+
+				editor.handleInput("\x1b[B");
+				assert.deepStrictEqual(editor.getCursor(), { line: 2, col: 0 });
+
+				editor.handleInput("\x1b[B");
+				assert.deepStrictEqual(editor.getCursor(), { line: 3, col: 0 });
+
+				editor.handleInput("\x1b[B");
+				assert.deepStrictEqual(editor.getCursor(), { line: 4, col: 10 });
+			},
+		);
+
+		it(
+			"does not get stuck moving down from a multi-visual-line paste " +
+				"marker",
+			() => {
+				const tui = createTestTUI(20, 24);
+				const editor = new Editor(tui, defaultEditorTheme);
+
+				for (const ch of "abcdefgh") {
+					editor.handleInput(ch);
+				}
+				const bigContent = "line\n".repeat(100).trimEnd();
+				editor.handleInput(`\x1b[200~${bigContent}\x1b[201~`);
+				for (const ch of "ijklmnopqr") {
+					editor.handleInput(ch);
+				}
+				editor.handleInput("\n");
+				for (const ch of "123456789012345678") {
+					editor.handleInput(ch);
+				}
+				editor.render(20);
+
+				const text = editor.getText();
+				const markerMatch = text.match(/\[paste #\d+ \+\d+ lines]/);
+				assert.ok(markerMatch, "paste marker should be created");
+				const markerLen = markerMatch[0].length;
+				assert.ok(markerLen > 20, "marker should be wider than terminal");
+				const markerStart = 8;
+				const markerEnd = markerStart + markerLen;
+
 				editor.handleInput("\x1b[A");
-			}
-			editor.handleInput("\x01");
-			for (let i = 0; i < 10; i++) {
-				editor.handleInput("\x1b[C");
-			}
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 10 });
+				editor.handleInput("\x01");
+				for (let i = 0; i < 6; i++) {
+					editor.handleInput("\x1b[C");
+				}
+				assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 6 });
 
-			editor.handleInput("\x1b[B");
-			assert.deepStrictEqual(editor.getCursor(), { line: 1, col: 0 });
+				editor.handleInput("\x1b[B");
+				assert.deepStrictEqual(editor.getCursor(), {
+					line: 0,
+					col: markerStart,
+				});
 
-			editor.handleInput("\x1b[B");
-			assert.deepStrictEqual(editor.getCursor(), { line: 2, col: 0 });
+				editor.handleInput("\x1b[B");
+				assert.strictEqual(editor.getCursor().line, 0);
+				assert.strictEqual(editor.getCursor().col, markerEnd);
 
-			editor.handleInput("\x1b[B");
-			assert.deepStrictEqual(editor.getCursor(), { line: 3, col: 0 });
+				editor.handleInput("\x1b[A");
+				assert.deepStrictEqual(editor.getCursor(), {
+					line: 0,
+					col: markerStart,
+				});
 
-			editor.handleInput("\x1b[B");
-			assert.deepStrictEqual(editor.getCursor(), { line: 4, col: 10 });
-		});
+				editor.handleInput("\x1b[A");
+				assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 6 });
+			},
+		);
 
-		it("does not get stuck moving down from a multi-visual-line paste marker", () => {
-			const tui = createTestTUI(20, 24);
-			const editor = new Editor(tui, defaultEditorTheme);
+		it(
+			"skips marker continuation VLs when preferred col falls in marker " +
+				"tail",
+			() => {
+				const tui = createTestTUI(20, 24);
+				const editor = new Editor(tui, defaultEditorTheme);
 
-			for (const ch of "abcdefgh") {
-				editor.handleInput(ch);
-			}
-			const bigContent = "line\n".repeat(100).trimEnd();
-			editor.handleInput(`\x1b[200~${bigContent}\x1b[201~`);
-			for (const ch of "ijklmnopqr") {
-				editor.handleInput(ch);
-			}
-			editor.handleInput("\n");
-			for (const ch of "123456789012345678") {
-				editor.handleInput(ch);
-			}
-			editor.render(20);
+				for (const ch of "abcdefgh") {
+					editor.handleInput(ch);
+				}
+				const bigContent = "line\n".repeat(100).trimEnd();
+				editor.handleInput(`\x1b[200~${bigContent}\x1b[201~`);
+				for (const ch of "ijklmnopqr") {
+					editor.handleInput(ch);
+				}
+				editor.handleInput("\n");
+				for (const ch of "123456789012345678") {
+					editor.handleInput(ch);
+				}
+				editor.render(20);
 
-			const text = editor.getText();
-			const markerMatch = text.match(/\[paste #\d+ \+\d+ lines]/);
-			assert.ok(markerMatch, "paste marker should be created");
-			const markerLen = markerMatch[0].length;
-			assert.ok(markerLen > 20, "marker should be wider than terminal");
-			const markerStart = 8;
-			const markerEnd = markerStart + markerLen;
+				editor.handleInput("\x1b[A");
+				editor.handleInput("\x01");
+				for (let i = 0; i < 3; i++) {
+					editor.handleInput("\x1b[C");
+				}
+				assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 3 });
 
-			editor.handleInput("\x1b[A");
-			editor.handleInput("\x01");
-			for (let i = 0; i < 6; i++) {
-				editor.handleInput("\x1b[C");
-			}
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 6 });
+				editor.handleInput("\x1b[B");
+				assert.strictEqual(editor.getCursor().col, 8);
 
-			editor.handleInput("\x1b[B");
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: markerStart });
+				editor.handleInput("\x1b[B");
+				assert.deepStrictEqual(editor.getCursor(), { line: 1, col: 3 });
 
-			editor.handleInput("\x1b[B");
-			assert.strictEqual(editor.getCursor().line, 0);
-			assert.strictEqual(editor.getCursor().col, markerEnd);
-
-			editor.handleInput("\x1b[A");
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: markerStart });
-
-			editor.handleInput("\x1b[A");
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 6 });
-		});
-
-		it("skips marker continuation VLs when preferred col falls in marker tail", () => {
-			const tui = createTestTUI(20, 24);
-			const editor = new Editor(tui, defaultEditorTheme);
-
-			for (const ch of "abcdefgh") {
-				editor.handleInput(ch);
-			}
-			const bigContent = "line\n".repeat(100).trimEnd();
-			editor.handleInput(`\x1b[200~${bigContent}\x1b[201~`);
-			for (const ch of "ijklmnopqr") {
-				editor.handleInput(ch);
-			}
-			editor.handleInput("\n");
-			for (const ch of "123456789012345678") {
-				editor.handleInput(ch);
-			}
-			editor.render(20);
-
-			editor.handleInput("\x1b[A");
-			editor.handleInput("\x01");
-			for (let i = 0; i < 3; i++) {
-				editor.handleInput("\x1b[C");
-			}
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 3 });
-
-			editor.handleInput("\x1b[B");
-			assert.strictEqual(editor.getCursor().col, 8);
-
-			editor.handleInput("\x1b[B");
-			assert.deepStrictEqual(editor.getCursor(), { line: 1, col: 3 });
-
-			editor.handleInput("\x1b[A");
-			assert.strictEqual(editor.getCursor().col, 8);
-			editor.handleInput("\x1b[A");
-			assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 3 });
-		});
+				editor.handleInput("\x1b[A");
+				assert.strictEqual(editor.getCursor().col, 8);
+				editor.handleInput("\x1b[A");
+				assert.deepStrictEqual(editor.getCursor(), { line: 0, col: 3 });
+			},
+		);
 
 		it("submits large pasted content literally", () => {
 			const editor = new Editor(createTestTUI(), defaultEditorTheme);

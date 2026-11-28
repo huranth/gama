@@ -1,3 +1,5 @@
+// ALT SCREEN ------------------------------------------------------------------
+
 import { performance } from "node:perf_hooks";
 import { AltScreen } from "../src/alt-screen.ts";
 import { Container } from "../src/screen.ts";
@@ -6,6 +8,8 @@ import { Markdown, type MarkdownTheme } from "../src/view/markdown.ts";
 import { ScrollView } from "../src/view/scroll-view.ts";
 import { Text } from "../src/view/text.ts";
 import { VStack } from "../src/view/v-stack.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const COLUMNS = 80;
 const ROWS = 50;
@@ -28,6 +32,8 @@ const theme: MarkdownTheme = {
 	strikethrough: (text) => text,
 	underline: (text) => text,
 };
+
+// null terminal
 
 class NullTerminal implements Terminal {
 	columns = COLUMNS;
@@ -53,7 +59,8 @@ class NullTerminal implements Terminal {
 const userMarkdown = [
 	"## User request",
 	"",
-	"Please inspect this implementation carefully and report the relevant behavior.",
+	"Please inspect this implementation carefully and report the relevant " +
+		"behavior.",
 	"",
 	"- preserve correctness",
 	"- include concrete evidence",
@@ -63,8 +70,10 @@ const assistantMarkdown = [
 	"## Analysis",
 	"",
 	"This response contains representative prose with **inline styles**, " +
-		"a [link](https://example.com), and enough words to wrap across terminal rows " +
-		"at realistic widths. The implementation should preserve all observable behavior " +
+		"a [link](https://example.com), and enough words to wrap across " +
+		"terminal rows " +
+		"at realistic widths. The implementation should preserve all observable " +
+		"behavior " +
 		"while avoiding unnecessary allocation.",
 	"",
 	"1. First item with explanatory text and a concrete example.",
@@ -90,7 +99,8 @@ const assistantMarkdown = [
 	"> A quoted conclusion with enough text to exercise wrapping " +
 		"and inline rendering in the real Markdown component.",
 	"",
-	"Final paragraph with a concise recommendation and a note about correctness tests.",
+	"Final paragraph with a concise recommendation and a note about " +
+		"correctness tests.",
 ].join("\n");
 
 const header = new Container();
@@ -100,12 +110,19 @@ resources.addChild(new Text("resource", 0, 0));
 const chat = new Container();
 let streamingMarkdown: Markdown | undefined;
 for (let index = 0; index < COMPONENT_COUNT; index++) {
-	const markdown = new Markdown(index % 2 === 0 ? userMarkdown : assistantMarkdown, 1, 0, theme);
+	const markdown = new Markdown(
+		index % 2 === 0 ? userMarkdown : assistantMarkdown,
+		1,
+		0,
+		theme,
+	);
 	chat.addChild(markdown);
 	if (index === COMPONENT_COUNT - 1) streamingMarkdown = markdown;
 }
 if (!streamingMarkdown)
-	throw new Error("Benchmark requires at least one assistant Markdown component");
+	throw new Error(
+		"Benchmark requires at least one assistant Markdown component",
+	);
 
 const document = new Container();
 document.addChild(header);
@@ -130,24 +147,35 @@ for (let frame = 0; frame < WARMUP_FRAMES; frame++) {
 	tui.renderNow();
 }
 
-function measure(name: string, frames: number, beforeFrame: (frame: number) => void): void {
+// measure
+
+function measure(
+	name: string,
+	frames: number,
+	beforeFrame: (frame: number) => void,
+): void {
 	const start = performance.now();
 	for (let frame = 0; frame < frames; frame++) {
 		beforeFrame(frame);
 		tui.renderNow();
 	}
 	const millisecondsPerFrame = (performance.now() - start) / frames;
-	console.log(`${name}: ${millisecondsPerFrame.toFixed(3)} ms/frame (${frames} frames)`);
+	console.log(
+		`${name}: ${millisecondsPerFrame.toFixed(3)} ms/frame (${frames} frames)`,
+	);
 }
 
 console.log(
-	`components=${COMPONENT_COUNT} lines=${totalLines} viewport=${terminal.columns}x${terminal.rows}`,
+	`components=${COMPONENT_COUNT} lines=${totalLines} ` +
+		`viewport=${terminal.columns}x${terminal.rows}`,
 );
 measure("steady", 200, () => {});
 transcript.scrollTo(Math.floor(totalLines / 2));
 measure("scroll", 200, () => transcript.scrollBy(1));
 measure("streaming", 100, (frame) => {
-	streamingMarkdown.setText(`${assistantMarkdown}\n\nstream ${"x".repeat(frame + 1)}`);
+	streamingMarkdown.setText(
+		`${assistantMarkdown}\n\nstream ${"x".repeat(frame + 1)}`,
+	);
 });
 measure("resize", 10, (frame) => {
 	terminal.columns = frame % 2 === 0 ? COLUMNS - 1 : COLUMNS;
