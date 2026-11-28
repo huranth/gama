@@ -1,7 +1,9 @@
+// MISTRAL STREAM --------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
-import type { Context, Model, TranscriptContext } from "../src/types.ts";
-import { normalizeContext } from "../src/utils/transcript.ts";
+import type { Model } from "../src/types.ts";
 import { stream } from "../src/wire/mistral-conversations.ts";
+import { makeContext } from "./helpers.ts";
 
 const model: Model<"mistral-conversations"> = {
 	id: "mistral-large-latest",
@@ -16,28 +18,31 @@ const model: Model<"mistral-conversations"> = {
 	maxTokens: 16384,
 };
 
-function makeContext(): TranscriptContext {
-	const context: Context = {
-		messages: [{ role: "user", content: "Hello", timestamp: Date.now() }],
-	};
-
-	return normalizeContext(context);
-}
+// sse response
 
 function sseResponse(...events: string[]): Response {
 	const body = new ReadableStream<Uint8Array>({
 		start(controller) {
 			const encoder = new TextEncoder();
-			for (const event of events) controller.enqueue(encoder.encode(`data: ${event}\n\n`));
+			for (const event of events)
+				controller.enqueue(encoder.encode(`data: ${event}\n\n`));
 			controller.close();
 		},
 	});
 
-	return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+	return new Response(body, {
+		status: 200,
+		headers: { "content-type": "text/event-stream" },
+	});
 }
 
+// run stream
+
 async function runStream(fetchStub: typeof globalThis.fetch) {
-	const result = stream(model, makeContext(), { apiKey: "test", fetch: fetchStub });
+	const result = stream(model, makeContext(), {
+		apiKey: "test",
+		fetch: fetchStub,
+	});
 
 	return result.result();
 }
@@ -55,13 +60,18 @@ describe("mistral stream events", () => {
 		expect(message.content).toEqual([{ type: "text", text: "tab\there" }]);
 	});
 
-	it("fails with the payload when the event JSON cannot be parsed", async () => {
-		const message = await runStream(async () => sseResponse('{"choices":[}'));
+	it(
+		"fails with the payload when " + "the event JSON cannot be parsed",
+		async () => {
+			const message = await runStream(async () =>
+				sseResponse('{"choices":[}'),
+			);
 
-		expect(message.stopReason).toBe("error");
-		expect(message.errorMessage).toContain("Malformed stream event");
-		expect(message.errorMessage).toContain('{"choices":[}');
-	});
+			expect(message.stopReason).toBe("error");
+			expect(message.errorMessage).toContain("Malformed stream event");
+			expect(message.errorMessage).toContain('{"choices":[}');
+		},
+	);
 
 	it("surfaces the HTTP body on a refused request", async () => {
 		const message = await runStream(

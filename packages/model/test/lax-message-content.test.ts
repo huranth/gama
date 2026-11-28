@@ -1,6 +1,10 @@
+// LAX MESSAGE -----------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import type { Message, Model } from "../src/types.ts";
 import { transformMessages } from "../src/wire/transform-messages.ts";
+
+// only model
 
 function makeTextOnlyModel(): Model<"openai-completions"> {
 	return {
@@ -18,40 +22,50 @@ function makeTextOnlyModel(): Model<"openai-completions"> {
 }
 
 describe("lax message content handling", () => {
-	it("normalizes null/missing content to an empty array instead of crashing", () => {
-		const messages = [
-			{ role: "user", content: null, timestamp: Date.now() },
-			{
-				role: "assistant",
-				content: null,
-				api: "openai-completions",
-				provider: "openai",
-				model: "test-model",
-				usage: {
-					input: 0,
-					output: 0,
-					cacheRead: 0,
-					cacheWrite: 0,
-					totalTokens: 0,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+	it(
+		"normalizes null/missing content to " +
+			"an empty array instead of crashing",
+		() => {
+			const messages = [
+				{ role: "user", content: null, timestamp: Date.now() },
+				{
+					role: "assistant",
+					content: null,
+					api: "openai-completions",
+					provider: "openai",
+					model: "test-model",
+					usage: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						totalTokens: 0,
+						cost: {
+							input: 0,
+							output: 0,
+							cacheRead: 0,
+							cacheWrite: 0,
+							total: 0,
+						},
+					},
+					stopReason: "stop",
+					timestamp: Date.now(),
 				},
-				stopReason: "stop",
-				timestamp: Date.now(),
-			},
-			{
-				role: "toolResult",
-				toolCallId: "call_1",
-				toolName: "web_search",
-				isError: false,
-				timestamp: Date.now(),
-			},
-		] as unknown as Message[];
+				{
+					role: "toolResult",
+					toolCallId: "call_1",
+					toolName: "web_search",
+					isError: false,
+					timestamp: Date.now(),
+				},
+			] as unknown as Message[];
 
-		const result = transformMessages(messages, makeTextOnlyModel());
+			const result = transformMessages(messages, makeTextOnlyModel());
 
-		expect(result).toHaveLength(3);
-		for (const msg of result) {
-			expect(msg.content).toEqual([]);
-		}
-	});
+			expect(result).toHaveLength(3);
+			for (const msg of result) {
+				expect(msg.content).toEqual([]);
+			}
+		},
+	);
 });

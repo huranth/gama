@@ -1,7 +1,11 @@
+// LAZY MODULE -----------------------------------------------------------------
+
 import { spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const aiEntryUrl = new URL("../src/index.ts", import.meta.url).href;
@@ -15,9 +19,13 @@ const SDK_SPECIFIERS = [
 	"@aws-sdk/client-bedrock-runtime",
 ] as const;
 
+// TYPES -----------------------------------------------------------------------
+
 type ProbeResult = {
 	loadedSpecifiers: string[];
 };
+
+// run probe
 
 function runProbe(action: string): ProbeResult {
 	const script = `
@@ -40,14 +48,19 @@ function runProbe(action: string): ProbeResult {
 		console.log(JSON.stringify({ loadedSpecifiers: [...new Set(loaded)] }));
 	`;
 
-	const result = spawnSync(process.execPath, ["--input-type=module", "--eval", script], {
-		cwd: packageRoot,
-		encoding: "utf8",
-	});
+	const result = spawnSync(
+		process.execPath,
+		["--input-type=module", "--eval", script],
+		{
+			cwd: packageRoot,
+			encoding: "utf8",
+		},
+	);
 
 	if (result.status !== 0) {
 		throw new Error(
-			`Probe failed (exit ${result.status})\nSTDOUT:\n${result.stdout}\nSTDERR:\n${result.stderr}`,
+			`Probe failed (exit ` +
+				`${result.status})\nSTDOUT:\n${result.stdout}\nSTDERR:\n${result.stderr}`,
 		);
 	}
 
@@ -78,15 +91,21 @@ describe("lazy provider module loading", () => {
 		expect(result.loadedSpecifiers).toEqual([]);
 	});
 
-	it("does not load provider SDKs when importing the compat entrypoint", () => {
-		const result = runProbe(`
+	it(
+		"does not load provider SDKs when " + "importing the compat entrypoint",
+		() => {
+			const result = runProbe(`
 			await import(${JSON.stringify(compatEntryUrl)});
 		`);
-		expect(result.loadedSpecifiers).toEqual([]);
-	});
+			expect(result.loadedSpecifiers).toEqual([]);
+		},
+	);
 
-	it("loads only the Anthropic SDK when streaming through the lazy API wrapper", () => {
-		const result = runProbe(`
+	it(
+		"loads only the Anthropic SDK when streaming through the lazy API " +
+			"wrapper",
+		() => {
+			const result = runProbe(`
 			const compat = await import(${JSON.stringify(compatEntryUrl)});
 			const model = {
 				id: "claude-sonnet-4-6",
@@ -104,11 +123,14 @@ describe("lazy provider module loading", () => {
 			await compat.anthropicMessagesApi().streamSimple(model, context).result();
 		`);
 
-		expect(result.loadedSpecifiers).toEqual(["@anthropic-ai/sdk"]);
-	});
+			expect(result.loadedSpecifiers).toEqual(["@anthropic-ai/sdk"]);
+		},
+	);
 
-	it("loads only the Anthropic SDK when dispatching through streamSimple", () => {
-		const result = runProbe(`
+	it(
+		"loads only the Anthropic SDK when " + "dispatching through streamSimple",
+		() => {
+			const result = runProbe(`
 			const compat = await import(${JSON.stringify(compatEntryUrl)});
 			const model = {
 				id: "claude-sonnet-4-6",
@@ -126,6 +148,7 @@ describe("lazy provider module loading", () => {
 			await compat.streamSimple(model, context).result();
 		`);
 
-		expect(result.loadedSpecifiers).toEqual(["@anthropic-ai/sdk"]);
-	});
+			expect(result.loadedSpecifiers).toEqual(["@anthropic-ai/sdk"]);
+		},
+	);
 });
