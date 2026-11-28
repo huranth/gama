@@ -1,9 +1,18 @@
+// QUEUE -----------------------------------------------------------------------
+
 import type { Runner } from "@huranth/gama-agent-core";
 import type { ImageContent, TextContent } from "@huranth/gama-ai/compat";
 import type { InputSource } from "../ext/index.ts";
-import { expandPromptTemplate, type PromptTemplate } from "../prompt-templates.ts";
+import {
+	expandPromptTemplate,
+	type PromptTemplate,
+} from "../prompt-templates.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 export type QueuedInputDisposition = "handled" | "queued";
+
+// queue target
 
 export interface QueueTarget {
 	steering: string[];
@@ -12,7 +21,12 @@ export interface QueueTarget {
 	emitUpdate(): void;
 }
 
-export function consumeQueuedText(queue: readonly string[], text: string): number {
+// CONSUME ---------------------------------------------------------------------
+
+export function consumeQueuedText(
+	queue: readonly string[],
+	text: string,
+): number {
 	const target = text.trim();
 	if (!target) return 0;
 
@@ -26,6 +40,8 @@ export function consumeQueuedText(queue: readonly string[], text: string): numbe
 	return 0;
 }
 
+// queued message
+
 export function consumeQueuedMessage(queue: string[], text: string): number {
 	const removed = consumeQueuedText(queue, text);
 	if (removed > 0) {
@@ -35,12 +51,16 @@ export function consumeQueuedMessage(queue: string[], text: string): number {
 
 	if (queue.length === 0) return 0;
 
-	const index = text ? queue.indexOf(text) : queue.findIndex((queued) => queued.trim() === "");
+	const index = text
+		? queue.indexOf(text)
+		: queue.findIndex((queued) => queued.trim() === "");
 	if (index === -1) return 0;
 
 	queue.splice(index, 1);
 	return 1;
 }
+
+// CONTENT ---------------------------------------------------------------------
 
 export function makeUserContent(
 	text: string,
@@ -52,6 +72,8 @@ export function makeUserContent(
 	}
 	return content;
 }
+
+// QUEUEING --------------------------------------------------------------------
 
 export function queueSteeringInput(
 	target: QueueTarget,
@@ -68,6 +90,8 @@ export function queueSteeringInput(
 	});
 }
 
+// up input
+
 export function queueFollowUpInput(
 	target: QueueTarget,
 	text: string,
@@ -83,6 +107,8 @@ export function queueFollowUpInput(
 	});
 }
 
+// GUARDS ----------------------------------------------------------------------
+
 export function countPendingMessages(input: {
 	steering: readonly unknown[];
 	followUp: readonly unknown[];
@@ -97,6 +123,8 @@ export function countPendingMessages(input: {
 	);
 }
 
+// input context
+
 export interface QueueUserInputContext extends QueueTarget {
 	isStreaming: boolean;
 	throwIfExtensionCommand(text: string): void;
@@ -109,6 +137,8 @@ export interface QueueUserInputContext extends QueueTarget {
 	expandSkillCommand(text: string): string;
 	getPromptTemplates(): readonly PromptTemplate[];
 }
+
+// QUEUING ---------------------------------------------------------------------
 
 export async function queueUserInput(
 	context: QueueUserInputContext,
@@ -130,7 +160,9 @@ export async function queueUserInput(
 	if (!processedInput) return "handled";
 
 	let expandedText = context.expandSkillCommand(processedInput.text);
-	expandedText = expandPromptTemplate(expandedText, [...context.getPromptTemplates()]);
+	expandedText = expandPromptTemplate(expandedText, [
+		...context.getPromptTemplates(),
+	]);
 
 	if (behavior === "steer") {
 		queueSteeringInput(context, expandedText, processedInput.images);

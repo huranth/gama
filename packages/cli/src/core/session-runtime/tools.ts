@@ -1,4 +1,7 @@
+// TOOLS -----------------------------------------------------------------------
+
 import type { AgentTool } from "@huranth/gama-agent-core";
+import { errorMessage as toErrorMessage } from "../../utils/errors.ts";
 import {
 	type PluginHost,
 	type ToolDefinition,
@@ -6,13 +9,21 @@ import {
 	type ToolLoadout,
 	wrapRegisteredTools,
 } from "../ext/index.ts";
-import { BUILTIN_PATH_PREFIX, createSyntheticSourceInfo, type SourceInfo } from "../origin.ts";
+import {
+	BUILTIN_PATH_PREFIX,
+	createSyntheticSourceInfo,
+	type SourceInfo,
+} from "../origin.ts";
 import { normalizePromptGuidelines, normalizePromptSnippet } from "./prompt.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 export interface ToolDefinitionEntry {
 	definition: ToolDefinition;
 	sourceInfo: SourceInfo;
 }
+
+// error context
 
 export interface ToolErrorContext {
 	extensionPath: string;
@@ -21,11 +32,15 @@ export interface ToolErrorContext {
 	stack?: string;
 }
 
+// loadout context
+
 export interface ToolLoadoutContext {
 	registry: Map<string, AgentTool>;
 	definitions: Map<string, ToolDefinitionEntry>;
 	emitError(error: ToolErrorContext): void;
 }
+
+// EXPOSURE --------------------------------------------------------------------
 
 export function getToolExposure(
 	definitions: Map<string, ToolDefinitionEntry>,
@@ -34,9 +49,13 @@ export function getToolExposure(
 	return definitions.get(name)?.definition.exposure ?? "direct";
 }
 
+// tool declarable
+
 export function isToolDeclarable(exposure: ToolExposure): boolean {
 	return exposure === "direct" || exposure === "model-only";
 }
+
+// activated registration
 
 export function isToolActivatedOnRegistration(
 	definitions: Map<string, ToolDefinitionEntry>,
@@ -44,9 +63,12 @@ export function isToolActivatedOnRegistration(
 ): boolean {
 	const definition = definitions.get(name)?.definition;
 	return (
-		isToolDeclarable(getToolExposure(definitions, name)) && definition?.defaultActive !== false
+		isToolDeclarable(getToolExposure(definitions, name)) &&
+		definition?.defaultActive !== false
 	);
 }
+
+// TOOLS -----------------------------------------------------------------------
 
 export function getCallableTools(
 	registry: Map<string, AgentTool>,
@@ -63,13 +85,17 @@ export function getCallableTools(
 	});
 }
 
+// LOADOUT ---------------------------------------------------------------------
+
 export function applyToolLoadout(
 	context: ToolLoadoutContext,
 	toolNames: string[],
 ): { declared: AgentTool[]; hidden: Set<string> } {
 	const tools = [...new Set(toolNames)].flatMap((name) => {
 		const tool = context.registry.get(name);
-		return tool && getToolExposure(context.definitions, name) !== "hidden" ? [tool] : [];
+		return tool && getToolExposure(context.definitions, name) !== "hidden"
+			? [tool]
+			: [];
 	});
 	const hooks = tools.flatMap((tool) => {
 		const entry = context.definitions.get(tool.name);
@@ -88,14 +114,17 @@ export function applyToolLoadout(
 			),
 			registered: [...context.registry.values()],
 			getExposure: (name) => getToolExposure(context.definitions, name),
-			getNamespace: (name) => context.definitions.get(name)?.definition.namespace,
+			getNamespace: (name) =>
+				context.definitions.get(name)?.definition.namespace,
 		};
 		const descriptions = new Map<string, string>();
 
 		for (const { definition, sourceInfo } of hooks) {
 			try {
 				const changes = definition.prepareLoadout?.(loadout);
-				for (const [name, description] of Object.entries(changes?.descriptions ?? {})) {
+				for (const [name, description] of Object.entries(
+					changes?.descriptions ?? {},
+				)) {
 					descriptions.set(name, description);
 				}
 				for (const name of changes?.hiddenDeclarations ?? []) {
@@ -105,7 +134,7 @@ export function applyToolLoadout(
 				context.emitError({
 					extensionPath: sourceInfo.path,
 					event: "prepare_loadout",
-					error: error instanceof Error ? error.message : String(error),
+					error: toErrorMessage(error),
 					stack: error instanceof Error ? error.stack : undefined,
 				});
 			}
@@ -120,12 +149,16 @@ export function applyToolLoadout(
 	return { declared, hidden };
 }
 
+// registry context
+
 export interface ToolRegistryBuildContext {
 	baseToolDefinitions: Map<string, ToolDefinition>;
 	customTools: ToolDefinition[];
 	extensionRunner: PluginHost;
 	isAllowedTool(name: string): boolean;
 }
+
+// registry result
 
 export interface ToolRegistryBuildResult {
 	definitions: Map<string, ToolDefinitionEntry>;
@@ -135,13 +168,19 @@ export interface ToolRegistryBuildResult {
 	extensionTools: AgentTool[];
 }
 
-export function buildToolRegistry(context: ToolRegistryBuildContext): ToolRegistryBuildResult {
+// REGISTRY --------------------------------------------------------------------
+
+export function buildToolRegistry(
+	context: ToolRegistryBuildContext,
+): ToolRegistryBuildResult {
 	const registeredTools = context.extensionRunner.getAllRegisteredTools();
 	const customTools = [
 		...registeredTools,
 		...context.customTools.map((definition) => ({
 			definition,
-			sourceInfo: createSyntheticSourceInfo(`<sdk:${definition.name}>`, { source: "sdk" }),
+			sourceInfo: createSyntheticSourceInfo(`<sdk:${definition.name}>`, {
+				source: "sdk",
+			}),
 		})),
 	].filter((tool) => context.isAllowedTool(tool.definition.name));
 
@@ -152,9 +191,12 @@ export function buildToolRegistry(context: ToolRegistryBuildContext): ToolRegist
 				name,
 				{
 					definition,
-					sourceInfo: createSyntheticSourceInfo(`${BUILTIN_PATH_PREFIX}${name}`, {
-						source: "builtin",
-					}),
+					sourceInfo: createSyntheticSourceInfo(
+						`${BUILTIN_PATH_PREFIX}${name}`,
+						{
+							source: "builtin",
+						},
+					),
 				},
 			]),
 	);
@@ -171,26 +213,41 @@ export function buildToolRegistry(context: ToolRegistryBuildContext): ToolRegist
 				const snippet = normalizePromptSnippet(definition.promptSnippet);
 				return snippet ? ([definition.name, snippet] as const) : undefined;
 			})
-			.filter((entry): entry is readonly [string, string] => entry !== undefined),
+			.filter(
+				(entry): entry is readonly [string, string] => entry !== undefined,
+			),
 	);
 	const guidelines = new Map<string, string[]>(
 		Array.from(definitions.values())
 			.map(({ definition }) => {
-				const items = normalizePromptGuidelines(definition.promptGuidelines);
-				return items.length > 0 ? ([definition.name, items] as const) : undefined;
+				const items = normalizePromptGuidelines(
+					definition.promptGuidelines,
+				);
+				return items.length > 0
+					? ([definition.name, items] as const)
+					: undefined;
 			})
-			.filter((entry): entry is readonly [string, string[]] => entry !== undefined),
+			.filter(
+				(entry): entry is readonly [string, string[]] =>
+					entry !== undefined,
+			),
 	);
 
-	const extensionTools = wrapRegisteredTools(customTools, context.extensionRunner);
+	const extensionTools = wrapRegisteredTools(
+		customTools,
+		context.extensionRunner,
+	);
 	const builtInTools = wrapRegisteredTools(
 		Array.from(context.baseToolDefinitions.values())
 			.filter((definition) => context.isAllowedTool(definition.name))
 			.map((definition) => ({
 				definition,
-				sourceInfo: createSyntheticSourceInfo(`${BUILTIN_PATH_PREFIX}${definition.name}`, {
-					source: "builtin",
-				}),
+				sourceInfo: createSyntheticSourceInfo(
+					`${BUILTIN_PATH_PREFIX}${definition.name}`,
+					{
+						source: "builtin",
+					},
+				),
 			})),
 		context.extensionRunner,
 	);

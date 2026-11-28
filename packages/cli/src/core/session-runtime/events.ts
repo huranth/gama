@@ -1,5 +1,14 @@
-import type { AgentEvent, AgentMessage, ThinkingLevel } from "@huranth/gama-agent-core";
-import type { AssistantMessage, ToolResultMessage } from "@huranth/gama-ai/compat";
+// EVENTS ----------------------------------------------------------------------
+
+import type {
+	AgentEvent,
+	AgentMessage,
+	ThinkingLevel,
+} from "@huranth/gama-agent-core";
+import type {
+	AssistantMessage,
+	ToolResultMessage,
+} from "@huranth/gama-ai/compat";
 import type { CompactionResult } from "../comp/index.ts";
 import type {
 	MessageEndEvent,
@@ -14,11 +23,22 @@ import type {
 import type { HandsEvent } from "../hands.ts";
 import type { SessionEntry } from "../sessions.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 type WithParentToolCallId<E> = E extends {
-	type: "tool_execution_start" | "tool_execution_update" | "tool_execution_end";
+	type:
+		| "tool_execution_start"
+		| "tool_execution_update"
+		| "tool_execution_end";
 }
 	? E & { parentToolCallId?: string }
 	: E;
+
+// compaction reason
+
+export type CompactionReason = "manual" | "threshold" | "overflow";
+
+// SESSION EVENTS --------------------------------------------------------------
 
 export type SessionEvent =
 	| WithParentToolCallId<Exclude<AgentEvent, { type: "agent_end" }>>
@@ -33,13 +53,18 @@ export type SessionEvent =
 			steering: readonly string[];
 			followUp: readonly string[];
 	  }
-	| { type: "compaction_start"; reason: "manual" | "threshold" | "overflow" }
+	| { type: "compaction_start"; reason: CompactionReason }
+	| {
+			type: "context_limit_reached";
+			limitTokens: number;
+			contextTokens: number;
+	  }
 	| { type: "entry_appended"; entry: SessionEntry }
 	| { type: "session_info_changed"; name: string | undefined }
 	| { type: "thinking_level_changed"; level: ThinkingLevel }
 	| {
 			type: "compaction_end";
-			reason: "manual" | "threshold" | "overflow";
+			reason: CompactionReason;
 			result: CompactionResult | undefined;
 			aborted: boolean;
 			willRetry: boolean;
@@ -52,34 +77,51 @@ export type SessionEvent =
 			delayMs: number;
 			errorMessage: string;
 	  }
-	| { type: "auto_retry_end"; success: boolean; attempt: number; finalError?: string }
+	| {
+			type: "auto_retry_end";
+			success: boolean;
+			attempt: number;
+			finalError?: string;
+	  }
 	| {
 			type: "summarization_retry_scheduled";
 			attempt: number;
 			maxAttempts: number;
 			delayMs: number;
 			errorMessage: string;
+			source?: "branchSummary" | "compaction";
+			reason?: CompactionReason;
 	  }
 	| { type: "summarization_retry_attempt_start"; source: "branchSummary" }
 	| {
 			type: "summarization_retry_attempt_start";
 			source: "compaction";
-			reason: "manual" | "threshold" | "overflow";
+			reason: CompactionReason;
 	  }
 	| { type: "summarization_retry_finished" }
 	| { type: "bash_execution_update"; id?: string; delta: string }
 	| HandsEvent;
 
+// event listener
+
 export type AgentSessionEventListener = (event: SessionEvent) => void;
+
+// EMIT ------------------------------------------------------------------------
 
 export function emitSessionEvent(
 	listeners: readonly AgentSessionEventListener[],
 	event: SessionEvent,
 ): void {
 	for (const listener of [...listeners]) {
-		listener(event);
+		try {
+			listener(event);
+		} catch (error) {
+			console.warn("Session listener failed:", error);
+		}
 	}
 }
+
+// session events
 
 export function subscribeToSessionEvents(
 	listeners: AgentSessionEventListener[],
@@ -95,6 +137,8 @@ export function subscribeToSessionEvents(
 	};
 }
 
+// FACTORIES -------------------------------------------------------------------
+
 export function makeQueueUpdateEvent(
 	steering: readonly string[],
 	followUp: readonly string[],
@@ -106,12 +150,16 @@ export function makeQueueUpdateEvent(
 	};
 }
 
+// end event
+
 export function makeAgentEndEvent(
 	event: Extract<AgentEvent, { type: "agent_end" }>,
 	willRetry: boolean,
 ): SessionEvent {
 	return { ...event, willRetry };
 }
+
+// CONTEXT ---------------------------------------------------------------------
 
 export interface ExtensionEventContext {
 	runner: PluginHost;
@@ -125,6 +173,8 @@ export interface ExtensionEventContext {
 	replaceMessageInPlace(target: AgentMessage, replacement: AgentMessage): void;
 }
 
+// EXTENSIONS ------------------------------------------------------------------
+
 export async function emitExtensionEvent(
 	context: ExtensionEventContext,
 	event: AgentEvent,
@@ -136,7 +186,10 @@ export async function emitExtensionEvent(
 		context.setTurnIndex(turnIndex);
 		await context.runner.emit({ type: "agent_start" });
 	} else if (event.type === "agent_end") {
-		await context.runner.emit({ type: "agent_end", messages: event.messages });
+		await context.runner.emit({
+			type: "agent_end",
+			messages: event.messages,
+		});
 	} else if (event.type === "turn_start") {
 		const extensionEvent: TurnStartEvent = {
 			type: "turn_start",
@@ -145,8 +198,14 @@ export async function emitExtensionEvent(
 		};
 		await context.runner.emit(extensionEvent);
 	} else if (event.type === "turn_end") {
-		if (event.message.role === "assistant" && !context.clearBoundaryDispatched(event.message)) {
-			await context.dispatchTurnEndBoundary(event.message, event.toolResults);
+		if (
+			event.message.role === "assistant" &&
+			!context.clearBoundaryDispatched(event.message)
+		) {
+			await context.dispatchTurnEndBoundary(
+				event.message,
+				event.toolResults,
+			);
 		}
 		turnIndex++;
 		context.setTurnIndex(turnIndex);

@@ -1,11 +1,21 @@
+// PROMPT ----------------------------------------------------------------------
+
 import { readFileSync } from "node:fs";
 import type { ImageContent, TextContent } from "@huranth/gama-ai/compat";
+import { errorMessage as toErrorMessage } from "../../utils/errors.ts";
 import { stripFrontmatter } from "../../utils/frontmatter.ts";
-import { type ProcessImageOptions, processImage } from "../../utils/image-process.ts";
+import {
+	type ProcessImageOptions,
+	processImage,
+} from "../../utils/image-process.ts";
 import type { InputEventResult, InputSource } from "../ext/index.ts";
 import type { Skill } from "../skills.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 export const SKILL_COMMAND_PREFIX = "/skill:";
+
+// TYPES -----------------------------------------------------------------------
 
 export interface ParsedSkillBlock {
 	name: string;
@@ -14,20 +24,32 @@ export interface ParsedSkillBlock {
 	userMessage: string | undefined;
 }
 
+// parsed command
+
 export interface ParsedCommand {
 	name: string;
 	args: string;
 }
+
+// skill command
 
 export interface ParsedSkillCommand {
 	name: string;
 	args: string;
 }
 
+// expansion context
+
 export interface SkillExpansionContext {
 	skills: Skill[];
-	emitError(error: { extensionPath: string; event: string; error: string }): void;
+	emitError(error: {
+		extensionPath: string;
+		event: string;
+		error: string;
+	}): void;
 }
+
+// PARSE -----------------------------------------------------------------------
 
 export function parseSkillBlock(text: string): ParsedSkillBlock | null {
 	const match = text.match(
@@ -42,6 +64,8 @@ export function parseSkillBlock(text: string): ParsedSkillBlock | null {
 	};
 }
 
+// PARSING ---------------------------------------------------------------------
+
 export function parseCommand(text: string): ParsedCommand {
 	const spaceIndex = text.indexOf(" ");
 	return {
@@ -50,18 +74,28 @@ export function parseCommand(text: string): ParsedCommand {
 	};
 }
 
+// skill command
+
 export function parseSkillCommand(text: string): ParsedSkillCommand | null {
 	if (!text.startsWith(SKILL_COMMAND_PREFIX)) return null;
 
 	const spaceIndex = text.indexOf(" ");
 	const prefixLength = SKILL_COMMAND_PREFIX.length;
 	return {
-		name: spaceIndex === -1 ? text.slice(prefixLength) : text.slice(prefixLength, spaceIndex),
+		name:
+			spaceIndex === -1
+				? text.slice(prefixLength)
+				: text.slice(prefixLength, spaceIndex),
 		args: spaceIndex === -1 ? "" : text.slice(spaceIndex + 1).trim(),
 	};
 }
 
-export function expandSkillCommand(text: string, context: SkillExpansionContext): string {
+// EXPAND ----------------------------------------------------------------------
+
+export function expandSkillCommand(
+	text: string,
+	context: SkillExpansionContext,
+): string {
 	const command = parseSkillCommand(text);
 	if (!command) return text;
 
@@ -79,13 +113,17 @@ export function expandSkillCommand(text: string, context: SkillExpansionContext)
 		context.emitError({
 			extensionPath: skill.filePath,
 			event: "skill_expansion",
-			error: error instanceof Error ? error.message : String(error),
+			error: toErrorMessage(error),
 		});
 		return text;
 	}
 }
 
-export function parsePromptContent(content: string | (TextContent | ImageContent)[]): {
+// CONTENT ---------------------------------------------------------------------
+
+export function parsePromptContent(
+	content: string | (TextContent | ImageContent)[],
+): {
 	text: string;
 	images: ImageContent[] | undefined;
 } {
@@ -109,7 +147,11 @@ export function parsePromptContent(content: string | (TextContent | ImageContent
 	};
 }
 
-export function normalizePromptSnippet(text: string | undefined): string | undefined {
+// NORMALIZING -----------------------------------------------------------------
+
+export function normalizePromptSnippet(
+	text: string | undefined,
+): string | undefined {
 	if (!text) return undefined;
 
 	const oneLine = text
@@ -119,7 +161,11 @@ export function normalizePromptSnippet(text: string | undefined): string | undef
 	return oneLine.length > 0 ? oneLine : undefined;
 }
 
-export function normalizePromptGuidelines(guidelines: string[] | undefined): string[] {
+// prompt guidelines
+
+export function normalizePromptGuidelines(
+	guidelines: string[] | undefined,
+): string[] {
 	if (!guidelines || guidelines.length === 0) {
 		return [];
 	}
@@ -135,6 +181,8 @@ export function normalizePromptGuidelines(guidelines: string[] | undefined): str
 	return Array.from(unique);
 }
 
+// handler context
+
 export interface InputHandlerContext {
 	hasHandlers(type: string): boolean;
 	emitInput(
@@ -144,6 +192,8 @@ export interface InputHandlerContext {
 		streamingBehavior?: "steer" | "followUp",
 	): Promise<InputEventResult>;
 }
+
+// HANDLERS --------------------------------------------------------------------
 
 export async function runInputHandlers(
 	context: InputHandlerContext,
@@ -156,7 +206,12 @@ export async function runInputHandlers(
 		return { text, images };
 	}
 
-	const inputResult = await context.emitInput(text, images, source, streamingBehavior);
+	const inputResult = await context.emitInput(
+		text,
+		images,
+		source,
+		streamingBehavior,
+	);
 	if (inputResult.action === "handled") {
 		return undefined;
 	}
@@ -166,10 +221,14 @@ export async function runInputHandlers(
 	return { text, images };
 }
 
+// image context
+
 export interface PromptImageContext {
 	getAutoResizeImages(): boolean;
 	getResizeOptions(): ProcessImageOptions["resizeOptions"];
 }
+
+// IMAGES ----------------------------------------------------------------------
 
 export async function normalizePromptImages(
 	images: ImageContent[] | undefined,
@@ -180,10 +239,14 @@ export async function normalizePromptImages(
 	const normalizedImages: ImageContent[] = [];
 	const hints: string[] = [];
 	for (const image of images) {
-		const processed = await processImage(Buffer.from(image.data, "base64"), image.mimeType, {
-			autoResizeImages: context.getAutoResizeImages(),
-			resizeOptions: context.getResizeOptions(),
-		});
+		const processed = await processImage(
+			Buffer.from(image.data, "base64"),
+			image.mimeType,
+			{
+				autoResizeImages: context.getAutoResizeImages(),
+				resizeOptions: context.getResizeOptions(),
+			},
+		);
 		if (!processed.ok) {
 			hints.push(processed.message);
 			continue;

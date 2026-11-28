@@ -1,3 +1,5 @@
+// COMPACTION ------------------------------------------------------------------
+
 import type { AgentMessage, AgentTool } from "@huranth/gama-agent-core";
 import { toToolDeclaration } from "@huranth/gama-ai";
 import {
@@ -13,28 +15,37 @@ import {
 	calculateContextTokens,
 	estimateContextTokens,
 	estimateProjectedContextTokens,
+	getCompactionLimitTokens,
 	prepareCompaction,
 	type SummarizationLineage,
 	shouldCompact,
+	type TokenProfile,
 } from "../comp/index.ts";
+import { tokenProfileOf } from "../comp/tokens.ts";
 import {
 	type ContextEditEntry,
 	getLatestCompactionEntry,
 	type SessionEntry,
 	type SessionProjection,
 } from "../sessions.ts";
-import type { SessionEvent } from "./events.ts";
+import type { CompactionReason, SessionEvent } from "./events.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 export interface LineageContext {
 	messages: AgentMessage[];
 	tools: AgentTool[];
 }
 
+// ERRORS ----------------------------------------------------------------------
+
 export class CompactionCancelled extends Error {
 	constructor() {
 		super("Compaction cancelled");
 	}
 }
+
+// LINEAGE ---------------------------------------------------------------------
 
 export function buildSummarizationLineage(
 	context: LineageContext,
@@ -50,17 +61,22 @@ export function buildSummarizationLineage(
 	};
 }
 
+// PREPARATION -----------------------------------------------------------------
+
 export function prepareManualCompaction(
 	pathEntries: SessionEntry[],
 	settings: CompactionSettings,
+	profile?: TokenProfile,
 ): CompactionPreparation {
-	const preparation = prepareCompaction(pathEntries, settings);
+	const preparation = prepareCompaction(pathEntries, settings, profile);
 	if (preparation) return preparation;
 
 	const lastEntry = pathEntries[pathEntries.length - 1];
 	if (lastEntry?.type === "compaction") throw new Error("Already compacted");
 	throw new Error("Session too small");
 }
+
+// GUARDS ----------------------------------------------------------------------
 
 export function assertCompactionResult(
 	result: CompactionResult,
@@ -72,14 +88,24 @@ export function assertCompactionResult(
 	}
 
 	const firstKeptEntryId = result.firstKeptEntryId ?? null;
-	if (firstKeptEntryId !== null && !branch.some((entry) => entry.id === firstKeptEntryId)) {
+	if (
+		firstKeptEntryId !== null &&
+		!branch.some((entry) => entry.id === firstKeptEntryId)
+	) {
 		throw new Error(`Entry off branch: ${firstKeptEntryId}`);
 	}
 }
 
-export function isCompactionAborted(error: unknown, signal: AbortSignal): boolean {
+// compaction aborted
+
+export function isCompactionAborted(
+	error: unknown,
+	signal: AbortSignal,
+): boolean {
 	return signal.aborted || error instanceof CompactionCancelled;
 }
+
+// error message
 
 export function autoCompactionErrorMessage(
 	reason: "overflow" | "threshold",
@@ -89,6 +115,8 @@ export function autoCompactionErrorMessage(
 		? `Context overflow recovery failed: ${message}`
 		: `Auto-compaction failed: ${message}`;
 }
+
+// CONTEXT ---------------------------------------------------------------------
 
 export interface CompactionCheckContext {
 	getModel(): Model<any> | undefined;
@@ -100,16 +128,32 @@ export interface CompactionCheckContext {
 	findMessageEntryId(message: AgentMessage): string | undefined;
 	getOverflowRecoveryAttempted(): boolean;
 	setOverflowRecoveryAttempted(value: boolean): void;
-	omitRecoveryAttempt(message: AssistantMessage, toolResults?: AgentMessage[]): void;
+	notifyContextLimit(limitTokens: number, contextTokens: number): void;
+	omitRecoveryAttempt(
+		message: AssistantMessage,
+		toolResults?: AgentMessage[],
+	): void;
 	setFailedResponse(message: AssistantMessage): void;
-	runAutoCompaction(reason: "overflow" | "threshold", willRetry: boolean): Promise<boolean>;
+	runAutoCompaction(
+		reason: "overflow" | "threshold",
+		willRetry: boolean,
+	): Promise<boolean>;
 	emitCompactionEnd(event: CompactionEndEvent): void;
 	emitSessionCompactFailed(event: CompactionFailedEvent): Promise<void>;
 }
 
-export type CompactionEndReason = "manual" | "threshold" | "overflow";
+// end reason
 
-export type CompactionEndEvent = Extract<SessionEvent, { type: "compaction_end" }>;
+export type CompactionEndReason = CompactionReason;
+
+// end event
+
+export type CompactionEndEvent = Extract<
+	SessionEvent,
+	{ type: "compaction_end" }
+>;
+
+// failed event
 
 export interface CompactionFailedEvent {
 	reason: CompactionEndReason;
@@ -119,26 +163,42 @@ export interface CompactionFailedEvent {
 	fromExtension: boolean;
 }
 
+// CHECKING --------------------------------------------------------------------
+
 export async function checkCompaction(
 	context: CompactionCheckContext,
 	assistantMessage: AssistantMessage,
 	skipAbortedCheck = true,
 	toolResults: AgentMessage[] = [],
+	options: { skipThreshold?: boolean } = {},
 ): Promise<boolean> {
 	const settings = context.getSettings();
-	if (!settings.enabled) return false;
 
-	if (skipAbortedCheck && assistantMessage.stopReason === "aborted") return false;
+	if (skipAbortedCheck && assistantMessage.stopReason === "aborted")
+		return false;
 
 	const messageModel = context.modelForMessage(assistantMessage);
+	const activeModel = messageModel ?? context.getModel();
 	const sameModel = messageModel !== undefined;
-	const contextWindow = (messageModel ?? context.getModel())?.contextWindow ?? 0;
-
+	const contextWindow = activeModel?.contextWindow ?? 0;
+	const profile = tokenProfileOf(activeModel);
+	const limitTokens = getCompactionLimitTokens(contextWindow, settings);
 	const compactionEntry = getLatestCompactionEntry(context.getBranch());
 	const assistantIsFromBeforeCompaction =
 		compactionEntry !== null &&
-		assistantMessage.timestamp <= new Date(compactionEntry.timestamp).getTime();
+		assistantMessage.timestamp <=
+			new Date(compactionEntry.timestamp).getTime();
 	if (assistantIsFromBeforeCompaction) {
+		return false;
+	}
+
+	if (!settings.enabled) {
+		if (limitTokens > 0) {
+			const contextTokens = assistantMessage.usage
+				? calculateContextTokens(assistantMessage.usage)
+				: estimateContextTokens(context.getAgentMessages(), profile).tokens;
+			context.notifyContextLimit(limitTokens, contextTokens);
+		}
 		return false;
 	}
 
@@ -155,27 +215,32 @@ export async function checkCompaction(
 	const assistantIndex = assistantEntryId
 		? branch.findIndex((entry) => entry.id === assistantEntryId)
 		: -1;
-	const entriesAfterAssistant = assistantIndex >= 0 ? branch.slice(assistantIndex + 1) : [];
+	const entriesAfterAssistant =
+		assistantIndex >= 0 ? branch.slice(assistantIndex + 1) : [];
 	const hasPostAssistantContextEdit = entriesAfterAssistant.some(
 		(entry) => entry.type === "context_edit",
 	);
 	const latestAssistantEdit = entriesAfterAssistant
 		.filter(
 			(entry): entry is ContextEditEntry =>
-				entry.type === "context_edit" && entry.targetId === assistantEntryId,
+				entry.type === "context_edit" &&
+				entry.targetId === assistantEntryId,
 		)
 		.at(-1);
 	const assistantRetainedForExplicitRecovery =
 		assistantEntryId === undefined ||
 		(!entriesAfterAssistant.some((entry) => entry.type === "compaction") &&
 			latestAssistantEdit?.replacement !== null);
-	const assistantUsageMatchesProjection = assistantIsProjected && !hasPostAssistantContextEdit;
+	const assistantUsageMatchesProjection =
+		assistantIsProjected && !hasPostAssistantContextEdit;
 	const explicitOverflow =
-		assistantMessage.stopReason === "error" && isContextOverflow(assistantMessage);
+		assistantMessage.stopReason === "error" &&
+		isContextOverflow(assistantMessage);
 	const contextOverflow =
-		sameModel &&
-		((explicitOverflow && assistantRetainedForExplicitRecovery) ||
-			(assistantUsageMatchesProjection && isContextOverflow(assistantMessage, contextWindow)));
+		(explicitOverflow && assistantRetainedForExplicitRecovery) ||
+		(sameModel &&
+			assistantUsageMatchesProjection &&
+			isContextOverflow(assistantMessage, contextWindow));
 	const recoverableLength =
 		sameModel &&
 		assistantIsProjected &&
@@ -190,9 +255,11 @@ export async function checkCompaction(
 
 		if (context.getOverflowRecoveryAttempted()) {
 			const errorMessage = contextOverflow
-				? "Context overflow recovery failed after one compact-and-retry attempt. " +
-					"Try reducing context or switching to a larger-context model."
-				: "Truncated response recovery failed after one compact-and-retry attempt.";
+				? "Context overflow recovery failed after one compact-and-retry " +
+					"attempt. " +
+					"Try reducing context or switching to a larger-context model"
+				: "Truncated response recovery failed after one compact-and-retry " +
+					"attempt";
 			context.emitCompactionEnd({
 				type: "compaction_end",
 				reason: "overflow",
@@ -227,10 +294,17 @@ export async function checkCompaction(
 		? calculateContextTokens(assistantMessage.usage)
 		: 0;
 	if (hasContextEdits) {
-		contextTokens = estimateProjectedContextTokens(projection, branch).tokens;
-	} else if (assistantMessage.stopReason === "error" || directContextTokens === 0) {
+		contextTokens = estimateProjectedContextTokens(
+			projection,
+			branch,
+			profile,
+		).tokens;
+	} else if (
+		assistantMessage.stopReason === "error" ||
+		directContextTokens === 0
+	) {
 		const messages = context.getAgentMessages();
-		const estimate = estimateContextTokens(messages);
+		const estimate = estimateContextTokens(messages, profile);
 		if (estimate.lastUsageIndex !== null) {
 			const usageMsg = messages[estimate.lastUsageIndex];
 			if (
@@ -246,7 +320,10 @@ export async function checkCompaction(
 	} else {
 		contextTokens = directContextTokens;
 	}
-	if (shouldCompact(contextTokens, contextWindow, settings)) {
+	if (
+		!options.skipThreshold &&
+		shouldCompact(contextTokens, contextWindow, settings)
+	) {
 		return await context.runAutoCompaction("threshold", false);
 	}
 	return false;

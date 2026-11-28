@@ -1,19 +1,30 @@
+// USAGE -----------------------------------------------------------------------
+
 import type { AgentMessage } from "@huranth/gama-agent-core";
 import type { CacheRetention, Model, ModelCost } from "@huranth/gama-ai";
 import type { AssistantMessage } from "@huranth/gama-ai/compat";
 import { assessCacheHealth, type CacheHealth } from "../cache/index.ts";
-import { estimateTokens } from "../comp/index.ts";
 import type { SessionEntry } from "../sessions.ts";
+
+export { estimateMessagesTokens } from "../comp/tokens.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 export const FREE_COST = { input: 0, cacheRead: 0, cacheWrite: 0 };
 
+// TYPES -----------------------------------------------------------------------
+
 export type CacheCost = Pick<ModelCost, "input" | "cacheRead" | "cacheWrite">;
+
+// health context
 
 export interface CacheHealthContext {
 	cost: CacheCost | undefined;
 	retention: CacheRetention | undefined;
 	resolveModel(provider: string, modelId: string): Model<any> | undefined;
 }
+
+// usage context
 
 export interface PromptSummaryUsageContext {
 	isStreaming: boolean;
@@ -22,45 +33,41 @@ export interface PromptSummaryUsageContext {
 	appendUsage(response: AssistantMessage): void;
 }
 
-export function estimateMessagesTokens(messages: AgentMessage[]): number {
-	let tokens = 0;
-	for (const message of messages) {
-		tokens += estimateTokens(message);
-	}
-	return tokens;
-}
+// HELPERS ---------------------------------------------------------------------
 
-export function getLastAssistantText(messages: readonly AgentMessage[]): string | undefined {
-	const lastAssistant = messages
-		.slice()
-		.reverse()
-		.find((message) => {
-			if (message.role !== "assistant") return false;
-			const assistant = message as AssistantMessage;
-			if (assistant.stopReason === "aborted" && assistant.content.length === 0) return false;
-			return true;
-		});
-
-	if (!lastAssistant) return undefined;
-
-	let text = "";
-	for (const content of (lastAssistant as AssistantMessage).content) {
-		if (content.type === "text") {
-			text += content.text;
+export function getLastAssistantText(
+	messages: readonly AgentMessage[],
+): string | undefined {
+	for (let index = messages.length - 1; index >= 0; index--) {
+		const message = messages[index];
+		if (message.role !== "assistant") continue;
+		const assistant = message as AssistantMessage;
+		if (assistant.stopReason === "aborted" && assistant.content.length === 0)
+			continue;
+		let text = "";
+		for (const content of assistant.content) {
+			if (content.type === "text") text += content.text;
 		}
+		if (text.trim()) return text.trim();
 	}
-
-	return text.trim() || undefined;
+	return undefined;
 }
 
-export function collectAssistantMessages(entries: readonly SessionEntry[]): AssistantMessage[] {
+// assistant messages
+
+export function collectAssistantMessages(
+	entries: readonly SessionEntry[],
+): AssistantMessage[] {
 	const messages: AssistantMessage[] = [];
 	for (const entry of entries) {
-		if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+		if (entry.type !== "message" || entry.message.role !== "assistant")
+			continue;
 		messages.push(entry.message);
 	}
 	return messages;
 }
+
+// CACHE -----------------------------------------------------------------------
 
 export function buildCacheHealth(
 	entries: readonly SessionEntry[],
@@ -93,6 +100,8 @@ export function buildCacheHealth(
 	});
 }
 
+// USAGE -----------------------------------------------------------------------
+
 export function recordPromptSummaryUsage(
 	context: PromptSummaryUsageContext,
 	response: AssistantMessage,
@@ -101,7 +110,7 @@ export function recordPromptSummaryUsage(
 		try {
 			context.appendUsage(response);
 		} catch {
-			// Best effort
+			// best effort
 		}
 	};
 
@@ -109,7 +118,9 @@ export function recordPromptSummaryUsage(
 		void context
 			.waitForIdle()
 			.then(record)
-			.catch(() => undefined);
+			.catch(() => {
+				// best effort
+			});
 		return;
 	}
 
