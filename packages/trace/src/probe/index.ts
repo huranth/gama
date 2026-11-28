@@ -1,4 +1,9 @@
-export { createTelemetryAdapterConformance } from "./conformance.ts";
+// PROBE -----------------------------------------------------------------------
+
+export {
+	createTelemetryAdapterConformance,
+	unreadable,
+} from "./conformance.ts";
 
 export type {
 	TelemetryAdapterConformanceCase,

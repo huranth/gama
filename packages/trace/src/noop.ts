@@ -1,3 +1,5 @@
+// NOOP ------------------------------------------------------------------------
+
 import type { SpanOptions, TelemetryContext, TelemetrySpan } from "./index.ts";
 
 const noopTelemetrySpan: TelemetrySpan = {
@@ -6,6 +8,8 @@ const noopTelemetrySpan: TelemetrySpan = {
 	setAttributes: () => {},
 	setStatus: () => {},
 };
+
+// noop span
 
 async function startNoopSpan<T>(
 	_options: SpanOptions,

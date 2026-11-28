@@ -1,3 +1,5 @@
+// MEMORY ----------------------------------------------------------------------
+
 import type {
 	AttributeValue,
 	SpanAttributes,
@@ -8,10 +10,14 @@ import type {
 } from "./index.ts";
 import { NOOP_TELEMETRY_CONTEXT } from "./noop.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 export interface RecordedTelemetryEvent {
 	readonly name: string;
 	readonly attributes: Readonly<SpanAttributes>;
 }
+
+// telemetry span
 
 export interface RecordedTelemetrySpan {
 	readonly id: number;
@@ -24,10 +30,14 @@ export interface RecordedTelemetrySpan {
 	readonly endSequence?: number;
 }
 
+// telemetry event
+
 interface MutableRecordedTelemetryEvent {
 	name: string;
 	attributes: SpanAttributes;
 }
+
+// mutable span
 
 interface MutableRecordedTelemetrySpan {
 	id: number;
@@ -41,17 +51,56 @@ interface MutableRecordedTelemetrySpan {
 	endSequence?: number;
 }
 
+// telemetry options
+
+interface InMemoryTelemetryOptions {
+	maxSpans?: number;
+	maxEvents?: number;
+}
+
+// telemetry state
+
 interface InMemoryTelemetryState {
 	spans: MutableRecordedTelemetrySpan[];
 	nextSpanId: number;
 	nextEndSequence: number;
+	maxSpans: number;
+	maxEvents: number;
 }
+
+// CONSTANTS -------------------------------------------------------------------
+
+const DEFAULT_MAX_SPANS = 10_000;
+
+const DEFAULT_MAX_EVENTS = 1_000;
+
+// LIMITS ----------------------------------------------------------------------
+
+function limitOrDefault(value: number | undefined, fallback: number): number {
+	return value && value > 0 ? value : fallback;
+}
+
+// drop oldest
+
+function dropOldest<T>(items: T[], limit: number): void {
+	if (items.length >= limit) {
+		items.shift();
+	}
+}
+
+// ATTRIBUTES ------------------------------------------------------------------
 
 function copyAttributeValue(value: AttributeValue): AttributeValue {
 	return Array.isArray(value) ? ([...value] as AttributeValue) : value;
 }
 
-function defineAttribute(attributes: SpanAttributes, name: string, value: AttributeValue): void {
+// define attribute
+
+function defineAttribute(
+	attributes: SpanAttributes,
+	name: string,
+	value: AttributeValue,
+): void {
 	Object.defineProperty(attributes, name, {
 		value: copyAttributeValue(value),
 		enumerable: true,
@@ -59,6 +108,8 @@ function defineAttribute(attributes: SpanAttributes, name: string, value: Attrib
 		writable: true,
 	});
 }
+
+// copy attributes
 
 function copyAttributes(attributes?: SpanAttributes): SpanAttributes {
 	const copy: SpanAttributes = {};
@@ -75,25 +126,40 @@ function copyAttributes(attributes?: SpanAttributes): SpanAttributes {
 	return copy;
 }
 
+// copy status
+
 function copyStatus(status: SpanStatus): SpanStatus {
 	if (status.status === "ok") return { status: "ok" };
 	return status.error
-		? { status: "error", error: { name: status.error.name, message: status.error.message } }
+		? {
+				status: "error",
+				error: { name: status.error.name, message: status.error.message },
+			}
 		: { status: "error" };
 }
+
+// error status
 
 function automaticErrorStatus(error: unknown): SpanStatus {
 	try {
 		if (error instanceof Error) {
-			return { status: "error", error: { name: error.name, message: error.message } };
+			return {
+				status: "error",
+				error: { name: error.name, message: error.message },
+			};
 		}
 	} catch {
-		/* Unreadable */
+		// best effort
 	}
 	return { status: "error" };
 }
 
-function mergeAttributes(current: SpanAttributes, attributes: SpanAttributes): SpanAttributes {
+// merge attributes
+
+function mergeAttributes(
+	current: SpanAttributes,
+	attributes: SpanAttributes,
+): SpanAttributes {
 	const merged = copyAttributes(current);
 	for (const [name, value] of Object.entries(attributes)) {
 		if (value !== undefined && name !== "__proto__") {
@@ -102,6 +168,8 @@ function mergeAttributes(current: SpanAttributes, attributes: SpanAttributes): S
 	}
 	return merged;
 }
+
+// SPANS -----------------------------------------------------------------------
 
 function createSpan(
 	state: InMemoryTelemetryState,
@@ -122,6 +190,8 @@ function createSpan(
 	};
 }
 
+// settle span
+
 function settleSpan(
 	state: InMemoryTelemetryState,
 	span: MutableRecordedTelemetrySpan,
@@ -140,6 +210,8 @@ function settleSpan(
 	span.endSequence = state.nextEndSequence++;
 }
 
+// BEHAVIOR --------------------------------------------------------------------
+
 function startInMemorySpan<T>(
 	state: InMemoryTelemetryState,
 	parent: MutableRecordedTelemetrySpan | undefined,
@@ -153,6 +225,7 @@ function startInMemorySpan<T>(
 	let recordedSpan: MutableRecordedTelemetrySpan;
 	try {
 		recordedSpan = createSpan(state, parent, options);
+		dropOldest(state.spans, state.maxSpans);
 		state.spans.push(recordedSpan);
 	} catch {
 		return NOOP_TELEMETRY_CONTEXT.startSpan(options, callback);
@@ -169,9 +242,11 @@ function startInMemorySpan<T>(
 			}
 
 			try {
-				recordedSpan.events.push({ name, attributes: copyAttributes(attributes) });
+				const event = { name, attributes: copyAttributes(attributes) };
+				dropOldest(recordedSpan.events, state.maxEvents);
+				recordedSpan.events.push(event);
 			} catch {
-				/* Unreadable */
+				// best effort
 			}
 		},
 		setAttributes(attributes) {
@@ -180,9 +255,12 @@ function startInMemorySpan<T>(
 			}
 
 			try {
-				recordedSpan.attributes = mergeAttributes(recordedSpan.attributes, attributes);
+				recordedSpan.attributes = mergeAttributes(
+					recordedSpan.attributes,
+					attributes,
+				);
 			} catch {
-				/* Unreadable */
+				// best effort
 			}
 		},
 		setStatus(status) {
@@ -191,10 +269,10 @@ function startInMemorySpan<T>(
 			}
 
 			try {
-				recordedSpan.status = copyStatus(status); // copy first
+				recordedSpan.status = copyStatus(status);
 				recordedSpan.explicitStatus = true;
 			} catch {
-				/* Unreadable */
+				// best effort
 			}
 		},
 	};
@@ -219,12 +297,20 @@ function startInMemorySpan<T>(
 	);
 }
 
+// PUBLIC ----------------------------------------------------------------------
+
 export class InMemoryTelemetryContext implements TelemetryContext {
-	private readonly state: InMemoryTelemetryState = {
-		spans: [],
-		nextSpanId: 1,
-		nextEndSequence: 1,
-	};
+	private readonly state: InMemoryTelemetryState;
+
+	constructor(options: InMemoryTelemetryOptions = {}) {
+		this.state = {
+			spans: [],
+			nextSpanId: 1,
+			nextEndSequence: 1,
+			maxSpans: limitOrDefault(options.maxSpans, DEFAULT_MAX_SPANS),
+			maxEvents: limitOrDefault(options.maxEvents, DEFAULT_MAX_EVENTS),
+		};
+	}
 
 	startSpan<T>(
 		options: SpanOptions,
@@ -245,7 +331,9 @@ export class InMemoryTelemetryContext implements TelemetryContext {
 			})),
 			status: copyStatus(span.status),
 			settled: span.settled,
-			...(span.endSequence === undefined ? {} : { endSequence: span.endSequence }),
+			...(span.endSequence === undefined
+				? {}
+				: { endSequence: span.endSequence }),
 		}));
 	}
 }
