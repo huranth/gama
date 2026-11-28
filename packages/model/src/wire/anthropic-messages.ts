@@ -1,3 +1,5 @@
+// ANTHROPIC MESSAGES ----------------------------------------------------------
+
 import Anthropic, { type ClientOptions } from "@anthropic-ai/sdk";
 import type {
 	BetaInputTransformation,
@@ -41,17 +43,33 @@ import type {
 	ToolCall,
 	ToolResultMessage,
 } from "../types.ts";
-import { raceWithAbortSignal } from "../utils/abort.ts";
-import { appendAssistantMessageDiagnostic } from "../utils/diagnostics.ts";
-import { formatProviderError, normalizeProviderError } from "../utils/error-body.ts";
+import { createEmptyAssistantMessage } from "../types.ts";
+import { ABORTED_MESSAGE, raceWithAbortSignal } from "../utils/abort.ts";
+import {
+	appendAssistantMessageDiagnostic,
+	thrownMessage,
+} from "../utils/diagnostics.ts";
+import {
+	formatProviderError,
+	MISSING_RESPONSE_BODY,
+	missingApiKeyError,
+	normalizeProviderError,
+} from "../utils/error-body.ts";
 import { ReplyStream } from "../utils/event-stream.ts";
 import { getGamaUserAgent } from "../utils/gama-user-agent.ts";
-import { headersToRecord } from "../utils/headers.ts";
-import { parseJsonWithRepair, parseStreamingJson } from "../utils/json-parse.ts";
+import {
+	parseJsonWithRepair,
+	parseStreamingJson,
+} from "../utils/json-parse.ts";
 import { getProviderEnvValue } from "../utils/provider-env.ts";
 import { retryProviderRequest } from "../utils/provider-retry.ts";
 import { sanitizeSurrogates } from "../utils/sanitize-unicode.ts";
-import { getSystemMessageText, renderSystemMessageUpdate } from "../utils/text.ts";
+import { assertStreamEventSize } from "../utils/stream-buffer.ts";
+import {
+	ATTACHED_IMAGE_TEXT,
+	getSystemMessageText,
+	renderSystemMessageUpdate,
+} from "../utils/text.ts";
 import { normalizeToolCallId } from "../utils/tool-call-id.ts";
 import {
 	getCurrentTools,
@@ -65,20 +83,38 @@ import {
 	resolveJsonSchemaStrictSampling,
 	type UnsupportedStrictSchemaKeywordCheck,
 } from "./constrained-sampling.ts";
-import { buildCopilotDynamicHeaders, hasCopilotVisionInput } from "./github-copilot-headers.ts";
+import {
+	buildCopilotDynamicHeaders,
+	hasCopilotVisionInput,
+} from "./github-copilot-headers.ts";
 import { matchesHost } from "./openai-compat.ts";
+import {
+	assertStreamFinished,
+	buildRequestOptions,
+	buildRetryOptions,
+	failStream,
+	reportResponse,
+} from "./shared-stream.ts";
 import {
 	adjustMaxTokensForThinking,
 	buildBaseOptions,
 	clampMaxTokensToContext,
+	DEFAULT_THINKING_BUDGET_TOKENS,
 	hasHeader,
+	MIN_ANSWER_TOKENS,
 	resolveCacheRetention,
 } from "./simple-options.ts";
 import { transformMessages } from "./transform-messages.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 export type AnthropicEffort = "low" | "medium" | "high" | "xhigh" | "max";
 
+// thinking display
+
 export type AnthropicThinkingDisplay = "summarized" | "omitted";
+
+// PUBLIC SURFACE --------------------------------------------------------------
 
 export interface AnthropicOptions extends StreamOptions {
 	thinkingEnabled?: boolean;
@@ -90,23 +126,38 @@ export interface AnthropicOptions extends StreamOptions {
 	client?: Anthropic;
 }
 
+const TOOL_JSON_PARSE_INTERVAL_MS = 100;
+
+// federation config
+
 type AnthropicFederationConfig = NonNullable<ClientOptions["config"]>;
 
-type StreamingBlock = (TextContent | ThinkingContent | (ToolCall & { partialJson?: string })) & {
+// streaming block
+
+type StreamingBlock = (
+	| TextContent
+	| ThinkingContent
+	| (ToolCall & { partialJson?: string })
+) & {
 	index?: number;
 };
+
+// sent event
 
 interface ServerSentEvent {
 	event: string | null;
 	data: string;
-	raw: string[];
 }
+
+// decoder state
 
 interface SseDecoderState {
 	event: string | null;
 	data: string[];
-	raw: string[];
+	dataChars: number;
 }
+
+// result content
 
 type ConvertedToolResultContent =
 	| string
@@ -114,22 +165,32 @@ type ConvertedToolResultContent =
 			| { type: "text"; text: string }
 			| {
 					type: "image";
-					source: { type: "base64"; media_type: ImageContent["mimeType"]; data: string };
+					source: {
+						type: "base64";
+						media_type: ImageContent["mimeType"];
+						data: string;
+					};
 			  }
 	  >;
+
+// anthropic messages
 
 interface ConvertedAnthropicMessages {
 	messages: MessageParam[];
 	assistantLevels: Map<number, AnthropicEffort>;
 }
 
-const FINE_GRAINED_TOOL_STREAMING_BETA = "fine-grained-tool-streaming-2025-05-14";
+// CONSTANTS -------------------------------------------------------------------
+
+const FINE_GRAINED_TOOL_STREAMING_BETA =
+	"fine-grained-tool-streaming-2025-05-14";
 
 const INTERLEAVED_THINKING_BETA = "interleaved-thinking-2025-05-14";
 
 const SERVER_SIDE_FALLBACK_BETA = "server-side-fallback-2026-07-01";
 
-const MID_CONVERSATION_OUTPUT_CONFIG_BETA = "mid-conversation-output-config-2026-07-01";
+const MID_CONVERSATION_OUTPUT_CONFIG_BETA =
+	"mid-conversation-output-config-2026-07-01";
 
 const THINKING_BINDING_CONTROLS_BETA = "thinking-binding-controls-2026-08-01";
 
@@ -137,7 +198,7 @@ const INLINE_TOOLS_BETA = "inline-tools-2026-09-15";
 
 const DEFERRED_TOOL_PLACEHOLDER: BetaTool = {
 	name: "__pi_deferred_placeholder__",
-	description: "Reserved placeholder. Never available. Never call this.",
+	description: "Reserved placeholder, never available, never call it",
 	input_schema: { type: "object", properties: {}, required: [] },
 	defer_loading: true,
 };
@@ -155,10 +216,9 @@ const ANTHROPIC_MESSAGE_EVENTS = new Set<string>([
 	"content_block_stop",
 ]);
 
-// Idle timeout
 const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 120_000;
 
-const LAYERED_BREAKPOINT_LOOKBACK = 12;
+const MESSAGE_CACHE_BREAKPOINTS = 2;
 
 const CACHEABLE_BLOCK_TYPES = new Set<string>([
 	"text",
@@ -196,28 +256,45 @@ const ANTHROPIC_STRICT_STRING_FORMATS = new Set<string>([
 	"uuid",
 ]);
 
+// CLASSES ---------------------------------------------------------------------
+
 class GamaAnthropic extends Anthropic {
 	_shouldResolveDefaultCredentials(): boolean {
 		return false;
 	}
 }
 
-function mergeClientHeaders(...headerSources: (ProviderHeaders | undefined)[]): ProviderHeaders {
-	return mergeHeaders({ "User-Agent": getGamaUserAgent() }, ...headerSources);
+// INTERNALS -------------------------------------------------------------------
+
+function mergeClientHeaders(
+	...headerSources: (ProviderHeaders | undefined)[]
+): ProviderHeaders {
+	return mergeHeaderSources(
+		{ "User-Agent": getGamaUserAgent() },
+		...headerSources,
+	);
 }
+
+// oauth token
 
 function isOAuthToken(apiKey: string): boolean {
 	return apiKey.includes("sk-ant-oat");
 }
 
+// tool result
+
 function convertToolResult(msg: ToolResultMessage): ContentBlockParam {
 	return {
 		type: "tool_result",
 		tool_use_id: msg.toolCallId,
-		content: convertContentBlocks(msg.content) as BetaToolResultBlockParam["content"],
+		content: convertContentBlocks(
+			msg.content,
+		) as BetaToolResultBlockParam["content"],
 		is_error: msg.isError,
 	};
 }
+
+// beta header
 
 function getBetaHeader(
 	model: Model<"anthropic-messages">,
@@ -233,9 +310,15 @@ function getBetaHeader(
 	return value;
 }
 
-function shouldUseServerSideFallbackBeta(model: Model<"anthropic-messages">): boolean {
+// fallback beta
+
+function shouldUseServerSideFallbackBeta(
+	model: Model<"anthropic-messages">,
+): boolean {
 	return (model.compat?.allowedFallbackModels?.length ?? 0) > 0;
 }
+
+// streaming beta
 
 function shouldUseFineGrainedToolStreamingBeta(
 	model: Model<"anthropic-messages">,
@@ -247,15 +330,22 @@ function shouldUseFineGrainedToolStreamingBeta(
 	);
 }
 
+// request auth
+
 function assertRequestAuth(
 	provider: string,
 	apiKey: string | undefined,
 	headers: ProviderHeaders | undefined,
 ): void {
-	if (!hasRequestAuth(apiKey, headers)) throw new Error(`No API key: ${provider}`);
+	if (!hasRequestAuth(apiKey, headers)) throw missingApiKeyError(provider);
 }
 
-function hasRequestAuth(apiKey: string | undefined, headers: ProviderHeaders | undefined): boolean {
+// request auth
+
+function hasRequestAuth(
+	apiKey: string | undefined,
+	headers: ProviderHeaders | undefined,
+): boolean {
 	return (
 		!!apiKey ||
 		hasHeader(headers, "authorization") ||
@@ -263,6 +353,8 @@ function hasRequestAuth(apiKey: string | undefined, headers: ProviderHeaders | u
 		hasHeader(headers, "cf-aig-authorization")
 	);
 }
+
+// sse event
 
 function flushSseEvent(state: SseDecoderState): ServerSentEvent | null {
 	if (!state.event && state.data.length === 0) {
@@ -272,14 +364,15 @@ function flushSseEvent(state: SseDecoderState): ServerSentEvent | null {
 	const event = {
 		event: state.event,
 		data: state.data.join("\n"),
-		raw: [...state.raw],
 	};
 
 	state.event = null;
 	state.data = [];
-	state.raw = [];
+	state.dataChars = 0;
 	return event;
 }
+
+// map reason
 
 function mapStopReason(
 	reason: BetaStopReason | string,
@@ -295,18 +388,25 @@ function mapStopReason(
 		case "refusal":
 			return {
 				stopReason: "error",
-				errorMessage: stopDetails?.explanation || `The model refused to complete the request`,
+				errorMessage:
+					stopDetails?.explanation ||
+					"The model refused to complete the request",
 			};
 		case "pause_turn":
 			return { stopReason: "stop" };
 		case "stop_sequence":
 			return { stopReason: "stop" };
 		case "sensitive":
-			return { stopReason: "error", errorMessage: "Provider stopped with: sensitive" };
+			return {
+				stopReason: "error",
+				errorMessage: "Provider stopped with: sensitive",
+			};
 		default:
 			return { stopReason: "stop" };
 	}
 }
+
+// cache control
 
 function getCacheControl(
 	model: Model<"anthropic-messages">,
@@ -319,7 +419,8 @@ function getCacheControl(
 	}
 
 	const ttl =
-		retention === "long" && getAnthropicCompat(model).supportsLongCacheRetention
+		retention === "long" &&
+		getAnthropicCompat(model).supportsLongCacheRetention
 			? "1h"
 			: undefined;
 	return {
@@ -328,7 +429,11 @@ function getCacheControl(
 	};
 }
 
-function mergeHeaders(...headerSources: (ProviderHeaders | undefined)[]): ProviderHeaders {
+// merge headers
+
+function mergeHeaderSources(
+	...headerSources: (ProviderHeaders | undefined)[]
+): ProviderHeaders {
 	const merged: ProviderHeaders = {};
 	for (const headers of headerSources) {
 		if (headers) {
@@ -338,6 +443,8 @@ function mergeHeaders(...headerSources: (ProviderHeaders | undefined)[]): Provid
 
 	return merged;
 }
+
+// break index
 
 function nextLineBreakIndex(text: string): number {
 	const carriageReturnIndex = text.indexOf("\r");
@@ -352,6 +459,8 @@ function nextLineBreakIndex(text: string): number {
 
 	return Math.min(carriageReturnIndex, newlineIndex);
 }
+
+// level effort
 
 function mapThinkingLevelToEffort(
 	model: Model<"anthropic-messages">,
@@ -372,6 +481,8 @@ function mapThinkingLevelToEffort(
 	}
 }
 
+// anthropic effort
+
 function isAnthropicEffort(value: unknown): value is AnthropicEffort {
 	return (
 		value === "low" ||
@@ -382,9 +493,11 @@ function isAnthropicEffort(value: unknown): value is AnthropicEffort {
 	);
 }
 
+// PUBLIC API ------------------------------------------------------------------
+
 function insertThinkingLevelMessages(
 	converted: ConvertedAnthropicMessages,
-	activeEffort: AnthropicEffort,
+	activeEffort: AnthropicEffort | undefined,
 ): MessageParam[] {
 	const messages: MessageParam[] = [];
 	for (let index = 0; index < converted.messages.length; index++) {
@@ -400,32 +513,47 @@ function insertThinkingLevelMessages(
 		messages.push(converted.messages[index]);
 	}
 
-	messages.push({
-		role: "system",
-		content: [],
-		output_config: { effort: activeEffort },
-	} as MessageParam);
+	if (activeEffort) {
+		messages.push({
+			role: "system",
+			content: [],
+			output_config: { effort: activeEffort },
+		} as MessageParam);
+	}
+
 	return messages;
 }
 
-const fromClaudeCodeName = (name: string, tools?: Tool[]) => {
+// API -------------------------------------------------------------------------
+
+function fromClaudeCodeName(name: string, tools?: Tool[]): string {
 	if (tools && tools.length > 0) {
 		const lowerName = name.toLowerCase();
-		const matchedTool = tools.find((tool) => tool.name.toLowerCase() === lowerName);
+		const matchedTool = tools.find(
+			(tool) => tool.name.toLowerCase() === lowerName,
+		);
 		if (matchedTool) return matchedTool.name;
 	}
 
 	return name;
-};
+}
 
-function consumeLine(text: string, final = false): { line: string; rest: string } | null {
+// consume line
+
+function consumeLine(
+	text: string,
+	final = false,
+): { line: string; rest: string } | null {
 	const lineBreakIndex = nextLineBreakIndex(text);
 	if (lineBreakIndex === -1) {
 		return null;
 	}
 
-	// CRLF split
-	if (text[lineBreakIndex] === "\r" && lineBreakIndex === text.length - 1 && !final) {
+	if (
+		text[lineBreakIndex] === "\r" &&
+		lineBreakIndex === text.length - 1 &&
+		!final
+	) {
 		return null;
 	}
 
@@ -440,40 +568,50 @@ function consumeLine(text: string, final = false): { line: string; rest: string 
 	};
 }
 
-function convertContentBlocks(content: (TextContent | ImageContent)[]): ConvertedToolResultContent {
+// content blocks
+
+function convertContentBlocks(
+	content: (TextContent | ImageContent)[],
+): ConvertedToolResultContent {
 	const hasImages = content.some((c) => c.type === "image");
 	if (!hasImages) {
-		return sanitizeSurrogates(content.map((c) => (c as TextContent).text).join("\n"));
+		return sanitizeSurrogates(
+			content.map((c) => (c as TextContent).text).join("\n"),
+		);
 	}
 
-	const blocks: Exclude<ConvertedToolResultContent, string> = content.map((block) => {
-		if (block.type === "text") {
-			return {
-				type: "text",
-				text: sanitizeSurrogates(block.text),
-			};
-		}
+	const blocks: Exclude<ConvertedToolResultContent, string> = content.map(
+		(block) => {
+			if (block.type === "text") {
+				return {
+					type: "text",
+					text: sanitizeSurrogates(block.text),
+				};
+			}
 
-		return {
-			type: "image",
-			source: {
-				type: "base64",
-				media_type: block.mimeType,
-				data: block.data,
-			},
-		};
-	});
+			return {
+				type: "image",
+				source: {
+					type: "base64",
+					media_type: block.mimeType,
+					data: block.data,
+				},
+			};
+		},
+	);
 
 	const hasText = blocks.some((b) => b.type === "text");
 	if (!hasText) {
 		blocks.unshift({
 			type: "text",
-			text: "(see attached image)",
+			text: ATTACHED_IMAGE_TEXT,
 		});
 	}
 
 	return blocks;
 }
+
+// anthropic federation
 
 function getAnthropicFederation(
 	model: Model<"anthropic-messages">,
@@ -481,42 +619,66 @@ function getAnthropicFederation(
 	headers: ProviderHeaders | undefined,
 	env: ProviderEnv | undefined,
 ): AnthropicFederationConfig | undefined {
-	if (model.provider !== "anthropic" || hasRequestAuth(apiKey, headers)) return undefined;
-	const federationRuleId = getProviderEnvValue(ANTHROPIC_FEDERATION_RULE_ID_ENV, env);
-	const organizationId = getProviderEnvValue(ANTHROPIC_ORGANIZATION_ID_ENV, env);
-	const identityTokenFile = getProviderEnvValue(ANTHROPIC_IDENTITY_TOKEN_FILE_ENV, env);
-	if (!federationRuleId || !organizationId || !identityTokenFile) return undefined;
+	if (model.provider !== "anthropic" || hasRequestAuth(apiKey, headers))
+		return undefined;
+	const federationRuleId = getProviderEnvValue(
+		ANTHROPIC_FEDERATION_RULE_ID_ENV,
+		env,
+	);
+	const organizationId = getProviderEnvValue(
+		ANTHROPIC_ORGANIZATION_ID_ENV,
+		env,
+	);
+	const identityTokenFile = getProviderEnvValue(
+		ANTHROPIC_IDENTITY_TOKEN_FILE_ENV,
+		env,
+	);
+	if (!federationRuleId || !organizationId || !identityTokenFile)
+		return undefined;
 	return {
 		organization_id: organizationId,
 		workspace_id: getProviderEnvValue(ANTHROPIC_WORKSPACE_ID_ENV, env),
 		authentication: {
 			type: "oidc_federation",
 			federation_rule_id: federationRuleId,
-			service_account_id: getProviderEnvValue(ANTHROPIC_SERVICE_ACCOUNT_ID_ENV, env),
+			service_account_id: getProviderEnvValue(
+				ANTHROPIC_SERVICE_ACCOUNT_ID_ENV,
+				env,
+			),
 			identity_token: { source: "file", path: identityTokenFile },
 		},
 	} as AnthropicFederationConfig;
 }
 
-export function applyLayeredBreakpoint(
+// cache breakpoints
+
+export function applyMessageCacheBreakpoints(
 	params: MessageParam[],
 	cacheControl: CacheControlEphemeral | undefined,
 ): void {
 	if (!cacheControl) return;
-	if (params.length <= LAYERED_BREAKPOINT_LOOKBACK + 1) return;
-	const anchor = params[params.length - 1 - LAYERED_BREAKPOINT_LOOKBACK];
-	const block = anchor && cacheableTail(anchor);
-	if (!block) return;
-	block.cache_control = cacheControl;
+	const first = Math.max(0, params.length - MESSAGE_CACHE_BREAKPOINTS);
+	for (let index = first; index < params.length; index++) {
+		const block = cacheableTail(params[index]!);
+		if (block) block.cache_control = cacheControl;
+	}
 }
 
-const isAnthropicStrictUnsupportedKeyword: UnsupportedStrictSchemaKeywordCheck = (key, value) => {
-	if (ANTHROPIC_STRICT_UNSUPPORTED_KEYWORDS.has(key)) return true;
-	if (key === "minItems") return value !== 0 && value !== 1;
-	if (key === "format")
-		return typeof value !== "string" || !ANTHROPIC_STRICT_STRING_FORMATS.has(value);
-	return false;
-};
+// unsupported keyword
+
+const isAnthropicStrictUnsupportedKeyword: UnsupportedStrictSchemaKeywordCheck =
+	(key, value) => {
+		if (ANTHROPIC_STRICT_UNSUPPORTED_KEYWORDS.has(key)) return true;
+		if (key === "minItems") return value !== 0 && value !== 1;
+		if (key === "format")
+			return (
+				typeof value !== "string" ||
+				!ANTHROPIC_STRICT_STRING_FORMATS.has(value)
+			);
+		return false;
+	};
+
+// convert tools
 
 function convertTools(
 	tools: Tool[],
@@ -533,7 +695,10 @@ function convertTools(
 			isAnthropicStrictUnsupportedKeyword,
 		);
 		const parameters = getJsonSchemaToolParameters(tool, strict);
-		const schema = parameters as { properties?: unknown; required?: string[] };
+		const schema = parameters as {
+			properties?: unknown;
+			required?: string[];
+		};
 		const legacyInputSchema = {
 			type: "object",
 			properties: schema.properties ?? {},
@@ -549,37 +714,56 @@ function convertTools(
 		return {
 			name: useClaudeCodeNames ? toClaudeCodeName(tool.name) : tool.name,
 			description: tool.description,
-			...(supportsEagerToolInputStreaming ? { eager_input_streaming: true } : {}),
+			...(supportsEagerToolInputStreaming
+				? { eager_input_streaming: true }
+				: {}),
 			...(strict === true ? { strict: true } : {}),
 			input_schema: inputSchema,
-			...(cacheControl && index === tools.length - 1 ? { cache_control: cacheControl } : {}),
+			...(cacheControl && index === tools.length - 1
+				? { cache_control: cacheControl }
+				: {}),
 		} as BetaTool;
 	});
 }
 
+// cacheable tail
+
 function cacheableTail(
 	anchor: MessageParam,
 ): (ContentBlockParam & { cache_control?: CacheControlEphemeral }) | undefined {
-	if (!Array.isArray(anchor.content) || anchor.content.length === 0) return undefined;
-	const block = anchor.content[anchor.content.length - 1];
-	if (!block || !CACHEABLE_BLOCK_TYPES.has(block.type ?? "")) return undefined;
-	if ((block as { cache_control?: CacheControlEphemeral }).cache_control !== undefined)
-		return undefined;
-	return block as ContentBlockParam & { cache_control?: CacheControlEphemeral };
+	if (!Array.isArray(anchor.content)) return undefined;
+	for (let index = anchor.content.length - 1; index >= 0; index--) {
+		const block = anchor.content[index];
+		if (!block || !CACHEABLE_BLOCK_TYPES.has(block.type ?? "")) continue;
+		if (
+			(block as { cache_control?: CacheControlEphemeral }).cache_control !==
+			undefined
+		)
+			return undefined;
+		return block as ContentBlockParam & {
+			cache_control?: CacheControlEphemeral;
+		};
+	}
+	return undefined;
 }
 
-function decodeSseLine(line: string, state: SseDecoderState): ServerSentEvent | null {
+// sse line
+
+function decodeSseLine(
+	line: string,
+	state: SseDecoderState,
+): ServerSentEvent | null {
 	if (line === "") {
 		return flushSseEvent(state);
 	}
 
-	state.raw.push(line);
 	if (line.startsWith(":")) {
 		return null;
 	}
 
 	const delimiterIndex = line.indexOf(":");
-	const fieldName = delimiterIndex === -1 ? line : line.slice(0, delimiterIndex);
+	const fieldName =
+		delimiterIndex === -1 ? line : line.slice(0, delimiterIndex);
 	let value = delimiterIndex === -1 ? "" : line.slice(delimiterIndex + 1);
 	if (value.startsWith(" ")) {
 		value = value.slice(1);
@@ -589,27 +773,44 @@ function decodeSseLine(line: string, state: SseDecoderState): ServerSentEvent | 
 		state.event = value;
 	} else if (fieldName === "data") {
 		state.data.push(value);
+		state.dataChars += value.length;
+		assertStreamEventSize(state.dataChars);
 	}
 
 	return null;
 }
 
+// anthropic compat
+
 function getAnthropicCompat(model: Model<"anthropic-messages">) {
-	const isOpenRouter = matchesHost("openrouter", model.provider, model.baseUrl);
+	const isOpenRouter = matchesHost(
+		"openrouter",
+		model.provider,
+		model.baseUrl,
+	);
 	return {
-		supportsEagerToolInputStreaming: model.compat?.supportsEagerToolInputStreaming ?? true,
-		supportsLongCacheRetention: model.compat?.supportsLongCacheRetention ?? true,
-		sendSessionAffinityHeaders: model.compat?.sendSessionAffinityHeaders ?? isOpenRouter,
+		supportsEagerToolInputStreaming:
+			model.compat?.supportsEagerToolInputStreaming ?? true,
+		supportsLongCacheRetention:
+			model.compat?.supportsLongCacheRetention ?? true,
+		sendSessionAffinityHeaders:
+			model.compat?.sendSessionAffinityHeaders ?? isOpenRouter,
 		sessionAffinityFormat:
-			model.compat?.sessionAffinityFormat ?? (isOpenRouter ? "openrouter" : undefined),
-		supportsCacheControlOnTools: model.compat?.supportsCacheControlOnTools ?? true,
+			model.compat?.sessionAffinityFormat ??
+			(isOpenRouter ? "openrouter" : undefined),
+		supportsCacheControlOnTools:
+			model.compat?.supportsCacheControlOnTools ?? true,
 		supportsTemperature: model.compat?.supportsTemperature ?? true,
 		allowEmptySignature: model.compat?.allowEmptySignature ?? false,
 		supportsStrictTools: model.compat?.supportsStrictTools ?? false,
-		supportsMidConvoSystemMessages: model.compat?.supportsMidConvoSystemMessages ?? false,
-		supportsMidConvoToolChanges: model.compat?.supportsMidConvoToolChanges ?? false,
+		supportsMidConvoSystemMessages:
+			model.compat?.supportsMidConvoSystemMessages ?? false,
+		supportsMidConvoToolChanges:
+			model.compat?.supportsMidConvoToolChanges ?? false,
 	};
 }
+
+// create client
 
 function createClient(
 	model: Model<"anthropic-messages">,
@@ -665,7 +866,9 @@ function createClient(
 	const sessionAffinityHeaders: ProviderHeaders = {};
 	if (sessionId && compat.sendSessionAffinityHeaders) {
 		const header =
-			compat.sessionAffinityFormat === "openrouter" ? "x-session-id" : "x-session-affinity";
+			compat.sessionAffinityFormat === "openrouter"
+				? "x-session-id"
+				: "x-session-affinity";
 		sessionAffinityHeaders[header] = sessionId;
 	}
 
@@ -709,6 +912,8 @@ function createClient(
 	return { client, isOAuthToken: false };
 }
 
+// beta features
+
 function getBetaFeatures(
 	model: Model<"anthropic-messages">,
 	context: TranscriptContext,
@@ -743,14 +948,20 @@ function getBetaFeatures(
 		features.push(INTERLEAVED_THINKING_BETA);
 	}
 
-	if (shouldUseServerSideFallbackBeta(model)) features.push(SERVER_SIDE_FALLBACK_BETA);
+	if (shouldUseServerSideFallbackBeta(model))
+		features.push(SERVER_SIDE_FALLBACK_BETA);
 	if (model.compat?.supportsMidConvoEffort === true) {
-		features.push(MID_CONVERSATION_OUTPUT_CONFIG_BETA, THINKING_BINDING_CONTROLS_BETA);
+		features.push(
+			MID_CONVERSATION_OUTPUT_CONFIG_BETA,
+			THINKING_BINDING_CONTROLS_BETA,
+		);
 	}
 
 	if (nativeToolChanges) features.push(INLINE_TOOLS_BETA);
 	return [...new Set(features)];
 }
+
+// thinking config
 
 function applyThinkingConfig(
 	params: MessageCreateParamsStreaming,
@@ -763,7 +974,7 @@ function applyThinkingConfig(
 			display: options?.thinkingDisplay ?? "summarized",
 			block_binding: { prefix_mismatch_behavior: "drop_block" },
 		};
-		params.output_config = { effort: options?.effort ?? "high" };
+		if (options?.effort) params.output_config = { effort: options.effort };
 		return;
 	}
 
@@ -781,16 +992,22 @@ function applyThinkingConfig(
 
 		params.thinking = {
 			type: "enabled",
-			budget_tokens: options.thinkingBudgetTokens || 1024,
+			budget_tokens:
+				options.thinkingBudgetTokens || DEFAULT_THINKING_BUDGET_TOKENS,
 			display,
 		};
 		return;
 	}
 
-	if (options?.thinkingEnabled === false && model.thinkingLevelMap?.off !== null) {
+	if (
+		options?.thinkingEnabled === false &&
+		model.thinkingLevelMap?.off !== null
+	) {
 		params.thinking = { type: "disabled" };
 	}
 }
+
+// MESSAGE CONVERSION ----------------------------------------------------------
 
 function convertMessages(
 	transformedMessages: Message[],
@@ -799,7 +1016,7 @@ function convertMessages(
 	allowEmptySignature = false,
 	managedProvider?: string,
 	convertToolDefinitions?: (tools: Tool[]) => BetaTool[],
-	addLayeredBreakpoint = false,
+	addMessageCacheBreakpoints = false,
 ): ConvertedAnthropicMessages {
 	const params: MessageParam[] = [];
 	const assistantLevels = new Map<number, AnthropicEffort>();
@@ -814,7 +1031,8 @@ function convertMessages(
 		if (msg.role === "system") {
 			const text = renderSystemMessageUpdate(msg);
 			const blocks: ContentBlockParam[] = [];
-			if (text.length > 0) blocks.push({ type: "text", text: sanitizeSurrogates(text) });
+			if (text.length > 0)
+				blocks.push({ type: "text", text: sanitizeSurrogates(text) });
 			if (convertToolDefinitions) {
 				const added = msg.toolsAdded ?? [];
 				const redefined = new Set(added.map((tool) => tool.name));
@@ -824,7 +1042,9 @@ function convertMessages(
 						type: "tool_removal",
 						tool: {
 							type: "tool_reference",
-							name: isOAuthToken ? toClaudeCodeName(tool.name) : tool.name,
+							name: isOAuthToken
+								? toClaudeCodeName(tool.name)
+								: tool.name,
 						},
 					});
 				}
@@ -837,7 +1057,8 @@ function convertMessages(
 				}
 			}
 
-			if (blocks.length > 0) pendingSystemMessages.push({ role: "system", content: blocks });
+			if (blocks.length > 0)
+				pendingSystemMessages.push({ role: "system", content: blocks });
 		} else if (msg.role === "user") {
 			flushPendingSystemMessages();
 			if (typeof msg.content === "string") {
@@ -918,7 +1139,9 @@ function convertMessages(
 					blocks.push({
 						type: "tool_use",
 						id: block.id,
-						name: isOAuthToken ? toClaudeCodeName(block.name) : block.name,
+						name: isOAuthToken
+							? toClaudeCodeName(block.name)
+							: block.name,
 						input: block.arguments ?? {},
 					});
 				}
@@ -941,8 +1164,13 @@ function convertMessages(
 		} else if (msg.role === "toolResult") {
 			const toolResults: ContentBlockParam[] = [];
 			let j = i;
-			while (j < transformedMessages.length && transformedMessages[j].role === "toolResult") {
-				toolResults.push(convertToolResult(transformedMessages[j] as ToolResultMessage));
+			while (
+				j < transformedMessages.length &&
+				transformedMessages[j].role === "toolResult"
+			) {
+				toolResults.push(
+					convertToolResult(transformedMessages[j] as ToolResultMessage),
+				);
 				j++;
 			}
 
@@ -959,7 +1187,9 @@ function convertMessages(
 		const lastMessage = params[params.length - 1];
 		if (lastMessage.role === "user" || lastMessage.role === "system") {
 			if (Array.isArray(lastMessage.content)) {
-				const lastBlock = lastMessage.content[lastMessage.content.length - 1] as
+				const lastBlock = lastMessage.content[
+					lastMessage.content.length - 1
+				] as
 					| (ContentBlockParam & { cache_control?: CacheControlEphemeral })
 					| undefined;
 				if (
@@ -984,7 +1214,8 @@ function convertMessages(
 		}
 	}
 
-	if (addLayeredBreakpoint) applyLayeredBreakpoint(params, cacheControl);
+	if (addMessageCacheBreakpoints)
+		applyMessageCacheBreakpoints(params, cacheControl);
 	return { messages: params, assistantLevels };
 }
 
@@ -1002,25 +1233,13 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 
 	(async () => {
 		const providerThinkingLevel = model.compat?.supportsMidConvoEffort
-			? (options?.effort ?? "high")
+			? options?.effort
 			: undefined;
 		const output: AssistantMessage = {
-			role: "assistant",
-			content: [],
-			api: model.api,
-			provider: model.provider,
-			model: model.id,
-			...(providerThinkingLevel === undefined ? {} : { providerThinkingLevel }),
-			usage: {
-				input: 0,
-				output: 0,
-				cacheRead: 0,
-				cacheWrite: 0,
-				totalTokens: 0,
-				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-			},
-			stopReason: "pending",
-			timestamp: Date.now(),
+			...createEmptyAssistantMessage(model),
+			...(providerThinkingLevel === undefined
+				? {}
+				: { providerThinkingLevel }),
 		};
 
 		try {
@@ -1039,18 +1258,25 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 					options?.headers,
 					options?.env,
 				);
-				if (!federation) assertRequestAuth(model.provider, apiKey, options?.headers);
+				if (!federation)
+					assertRequestAuth(model.provider, apiKey, options?.headers);
 				let copilotDynamicHeaders: Record<string, string> | undefined;
 				if (model.provider === "github-copilot") {
-					const hasImages = hasCopilotVisionInput(normalizedContext.messages);
+					const hasImages = hasCopilotVisionInput(
+						normalizedContext.messages,
+					);
 					copilotDynamicHeaders = buildCopilotDynamicHeaders({
 						messages: normalizedContext.messages,
 						hasImages,
 					});
 				}
 
-				const cacheRetention = resolveCacheRetention(options?.cacheRetention, options?.env);
-				const cacheSessionId = cacheRetention === "none" ? undefined : options?.sessionId;
+				const cacheRetention = resolveCacheRetention(
+					options?.cacheRetention,
+					options?.env,
+				);
+				const cacheSessionId =
+					cacheRetention === "none" ? undefined : options?.sessionId;
 				const created = createClient(
 					model,
 					apiKey,
@@ -1067,28 +1293,22 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 			let params = buildParams(model, normalizedContext, isOAuth, options);
 			const nextParams = await options?.onPayload?.(params, model);
 			if (nextParams !== undefined) {
-				params = { ...(nextParams as MessageCreateParamsStreaming), stream: true };
+				params = {
+					...(nextParams as MessageCreateParamsStreaming),
+					stream: true,
+				};
 			}
 
-			const requestOptions = {
-				...(options?.signal ? { signal: options.signal } : {}),
-				...(options?.timeoutMs !== undefined ? { timeout: options.timeoutMs } : {}),
-				maxRetries: 0,
-			};
+			const requestOptions = buildRequestOptions(options);
 			const response = await retryProviderRequest(
-				() => client.beta.messages.create(params, requestOptions).asResponse(),
-				{
-					maxRetries: options?.maxRetries,
-					maxRetryDelayMs: options?.maxRetryDelayMs,
-					signal: options?.signal,
-				},
+				() =>
+					client.beta.messages.create(params, requestOptions).asResponse(),
+				buildRetryOptions(options),
 			);
-			await options?.onResponse?.(
-				{ status: response.status, headers: headersToRecord(response.headers) },
-				model,
-			);
+			await reportResponse(response, model, options);
 			stream.push({ type: "start", partial: output });
 			const blocks = output.content as StreamingBlock[];
+			let lastToolJsonParseAt = 0;
 			for await (const event of iterateAnthropicEvents(
 				response,
 				options?.signal,
@@ -1098,9 +1318,11 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 				if (event.type === "message_start") {
 					output.responseId = event.message.id;
 					const transformations = event.message.input_transformations;
-					if (Array.isArray(transformations)) inputTransformations = transformations;
+					if (Array.isArray(transformations))
+						inputTransformations = transformations;
 					const responseModel = event.message.model;
-					if (responseModel !== model.id) output.responseModel = responseModel;
+					if (responseModel !== model.id)
+						output.responseModel = responseModel;
 					const fallbackCost =
 						responseModel === model.id
 							? undefined
@@ -1114,10 +1336,13 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 						: model;
 					output.usage.input = event.message.usage.input_tokens || 0;
 					output.usage.output = event.message.usage.output_tokens || 0;
-					output.usage.cacheRead = event.message.usage.cache_read_input_tokens || 0;
-					output.usage.cacheWrite = event.message.usage.cache_creation_input_tokens || 0;
+					output.usage.cacheRead =
+						event.message.usage.cache_read_input_tokens || 0;
+					output.usage.cacheWrite =
+						event.message.usage.cache_creation_input_tokens || 0;
 					output.usage.cacheWrite1h =
-						event.message.usage.cache_creation?.ephemeral_1h_input_tokens || 0;
+						event.message.usage.cache_creation
+							?.ephemeral_1h_input_tokens || 0;
 					output.usage.totalTokens =
 						output.usage.input +
 						output.usage.output +
@@ -1177,7 +1402,10 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 							type: "toolCall",
 							id: event.content_block.id,
 							name: isOAuth
-								? fromClaudeCodeName(event.content_block.name, currentTools)
+								? fromClaudeCodeName(
+										event.content_block.name,
+										currentTools,
+									)
 								: event.content_block.name,
 							arguments: (event.content_block.input as JsonObject) ?? {},
 							partialJson: "",
@@ -1192,7 +1420,9 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 					}
 				} else if (event.type === "content_block_delta") {
 					if (event.delta.type === "text_delta") {
-						const index = blocks.findIndex((b) => b.index === event.index);
+						const index = blocks.findIndex(
+							(b) => b.index === event.index,
+						);
 						const block = blocks[index];
 						if (block && block.type === "text") {
 							block.text += event.delta.text;
@@ -1204,7 +1434,9 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 							});
 						}
 					} else if (event.delta.type === "thinking_delta") {
-						const index = blocks.findIndex((b) => b.index === event.index);
+						const index = blocks.findIndex(
+							(b) => b.index === event.index,
+						);
 						const block = blocks[index];
 						if (block && block.type === "thinking") {
 							block.thinking += event.delta.thinking;
@@ -1216,11 +1448,22 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 							});
 						}
 					} else if (event.delta.type === "input_json_delta") {
-						const index = blocks.findIndex((b) => b.index === event.index);
+						const index = blocks.findIndex(
+							(b) => b.index === event.index,
+						);
 						const block = blocks[index];
 						if (block && block.type === "toolCall") {
 							block.partialJson! += event.delta.partial_json;
-							block.arguments = parseStreamingJson(block.partialJson!);
+							const now = Date.now();
+							if (
+								now - lastToolJsonParseAt >=
+								TOOL_JSON_PARSE_INTERVAL_MS
+							) {
+								lastToolJsonParseAt = now;
+								block.arguments = parseStreamingJson(
+									block.partialJson!,
+								);
+							}
 							stream.push({
 								type: "toolcall_delta",
 								contentIndex: index,
@@ -1229,7 +1472,9 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 							});
 						}
 					} else if (event.delta.type === "signature_delta") {
-						const index = blocks.findIndex((b) => b.index === event.index);
+						const index = blocks.findIndex(
+							(b) => b.index === event.index,
+						);
 						const block = blocks[index];
 						if (block && block.type === "thinking") {
 							block.thinkingSignature = block.thinkingSignature || "";
@@ -1256,9 +1501,10 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 								partial: output,
 							});
 						} else if (block.type === "toolCall") {
-							// Keep eager
 							if (block.partialJson!.length > 0) {
-								block.arguments = parseStreamingJson(block.partialJson!);
+								block.arguments = parseStreamingJson(
+									block.partialJson!,
+								);
 							}
 
 							delete block.partialJson;
@@ -1272,7 +1518,8 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 					}
 				} else if (event.type === "message_delta") {
 					const transformations = event.input_transformations;
-					if (Array.isArray(transformations)) inputTransformations = transformations;
+					if (Array.isArray(transformations))
+						inputTransformations = transformations;
 					if (event.delta.stop_reason) {
 						output.rawStopReason = event.delta.stop_reason;
 						const stopReasonResult = mapStopReason(
@@ -1295,23 +1542,29 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 						}
 
 						if (event.usage.cache_read_input_tokens != null) {
-							output.usage.cacheRead = event.usage.cache_read_input_tokens;
+							output.usage.cacheRead =
+								event.usage.cache_read_input_tokens;
 						}
 
 						if (event.usage.cache_creation_input_tokens != null) {
-							output.usage.cacheWrite = event.usage.cache_creation_input_tokens;
+							output.usage.cacheWrite =
+								event.usage.cache_creation_input_tokens;
 						}
 
 						const cacheCreation = (
 							event.usage as BetaMessageDeltaUsage & {
-								cache_creation?: { ephemeral_1h_input_tokens?: number | null };
+								cache_creation?: {
+									ephemeral_1h_input_tokens?: number | null;
+								};
 							}
 						).cache_creation;
 						if (cacheCreation?.ephemeral_1h_input_tokens != null) {
-							output.usage.cacheWrite1h = cacheCreation.ephemeral_1h_input_tokens;
+							output.usage.cacheWrite1h =
+								cacheCreation.ephemeral_1h_input_tokens;
 						}
 
-						const thinkingTokens = event.usage.output_tokens_details?.thinking_tokens;
+						const thinkingTokens =
+							event.usage.output_tokens_details?.thinking_tokens;
 						if (thinkingTokens != null) {
 							output.usage.reasoning = thinkingTokens;
 						}
@@ -1326,55 +1579,64 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 				}
 			}
 
-			if (options?.signal?.aborted) {
-				throw new Error("Request was aborted");
-			}
-
-			if (output.stopReason === "pending") {
-				throw new Error("No stop reason");
-			}
-
-			if (output.stopReason === "aborted" || output.stopReason === "error") {
-				throw new Error(output.errorMessage || "Unknown error");
-			}
+			assertStreamFinished(output, options);
 
 			if (inputTransformations && inputTransformations.length > 0) {
 				appendAssistantMessageDiagnostic(output, {
 					type: "anthropic_input_transformations",
 					timestamp: Date.now(),
 					details: {
-						transformations: inputTransformations.map((transformation) => ({
-							type: transformation.type ?? undefined,
-							path: transformation.path ?? undefined,
-							reason: transformation.reason ?? undefined,
-						})),
+						transformations: inputTransformations.map(
+							(transformation) => ({
+								type: transformation.type ?? undefined,
+								path: transformation.path ?? undefined,
+								reason: transformation.reason ?? undefined,
+							}),
+						),
 					},
 				});
 			}
 
-			stream.push({ type: "done", reason: output.stopReason, message: output });
+			stream.push({
+				type: "done",
+				reason: output.stopReason,
+				message: output,
+			});
 			stream.end();
 		} catch (error) {
 			for (const block of output.content) {
 				delete (block as StreamingBlock).index;
-				delete (block as StreamingBlock & { partialJson?: string }).partialJson;
+				delete (block as StreamingBlock & { partialJson?: string })
+					.partialJson;
 			}
 
-			output.stopReason = options?.signal?.aborted ? "aborted" : "error";
-			output.errorMessage = formatProviderError(normalizeProviderError(error));
-			stream.push({ type: "error", reason: output.stopReason, error: output });
-			stream.end();
+			failStream(
+				stream,
+				output,
+				formatProviderError(normalizeProviderError(error)),
+				options?.signal,
+			);
 		}
 	})();
 	return stream;
 };
 
-export const streamSimple: StreamFunction<"anthropic-messages", SimpleStreamOptions> = (
+export const streamSimple: StreamFunction<
+	"anthropic-messages",
+	SimpleStreamOptions
+> = (
 	model: Model<"anthropic-messages">,
 	context: TranscriptContext,
 	options?: SimpleStreamOptions,
 ): ReplyStream => {
-	if (!getAnthropicFederation(model, options?.apiKey, options?.headers, options?.env)) {
+	if (
+		!getAnthropicFederation(
+			model,
+			options?.apiKey,
+			options?.headers,
+			options?.env,
+		)
+	) {
 		assertRequestAuth(model.provider, options?.apiKey, options?.headers);
 	}
 
@@ -1404,12 +1666,19 @@ export const streamSimple: StreamFunction<"anthropic-messages", SimpleStreamOpti
 		options.reasoning,
 		options.thinkingBudgets,
 	);
-	const maxTokens = clampMaxTokensToContext(model, context, adjusted.maxTokens);
+	const maxTokens = clampMaxTokensToContext(
+		model,
+		context,
+		adjusted.maxTokens,
+	);
 	return stream(model, context, {
 		...base,
 		maxTokens,
 		thinkingEnabled: true,
-		thinkingBudgetTokens: Math.min(adjusted.thinkingBudget, Math.max(0, maxTokens - 1024)),
+		thinkingBudgetTokens: Math.min(
+			adjusted.thinkingBudget,
+			Math.max(0, maxTokens - MIN_ANSWER_TOKENS),
+		),
 	});
 };
 
@@ -1419,17 +1688,30 @@ async function* iterateAnthropicEvents(
 	idleTimeoutMs?: number,
 ): AsyncGenerator<RawMessageStreamEvent> {
 	if (!response.body) {
-		throw new Error("Missing response body");
+		throw new Error(MISSING_RESPONSE_BODY);
 	}
 
 	let sawMessageStart = false;
 	let sawMessageEnd = false;
-	for await (const sse of iterateSseMessages(response.body, signal, idleTimeoutMs)) {
+	for await (const sse of iterateSseMessages(
+		response.body,
+		signal,
+		idleTimeoutMs,
+	)) {
 		if (sse.event === "error") {
-			throw new Error(sse.data);
+			let message = sse.data;
+			try {
+				const payload = parseJsonWithRepair(sse.data) as {
+					error?: { message?: string };
+					message?: string;
+				};
+				message = payload.error?.message ?? payload.message ?? sse.data;
+			} catch {
+				// bad data
+			}
+			throw new Error(message);
 		}
 
-		// Data events
 		if (sse.event && !ANTHROPIC_MESSAGE_EVENTS.has(sse.event)) {
 			continue;
 		}
@@ -1439,13 +1721,14 @@ async function* iterateAnthropicEvents(
 		try {
 			event = parseJsonWithRepair(sse.data) as RawMessageStreamEvent;
 		} catch (error) {
-			// DONE sentinel
 			if (!sse.event && !sse.data.trimStart().startsWith("{")) continue;
-			const message = error instanceof Error ? error.message : String(error);
-			throw new Error(`Invalid SSE event: ${message}`);
+			throw new Error(`Invalid SSE event: ${thrownMessage(error)}`);
 		}
 
-		const errorPayload = event as { type?: string; error?: { message?: string } };
+		const errorPayload = event as {
+			type?: string;
+			error?: { message?: string };
+		};
 		if (errorPayload.type === "error") {
 			throw new Error(errorPayload.error?.message ?? sse.data);
 		}
@@ -1466,14 +1749,18 @@ async function* iterateAnthropicEvents(
 	}
 }
 
+// idle timeout
+
 function readWithIdleTimeout(
 	reader: ReadableStreamDefaultReader<Uint8Array>,
 	idleTimeoutMs: number = DEFAULT_STREAM_IDLE_TIMEOUT_MS,
 	signal?: AbortSignal,
 ): ReturnType<typeof reader.read> {
-	if (signal?.aborted) return Promise.reject(new Error("Request was aborted"));
+	if (signal?.aborted) return Promise.reject(new Error(ABORTED_MESSAGE));
 
-	const read = signal ? raceWithAbortSignal(reader.read(), signal) : reader.read();
+	const read = signal
+		? raceWithAbortSignal(reader.read(), signal)
+		: reader.read();
 	if (idleTimeoutMs <= 0) return read;
 
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1494,21 +1781,26 @@ async function* iterateSseMessages(
 ): AsyncGenerator<ServerSentEvent> {
 	const reader = body.getReader();
 	const decoder = new TextDecoder();
-	const state: SseDecoderState = { event: null, data: [], raw: [] };
+	const state: SseDecoderState = { event: null, data: [], dataChars: 0 };
 	let buffer = "";
 
 	try {
 		while (true) {
 			if (signal?.aborted) {
-				throw new Error("Request was aborted");
+				throw new Error(ABORTED_MESSAGE);
 			}
 
-			const { value, done } = await readWithIdleTimeout(reader, idleTimeoutMs, signal);
+			const { value, done } = await readWithIdleTimeout(
+				reader,
+				idleTimeoutMs,
+				signal,
+			);
 			if (done) {
 				break;
 			}
 
 			buffer += decoder.decode(value, { stream: true });
+			assertStreamEventSize(buffer.length);
 			let consumed = consumeLine(buffer);
 			while (consumed) {
 				buffer = consumed.rest;
@@ -1522,6 +1814,7 @@ async function* iterateSseMessages(
 		}
 
 		buffer += decoder.decode();
+		assertStreamEventSize(buffer.length);
 		let consumed = consumeLine(buffer, true);
 		while (consumed) {
 			buffer = consumed.rest;
@@ -1545,11 +1838,13 @@ async function* iterateSseMessages(
 			yield trailingEvent;
 		}
 	} finally {
-		// Close body
-		await reader.cancel().catch(() => {});
+		// best effort
+		await reader.cancel().catch(() => undefined);
 		reader.releaseLock();
 	}
 }
+
+// build params
 
 function buildParams(
 	model: Model<"anthropic-messages">,
@@ -1557,30 +1852,38 @@ function buildParams(
 	isOAuthToken: boolean,
 	options?: AnthropicOptions,
 ): MessageCreateParamsStreaming {
-	// Cache
-	const { cacheControl } = getCacheControl(model, options?.cacheRetention, options?.env);
+	const { cacheControl } = getCacheControl(
+		model,
+		options?.cacheRetention,
+		options?.env,
+	);
 	const compat = getAnthropicCompat(model);
-	// System
 	const initialSystemMessage = getInitialSystemMessage(context.messages);
-	const initialSystemText = initialSystemMessage ? getSystemMessageText(initialSystemMessage) : "";
-	const transformedMessages = transformMessages(context.messages, model, normalizeToolCallId);
+	const initialSystemText = initialSystemMessage
+		? getSystemMessageText(initialSystemMessage)
+		: "";
+	const transformedMessages = transformMessages(
+		context.messages,
+		model,
+		normalizeToolCallId,
+	);
 	const conversationMessages = initialSystemMessage
 		? transformedMessages.slice(1)
 		: transformedMessages;
-	// Tools
 	const initialTools = initialSystemMessage?.toolsAdded ?? [];
 	const nativeToolChanges =
 		compat.supportsMidConvoSystemMessages &&
 		compat.supportsMidConvoToolChanges &&
 		initialTools.length > 0;
-	// Layered cache
-	const addLayeredBreakpoint = cacheControl !== undefined && !isOAuthToken;
+	const addMessageCacheBreakpoints = cacheControl !== undefined;
 	const converted = convertMessages(
 		conversationMessages,
 		isOAuthToken,
 		cacheControl,
 		compat.allowEmptySignature,
-		model.compat?.supportsMidConvoEffort === true ? model.provider : undefined,
+		model.compat?.supportsMidConvoEffort === true
+			? model.provider
+			: undefined,
 		nativeToolChanges
 			? (tools) =>
 					convertTools(
@@ -1590,10 +1893,16 @@ function buildParams(
 						compat.supportsStrictTools,
 					)
 			: undefined,
-		addLayeredBreakpoint,
+		addMessageCacheBreakpoints,
 	);
-	const activeEffort = options?.effort ?? "high";
-	const betaFeatures = getBetaFeatures(model, context, isOAuthToken, nativeToolChanges, options);
+	const activeEffort = options?.effort;
+	const betaFeatures = getBetaFeatures(
+		model,
+		context,
+		isOAuthToken,
+		nativeToolChanges,
+		options,
+	);
 	const params: MessageCreateParamsStreaming = {
 		model: model.id,
 		messages:
@@ -1623,7 +1932,9 @@ function buildParams(
 		params.temperature = options.temperature;
 	}
 
-	const toolCacheControl = compat.supportsCacheControlOnTools ? cacheControl : undefined;
+	const toolCacheControl = compat.supportsCacheControlOnTools
+		? cacheControl
+		: undefined;
 	if (nativeToolChanges) {
 		params.tools = [
 			...convertTools(
@@ -1667,7 +1978,9 @@ function buildParams(
 
 	const allowedFallbackModels = model.compat?.allowedFallbackModels;
 	if (allowedFallbackModels && allowedFallbackModels.length > 0) {
-		params.fallbacks = allowedFallbackModels.map((fallback) => ({ model: fallback.model }));
+		params.fallbacks = allowedFallbackModels.map((fallback) => ({
+			model: fallback.model,
+		}));
 	}
 
 	return params;

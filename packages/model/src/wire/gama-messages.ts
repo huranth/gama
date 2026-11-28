@@ -1,3 +1,5 @@
+// GAMA MESSAGES ---------------------------------------------------------------
+
 import type {
 	AssistantMessage,
 	AssistantMessageEvent,
@@ -13,26 +15,44 @@ import type {
 	ToolCall,
 	TranscriptContext,
 } from "../types.ts";
-import { raceWithAbortSignal } from "../utils/abort.ts";
+import { createEmptyAssistantMessage } from "../types.ts";
+import { ABORTED_MESSAGE, raceWithAbortSignal } from "../utils/abort.ts";
 import {
 	appendAssistantMessageDiagnostic,
 	createAssistantMessageDiagnostic,
 	formatThrownValue,
+	thrownMessage,
 } from "../utils/diagnostics.ts";
+import { avoidLoneSurrogate, requireApiKey } from "../utils/error-body.ts";
 import { ReplyStream } from "../utils/event-stream.ts";
 import { headersToRecord, providerHeadersToRecord } from "../utils/headers.ts";
 import { parseStreamingJson } from "../utils/json-parse.ts";
 import { getProviderEnvValue } from "../utils/provider-env.ts";
+import { assertStreamEventSize } from "../utils/stream-buffer.ts";
+
+const MAX_DIAGNOSTIC_CHARS = 8192;
+
+// PUBLIC SURFACE --------------------------------------------------------------
 
 export interface GamaMessagesOptions extends StreamOptions {
 	reasoning?: ThinkingLevel;
-	toolChoice?: "auto" | "none" | "required" | { type: "function"; function: { name: string } };
+	toolChoice?:
+		| "auto"
+		| "none"
+		| "required"
+		| { type: "function"; function: { name: string } };
 	debug?: boolean;
 }
 
+// messages usage
+
 type GamaMessagesUsage = AssistantMessage["usage"];
 
+// messages reason
+
 type GamaMessagesStopReason = AssistantMessage["stopReason"];
+
+// rewrite impact
 
 export type GamaMessagesRewriteImpact = {
 	policyId: string;
@@ -43,11 +63,18 @@ export type GamaMessagesRewriteImpact = {
 	systemPromptChanged: boolean;
 };
 
+// messages event
+
 export type GamaMessagesEvent =
 	| { type: "start" }
 	| { type: "text_start"; contentIndex: number }
 	| { type: "text_delta"; contentIndex: number; delta: string }
-	| { type: "text_end"; contentIndex: number; content: string; contentSignature?: string }
+	| {
+			type: "text_end";
+			contentIndex: number;
+			content: string;
+			contentSignature?: string;
+	  }
 	| { type: "thinking_start"; contentIndex: number }
 	| { type: "thinking_delta"; contentIndex: number; delta: string }
 	| {
@@ -57,7 +84,12 @@ export type GamaMessagesEvent =
 			contentSignature?: string;
 			redacted?: boolean;
 	  }
-	| { type: "toolcall_start"; contentIndex: number; id: string; toolName: string }
+	| {
+			type: "toolcall_start";
+			contentIndex: number;
+			id: string;
+			toolName: string;
+	  }
 	| { type: "toolcall_delta"; contentIndex: number; delta: string }
 	| { type: "toolcall_end"; contentIndex: number; toolCall: ToolCall }
 	| {
@@ -78,9 +110,13 @@ export type GamaMessagesEvent =
 			rewrite?: GamaMessagesRewriteImpact;
 	  };
 
+// terminal event
+
 type GamaMessagesTerminalEvent =
 	| Extract<GamaMessagesEvent, { type: "done" }>
 	| Extract<GamaMessagesEvent, { type: "error" }>;
+
+// error body
 
 type GamaMessagesErrorBody = {
 	error?: {
@@ -91,11 +127,17 @@ type GamaMessagesErrorBody = {
 	};
 };
 
+// CLASSES ---------------------------------------------------------------------
+
 export class GamaMessagesResponseError extends Error {
 	code?: string;
 	readonly diagnosticDetails: JsonObject;
 
-	constructor(message: string, code: string | undefined, diagnosticDetails: JsonObject) {
+	constructor(
+		message: string,
+		code: string | undefined,
+		diagnosticDetails: JsonObject,
+	) {
 		super(message);
 		this.name = "GamaMessagesResponseError";
 		this.code = code;
@@ -103,16 +145,9 @@ export class GamaMessagesResponseError extends Error {
 	}
 }
 
-function createEmptyUsage(): GamaMessagesUsage {
-	return {
-		input: 0,
-		output: 0,
-		cacheRead: 0,
-		cacheWrite: 0,
-		totalTokens: 0,
-		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-	};
-}
+// INTERNALS -------------------------------------------------------------------
+
+// response error
 
 function createGamaMessagesResponseError(
 	model: Model<"gama-messages">,
@@ -121,7 +156,10 @@ function createGamaMessagesResponseError(
 	body: string,
 ): GamaMessagesResponseError {
 	const errorBody = parseGamaMessagesErrorBody(body);
-	const code = typeof errorBody?.error?.code === "string" ? errorBody.error.code : undefined;
+	const code =
+		typeof errorBody?.error?.code === "string"
+			? errorBody.error.code
+			: undefined;
 	return new GamaMessagesResponseError(
 		formatGamaMessagesResponseError(response, body, errorBody),
 		code,
@@ -132,12 +170,16 @@ function createGamaMessagesResponseError(
 			url: url.toString(),
 			status: response.status,
 			statusText: response.statusText,
-			...(errorBody?.error === undefined ? {} : { error: errorBody.error as JsonValue }),
+			...(errorBody?.error === undefined
+				? {}
+				: { error: errorBody.error as JsonValue }),
 			...(errorBody ? {} : { body: truncateDiagnosticString(body) }),
 			timestampMs: Date.now(),
 		},
 	);
 }
+
+// format error
 
 function formatGamaMessagesResponseError(
 	response: Response,
@@ -145,15 +187,21 @@ function formatGamaMessagesResponseError(
 	errorBody: GamaMessagesErrorBody | undefined,
 ): string {
 	const message =
-		typeof errorBody?.error?.message === "string" ? errorBody.error.message : undefined;
-	const code = typeof errorBody?.error?.code === "string" ? errorBody.error.code : undefined;
+		typeof errorBody?.error?.message === "string"
+			? errorBody.error.message
+			: undefined;
+	const code =
+		typeof errorBody?.error?.code === "string"
+			? errorBody.error.code
+			: undefined;
 	const suffix = message ?? body;
 	const codeSuffix = code ? ` (${code})` : "";
 	return `${response.status} ${response.statusText}: ${suffix}${codeSuffix}`;
 }
 
+// EVENT HANDLING --------------------------------------------------------------
+
 function parseGamaMessagesEvent(raw: string): GamaMessagesEvent | undefined {
-	// Join data
 	const data = raw
 		.split(/\r\n|\n|\r/u)
 		.filter((line) => line.startsWith("data:"))
@@ -166,9 +214,14 @@ function parseGamaMessagesEvent(raw: string): GamaMessagesEvent | undefined {
 		return JSON.parse(data) as GamaMessagesEvent;
 	} catch (cause) {
 		const preview = truncateDiagnosticString(data);
-		throw new Error(`Malformed SSE JSON: ${formatThrownValue(cause)}: ${preview}`, { cause });
+		throw new Error(
+			`Malformed SSE JSON: ${formatThrownValue(cause)}: ${preview}`,
+			{ cause },
+		);
 	}
 }
+
+// rewrite diagnostic
 
 function appendRewriteDiagnostic(
 	message: AssistantMessage,
@@ -184,6 +237,8 @@ function appendRewriteDiagnostic(
 	});
 }
 
+// cache retention
+
 function resolveCacheRetention(
 	cacheRetention?: CacheRetention,
 	env?: ProviderEnv,
@@ -191,14 +246,23 @@ function resolveCacheRetention(
 	if (cacheRetention) {
 		return cacheRetention;
 	}
-	return getProviderEnvValue("GAMA_CACHE_RETENTION", env) === "long" ? "long" : undefined;
+	return getProviderEnvValue("GAMA_CACHE_RETENTION", env) === "long"
+		? "long"
+		: undefined;
 }
 
-function parseGamaMessagesErrorBody(body: string): GamaMessagesErrorBody | undefined {
+// PARSE -----------------------------------------------------------------------
+
+function parseGamaMessagesErrorBody(
+	body: string,
+): GamaMessagesErrorBody | undefined {
 	try {
 		const parsed = JSON.parse(body) as GamaMessagesErrorBody | null;
 		const error = parsed?.error;
-		return parsed && typeof error === "object" && error !== null && !Array.isArray(error)
+		return parsed &&
+			typeof error === "object" &&
+			error !== null &&
+			!Array.isArray(error)
 			? parsed
 			: undefined;
 	} catch {
@@ -206,15 +270,17 @@ function parseGamaMessagesErrorBody(body: string): GamaMessagesErrorBody | undef
 	}
 }
 
-function truncateDiagnosticString(value: string): string {
-	const maxLength = 8192;
-	if (value.length <= maxLength) return value;
+// diagnostic string
 
-	// Surrogate safe
-	const lastCode = value.charCodeAt(maxLength - 1);
-	const end = lastCode >= 0xd800 && lastCode <= 0xdbff ? maxLength - 1 : maxLength;
+function truncateDiagnosticString(value: string): string {
+	if (value.length <= MAX_DIAGNOSTIC_CHARS) return value;
+
+	const end = avoidLoneSurrogate(value, MAX_DIAGNOSTIC_CHARS);
+
 	return `${value.slice(0, end)}...`;
 }
+
+// API -------------------------------------------------------------------------
 
 function createErrorEvent(
 	model: Model<"gama-messages">,
@@ -223,19 +289,11 @@ function createErrorEvent(
 	partial: AssistantMessage | undefined,
 ): AssistantMessageEvent {
 	const reason = aborted ? "aborted" : "error";
-	const assistantMessage: AssistantMessage = partial ?? {
-		role: "assistant",
-		content: [],
-		api: model.api,
-		provider: model.provider,
-		model: model.id,
-		usage: createEmptyUsage(),
-		stopReason: reason,
-		timestamp: Date.now(),
-	};
+	const assistantMessage: AssistantMessage =
+		partial ?? createEmptyAssistantMessage(model);
 
 	assistantMessage.stopReason = reason;
-	assistantMessage.errorMessage = error instanceof Error ? error.message : String(error);
+	assistantMessage.errorMessage = thrownMessage(error);
 
 	if (!aborted && error instanceof GamaMessagesResponseError) {
 		appendAssistantMessageDiagnostic(
@@ -251,19 +309,15 @@ function createErrorEvent(
 	return { type: "error", reason, error: assistantMessage };
 }
 
+// event converter
+
 function createEventConverter(model: Model<"gama-messages">): {
 	convert: (event: GamaMessagesEvent) => AssistantMessageEvent;
 	partial: AssistantMessage;
 } {
 	const partial: AssistantMessage = {
-		role: "assistant",
-		content: [],
-		api: model.api,
-		provider: model.provider,
-		model: model.id,
-		usage: createEmptyUsage(),
-		stopReason: "pending",
-		timestamp: Date.now(),
+		...createEmptyAssistantMessage(model),
+		textPhaseAware: true,
 	};
 	const toolJson = new Map<number, string>();
 
@@ -296,26 +350,38 @@ function createEventConverter(model: Model<"gama-messages">): {
 				partial.content[event.contentIndex] = { type: "text", text: "" };
 				break;
 			case "text_delta":
-				(partial.content[event.contentIndex] as { text: string }).text += event.delta;
+				(partial.content[event.contentIndex] as { text: string }).text +=
+					event.delta;
 				break;
 			case "text_end":
-				Object.assign(partial.content[event.contentIndex] as { text: string }, {
-					text: event.content,
-					textSignature: event.contentSignature,
-				});
+				Object.assign(
+					partial.content[event.contentIndex] as { text: string },
+					{
+						text: event.content,
+						textSignature: event.contentSignature,
+					},
+				);
 				break;
 			case "thinking_start":
-				partial.content[event.contentIndex] = { type: "thinking", thinking: "" };
+				partial.content[event.contentIndex] = {
+					type: "thinking",
+					thinking: "",
+				};
 				break;
 			case "thinking_delta":
-				(partial.content[event.contentIndex] as { thinking: string }).thinking += event.delta;
+				(
+					partial.content[event.contentIndex] as { thinking: string }
+				).thinking += event.delta;
 				break;
 			case "thinking_end":
-				Object.assign(partial.content[event.contentIndex] as { thinking: string }, {
-					thinking: event.content,
-					thinkingSignature: event.contentSignature,
-					redacted: event.redacted,
-				});
+				Object.assign(
+					partial.content[event.contentIndex] as { thinking: string },
+					{
+						thinking: event.content,
+						thinkingSignature: event.contentSignature,
+						redacted: event.redacted,
+					},
+				);
 				break;
 			case "toolcall_start":
 				partial.content[event.contentIndex] = {
@@ -334,7 +400,10 @@ function createEventConverter(model: Model<"gama-messages">): {
 				break;
 			}
 			case "toolcall_end":
-				Object.assign(partial.content[event.contentIndex] as ToolCall, event.toolCall);
+				Object.assign(
+					partial.content[event.contentIndex] as ToolCall,
+					event.toolCall,
+				);
 				toolJson.delete(event.contentIndex);
 				return {
 					type: "toolcall_end",
@@ -350,6 +419,8 @@ function createEventConverter(model: Model<"gama-messages">): {
 	return { convert, partial };
 }
 
+// PUBLIC API ------------------------------------------------------------------
+
 function buildPayload(
 	model: Model<"gama-messages">,
 	context: TranscriptContext,
@@ -362,7 +433,10 @@ function buildPayload(
 			temperature: options?.temperature,
 			maxTokens: options?.maxTokens,
 			reasoning: options?.reasoning,
-			cacheRetention: resolveCacheRetention(options?.cacheRetention, options?.env),
+			cacheRetention: resolveCacheRetention(
+				options?.cacheRetention,
+				options?.env,
+			),
 			sessionId: options?.sessionId,
 			toolChoice: options?.toolChoice,
 		},
@@ -379,10 +453,7 @@ export const stream: StreamFunction<"gama-messages", GamaMessagesOptions> = (
 
 	void (async () => {
 		try {
-			const apiKey = options?.apiKey;
-			if (!apiKey) {
-				throw new Error(`No API key: ${model.provider}`);
-			}
+			const apiKey = requireApiKey(model.provider, options?.apiKey);
 
 			const url = new URL(`${model.baseUrl.replace(/\/+$/u, "")}/messages`);
 			if (options?.debug) {
@@ -408,7 +479,10 @@ export const stream: StreamFunction<"gama-messages", GamaMessagesOptions> = (
 			});
 
 			await options?.onResponse?.(
-				{ status: response.status, headers: headersToRecord(response.headers) },
+				{
+					status: response.status,
+					headers: headersToRecord(response.headers),
+				},
 				model,
 			);
 
@@ -420,7 +494,10 @@ export const stream: StreamFunction<"gama-messages", GamaMessagesOptions> = (
 				throw new Error(`Missing body: ${model.provider}`);
 			}
 
-			for await (const gamaEvent of readGamaMessagesEvents(response.body, options?.signal)) {
+			for await (const gamaEvent of readGamaMessagesEvents(
+				response.body,
+				options?.signal,
+			)) {
 				await options?.onProviderStreamEvent?.(gamaEvent, model);
 				const event = converter.convert(gamaEvent);
 				eventStream.push(event);
@@ -431,9 +508,13 @@ export const stream: StreamFunction<"gama-messages", GamaMessagesOptions> = (
 
 			throw new Error(`No terminal event: ${model.provider}`);
 		} catch (error) {
-			// Keep partial
 			eventStream.push(
-				createErrorEvent(model, error, options?.signal?.aborted ?? false, converter.partial),
+				createErrorEvent(
+					model,
+					error,
+					options?.signal?.aborted ?? false,
+					converter.partial,
+				),
 			);
 		}
 	})();
@@ -441,7 +522,10 @@ export const stream: StreamFunction<"gama-messages", GamaMessagesOptions> = (
 	return eventStream;
 };
 
-export const streamSimple: StreamFunction<"gama-messages", SimpleStreamOptions> = (
+export const streamSimple: StreamFunction<
+	"gama-messages",
+	SimpleStreamOptions
+> = (
 	model: Model<"gama-messages">,
 	context: TranscriptContext,
 	options?: SimpleStreamOptions,
@@ -455,12 +539,19 @@ export const streamSimple: StreamFunction<"gama-messages", SimpleStreamOptions> 
 	});
 };
 
-function findEventBoundary(buffer: string): { index: number; length: number } | undefined {
-	const match = /\r\n\r\n|\r\n\r|\r\n\n|\r\r\n|\n\r\n|\r\r|\n\r|\n\n/u.exec(buffer);
+// event boundary
+
+function findEventBoundary(
+	buffer: string,
+): { index: number; length: number } | undefined {
+	const match = /\r\n\r\n|\r\n\r|\r\n\n|\r\r\n|\n\r\n|\r\r|\n\r|\n\n/u.exec(
+		buffer,
+	);
 	if (!match) return undefined;
 
-	// CRLF split
-	const endsWithCR = match[0].endsWith("\r") && match.index + match[0].length === buffer.length;
+	const endsWithCR =
+		match[0].endsWith("\r") &&
+		match.index + match[0].length === buffer.length;
 	if (endsWithCR) return undefined;
 
 	return { index: match.index, length: match[0].length };
@@ -476,14 +567,21 @@ async function* readGamaMessagesEvents(
 
 	try {
 		while (true) {
-			if (signal?.aborted) throw new Error("Request was aborted");
+			if (signal?.aborted) throw new Error(ABORTED_MESSAGE);
 			const read = reader.read();
-			const { done, value } = signal ? await raceWithAbortSignal(read, signal) : await read;
-			buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+			const { done, value } = signal
+				? await raceWithAbortSignal(read, signal)
+				: await read;
+			buffer += done
+				? decoder.decode()
+				: decoder.decode(value, { stream: true });
+			assertStreamEventSize(buffer.length);
 
 			let boundary = findEventBoundary(buffer);
 			while (boundary) {
-				const event = parseGamaMessagesEvent(buffer.slice(0, boundary.index));
+				const event = parseGamaMessagesEvent(
+					buffer.slice(0, boundary.index),
+				);
 				if (event) {
 					yield event;
 				}
@@ -503,8 +601,8 @@ async function* readGamaMessagesEvents(
 			}
 		}
 	} finally {
-		// Avoid leak
-		await reader.cancel().catch(() => {});
+		// best effort
+		await reader.cancel().catch(() => undefined);
 		reader.releaseLock();
 	}
 }
