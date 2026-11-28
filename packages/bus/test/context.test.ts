@@ -1,9 +1,10 @@
+// CONTEXT ---------------------------------------------------------------------
+
 import { describe, expect, it, vi } from "vitest";
 import {
 	awaitWithContext,
 	BACKGROUND_CONTEXT,
 	createContextKey,
-	TODO_CONTEXT,
 	withAbortSignal,
 	withCancel,
 	withContextValue,
@@ -11,14 +12,12 @@ import {
 } from "../src/scope/index.ts";
 
 describe("Context", () => {
-	it("provides distinct empty root contexts", () => {
+	it("provides an empty background root", () => {
 		const key = createContextKey<string>("value");
 
-		expect(TODO_CONTEXT).not.toBe(BACKGROUND_CONTEXT);
-		expect(TODO_CONTEXT.abortSignal).toBeUndefined();
-		expect(TODO_CONTEXT.value(key)).toBeUndefined();
+		expect(BACKGROUND_CONTEXT.abortSignal).toBeUndefined();
+		expect(BACKGROUND_CONTEXT.value(key)).toBeUndefined();
 		expect(String(BACKGROUND_CONTEXT)).toBe("[Context BACKGROUND_CONTEXT]");
-		expect(String(TODO_CONTEXT)).toBe("[Context TODO_CONTEXT]");
 	});
 
 	it("layers typed values without modifying parents", () => {
@@ -36,13 +35,17 @@ describe("Context", () => {
 		expect(replaced.value(firstKey)).toBe("updated");
 		expect(second.value(firstKey)).toBe("one");
 		expect(String(replaced)).toBe(
-			"[Context BACKGROUND_CONTEXT].WithValue(first).WithValue(second).WithValue(first)",
+			"[Context " +
+				"BACKGROUND_CONTEXT].WithValue(first).WithValue(second).WithValue(first)",
 		);
 	});
 
 	it("inherits parent cancellation and isolates child cancellation", () => {
 		const parentController = new AbortController();
-		const parent = withAbortSignal(parentController.signal, BACKGROUND_CONTEXT);
+		const parent = withAbortSignal(
+			parentController.signal,
+			BACKGROUND_CONTEXT,
+		);
 		const child = withCancel(parent);
 		const sibling = withCancel(parent);
 		const childListener = vi.fn();

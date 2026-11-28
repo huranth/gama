@@ -1,3 +1,5 @@
+// DELTA TRAVERSAL -------------------------------------------------------------
+
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -9,19 +11,36 @@ import { setImmediate } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { track } from "../src/patch/index.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 type Point = { x: number; y: number; pressure: number };
-type Drawing = { strokes: { id: number; color: string; width: number; points: Point[] }[] };
+
+// drawing
+
+type Drawing = {
+	strokes: { id: number; color: string; width: number; points: Point[] }[];
+};
+
+// mode
+
 type Mode = "raw" | "proxy" | "delta";
+
+// option value
 
 function optionValue(name: string): string | undefined {
 	const index = process.argv.indexOf(name);
 	if (index < 0) return undefined;
 	const value = process.argv[index + 1];
-	if (value === undefined || value.startsWith("--")) throw new Error(`Missing value for ${name}`);
+	if (value === undefined || value.startsWith("--"))
+		throw new Error(`Missing value for ${name}`);
 	return value;
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 const MiB = 1024 * 1024;
+
+// gc
 
 async function gc(): Promise<void> {
 	if (!global.gc) throw new Error("run with --expose-gc");
@@ -31,6 +50,8 @@ async function gc(): Promise<void> {
 	}
 	await setImmediate();
 }
+
+// fixture
 
 function fixture(strokes: number, points: number): Drawing {
 	return {
@@ -47,6 +68,8 @@ function fixture(strokes: number, points: number): Drawing {
 	};
 }
 
+// membrane
+
 function membrane<T extends object>(input: T): T {
 	const cache = new WeakMap<object, object>();
 	const wrap = (value: object): object => {
@@ -55,7 +78,9 @@ function membrane<T extends object>(input: T): T {
 		const proxy = new Proxy(value, {
 			get(target, key, receiver) {
 				const child: unknown = Reflect.get(target, key, receiver);
-				return child !== null && typeof child === "object" ? wrap(child) : child;
+				return child !== null && typeof child === "object"
+					? wrap(child)
+					: child;
 			},
 		});
 		cache.set(value, proxy);
@@ -63,6 +88,8 @@ function membrane<T extends object>(input: T): T {
 	};
 	return wrap(input) as T;
 }
+
+// setup
 
 function setup(mode: Mode, input: Drawing): { state: Drawing; finish(): void } {
 	if (mode === "delta") {
@@ -78,9 +105,13 @@ function setup(mode: Mode, input: Drawing): { state: Drawing; finish(): void } {
 	return { state: mode === "proxy" ? membrane(input) : input, finish() {} };
 }
 
+// prepare
+
 function prepare(mode: Mode, strokes: number, points: number) {
 	return setup(mode, fixture(strokes, points));
 }
+
+// traverse
 
 function traverse(state: Drawing): number {
 	let sum = 0;
@@ -95,6 +126,8 @@ function traverse(state: Drawing): number {
 	return sum;
 }
 
+// warm
+
 function warm(mode: Mode): void {
 	const t = prepare(mode, 10, 10);
 	for (let i = 0; i < 10; i++) {
@@ -102,6 +135,8 @@ function warm(mode: Mode): void {
 	}
 	t.finish();
 }
+
+// sources
 
 function sources() {
 	return Object.fromEntries(
@@ -122,7 +157,14 @@ function sources() {
 	);
 }
 
-async function measure(mode: Mode, strokes: number, points: number, trial: number) {
+// measure
+
+async function measure(
+	mode: Mode,
+	strokes: number,
+	points: number,
+	trial: number,
+) {
 	warm(mode);
 	await gc();
 	const empty = process.memoryUsage().heapUsed;
@@ -148,7 +190,9 @@ async function measure(mode: Mode, strokes: number, points: number, trial: numbe
 			expected += p * 10 + (s % 127) + (s % 131) + (p % 10) / 10;
 		}
 	}
-	assert.ok(Math.abs(expected - checksum) < Math.max(1, Math.abs(expected)) * 1e-9);
+	assert.ok(
+		Math.abs(expected - checksum) < Math.max(1, Math.abs(expected)) * 1e-9,
+	);
 	await gc();
 	const retained = process.memoryUsage().heapUsed;
 	assert.equal(t.state.strokes.length, strokes);
@@ -177,22 +221,38 @@ if (process.argv.includes("--worker")) {
 		points: number;
 		trial: number;
 	};
-	console.log(JSON.stringify(await measure(c.mode, c.strokes, c.points, c.trial)));
+	console.log(
+		JSON.stringify(await measure(c.mode, c.strokes, c.points, c.trial)),
+	);
 } else {
 	const quick = process.argv.includes("--quick");
-	const output = optionValue("--out") ?? join(tmpdir(), "delta-traversal.json");
-	const selected = new Set((optionValue("--modes") ?? "raw,proxy,delta").split(","));
+	const output =
+		optionValue("--out") ?? join(tmpdir(), "delta-traversal.json");
+	const selected = new Set(
+		(optionValue("--modes") ?? "raw,proxy,delta").split(","),
+	);
 	for (const mode of selected)
-		if (!["raw", "proxy", "delta"].includes(mode)) throw new Error(`unknown mode: ${mode}`);
+		if (!["raw", "proxy", "delta"].includes(mode))
+			throw new Error(`unknown mode: ${mode}`);
 	const hashes = sources();
 	const results: Awaited<ReturnType<typeof measure>>[] = [];
 	const failures: unknown[] = [];
 	for (let trial = 0; trial < (quick ? 1 : 3); trial++) {
-		const modes: Mode[] = trial % 2 ? ["delta", "proxy", "raw"] : ["raw", "proxy", "delta"];
+		const modes: Mode[] =
+			trial % 2 ? ["delta", "proxy", "raw"] : ["raw", "proxy", "delta"];
 		for (const mode of modes) {
 			if (!selected.has(mode)) continue;
-			assert.deepStrictEqual(sources(), hashes, "source changed during benchmark");
-			const config = { mode, strokes: quick ? 200 : 20000, points: 100, trial };
+			assert.deepStrictEqual(
+				sources(),
+				hashes,
+				"source changed during benchmark",
+			);
+			const config = {
+				mode,
+				strokes: quick ? 200 : 20000,
+				points: 100,
+				trial,
+			};
 			const child = spawnSync(
 				process.execPath,
 				[
@@ -204,7 +264,11 @@ if (process.argv.includes("--worker")) {
 				],
 				{ encoding: "utf8", timeout: 180000, maxBuffer: 5 * MiB },
 			);
-			assert.deepStrictEqual(sources(), hashes, "source changed during benchmark");
+			assert.deepStrictEqual(
+				sources(),
+				hashes,
+				"source changed during benchmark",
+			);
 			if (child.status !== 0)
 				failures.push({
 					config,
@@ -227,7 +291,9 @@ if (process.argv.includes("--worker")) {
 					2,
 				),
 			);
-			console.log(`${trial} ${mode}: ${child.status === 0 ? "ok" : "FAILED"}`);
+			console.log(
+				`${trial} ${mode}: ${child.status === 0 ? "ok" : "FAILED"}`,
+			);
 		}
 	}
 	console.log(`Results: ${output}; failures: ${failures.length}`);

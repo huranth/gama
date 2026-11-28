@@ -1,3 +1,5 @@
+// DELTA CLONE -----------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import { apply, track } from "../src/patch/index.ts";
 
@@ -28,7 +30,9 @@ describe("tracker ownership", () => {
 		expect(Object.getPrototypeOf(tracker.value.dictionary)).toBeNull();
 		expect(tracker.value.dictionary).toBe(dictionary);
 		expect(tracker.value.left).not.toBe(tracker.value.right);
-		expect(tracker.value.left.nested[0]).not.toBe(tracker.value.right.nested[0]);
+		expect(tracker.value.left.nested[0]).not.toBe(
+			tracker.value.right.nested[0],
+		);
 	});
 
 	it("does not traverse a trusted root while taking ownership", () => {
