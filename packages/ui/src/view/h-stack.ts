@@ -1,3 +1,5 @@
+// H STACK ---------------------------------------------------------------------
+
 import type { StackLayoutEntry } from "../layout-node.ts";
 import { compositeTuiLine } from "../screen.ts";
 import { visibleWidth } from "../utils.ts";
@@ -8,6 +10,8 @@ import {
 	type StackOptions,
 	visibleStackEntries,
 } from "./stack.ts";
+
+// HSTACK ----------------------------------------------------------------------
 
 export class HStack extends Stack {
 	protected readonly layoutType = "hstack" as const;
@@ -23,7 +27,10 @@ export class HStack extends Stack {
 
 		const widths = this.measureWidths(entries, safeWidth);
 		const rendered = this.renderChildren(entries, widths);
-		const height = rendered.reduce((max, lines) => Math.max(max, lines.length), 0);
+		const height = rendered.reduce(
+			(max, lines) => Math.max(max, lines.length),
+			0,
+		);
 		const result = Array.from({ length: height }, () => "");
 
 		let x = 0;
@@ -60,13 +67,19 @@ export class HStack extends Stack {
 	private measureWidths(entries: StackLayoutEntry[], width: number): number[] {
 		const intrinsicWidths = entries.map((entry) => {
 			const lines = entry.component.render(width);
-			return lines.reduce((max, line) => Math.max(max, visibleWidth(line)), 0);
+			return lines.reduce(
+				(max, line) => Math.max(max, visibleWidth(line)),
+				0,
+			);
 		});
 
 		return allocateStackSizes(entries, intrinsicWidths, width, this.gap);
 	}
 
-	private renderChildren(entries: StackLayoutEntry[], widths: number[]): string[][] {
+	private renderChildren(
+		entries: StackLayoutEntry[],
+		widths: number[],
+	): string[][] {
 		return entries.map((entry, index) => {
 			const childWidth = widths[index]!;
 			if (childWidth === 0) return [];
@@ -75,7 +88,8 @@ export class HStack extends Stack {
 	}
 
 	private alignOffset(height: number, childHeight: number): number {
-		if (this.align === "center") return Math.floor((height - childHeight) / 2);
+		if (this.align === "center")
+			return Math.floor((height - childHeight) / 2);
 		if (this.align === "end") return height - childHeight;
 		return 0;
 	}

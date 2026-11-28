@@ -1,5 +1,9 @@
+// CANCELLABLE LOADER ----------------------------------------------------------
+
 import { getKeybindings } from "../keybindings.ts";
 import { Loader } from "./loader.ts";
+
+// cancellable loader
 
 export class CancellableLoader extends Loader {
 	private abortController = new AbortController();

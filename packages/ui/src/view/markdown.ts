@@ -1,5 +1,14 @@
-import { Marked, type Token, Tokenizer, type TokenizerExtension, type Tokens } from "marked";
+// MARKDOWN --------------------------------------------------------------------
+
+import {
+	Marked,
+	type Token,
+	Tokenizer,
+	type TokenizerExtension,
+	type Tokens,
+} from "marked";
 import { ANSI_CELL_RESET, ANSI_RESET } from "../colors.ts";
+import { getGlyphSet } from "../glyphs.ts";
 import { renderLatex } from "../latex.ts";
 import type { Component } from "../screen.ts";
 import { getCapabilities, hyperlink, isImageLine } from "../terminal-image.ts";
@@ -12,11 +21,15 @@ import {
 	wrapTextWithAnsi,
 } from "../utils.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 interface LatexToken extends Tokens.Generic {
 	type: "latex" | "latexBlock";
 	text: string;
 	pending?: boolean;
 }
+
+// STYLING ---------------------------------------------------------------------
 
 export interface DefaultTextStyle {
 	color?: (text: string) => string;
@@ -26,6 +39,8 @@ export interface DefaultTextStyle {
 	strikethrough?: boolean;
 	underline?: boolean;
 }
+
+// markdown theme
 
 export interface MarkdownTheme {
 	heading: (text: string) => string;
@@ -46,6 +61,8 @@ export interface MarkdownTheme {
 	codeBlockIndent?: string;
 }
 
+// markdown options
+
 export interface MarkdownOptions {
 	preserveOrderedListMarkers?: boolean;
 	preserveBackslashEscapes?: boolean;
@@ -53,16 +70,38 @@ export interface MarkdownOptions {
 	renderLatex?: boolean;
 }
 
+// style context
+
 interface InlineStyleContext {
 	applyText: (text: string) => string;
 	stylePrefix: string;
 }
 
-const STRICT_STRIKETHROUGH_REGEX = /^(~~)(?=[^\s~])((?:\\.|[^\\])*?(?:\\.|[^\s~\\]))\1(?=[^~]|$)/;
+// CONSTANTS -------------------------------------------------------------------
+
+const STRICT_STRIKETHROUGH_REGEX =
+	/^(~~)(?=[^\s~])((?:\\.|[^\\])*?(?:\\.|[^\s~\\]))\1(?=[^~]|$)/;
 
 const MAX_RULE_WIDTH = 80;
 
 const MAX_WORD_WIDTH = 30;
+
+const SAFE_LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:", "tel:"]);
+
+const STYLE_SENTINEL = "\u0000";
+
+// safe link
+
+function isSafeLinkTarget(href: string): boolean {
+	try {
+		return SAFE_LINK_PROTOCOLS.has(new URL(href).protocol);
+	} catch {
+		// best effort
+		return false;
+	}
+}
+
+// TOKENIZER -------------------------------------------------------------------
 
 class StrictStrikethroughTokenizer extends Tokenizer {
 	override del(src: string): Tokens.Del | undefined {
@@ -81,15 +120,27 @@ class StrictStrikethroughTokenizer extends Tokenizer {
 	}
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function isEscaped(source: string, index: number): boolean {
 	let backslashes = 0;
-	for (let position = index - 1; position >= 0 && source[position] === "\\"; position--) {
+	for (
+		let position = index - 1;
+		position >= 0 && source[position] === "\\";
+		position--
+	) {
 		backslashes++;
 	}
 	return backslashes % 2 === 1;
 }
 
-function findClosingDelimiter(source: string, closing: string, start: number): number {
+// closing delimiter
+
+function findClosingDelimiter(
+	source: string,
+	closing: string,
+	start: number,
+): number {
 	let index = source.indexOf(closing, start);
 	while (index >= 0 && isEscaped(source, index)) {
 		index = source.indexOf(closing, index + closing.length);
@@ -97,9 +148,13 @@ function findClosingDelimiter(source: string, closing: string, start: number): n
 	return index;
 }
 
+// dollar math
+
 function looksLikePendingDollarMath(source: string): boolean {
 	return /\\[A-Za-z]+|[_^=+*/<>()[\]|±≤≥≠≈∈→⇒∞∫∑√-]/.test(source);
 }
+
+// LATEX -----------------------------------------------------------------------
 
 function tokenizeInlineLatex(source: string): LatexToken | undefined {
 	let opening = "";
@@ -137,8 +192,16 @@ function tokenizeInlineLatex(source: string): LatexToken | undefined {
 
 	if (closingIndex < 0) {
 		const pendingSource = source.slice(opening.length);
-		if (opening.startsWith("\\") || looksLikePendingDollarMath(pendingSource)) {
-			return { type: "latex", raw: source, text: pendingSource, pending: true };
+		if (
+			opening.startsWith("\\") ||
+			looksLikePendingDollarMath(pendingSource)
+		) {
+			return {
+				type: "latex",
+				raw: source,
+				text: pendingSource,
+				pending: true,
+			};
 		}
 		return undefined;
 	}
@@ -152,27 +215,51 @@ function tokenizeInlineLatex(source: string): LatexToken | undefined {
 	return { type: "latex", raw, text };
 }
 
+// block latex
+
 function tokenizeBlockLatex(source: string): LatexToken | undefined {
-	const dollarMatch = /^ {0,3}\$\$[ \t]*(?:\n)?([\s\S]*?)\$\$[ \t]*(?:\n|$)/.exec(source);
+	const dollarMatch =
+		/^ {0,3}\$\$[ \t]*(?:\n)?([\s\S]*?)\$\$[ \t]*(?:\n|$)/.exec(source);
 	if (dollarMatch?.[1]) {
-		return { type: "latexBlock", raw: dollarMatch[0], text: dollarMatch[1].trim() };
+		return {
+			type: "latexBlock",
+			raw: dollarMatch[0],
+			text: dollarMatch[1].trim(),
+		};
 	}
 
-	const bracketMatch = /^ {0,3}\\\[[ \t]*(?:\n)?([\s\S]*?)\\\][ \t]*(?:\n|$)/.exec(source);
+	const bracketMatch =
+		/^ {0,3}\\\[[ \t]*(?:\n)?([\s\S]*?)\\\][ \t]*(?:\n|$)/.exec(source);
 	if (bracketMatch?.[1]) {
-		return { type: "latexBlock", raw: bracketMatch[0], text: bracketMatch[1].trim() };
+		return {
+			type: "latexBlock",
+			raw: bracketMatch[0],
+			text: bracketMatch[1].trim(),
+		};
 	}
 
 	const pendingBracket = /^ {0,3}\\\[[ \t]*(?:\n)?([\s\S]*)$/.exec(source);
 	if (pendingBracket) {
-		return { type: "latexBlock", raw: pendingBracket[0], text: pendingBracket[1], pending: true };
+		return {
+			type: "latexBlock",
+			raw: pendingBracket[0],
+			text: pendingBracket[1],
+			pending: true,
+		};
 	}
 	const pendingDollar = /^ {0,3}\$\$[ \t]*(?:\n)?([\s\S]*)$/.exec(source);
 	if (pendingDollar?.[1] && looksLikePendingDollarMath(pendingDollar[1])) {
-		return { type: "latexBlock", raw: pendingDollar[0], text: pendingDollar[1], pending: true };
+		return {
+			type: "latexBlock",
+			raw: pendingDollar[0],
+			text: pendingDollar[1],
+			pending: true,
+		};
 	}
 	return undefined;
 }
+
+// EXTENSIONS ------------------------------------------------------------------
 
 const LATEX_MARKDOWN_EXTENSIONS: readonly TokenizerExtension[] = [
 	{
@@ -180,7 +267,9 @@ const LATEX_MARKDOWN_EXTENSIONS: readonly TokenizerExtension[] = [
 		level: "block",
 		start(source) {
 			const match = /(?:^|\n) {0,3}(?:\$\$|\\\[)/.exec(source);
-			return match ? match.index + (match[0].startsWith("\n") ? 1 : 0) : undefined;
+			return match
+				? match.index + (match[0].startsWith("\n") ? 1 : 0)
+				: undefined;
 		},
 		tokenizer: tokenizeBlockLatex,
 	},
@@ -188,19 +277,25 @@ const LATEX_MARKDOWN_EXTENSIONS: readonly TokenizerExtension[] = [
 		name: "latex",
 		level: "inline",
 		start(source) {
-			const indices = [source.indexOf("$"), source.indexOf("\\("), source.indexOf("\\[")].filter(
-				(index) => index >= 0,
-			);
+			const indices = [
+				source.indexOf("$"),
+				source.indexOf("\\("),
+				source.indexOf("\\["),
+			].filter((index) => index >= 0);
 			return indices.length > 0 ? Math.min(...indices) : undefined;
 		},
 		tokenizer: tokenizeInlineLatex,
 	},
 ];
 
+// closing fences
+
 function trimPartialClosingFences(tokens: readonly Token[]): void {
 	const token = tokens[tokens.length - 1];
 	if (token?.type === "list") {
-		trimPartialClosingFences(token.items[token.items.length - 1]?.tokens ?? []);
+		trimPartialClosingFences(
+			token.items[token.items.length - 1]?.tokens ?? [],
+		);
 		return;
 	}
 	if (token?.type === "blockquote") {
@@ -225,11 +320,15 @@ function trimPartialClosingFences(tokens: readonly Token[]): void {
 	token.text = token.text.slice(0, -lastLine.length).replace(/\n$/, "");
 }
 
+// STATE -----------------------------------------------------------------------
+
 const markdownParser = new Marked();
 markdownParser.setOptions({
 	tokenizer: new StrictStrikethroughTokenizer(),
 });
 markdownParser.use({ extensions: [...LATEX_MARKDOWN_EXTENSIONS] });
+
+// MARKDOWN VIEW ---------------------------------------------------------------
 
 export class Markdown implements Component {
 	private text: string;
@@ -261,6 +360,8 @@ export class Markdown implements Component {
 		this.options = options ? { ...options } : {};
 	}
 
+	// api ------------------------------------------------------------------------
+
 	setText(text: string): void {
 		this.text = text;
 		this.invalidate();
@@ -273,14 +374,18 @@ export class Markdown implements Component {
 	}
 
 	render(width: number): string[] {
-		if (this.cachedLines && this.cachedText === this.text && this.cachedWidth === width) {
+		if (
+			this.cachedLines &&
+			this.cachedText === this.text &&
+			this.cachedWidth === width
+		) {
 			return this.cachedLines;
 		}
 
-		// Clamp padding
 		const paddingX = clampPaddingX(width, this.paddingX);
 		const contentWidth = Math.max(1, width - paddingX * 2);
-		const text = this.options.transform?.(this.text, contentWidth) ?? this.text;
+		const text =
+			this.options.transform?.(this.text, contentWidth) ?? this.text;
 
 		if (!text || text.trim() === "") {
 			const result: string[] = [];
@@ -293,7 +398,8 @@ export class Markdown implements Component {
 		const normalizedText = stripControlChars(text).replace(/\t/g, "   ");
 
 		const cached = this.cachedTokens;
-		let tokens = cached?.source === normalizedText ? cached.tokens : undefined;
+		let tokens =
+			cached?.source === normalizedText ? cached.tokens : undefined;
 		if (!tokens) {
 			tokens = markdownParser.lexer(normalizedText);
 			trimPartialClosingFences(tokens);
@@ -305,7 +411,11 @@ export class Markdown implements Component {
 		for (let i = 0; i < tokens.length; i++) {
 			const token = tokens[i];
 			const nextToken = tokens[i + 1];
-			const tokenLines = this.renderToken(token, contentWidth, nextToken?.type);
+			const tokenLines = this.renderToken(
+				token,
+				contentWidth,
+				nextToken?.type,
+			);
 			for (const tokenLine of tokenLines) {
 				renderedLines.push(tokenLine);
 			}
@@ -336,7 +446,9 @@ export class Markdown implements Component {
 			const lineWithMargins = leftMargin + line + rightMargin;
 
 			if (bgFn) {
-				contentLines.push(applyBackgroundToLine(lineWithMargins, width, bgFn));
+				contentLines.push(
+					applyBackgroundToLine(lineWithMargins, width, bgFn),
+				);
 			} else {
 				contentLines.push(padLine(lineWithMargins, width));
 			}
@@ -345,7 +457,9 @@ export class Markdown implements Component {
 		const emptyLine = " ".repeat(width);
 		const emptyLines: string[] = [];
 		for (let i = 0; i < this.paddingY; i++) {
-			const line = bgFn ? applyBackgroundToLine(emptyLine, width, bgFn) : emptyLine;
+			const line = bgFn
+				? applyBackgroundToLine(emptyLine, width, bgFn)
+				: emptyLine;
 			emptyLines.push(line);
 		}
 
@@ -385,6 +499,11 @@ export class Markdown implements Component {
 		return styled;
 	}
 
+	private extractStylePrefix(styled: string): string {
+		const sentinelIndex = styled.indexOf(STYLE_SENTINEL);
+		return sentinelIndex >= 0 ? styled.slice(0, sentinelIndex) : "";
+	}
+
 	private getDefaultStylePrefix(): string {
 		if (!this.defaultTextStyle) {
 			return "";
@@ -394,36 +513,14 @@ export class Markdown implements Component {
 			return this.defaultStylePrefix;
 		}
 
-		const sentinel = "\u0000";
-		let styled = sentinel;
-
-		if (this.defaultTextStyle.color) {
-			styled = this.defaultTextStyle.color(styled);
-		}
-
-		if (this.defaultTextStyle.bold) {
-			styled = this.theme.bold(styled);
-		}
-		if (this.defaultTextStyle.italic) {
-			styled = this.theme.italic(styled);
-		}
-		if (this.defaultTextStyle.strikethrough) {
-			styled = this.theme.strikethrough(styled);
-		}
-		if (this.defaultTextStyle.underline) {
-			styled = this.theme.underline(styled);
-		}
-
-		const sentinelIndex = styled.indexOf(sentinel);
-		this.defaultStylePrefix = sentinelIndex >= 0 ? styled.slice(0, sentinelIndex) : "";
+		this.defaultStylePrefix = this.extractStylePrefix(
+			this.applyDefaultStyle(STYLE_SENTINEL),
+		);
 		return this.defaultStylePrefix;
 	}
 
 	private getStylePrefix(styleFn: (text: string) => string): string {
-		const sentinel = "\u0000";
-		const styled = styleFn(sentinel);
-		const sentinelIndex = styled.indexOf(sentinel);
-		return sentinelIndex >= 0 ? styled.slice(0, sentinelIndex) : "";
+		return this.extractStylePrefix(styleFn(STYLE_SENTINEL));
 	}
 
 	private getDefaultInlineStyleContext(): InlineStyleContext {
@@ -432,6 +529,8 @@ export class Markdown implements Component {
 			stylePrefix: this.getDefaultStylePrefix(),
 		};
 	}
+
+	// tokens ---------------------------------------------------------------------
 
 	private renderToken(
 		token: Token,
@@ -448,9 +547,12 @@ export class Markdown implements Component {
 				let headingStyleFn: (text: string) => string;
 				if (headingLevel === 1) {
 					headingStyleFn = (text: string) =>
-						this.theme.heading(this.theme.bold(this.theme.underline(text)));
+						this.theme.heading(
+							this.theme.bold(this.theme.underline(text)),
+						);
 				} else {
-					headingStyleFn = (text: string) => this.theme.heading(this.theme.bold(text));
+					headingStyleFn = (text: string) =>
+						this.theme.heading(this.theme.bold(text));
 				}
 
 				const headingStyleContext: InlineStyleContext = {
@@ -458,7 +560,10 @@ export class Markdown implements Component {
 					stylePrefix: this.getStylePrefix(headingStyleFn),
 				};
 
-				const headingText = this.renderInlineTokens(token.tokens || [], headingStyleContext);
+				const headingText = this.renderInlineTokens(
+					token.tokens || [],
+					headingStyleContext,
+				);
 				lines.push(headingText);
 				if (nextTokenType && nextTokenType !== "space") {
 					lines.push("");
@@ -467,9 +572,16 @@ export class Markdown implements Component {
 			}
 
 			case "paragraph": {
-				const paragraphText = this.renderInlineTokens(token.tokens || [], styleContext);
+				const paragraphText = this.renderInlineTokens(
+					token.tokens || [],
+					styleContext,
+				);
 				lines.push(paragraphText);
-				if (nextTokenType && nextTokenType !== "list" && nextTokenType !== "space") {
+				if (
+					nextTokenType &&
+					nextTokenType !== "list" &&
+					nextTokenType !== "space"
+				) {
 					lines.push("");
 				}
 				break;
@@ -483,7 +595,8 @@ export class Markdown implements Component {
 				const latexToken = token as LatexToken;
 				const rendered =
 					!latexToken.pending && this.options.renderLatex !== false
-						? (renderLatex(latexToken.text, { display: true }) ?? latexToken.raw.trim())
+						? (renderLatex(latexToken.text, { display: true }) ??
+							latexToken.raw.trim())
 						: latexToken.raw.trim();
 				for (const line of rendered.split("\n")) {
 					lines.push(this.applyDefaultStyle(line));
@@ -497,7 +610,10 @@ export class Markdown implements Component {
 			case "code": {
 				const indent = this.theme.codeBlockIndent ?? "  ";
 				if (this.theme.highlightCode) {
-					const highlightedLines = this.theme.highlightCode(token.text, token.lang);
+					const highlightedLines = this.theme.highlightCode(
+						token.text,
+						token.lang,
+					);
 					for (const hlLine of highlightedLines) {
 						lines.push(`${indent}${hlLine}`);
 					}
@@ -514,7 +630,12 @@ export class Markdown implements Component {
 			}
 
 			case "list": {
-				const listLines = this.renderList(token as Tokens.List, 0, width, styleContext);
+				const listLines = this.renderList(
+					token as Tokens.List,
+					0,
+					width,
+					styleContext,
+				);
 				lines.push(...listLines);
 				break;
 			}
@@ -531,7 +652,8 @@ export class Markdown implements Component {
 			}
 
 			case "blockquote": {
-				const quoteStyle = (text: string) => this.theme.quote(this.theme.italic(text));
+				const quoteStyle = (text: string) =>
+					this.theme.quote(this.theme.italic(text));
 				const quoteStylePrefix = this.getStylePrefix(quoteStyle);
 				const applyQuoteStyle = (line: string): string => {
 					if (!quoteStylePrefix) {
@@ -573,9 +695,15 @@ export class Markdown implements Component {
 
 				for (const quoteLine of renderedQuoteLines) {
 					const styledLine = applyQuoteStyle(quoteLine);
-					const wrappedLines = wrapTextWithAnsi(styledLine, quoteContentWidth);
+					const wrappedLines = wrapTextWithAnsi(
+						styledLine,
+						quoteContentWidth,
+					);
 					for (const wrappedLine of wrappedLines) {
-						lines.push(this.theme.quoteBorder("│ ") + wrappedLine);
+						lines.push(
+							this.theme.quoteBorder(`${getGlyphSet().vertical} `) +
+								wrappedLine,
+						);
 					}
 				}
 				if (nextTokenType && nextTokenType !== "space") {
@@ -585,7 +713,13 @@ export class Markdown implements Component {
 			}
 
 			case "hr":
-				lines.push(this.theme.hr("─".repeat(Math.min(width, MAX_RULE_WIDTH))));
+				lines.push(
+					this.theme.hr(
+						getGlyphSet().horizontal.repeat(
+							Math.min(width, MAX_RULE_WIDTH),
+						),
+					),
+				);
 				if (nextTokenType && nextTokenType !== "space") {
 					lines.push("");
 				}
@@ -610,13 +744,19 @@ export class Markdown implements Component {
 		return lines;
 	}
 
-	private renderInlineTokens(tokens: Token[], styleContext?: InlineStyleContext): string {
+	private renderInlineTokens(
+		tokens: Token[],
+		styleContext?: InlineStyleContext,
+	): string {
 		let result = "";
-		const resolvedStyleContext = styleContext ?? this.getDefaultInlineStyleContext();
+		const resolvedStyleContext =
+			styleContext ?? this.getDefaultInlineStyleContext();
 		const { applyText, stylePrefix } = resolvedStyleContext;
 		const applyTextWithNewlines = (text: string): string => {
 			const segments: string[] = text.split("\n");
-			return segments.map((segment: string) => applyText(segment)).join("\n");
+			return segments
+				.map((segment: string) => applyText(segment))
+				.join("\n");
 		};
 
 		for (const token of tokens) {
@@ -633,20 +773,28 @@ export class Markdown implements Component {
 
 				case "escape":
 					result += applyTextWithNewlines(
-						this.options.preserveBackslashEscapes ? token.raw : token.text,
+						this.options.preserveBackslashEscapes
+							? token.raw
+							: token.text,
 					);
 					break;
 
 				case "text":
 					if (token.tokens && token.tokens.length > 0) {
-						result += this.renderInlineTokens(token.tokens, resolvedStyleContext);
+						result += this.renderInlineTokens(
+							token.tokens,
+							resolvedStyleContext,
+						);
 					} else {
 						result += applyTextWithNewlines(token.text);
 					}
 					break;
 
 				case "paragraph":
-					result += this.renderInlineTokens(token.tokens || [], resolvedStyleContext);
+					result += this.renderInlineTokens(
+						token.tokens || [],
+						resolvedStyleContext,
+					);
 					break;
 
 				case "strong": {
@@ -672,18 +820,30 @@ export class Markdown implements Component {
 					break;
 
 				case "link": {
-					const linkText = this.renderInlineTokens(token.tokens || [], resolvedStyleContext);
+					const linkText = this.renderInlineTokens(
+						token.tokens || [],
+						resolvedStyleContext,
+					);
 					const styledLink = this.theme.link(linkText);
-					if (getCapabilities().hyperlinks) {
+					if (
+						getCapabilities().hyperlinks &&
+						isSafeLinkTarget(token.href)
+					) {
 						result += hyperlink(styledLink, token.href) + stylePrefix;
 					} else {
 						const hrefForComparison = token.href.startsWith("mailto:")
 							? token.href.slice(7)
 							: token.href;
-						if (token.text === token.href || token.text === hrefForComparison) {
+						if (
+							token.text === token.href ||
+							token.text === hrefForComparison
+						) {
 							result += styledLink + stylePrefix;
 						} else {
-							result += styledLink + this.theme.linkUrl(` (${token.href})`) + stylePrefix;
+							result +=
+								styledLink +
+								this.theme.linkUrl(` (${token.href})`) +
+								stylePrefix;
 						}
 					}
 					break;
@@ -694,7 +854,10 @@ export class Markdown implements Component {
 					break;
 
 				case "del": {
-					const delContent = this.renderInlineTokens(token.tokens || [], resolvedStyleContext);
+					const delContent = this.renderInlineTokens(
+						token.tokens || [],
+						resolvedStyleContext,
+					);
 					result += this.theme.strikethrough(delContent) + stylePrefix;
 					break;
 				}
@@ -729,6 +892,10 @@ export class Markdown implements Component {
 		return match ? `${match[1]} ` : undefined;
 	}
 
+	// ----------------------------------------------------------------------------
+	// LISTS AND TABLES
+	// ----------------------------------------------------------------------------
+
 	private renderList(
 		token: Tokens.List,
 		depth: number,
@@ -747,8 +914,9 @@ export class Markdown implements Component {
 					? (this.getOrderedListMarker(item) ?? `${startNumber + i}. `)
 					: `${startNumber + i}. `
 				: this.options.preserveOrderedListMarkers
-					? (this.getUnorderedListMarker(item) ?? "• ")
-					: "• ";
+					? (this.getUnorderedListMarker(item) ??
+						`${getGlyphSet().bullet} `)
+					: `${getGlyphSet().bullet} `;
 			const taskMarker = item.task ? `[${item.checked ? "x" : " "}] ` : "";
 			const marker = bullet + taskMarker;
 			const firstPrefix = indent + this.theme.listBullet(marker);
@@ -759,16 +927,28 @@ export class Markdown implements Component {
 			for (const itemToken of item.tokens) {
 				if (itemToken.type === "list") {
 					lines.push(
-						...this.renderList(itemToken as Tokens.List, depth + 1, width, styleContext),
+						...this.renderList(
+							itemToken as Tokens.List,
+							depth + 1,
+							width,
+							styleContext,
+						),
 					);
 					renderedAnyLine = true;
 					continue;
 				}
 
-				const itemLines = this.renderToken(itemToken, itemWidth, undefined, styleContext);
+				const itemLines = this.renderToken(
+					itemToken,
+					itemWidth,
+					undefined,
+					styleContext,
+				);
 				for (const line of itemLines) {
 					for (const wrappedLine of wrapTextWithAnsi(line, itemWidth)) {
-						const linePrefix = renderedAnyLine ? continuationPrefix : firstPrefix;
+						const linePrefix = renderedAnyLine
+							? continuationPrefix
+							: firstPrefix;
 						lines.push(linePrefix + wrappedLine);
 						renderedAnyLine = true;
 					}
@@ -799,12 +979,48 @@ export class Markdown implements Component {
 		return Math.min(longest, maxWidth);
 	}
 
-	private wrapCellText(text: string, maxWidth: number, stylePrefix = ""): string[] {
+	private wrapCellText(
+		text: string,
+		maxWidth: number,
+		stylePrefix = "",
+	): string[] {
 		const lines = wrapTextWithAnsi(text, Math.max(1, maxWidth));
 		return lines.map((line, index) => {
 			const styleReset = index < lines.length - 1 ? ANSI_CELL_RESET : "";
 			return `${line}${styleReset}${stylePrefix}`;
 		});
+	}
+
+	private renderTableRow(
+		cells: readonly Tokens.TableCell[],
+		columnWidths: number[],
+		styleContext: InlineStyleContext | undefined,
+		styleCell: (text: string) => string,
+	): string[] {
+		const glyphs = getGlyphSet();
+		const cellLines = cells.map((cell, index) => {
+			const text = this.renderInlineTokens(cell.tokens || [], styleContext);
+			return this.wrapCellText(
+				text,
+				columnWidths[index],
+				styleContext?.stylePrefix,
+			);
+		});
+		const lineCount = Math.max(...cellLines.map((lines) => lines.length));
+		const rows: string[] = [];
+
+		for (let lineIndex = 0; lineIndex < lineCount; lineIndex++) {
+			const rowParts = cellLines.map((lines, column) => {
+				const text = lines[lineIndex] || "";
+				return styleCell(padLine(text, columnWidths[column] ?? 0));
+			});
+			rows.push(
+				`${glyphs.vertical} ${rowParts.join(` ${glyphs.vertical} `)} ` +
+					`${glyphs.vertical}`,
+			);
+		}
+
+		return rows;
 	}
 
 	private renderTable(
@@ -823,29 +1039,41 @@ export class Markdown implements Component {
 		const borderOverhead = 3 * numCols + 1;
 		const availableForCells = availableWidth - borderOverhead;
 		if (availableForCells < numCols) {
-			const fallbackLines = token.raw ? wrapTextWithAnsi(token.raw, availableWidth) : [];
+			const fallbackLines = token.raw
+				? wrapTextWithAnsi(token.raw, availableWidth)
+				: [];
 			if (nextTokenType && nextTokenType !== "space") {
 				fallbackLines.push("");
 			}
 			return fallbackLines;
 		}
 
-		const maxUnbrokenWordWidth = MAX_WORD_WIDTH;
-
 		const naturalWidths: number[] = [];
 		const minWordWidths: number[] = [];
 		for (let i = 0; i < numCols; i++) {
-			const headerText = this.renderInlineTokens(token.header[i].tokens || [], styleContext);
+			const headerText = this.renderInlineTokens(
+				token.header[i].tokens || [],
+				styleContext,
+			);
 			naturalWidths[i] = visibleWidth(headerText);
-			minWordWidths[i] = Math.max(1, this.getLongestWordWidth(headerText, maxUnbrokenWordWidth));
+			minWordWidths[i] = Math.max(
+				1,
+				this.getLongestWordWidth(headerText, MAX_WORD_WIDTH),
+			);
 		}
 		for (const row of token.rows) {
 			for (let i = 0; i < row.length; i++) {
-				const cellText = this.renderInlineTokens(row[i].tokens || [], styleContext);
-				naturalWidths[i] = Math.max(naturalWidths[i] || 0, visibleWidth(cellText));
+				const cellText = this.renderInlineTokens(
+					row[i].tokens || [],
+					styleContext,
+				);
+				naturalWidths[i] = Math.max(
+					naturalWidths[i] || 0,
+					visibleWidth(cellText),
+				);
 				minWordWidths[i] = Math.max(
 					minWordWidths[i] || 1,
-					this.getLongestWordWidth(cellText, maxUnbrokenWordWidth),
+					this.getLongestWordWidth(cellText, MAX_WORD_WIDTH),
 				);
 			}
 		}
@@ -864,7 +1092,9 @@ export class Markdown implements Component {
 				);
 				const growth = minWordWidths.map((width) => {
 					const weight = Math.max(0, width - 1);
-					return totalWeight > 0 ? Math.floor((weight / totalWeight) * remaining) : 0;
+					return totalWeight > 0
+						? Math.floor((weight / totalWeight) * remaining)
+						: 0;
 				});
 
 				for (let i = 0; i < numCols; i++) {
@@ -882,7 +1112,8 @@ export class Markdown implements Component {
 			minCellsWidth = minColumnWidths.reduce((a, b) => a + b, 0);
 		}
 
-		const totalNaturalWidth = naturalWidths.reduce((a, b) => a + b, 0) + borderOverhead;
+		const totalNaturalWidth =
+			naturalWidths.reduce((a, b) => a + b, 0) + borderOverhead;
 		let columnWidths: number[];
 
 		if (totalNaturalWidth <= availableWidth) {
@@ -890,16 +1121,21 @@ export class Markdown implements Component {
 				Math.max(width, minColumnWidths[index]),
 			);
 		} else {
-			const totalGrowPotential = naturalWidths.reduce((total, width, index) => {
-				return total + Math.max(0, width - minColumnWidths[index]);
-			}, 0);
+			const totalGrowPotential = naturalWidths.reduce(
+				(total, width, index) => {
+					return total + Math.max(0, width - minColumnWidths[index]);
+				},
+				0,
+			);
 			const extraWidth = Math.max(0, availableForCells - minCellsWidth);
 			columnWidths = minColumnWidths.map((minWidth, index) => {
 				const naturalWidth = naturalWidths[index];
 				const minWidthDelta = Math.max(0, naturalWidth - minWidth);
 				let grow = 0;
 				if (totalGrowPotential > 0) {
-					grow = Math.floor((minWidthDelta / totalGrowPotential) * extraWidth);
+					grow = Math.floor(
+						(minWidthDelta / totalGrowPotential) * extraWidth,
+					);
 				}
 				return minWidth + grow;
 			});
@@ -921,50 +1157,48 @@ export class Markdown implements Component {
 			}
 		}
 
-		const topBorderCells = columnWidths.map((w) => "─".repeat(w));
-		lines.push(`┌─${topBorderCells.join("─┬─")}─┐`);
+		const glyphs = getGlyphSet();
+		const cells = columnWidths.map((w) => glyphs.horizontal.repeat(w));
+		const borderRule = (left: string, cross: string, right: string) => {
+			const mid = `${glyphs.horizontal}${cross}${glyphs.horizontal}`;
+			return `${left}${glyphs.horizontal}${cells.join(mid)}${glyphs.horizontal}${right}`;
+		};
 
-		const headerCellLines: string[][] = token.header.map((cell, i) => {
-			const text = this.renderInlineTokens(cell.tokens || [], styleContext);
-			return this.wrapCellText(text, columnWidths[i], styleContext?.stylePrefix);
-		});
-		const headerLineCount = Math.max(...headerCellLines.map((c) => c.length));
+		lines.push(borderRule(glyphs.topLeft, glyphs.teeDown, glyphs.topRight));
+		lines.push(
+			...this.renderTableRow(
+				token.header,
+				columnWidths,
+				styleContext,
+				(text) => this.theme.bold(text),
+			),
+		);
 
-		for (let lineIdx = 0; lineIdx < headerLineCount; lineIdx++) {
-			const rowParts = headerCellLines.map((cellLines, colIdx) => {
-				const text = cellLines[lineIdx] || "";
-				return this.theme.bold(padLine(text, columnWidths[colIdx] ?? 0));
-			});
-			lines.push(`│ ${rowParts.join(" │ ")} │`);
-		}
-
-		const separatorCells = columnWidths.map((w) => "─".repeat(w));
-		const separatorLine = `├─${separatorCells.join("─┼─")}─┤`;
+		const separatorLine = borderRule(
+			glyphs.teeRight,
+			glyphs.cross,
+			glyphs.teeLeft,
+		);
 		lines.push(separatorLine);
 
 		for (let rowIndex = 0; rowIndex < token.rows.length; rowIndex++) {
-			const row = token.rows[rowIndex];
-			const rowCellLines: string[][] = row.map((cell, i) => {
-				const text = this.renderInlineTokens(cell.tokens || [], styleContext);
-				return this.wrapCellText(text, columnWidths[i], styleContext?.stylePrefix);
-			});
-			const rowLineCount = Math.max(...rowCellLines.map((c) => c.length));
-
-			for (let lineIdx = 0; lineIdx < rowLineCount; lineIdx++) {
-				const rowParts = rowCellLines.map((cellLines, colIdx) => {
-					const text = cellLines[lineIdx] || "";
-					return padLine(text, columnWidths[colIdx] ?? 0);
-				});
-				lines.push(`│ ${rowParts.join(" │ ")} │`);
-			}
+			lines.push(
+				...this.renderTableRow(
+					token.rows[rowIndex],
+					columnWidths,
+					styleContext,
+					(text) => text,
+				),
+			);
 
 			if (rowIndex < token.rows.length - 1) {
 				lines.push(separatorLine);
 			}
 		}
 
-		const bottomBorderCells = columnWidths.map((w) => "─".repeat(w));
-		lines.push(`└─${bottomBorderCells.join("─┴─")}─┘`);
+		lines.push(
+			borderRule(glyphs.bottomLeft, glyphs.teeUp, glyphs.bottomRight),
+		);
 
 		if (nextTokenType && nextTokenType !== "space") {
 			lines.push("");

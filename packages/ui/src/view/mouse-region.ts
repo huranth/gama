@@ -1,3 +1,5 @@
+// MOUSE REGION ----------------------------------------------------------------
+
 import {
 	type Component,
 	dispatchMouseEvent,
@@ -6,7 +8,13 @@ import {
 	type TuiMouseEventResult,
 } from "../screen.ts";
 
-export type MouseRegionHandler = (event: TuiMouseEvent) => TuiMouseEventResult | undefined;
+// region handler
+
+export type MouseRegionHandler = (
+	event: TuiMouseEvent,
+) => TuiMouseEventResult | undefined;
+
+// mouse region
 
 export class MouseRegion implements Component {
 	private readonly child: Component;
@@ -21,7 +29,9 @@ export class MouseRegion implements Component {
 		return this.child.render(width);
 	}
 
-	handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | TuiMouseEventResult | undefined {
+	handleMouse(
+		event: TuiMouseEvent,
+	): TuiMouseDispatchResult | TuiMouseEventResult | undefined {
 		const childResult = dispatchMouseEvent(this.child, event);
 		return childResult ?? this.onMouse(event);
 	}

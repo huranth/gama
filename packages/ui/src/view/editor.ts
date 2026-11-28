@@ -1,3 +1,5 @@
+// EDITOR ----------------------------------------------------------------------
+
 import type {
 	AutocompleteItem,
 	AutocompleteProvider,
@@ -12,8 +14,16 @@ import {
 	resolveDebounceMs,
 	SLASH_COMMAND_SELECT_LIST_LAYOUT,
 } from "../editor/autocomplete.ts";
-import { type EditorSnapshot, type EditorState, MAX_HISTORY } from "../editor/history.ts";
-import { createScrollBorder, type LayoutLine, visibleLineCount } from "../editor/layout.ts";
+import {
+	type EditorSnapshot,
+	type EditorState,
+	MAX_HISTORY,
+} from "../editor/history.ts";
+import {
+	createScrollBorder,
+	type LayoutLine,
+	visibleLineCount,
+} from "../editor/layout.ts";
 import type { EditorTheme } from "../editor/theme.ts";
 import {
 	isPasteMarker,
@@ -22,8 +32,15 @@ import {
 	segmentText,
 	wordWrapLine,
 } from "../editor/wrap.ts";
+import { getGlyphSet } from "../glyphs.ts";
 import { getKeybindings } from "../keybindings.ts";
-import { decodePrintableKey, matchesKey } from "../keys.ts";
+import {
+	decodePrintableKey,
+	hasControlChars,
+	matchesKey,
+	PASTE_END,
+	PASTE_START,
+} from "../keys.ts";
 import { KillRing } from "../kill-ring.ts";
 import {
 	type Component,
@@ -35,7 +52,14 @@ import {
 	type TuiTextSelectionTarget,
 } from "../screen.ts";
 import { UndoStack } from "../undo-stack.ts";
-import { cjkBreakRegex, clampPaddingX, isWhitespaceChar, padLine, visibleWidth } from "../utils.ts";
+import {
+	cjkBreakRegex,
+	clampPaddingX,
+	isWhitespaceChar,
+	padLine,
+	truncateToWidth,
+	visibleWidth,
+} from "../utils.ts";
 import { findWordBackward, findWordForward } from "../word-navigation.ts";
 import { SelectList } from "./select-list.ts";
 
@@ -45,13 +69,42 @@ export type { TextChunk } from "../editor/wrap.ts";
 
 export { wordWrapLine } from "../editor/wrap.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const PASTE_LINE_LIMIT = 10;
 
 const PASTE_CHAR_LIMIT = 1000;
 
 const AUTOCOMPLETE_CHAIN_TIMEOUT_MS = 2000;
 
-function waitForAutocompleteChain(task: Promise<void>, timeoutMs: number): Promise<void> {
+const DEFAULT_AUTOCOMPLETE_MAX_VISIBLE = 5;
+
+const MIN_AUTOCOMPLETE_MAX_VISIBLE = 3;
+
+const MAX_AUTOCOMPLETE_MAX_VISIBLE = 20;
+
+// HELPERS ---------------------------------------------------------------------
+
+function cloneEditorState(state: EditorState): EditorState {
+	return { ...state, lines: [...state.lines] };
+}
+
+// editor snapshot
+
+function cloneEditorSnapshot(snapshot: EditorSnapshot): EditorSnapshot {
+	return {
+		state: cloneEditorState(snapshot.state),
+		pastes: new Map(snapshot.pastes),
+		pasteCounter: snapshot.pasteCounter,
+	};
+}
+
+// autocomplete chain
+
+function waitForAutocompleteChain(
+	task: Promise<void>,
+	timeoutMs: number,
+): Promise<void> {
 	return new Promise((resolve) => {
 		const finish = () => {
 			clearTimeout(timer);
@@ -63,10 +116,14 @@ function waitForAutocompleteChain(task: Promise<void>, timeoutMs: number): Promi
 	});
 }
 
+// editor options
+
 export interface EditorOptions {
 	paddingX?: number;
 	autocompleteMaxVisible?: number;
 }
+
+// EDITOR COMPONENT ------------------------------------------------------------
 
 export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 	private state: EditorState = {
@@ -91,13 +148,19 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 	public borderColor: (str: string) => string;
 
 	private autocompleteProvider?: AutocompleteProvider;
-	private autocompleteTriggerCharacters = [...DEFAULT_AUTOCOMPLETE_TRIGGER_CHARACTERS];
-	private autocompleteTriggerPattern = buildTriggerPattern(this.autocompleteTriggerCharacters);
-	private autocompleteDebouncePattern = buildDebouncePattern(this.autocompleteTriggerCharacters);
+	private autocompleteTriggerCharacters = [
+		...DEFAULT_AUTOCOMPLETE_TRIGGER_CHARACTERS,
+	];
+	private autocompleteTriggerPattern = buildTriggerPattern(
+		this.autocompleteTriggerCharacters,
+	);
+	private autocompleteDebouncePattern = buildDebouncePattern(
+		this.autocompleteTriggerCharacters,
+	);
 	private autocompleteList?: SelectList;
 	private autocompleteState: "regular" | "force" | null = null;
 	private autocompletePrefix: string = "";
-	private autocompleteMaxVisible: number = 5;
+	private autocompleteMaxVisible: number = DEFAULT_AUTOCOMPLETE_MAX_VISIBLE;
 	private autocompleteAbort?: AbortController;
 	private autocompleteDebounceTimer?: ReturnType<typeof setTimeout>;
 	private autocompleteRequestTask: Promise<void> = Promise.resolve();
@@ -124,29 +187,40 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 	private snappedFromCursorCol: number | null = null;
 	private snappedVisualCol: number | null = null;
 
-	private undoStack = new UndoStack<EditorSnapshot>();
+	private undoStack = new UndoStack<EditorSnapshot>(cloneEditorSnapshot);
 
 	public onSubmit?: (text: string) => void;
 	public onChange?: (text: string) => void;
 	public disableSubmit: boolean = false;
+
+	// lifecycle ------------------------------------------------------------------
 
 	constructor(tui: TUI, theme: EditorTheme, options: EditorOptions = {}) {
 		this.tui = tui;
 		this.theme = theme;
 		this.borderColor = theme.borderColor;
 		const paddingX = options.paddingX ?? 0;
-		this.paddingX = Number.isFinite(paddingX) ? Math.max(0, Math.floor(paddingX)) : 0;
-		const maxVisible = options.autocompleteMaxVisible ?? 5;
+		this.paddingX = Number.isFinite(paddingX)
+			? Math.max(0, Math.floor(paddingX))
+			: 0;
+		const maxVisible =
+			options.autocompleteMaxVisible ?? DEFAULT_AUTOCOMPLETE_MAX_VISIBLE;
 		this.autocompleteMaxVisible = Number.isFinite(maxVisible)
-			? Math.max(3, Math.min(20, Math.floor(maxVisible)))
-			: 5;
+			? Math.max(
+					MIN_AUTOCOMPLETE_MAX_VISIBLE,
+					Math.min(MAX_AUTOCOMPLETE_MAX_VISIBLE, Math.floor(maxVisible)),
+				)
+			: DEFAULT_AUTOCOMPLETE_MAX_VISIBLE;
 	}
 
 	private validPasteIds(): Set<number> {
 		return new Set(this.pastes.keys());
 	}
 
-	private segment(text: string, mode: "word" | "grapheme"): Iterable<Intl.SegmentData> {
+	private segment(
+		text: string,
+		mode: "word" | "grapheme",
+	): Iterable<Intl.SegmentData> {
 		return segmentText(text, mode, this.validPasteIds());
 	}
 
@@ -155,7 +229,9 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 	}
 
 	setPaddingX(padding: number): void {
-		const newPadding = Number.isFinite(padding) ? Math.max(0, Math.floor(padding)) : 0;
+		const newPadding = Number.isFinite(padding)
+			? Math.max(0, Math.floor(padding))
+			: 0;
 		if (this.paddingX !== newPadding) {
 			this.paddingX = newPadding;
 			this.tui.requestRender();
@@ -168,8 +244,11 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 
 	setAutocompleteMaxVisible(maxVisible: number): void {
 		const newMaxVisible = Number.isFinite(maxVisible)
-			? Math.max(3, Math.min(20, Math.floor(maxVisible)))
-			: 5;
+			? Math.max(
+					MIN_AUTOCOMPLETE_MAX_VISIBLE,
+					Math.min(MAX_AUTOCOMPLETE_MAX_VISIBLE, Math.floor(maxVisible)),
+				)
+			: DEFAULT_AUTOCOMPLETE_MAX_VISIBLE;
 		if (this.autocompleteMaxVisible !== newMaxVisible) {
 			this.autocompleteMaxVisible = newMaxVisible;
 			this.tui.requestRender();
@@ -181,6 +260,8 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 		this.autocompleteProvider = provider;
 		this.setAutocompleteTriggerCharacters(provider.triggerCharacters ?? []);
 	}
+
+	// history --------------------------------------------------------------------
 
 	addToHistory(text: string): void {
 		const trimmed = text.trim();
@@ -217,7 +298,7 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 
 		if (this.historyIndex === -1 && newIndex >= 0) {
 			this.pushUndoSnapshot();
-			this.historyDraft = structuredClone(this.state);
+			this.historyDraft = cloneEditorState(this.state);
 		}
 
 		this.historyIndex = newIndex;
@@ -247,12 +328,18 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 		this.historyDraft = null;
 	}
 
-	private setTextInternal(text: string, cursorPlacement: "start" | "end" = "end"): void {
+	private setTextInternal(
+		text: string,
+		cursorPlacement: "start" | "end" = "end",
+	): void {
 		const lines = text.split("\n");
 		this.state.lines = lines.length === 0 ? [""] : lines;
-		this.state.cursorLine = cursorPlacement === "start" ? 0 : this.state.lines.length - 1;
+		this.state.cursorLine =
+			cursorPlacement === "start" ? 0 : this.state.lines.length - 1;
 		this.setCursorCol(
-			cursorPlacement === "start" ? 0 : this.state.lines[this.state.cursorLine]?.length || 0,
+			cursorPlacement === "start"
+				? 0
+				: this.state.lines[this.state.cursorLine]?.length || 0,
 		);
 		this.scrollOffset = 0;
 
@@ -263,18 +350,31 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 
 	invalidate(): void {}
 
-	protected renderTopBorder(width: number, hiddenLineCount: number): string {
+	// render ---------------------------------------------------------------------
+
+	private renderBorder(
+		width: number,
+		hiddenLineCount: number,
+		direction: "up" | "down",
+	): string {
+		const horizontal = getGlyphSet().horizontal;
 		const border =
-			hiddenLineCount > 0 ? createScrollBorder("up", hiddenLineCount, width) : "─".repeat(width);
+			hiddenLineCount > 0
+				? createScrollBorder(direction, hiddenLineCount, width)
+				: horizontal.repeat(width);
+
 		return this.borderColor(border);
 	}
 
-	protected renderBottomBorder(width: number, hiddenLineCount: number): string {
-		const border =
-			hiddenLineCount > 0
-				? createScrollBorder("down", hiddenLineCount, width)
-				: "─".repeat(width);
-		return this.borderColor(border);
+	protected renderTopBorder(width: number, hiddenLineCount: number): string {
+		return this.renderBorder(width, hiddenLineCount, "up");
+	}
+
+	protected renderBottomBorder(
+		width: number,
+		hiddenLineCount: number,
+	): string {
+		return this.renderBorder(width, hiddenLineCount, "down");
 	}
 
 	render(width: number): string[] {
@@ -301,7 +401,10 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 		}
 
 		const maxScrollOffset = Math.max(0, layoutLines.length - maxVisibleLines);
-		this.scrollOffset = Math.max(0, Math.min(this.scrollOffset, maxScrollOffset));
+		this.scrollOffset = Math.max(
+			0,
+			Math.min(this.scrollOffset, maxScrollOffset),
+		);
 
 		const visibleLines = layoutLines.slice(
 			this.scrollOffset,
@@ -349,12 +452,20 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 				}
 			}
 
-			const lineRightPadding = cursorInPadding ? rightPadding.slice(1) : rightPadding;
+			const lineRightPadding = cursorInPadding
+				? rightPadding.slice(1)
+				: rightPadding;
+			const maxContentWidth = cursorInPadding
+				? contentWidth + 1
+				: contentWidth;
 
-			result.push(`${leftPadding}${padLine(displayText, contentWidth)}${lineRightPadding}`);
+			result.push(
+				`${leftPadding}${padLine(truncateToWidth(displayText, maxContentWidth, ""), contentWidth)}${lineRightPadding}`,
+			);
 		}
 
-		const linesBelow = layoutLines.length - (this.scrollOffset + visibleLines.length);
+		const linesBelow =
+			layoutLines.length - (this.scrollOffset + visibleLines.length);
 		result.push(this.renderBottomBorder(width, linesBelow));
 
 		this.renderedAutocompleteHeight = 0;
@@ -362,12 +473,16 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			const autocompleteResult = this.autocompleteList.render(contentWidth);
 			this.renderedAutocompleteHeight = autocompleteResult.length;
 			for (const line of autocompleteResult) {
-				result.push(`${leftPadding}${padLine(line, contentWidth)}${rightPadding}`);
+				result.push(
+					`${leftPadding}${padLine(line, contentWidth)}${rightPadding}`,
+				);
 			}
 		}
 
 		return result;
 	}
+
+	// mouse ----------------------------------------------------------------------
 
 	handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
 		const autocompleteStartRow = this.renderedVisibleLineCount + 2;
@@ -418,7 +533,8 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 		}
 		const isLastSegment =
 			visualLineIndex === visualLines.length - 1 ||
-			visualLines[visualLineIndex + 1]?.logicalLine !== visualLine.logicalLine;
+			visualLines[visualLineIndex + 1]?.logicalLine !==
+				visualLine.logicalLine;
 		if (!isLastSegment && targetIndex === chunk.length && chunk.length > 0)
 			targetIndex = lastGraphemeIndex;
 
@@ -434,7 +550,11 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 		start: { row: number; col: number },
 		end: { row: number; col: number },
 	): boolean {
-		if (start.row > end.row || (start.row === end.row && start.col >= end.col)) return false;
+		if (
+			start.row > end.row ||
+			(start.row === end.row && start.col >= end.col)
+		)
+			return false;
 
 		const lastVisibleRow = this.renderedVisibleLineCount;
 		if (end.row < 1 || start.row > lastVisibleRow) return false;
@@ -449,11 +569,17 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			else if (row > lastVisibleRow) clampedCol = Number.POSITIVE_INFINITY;
 			const visualIndex = Math.max(
 				0,
-				Math.min(visualLines.length - 1, this.scrollOffset + clampedRow - 1),
+				Math.min(
+					visualLines.length - 1,
+					this.scrollOffset + clampedRow - 1,
+				),
 			);
 			const visualLine = visualLines[visualIndex]!;
 			const line = this.state.lines[visualLine.logicalLine] ?? "";
-			const chunk = line.slice(visualLine.startCol, visualLine.startCol + visualLine.length);
+			const chunk = line.slice(
+				visualLine.startCol,
+				visualLine.startCol + visualLine.length,
+			);
 			const targetCell = Math.max(
 				0,
 				Math.min(visibleWidth(chunk), clampedCol - this.renderedPaddingX),
@@ -468,7 +594,10 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 				index += grapheme.segment.length;
 			}
 
-			return { line: visualLine.logicalLine, col: visualLine.startCol + index };
+			return {
+				line: visualLine.logicalLine,
+				col: visualLine.startCol + index,
+			};
 		};
 
 		const startPoint = mapPoint(start.row, start.col);
@@ -493,11 +622,16 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 		const text = this.state.lines.join("\n");
 		const nextText = text.slice(0, startOffset) + text.slice(endOffset);
 		this.state.lines = nextText.split("\n");
-		this.state.cursorLine = Math.min(startPoint.line, this.state.lines.length - 1);
+		this.state.cursorLine = Math.min(
+			startPoint.line,
+			this.state.lines.length - 1,
+		);
 		this.setCursorCol(startPoint.col);
 		if (this.onChange) this.onChange(nextText);
 		return true;
 	}
+
+	// input ----------------------------------------------------------------------
 
 	handleInput(data: string): void {
 		const kb = getKeybindings();
@@ -512,7 +646,8 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			}
 
 			const printable =
-				decodePrintableKey(data) ?? (data.charCodeAt(0) >= 32 ? data : undefined);
+				decodePrintableKey(data) ??
+				(data.charCodeAt(0) >= 32 ? data : undefined);
 			if (printable !== undefined) {
 				const direction = this.jumpMode;
 				this.jumpMode = null;
@@ -523,26 +658,27 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			this.jumpMode = null;
 		}
 
-		const pasteStart = data.indexOf("\x1b[200~");
+		const pasteStart = data.indexOf(PASTE_START);
 		if (pasteStart !== -1) {
-			// Normal input
 			const beforePaste = data.slice(0, pasteStart);
 			if (beforePaste) this.handleInput(beforePaste);
 			this.isInPaste = true;
 			this.pasteBuffer = "";
-			data = data.slice(pasteStart + "\x1b[200~".length);
+			data = data.slice(pasteStart + PASTE_START.length);
 		}
 
 		if (this.isInPaste) {
 			this.pasteBuffer += data;
-			const endIndex = this.pasteBuffer.indexOf("\x1b[201~");
+			const endIndex = this.pasteBuffer.indexOf(PASTE_END);
 			if (endIndex !== -1) {
 				const pasteContent = this.pasteBuffer.substring(0, endIndex);
 				if (pasteContent.length > 0) {
 					this.handlePaste(pasteContent);
 				}
 				this.isInPaste = false;
-				const remaining = this.pasteBuffer.substring(endIndex + 6);
+				const remaining = this.pasteBuffer.substring(
+					endIndex + PASTE_END.length,
+				);
 				this.pasteBuffer = "";
 				if (remaining.length > 0) {
 					this.handleInput(remaining);
@@ -567,7 +703,10 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 				return;
 			}
 
-			if (kb.matches(data, "tui.select.up") || kb.matches(data, "tui.select.down")) {
+			if (
+				kb.matches(data, "tui.select.up") ||
+				kb.matches(data, "tui.select.down")
+			) {
 				this.autocompleteList.handleInput(data);
 				return;
 			}
@@ -575,7 +714,10 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			if (kb.matches(data, "tui.input.tab")) {
 				const selected = this.autocompleteList.getSelectedItem();
 				if (selected && this.autocompleteProvider) {
-					const applied = this.applyCompletionItem(selected, this.autocompletePrefix);
+					const applied = this.applyCompletionItem(
+						selected,
+						this.autocompletePrefix,
+					);
 					this.cancelAutocomplete();
 					if (applied && this.onChange) this.onChange(this.getText());
 				}
@@ -585,7 +727,10 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			if (kb.matches(data, "tui.select.confirm")) {
 				const selected = this.autocompleteList.getSelectedItem();
 				if (selected && this.autocompleteProvider) {
-					const applied = this.applyCompletionItem(selected, this.autocompletePrefix);
+					const applied = this.applyCompletionItem(
+						selected,
+						this.autocompletePrefix,
+					);
 					const isCommand = this.autocompletePrefix.startsWith("/");
 					this.cancelAutocomplete();
 					if (!applied) return;
@@ -627,7 +772,10 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			this.handleBackspace();
 			return;
 		}
-		if (kb.matches(data, "tui.editor.deleteCharForward") || matchesKey(data, "shift+delete")) {
+		if (
+			kb.matches(data, "tui.editor.deleteCharForward") ||
+			matchesKey(data, "shift+delete")
+		) {
 			this.handleForwardDelete();
 			return;
 		}
@@ -695,7 +843,10 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			if (this.disableSubmit) return;
 
 			const currentLine = this.state.lines[this.state.cursorLine] || "";
-			if (this.state.cursorCol > 0 && currentLine[this.state.cursorCol - 1] === "\\") {
+			if (
+				this.state.cursorCol > 0 &&
+				currentLine[this.state.cursorCol - 1] === "\\"
+			) {
 				this.handleBackspace();
 				this.addNewLine();
 				return;
@@ -708,7 +859,9 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 		if (kb.matches(data, "tui.editor.cursorUp")) {
 			if (
 				this.isOnFirstVisualLine() &&
-				(this.isEditorEmpty() || this.historyIndex > -1 || this.state.cursorCol === 0)
+				(this.isEditorEmpty() ||
+					this.historyIndex > -1 ||
+					this.state.cursorCol === 0)
 			) {
 				this.navigateHistory(-1);
 			} else if (this.isOnFirstVisualLine()) {
@@ -766,10 +919,12 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			return;
 		}
 
-		if (data.charCodeAt(0) >= 32) {
+		if (data.charCodeAt(0) >= 32 && !hasControlChars(data)) {
 			this.insertCharacter(data);
 		}
 	}
+
+	// layout ---------------------------------------------------------------------
 
 	private layoutText(contentWidth: number): LayoutLine[] {
 		const layoutLines: LayoutLine[] = [];
@@ -805,7 +960,9 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 					});
 				}
 			} else {
-				const chunks = wordWrapLine(line, contentWidth, [...this.segment(line, "grapheme")]);
+				const chunks = wordWrapLine(line, contentWidth, [
+					...this.segment(line, "grapheme"),
+				]);
 
 				for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
 					const chunk = chunks[chunkIndex];
@@ -822,7 +979,9 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 							hasCursorInChunk = cursorPos >= chunk.startIndex;
 							adjustedCursorPos = cursorPos - chunk.startIndex;
 						} else {
-							hasCursorInChunk = cursorPos >= chunk.startIndex && cursorPos < chunk.endIndex;
+							hasCursorInChunk =
+								cursorPos >= chunk.startIndex &&
+								cursorPos < chunk.endIndex;
 							if (hasCursorInChunk) {
 								adjustedCursorPos = cursorPos - chunk.startIndex;
 								if (adjustedCursorPos > chunk.text.length) {
@@ -850,6 +1009,8 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 
 		return layoutLines;
 	}
+
+	// api ------------------------------------------------------------------------
 
 	getText(): string {
 		return this.state.lines.join("\n");
@@ -879,7 +1040,6 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			const id = Number(match[1]);
 			if (id <= targetId || !liveIds.has(id)) continue;
 
-			// Shift ids.
 			renumberShift += String(id - 1).length - String(id).length;
 		}
 
@@ -887,18 +1047,23 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			line.slice(0, markerStart) + line.slice(markerStart + markerLength);
 
 		this.pastes.delete(targetId);
-		const higherIds = [...this.pastes.keys()].filter((id) => id > targetId).sort((a, b) => a - b);
+		const higherIds = [...this.pastes.keys()]
+			.filter((id) => id > targetId)
+			.sort((a, b) => a - b);
 		for (const id of higherIds) {
 			this.pastes.set(id - 1, this.pastes.get(id)!);
 			this.pastes.delete(id);
 		}
 
 		this.state.lines = this.state.lines.map((current) =>
-			current.replace(PASTE_MARKER_REGEX, (fullMatch, idGroup, suffixGroup) => {
-				const id = Number(idGroup);
-				if (id <= targetId || !liveIds.has(id)) return fullMatch;
-				return `[paste #${id - 1}${suffixGroup ?? ""}]`;
-			}),
+			current.replace(
+				PASTE_MARKER_REGEX,
+				(fullMatch, idGroup, suffixGroup) => {
+					const id = Number(idGroup);
+					if (id <= targetId || !liveIds.has(id)) return fullMatch;
+					return `[paste #${id - 1}${suffixGroup ?? ""}]`;
+				},
+			),
 		);
 
 		this.pasteCounter = this.pastes.size;
@@ -926,7 +1091,10 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 		const visualLine = this.buildVisualLineMap(this.lastWidth)[visualIndex];
 		if (!visualLine) return undefined;
 		const line = this.state.lines[visualLine.logicalLine] ?? "";
-		const chunk = line.slice(visualLine.startCol, visualLine.startCol + visualLine.length);
+		const chunk = line.slice(
+			visualLine.startCol,
+			visualLine.startCol + visualLine.length,
+		);
 		return visibleWidth(chunk);
 	}
 
@@ -954,7 +1122,10 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 	}
 
 	private normalizeText(text: string): string {
-		return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\t/g, "    ");
+		return text
+			.replace(/\r\n/g, "\n")
+			.replace(/\r/g, "\n")
+			.replace(/\t/g, "    ");
 	}
 
 	private insertTextAtCursorInternal(text: string): void {
@@ -968,7 +1139,8 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 		const afterCursor = currentLine.slice(this.state.cursorCol);
 
 		if (insertedLines.length === 1) {
-			this.state.lines[this.state.cursorLine] = beforeCursor + normalized + afterCursor;
+			this.state.lines[this.state.cursorLine] =
+				beforeCursor + normalized + afterCursor;
 			this.setCursorCol(this.state.cursorCol + normalized.length);
 		} else {
 			this.state.lines = [
@@ -984,7 +1156,9 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			];
 
 			this.state.cursorLine += insertedLines.length - 1;
-			this.setCursorCol((insertedLines[insertedLines.length - 1] || "").length);
+			this.setCursorCol(
+				(insertedLines[insertedLines.length - 1] || "").length,
+			);
 		}
 
 		if (this.onChange) {
@@ -1044,12 +1218,15 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 
 		this.pushUndoSnapshot();
 
-		const decodedText = pastedText.replace(/\x1b\[(\d+);5u/g, (match, code) => {
-			const cp = Number(code);
-			if (cp >= 97 && cp <= 122) return String.fromCharCode(cp - 96);
-			if (cp >= 65 && cp <= 90) return String.fromCharCode(cp - 64);
-			return match;
-		});
+		const decodedText = pastedText.replace(
+			/\x1b\[(\d+);5u/g,
+			(match, code) => {
+				const cp = Number(code);
+				if (cp >= 97 && cp <= 122) return String.fromCharCode(cp - 96);
+				if (cp >= 65 && cp <= 90) return String.fromCharCode(cp - 64);
+				return match;
+			},
+		);
 
 		const cleanText = this.normalizeText(decodedText);
 
@@ -1058,7 +1235,6 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			.filter((char) => {
 				const code = char.charCodeAt(0);
 				if (char === "\n") return true;
-				// Drop controls
 				return code >= 32 && code !== 0x7f && (code < 0x80 || code > 0x9f);
 			})
 			.join("");
@@ -1066,7 +1242,9 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 		if (/^[/~.]/.test(filteredText)) {
 			const currentLine = this.state.lines[this.state.cursorLine] || "";
 			const charBeforeCursor =
-				this.state.cursorCol > 0 ? currentLine[this.state.cursorCol - 1] : "";
+				this.state.cursorCol > 0
+					? currentLine[this.state.cursorCol - 1]
+					: "";
 			if (charBeforeCursor && /\w/.test(charBeforeCursor)) {
 				filteredText = ` ${filteredText}`;
 			}
@@ -1075,13 +1253,16 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 		const pastedLines = filteredText.split("\n");
 
 		const totalChars = filteredText.length;
-		if (pastedLines.length > PASTE_LINE_LIMIT || totalChars > PASTE_CHAR_LIMIT) {
+		if (
+			pastedLines.length > PASTE_LINE_LIMIT ||
+			totalChars > PASTE_CHAR_LIMIT
+		) {
 			this.pasteCounter++;
 			const pasteId = this.pasteCounter;
 			this.pastes.set(pasteId, filteredText);
 
 			const marker =
-				pastedLines.length > 10
+				pastedLines.length > PASTE_LINE_LIMIT
 					? `[paste #${pasteId} +${pastedLines.length} lines]`
 					: `[paste #${pasteId} ${totalChars} chars]`;
 			this.insertTextAtCursorInternal(marker);
@@ -1122,16 +1303,22 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 		if (!matchesKey(data, "enter")) return false;
 		const submitKeys = kb.getKeys("tui.input.submit");
 		const hasShiftEnter =
-			submitKeys.includes("shift+enter") || submitKeys.includes("shift+return");
+			submitKeys.includes("shift+enter") ||
+			submitKeys.includes("shift+return");
 		if (!hasShiftEnter) return false;
 
 		const currentLine = this.state.lines[this.state.cursorLine] || "";
-		return this.state.cursorCol > 0 && currentLine[this.state.cursorCol - 1] === "\\";
+		return (
+			this.state.cursorCol > 0 &&
+			currentLine[this.state.cursorCol - 1] === "\\"
+		);
 	}
 
 	private submitValue(): void {
 		this.cancelAutocomplete();
-		const result = this.expandPasteMarkers(this.state.lines.join("\n")).trim();
+		const result = this.expandPasteMarkers(
+			this.state.lines.join("\n"),
+		).trim();
 
 		this.state = { lines: [""], cursorLine: 0, cursorCol: 0 };
 		this.pastes.clear();
@@ -1158,7 +1345,9 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			const graphemes = [...this.segment(beforeCursor, "grapheme")];
 			const lastGrapheme = graphemes[graphemes.length - 1];
 			const graphemeLength = lastGrapheme ? lastGrapheme.segment.length : 1;
-			const isPastedSegmented = PASTE_MARKER_SINGLE.exec(lastGrapheme.segment);
+			const isPastedSegmented = PASTE_MARKER_SINGLE.exec(
+				lastGrapheme.segment,
+			);
 
 			if (isPastedSegmented) {
 				const targetId = Number(isPastedSegmented[1]);
@@ -1181,7 +1370,8 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			const currentLine = this.state.lines[this.state.cursorLine] || "";
 			const previousLine = this.state.lines[this.state.cursorLine - 1] || "";
 
-			this.state.lines[this.state.cursorLine - 1] = previousLine + currentLine;
+			this.state.lines[this.state.cursorLine - 1] =
+				previousLine + currentLine;
 			this.state.lines.splice(this.state.cursorLine, 1);
 
 			this.state.cursorLine--;
@@ -1192,18 +1382,10 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			this.onChange(this.getText());
 		}
 
-		if (this.autocompleteState) {
-			this.updateAutocomplete();
-		} else {
-			const currentLine = this.state.lines[this.state.cursorLine] || "";
-			const textBeforeCursor = currentLine.slice(0, this.state.cursorCol);
-			if (this.isInSlashCommandContext(textBeforeCursor)) {
-				this.tryTriggerAutocomplete();
-			} else if (this.autocompleteTriggerPattern.test(textBeforeCursor)) {
-				this.tryTriggerAutocomplete();
-			}
-		}
+		this.refreshAutocompleteAfterEdit();
 	}
+
+	// cursor ---------------------------------------------------------------------
 
 	private setCursorCol(col: number): void {
 		this.state.cursorCol = col;
@@ -1213,7 +1395,11 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 	}
 
 	private moveToVisualLine(
-		visualLines: Array<{ logicalLine: number; startCol: number; length: number }>,
+		visualLines: Array<{
+			logicalLine: number;
+			startCol: number;
+			length: number;
+		}>,
 		currentVisualLine: number,
 		targetVisualLine: number,
 	): void {
@@ -1223,7 +1409,10 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 
 		const currentLine = this.state.lines[currentVL.logicalLine] || "";
 		let currentVisualCol: number;
-		if (this.snappedFromCursorCol !== null && this.snappedVisualCol !== null) {
+		if (
+			this.snappedFromCursorCol !== null &&
+			this.snappedVisualCol !== null
+		) {
 			currentVisualCol = this.snappedVisualCol;
 		} else {
 			currentVisualCol = visibleWidth(
@@ -1233,9 +1422,13 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 
 		const isLastSourceSegment =
 			currentVisualLine === visualLines.length - 1 ||
-			visualLines[currentVisualLine + 1]?.logicalLine !== currentVL.logicalLine;
+			visualLines[currentVisualLine + 1]?.logicalLine !==
+				currentVL.logicalLine;
 		const sourceSegmentWidth = visibleWidth(
-			currentLine.slice(currentVL.startCol, currentVL.startCol + currentVL.length),
+			currentLine.slice(
+				currentVL.startCol,
+				currentVL.startCol + currentVL.length,
+			),
 		);
 		const sourceMaxVisualCol = isLastSourceSegment
 			? sourceSegmentWidth
@@ -1243,7 +1436,8 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 
 		const isLastTargetSegment =
 			targetVisualLine === visualLines.length - 1 ||
-			visualLines[targetVisualLine + 1]?.logicalLine !== targetVL.logicalLine;
+			visualLines[targetVisualLine + 1]?.logicalLine !==
+				targetVL.logicalLine;
 		const logicalLine = this.state.lines[targetVL.logicalLine] || "";
 		const targetSegment = logicalLine.slice(
 			targetVL.startCol,
@@ -1325,7 +1519,8 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			return currentVisualCol;
 		}
 
-		const targetCantFitPreferred = targetMaxVisualCol < this.preferredVisualCol!;
+		const targetCantFitPreferred =
+			targetMaxVisualCol < this.preferredVisualCol!;
 		if (targetTooShort || targetCantFitPreferred) {
 			return targetMaxVisualCol;
 		}
@@ -1356,19 +1551,28 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			this.pushUndoSnapshot();
 
 			const deletedText = currentLine.slice(0, this.state.cursorCol);
-			this.killRing.push(deletedText, { prepend: true, accumulate: this.lastAction === "kill" });
+			this.killRing.push(deletedText, {
+				prepend: true,
+				accumulate: this.lastAction === "kill",
+			});
 			this.lastAction = "kill";
 
-			this.state.lines[this.state.cursorLine] = currentLine.slice(this.state.cursorCol);
+			this.state.lines[this.state.cursorLine] = currentLine.slice(
+				this.state.cursorCol,
+			);
 			this.setCursorCol(0);
 		} else if (this.state.cursorLine > 0) {
 			this.pushUndoSnapshot();
 
-			this.killRing.push("\n", { prepend: true, accumulate: this.lastAction === "kill" });
+			this.killRing.push("\n", {
+				prepend: true,
+				accumulate: this.lastAction === "kill",
+			});
 			this.lastAction = "kill";
 
 			const previousLine = this.state.lines[this.state.cursorLine - 1] || "";
-			this.state.lines[this.state.cursorLine - 1] = previousLine + currentLine;
+			this.state.lines[this.state.cursorLine - 1] =
+				previousLine + currentLine;
 			this.state.lines.splice(this.state.cursorLine, 1);
 			this.state.cursorLine--;
 			this.setCursorCol(previousLine.length);
@@ -1395,11 +1599,17 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			});
 			this.lastAction = "kill";
 
-			this.state.lines[this.state.cursorLine] = currentLine.slice(0, this.state.cursorCol);
+			this.state.lines[this.state.cursorLine] = currentLine.slice(
+				0,
+				this.state.cursorCol,
+			);
 		} else if (this.state.cursorLine < this.state.lines.length - 1) {
 			this.pushUndoSnapshot();
 
-			this.killRing.push("\n", { prepend: false, accumulate: this.lastAction === "kill" });
+			this.killRing.push("\n", {
+				prepend: false,
+				accumulate: this.lastAction === "kill",
+			});
 			this.lastAction = "kill";
 
 			const nextLine = this.state.lines[this.state.cursorLine + 1] || "";
@@ -1422,11 +1632,16 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			if (this.state.cursorLine > 0) {
 				this.pushUndoSnapshot();
 
-				this.killRing.push("\n", { prepend: true, accumulate: this.lastAction === "kill" });
+				this.killRing.push("\n", {
+					prepend: true,
+					accumulate: this.lastAction === "kill",
+				});
 				this.lastAction = "kill";
 
-				const previousLine = this.state.lines[this.state.cursorLine - 1] || "";
-				this.state.lines[this.state.cursorLine - 1] = previousLine + currentLine;
+				const previousLine =
+					this.state.lines[this.state.cursorLine - 1] || "";
+				this.state.lines[this.state.cursorLine - 1] =
+					previousLine + currentLine;
 				this.state.lines.splice(this.state.cursorLine, 1);
 				this.state.cursorLine--;
 				this.setCursorCol(previousLine.length);
@@ -1441,12 +1656,19 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			const deleteFrom = this.state.cursorCol;
 			this.setCursorCol(oldCursorCol);
 
-			const deletedText = currentLine.slice(deleteFrom, this.state.cursorCol);
-			this.killRing.push(deletedText, { prepend: true, accumulate: wasKill });
+			const deletedText = currentLine.slice(
+				deleteFrom,
+				this.state.cursorCol,
+			);
+			this.killRing.push(deletedText, {
+				prepend: true,
+				accumulate: wasKill,
+			});
 			this.lastAction = "kill";
 
 			this.state.lines[this.state.cursorLine] =
-				currentLine.slice(0, deleteFrom) + currentLine.slice(this.state.cursorCol);
+				currentLine.slice(0, deleteFrom) +
+				currentLine.slice(this.state.cursorCol);
 			this.setCursorCol(deleteFrom);
 		}
 
@@ -1465,7 +1687,10 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			if (this.state.cursorLine < this.state.lines.length - 1) {
 				this.pushUndoSnapshot();
 
-				this.killRing.push("\n", { prepend: false, accumulate: this.lastAction === "kill" });
+				this.killRing.push("\n", {
+					prepend: false,
+					accumulate: this.lastAction === "kill",
+				});
 				this.lastAction = "kill";
 
 				const nextLine = this.state.lines[this.state.cursorLine + 1] || "";
@@ -1483,11 +1708,15 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			this.setCursorCol(oldCursorCol);
 
 			const deletedText = currentLine.slice(this.state.cursorCol, deleteTo);
-			this.killRing.push(deletedText, { prepend: false, accumulate: wasKill });
+			this.killRing.push(deletedText, {
+				prepend: false,
+				accumulate: wasKill,
+			});
 			this.lastAction = "kill";
 
 			this.state.lines[this.state.cursorLine] =
-				currentLine.slice(0, this.state.cursorCol) + currentLine.slice(deleteTo);
+				currentLine.slice(0, this.state.cursorCol) +
+				currentLine.slice(deleteTo);
 		}
 
 		if (this.onChange) {
@@ -1508,7 +1737,9 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 
 			const graphemes = [...this.segment(afterCursor, "grapheme")];
 			const firstGrapheme = graphemes[0];
-			const graphemeLength = firstGrapheme ? firstGrapheme.segment.length : 1;
+			const graphemeLength = firstGrapheme
+				? firstGrapheme.segment.length
+				: 1;
 			const pastedSegment = firstGrapheme
 				? PASTE_MARKER_SINGLE.exec(firstGrapheme.segment)
 				: null;
@@ -1522,7 +1753,9 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 				);
 			} else {
 				const before = currentLine.slice(0, this.state.cursorCol);
-				const after = currentLine.slice(this.state.cursorCol + graphemeLength);
+				const after = currentLine.slice(
+					this.state.cursorCol + graphemeLength,
+				);
 				this.state.lines[this.state.cursorLine] = before + after;
 			}
 		} else if (this.state.cursorLine < this.state.lines.length - 1) {
@@ -1537,23 +1770,17 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			this.onChange(this.getText());
 		}
 
-		if (this.autocompleteState) {
-			this.updateAutocomplete();
-		} else {
-			const currentLine = this.state.lines[this.state.cursorLine] || "";
-			const textBeforeCursor = currentLine.slice(0, this.state.cursorCol);
-			if (this.isInSlashCommandContext(textBeforeCursor)) {
-				this.tryTriggerAutocomplete();
-			} else if (this.autocompleteTriggerPattern.test(textBeforeCursor)) {
-				this.tryTriggerAutocomplete();
-			}
-		}
+		this.refreshAutocompleteAfterEdit();
 	}
 
 	private buildVisualLineMap(
 		width: number,
 	): Array<{ logicalLine: number; startCol: number; length: number }> {
-		const visualLines: Array<{ logicalLine: number; startCol: number; length: number }> = [];
+		const visualLines: Array<{
+			logicalLine: number;
+			startCol: number;
+			length: number;
+		}> = [];
 
 		for (let i = 0; i < this.state.lines.length; i++) {
 			const line = this.state.lines[i] || "";
@@ -1561,9 +1788,15 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			if (line.length === 0) {
 				visualLines.push({ logicalLine: i, startCol: 0, length: 0 });
 			} else if (lineVisWidth <= width) {
-				visualLines.push({ logicalLine: i, startCol: 0, length: line.length });
+				visualLines.push({
+					logicalLine: i,
+					startCol: 0,
+					length: line.length,
+				});
 			} else {
-				const chunks = wordWrapLine(line, width, [...this.segment(line, "grapheme")]);
+				const chunks = wordWrapLine(line, width, [
+					...this.segment(line, "grapheme"),
+				]);
 				for (const chunk of chunks) {
 					visualLines.push({
 						logicalLine: i,
@@ -1578,7 +1811,11 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 	}
 
 	private findVisualLineAt(
-		visualLines: Array<{ logicalLine: number; startCol: number; length: number }>,
+		visualLines: Array<{
+			logicalLine: number;
+			startCol: number;
+			length: number;
+		}>,
 		line: number,
 		col: number,
 	): number {
@@ -1587,8 +1824,13 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			if (!vl || vl.logicalLine !== line) continue;
 			const offset = col - vl.startCol;
 			const isLastSegmentOfLine =
-				i === visualLines.length - 1 || visualLines[i + 1]?.logicalLine !== vl.logicalLine;
-			if (offset >= 0 && (offset < vl.length || (isLastSegmentOfLine && offset === vl.length))) {
+				i === visualLines.length - 1 ||
+				visualLines[i + 1]?.logicalLine !== vl.logicalLine;
+			if (
+				offset >= 0 &&
+				(offset < vl.length ||
+					(isLastSegmentOfLine && offset === vl.length))
+			) {
 				return i;
 			}
 		}
@@ -1596,9 +1838,17 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 	}
 
 	private findCurrentVisualLine(
-		visualLines: Array<{ logicalLine: number; startCol: number; length: number }>,
+		visualLines: Array<{
+			logicalLine: number;
+			startCol: number;
+			length: number;
+		}>,
 	): number {
-		return this.findVisualLineAt(visualLines, this.state.cursorLine, this.state.cursorCol);
+		return this.findVisualLineAt(
+			visualLines,
+			this.state.cursorLine,
+			this.state.cursorCol,
+		);
 	}
 
 	private moveCursor(deltaLine: number, deltaCol: number): void {
@@ -1610,7 +1860,11 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			const targetVisualLine = currentVisualLine + deltaLine;
 
 			if (targetVisualLine >= 0 && targetVisualLine < visualLines.length) {
-				this.moveToVisualLine(visualLines, currentVisualLine, targetVisualLine);
+				this.moveToVisualLine(
+					visualLines,
+					currentVisualLine,
+					targetVisualLine,
+				);
 			}
 		}
 
@@ -1623,7 +1877,8 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 					const graphemes = [...this.segment(afterCursor, "grapheme")];
 					const firstGrapheme = graphemes[0];
 					this.setCursorCol(
-						this.state.cursorCol + (firstGrapheme ? firstGrapheme.segment.length : 1),
+						this.state.cursorCol +
+							(firstGrapheme ? firstGrapheme.segment.length : 1),
 					);
 				} else if (this.state.cursorLine < this.state.lines.length - 1) {
 					this.state.cursorLine++;
@@ -1631,7 +1886,8 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 				} else {
 					const currentVL = visualLines[currentVisualLine];
 					if (currentVL) {
-						this.preferredVisualCol = this.state.cursorCol - currentVL.startCol;
+						this.preferredVisualCol =
+							this.state.cursorCol - currentVL.startCol;
 					}
 				}
 			} else {
@@ -1640,7 +1896,8 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 					const graphemes = [...this.segment(beforeCursor, "grapheme")];
 					const lastGrapheme = graphemes[graphemes.length - 1];
 					this.setCursorCol(
-						this.state.cursorCol - (lastGrapheme ? lastGrapheme.segment.length : 1),
+						this.state.cursorCol -
+							(lastGrapheme ? lastGrapheme.segment.length : 1),
 					);
 				} else if (this.state.cursorLine > 0) {
 					this.state.cursorLine--;
@@ -1664,7 +1921,10 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 		const currentVisualLine = this.findCurrentVisualLine(visualLines);
 		const targetVisualLine = Math.max(
 			0,
-			Math.min(visualLines.length - 1, currentVisualLine + direction * pageSize),
+			Math.min(
+				visualLines.length - 1,
+				currentVisualLine + direction * pageSize,
+			),
 		);
 
 		this.moveToVisualLine(visualLines, currentVisualLine, targetVisualLine);
@@ -1735,11 +1995,19 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			this.state.lines[this.state.cursorLine] = before + (lines[0] || "");
 
 			for (let i = 1; i < lines.length - 1; i++) {
-				this.state.lines.splice(this.state.cursorLine + i, 0, lines[i] || "");
+				this.state.lines.splice(
+					this.state.cursorLine + i,
+					0,
+					lines[i] || "",
+				);
 			}
 
 			const lastLineIndex = this.state.cursorLine + lines.length - 1;
-			this.state.lines.splice(lastLineIndex, 0, (lines[lines.length - 1] || "") + after);
+			this.state.lines.splice(
+				lastLineIndex,
+				0,
+				(lines[lines.length - 1] || "") + after,
+			);
 
 			this.state.cursorLine = lastLineIndex;
 			this.setCursorCol((lines[lines.length - 1] || "").length);
@@ -1765,15 +2033,24 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 			this.setCursorCol(this.state.cursorCol - deleteLen);
 		} else {
 			const startLine = this.state.cursorLine - (yankLines.length - 1);
-			const startCol = (this.state.lines[startLine] || "").length - (yankLines[0] || "").length;
+			const startCol =
+				(this.state.lines[startLine] || "").length -
+				(yankLines[0] || "").length;
 
-			const afterCursor = (this.state.lines[this.state.cursorLine] || "").slice(
-				this.state.cursorCol,
+			const afterCursor = (
+				this.state.lines[this.state.cursorLine] || ""
+			).slice(this.state.cursorCol);
+
+			const beforeYank = (this.state.lines[startLine] || "").slice(
+				0,
+				startCol,
 			);
 
-			const beforeYank = (this.state.lines[startLine] || "").slice(0, startCol);
-
-			this.state.lines.splice(startLine, yankLines.length, beforeYank + afterCursor);
+			this.state.lines.splice(
+				startLine,
+				yankLines.length,
+				beforeYank + afterCursor,
+			);
 
 			this.state.cursorLine = startLine;
 			this.setCursorCol(startCol);
@@ -1817,7 +2094,11 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 		const end = isForward ? lines.length : -1;
 		const step = isForward ? 1 : -1;
 
-		for (let lineIdx = this.state.cursorLine; lineIdx !== end; lineIdx += step) {
+		for (
+			let lineIdx = this.state.cursorLine;
+			lineIdx !== end;
+			lineIdx += step
+		) {
 			const line = lines[lineIdx] || "";
 			const isCurrentLine = lineIdx === this.state.cursorLine;
 
@@ -1870,15 +2151,36 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 		return beforeCursor.trim() === "" || beforeCursor.trim() === "/";
 	}
 
+	// autocomplete refresh
+	private refreshAutocompleteAfterEdit(): void {
+		if (this.autocompleteState) {
+			this.updateAutocomplete();
+			return;
+		}
+
+		const currentLine = this.state.lines[this.state.cursorLine] || "";
+		const textBeforeCursor = currentLine.slice(0, this.state.cursorCol);
+		if (this.isInSlashCommandContext(textBeforeCursor)) {
+			this.tryTriggerAutocomplete();
+		} else if (this.autocompleteTriggerPattern.test(textBeforeCursor)) {
+			this.tryTriggerAutocomplete();
+		}
+	}
+
 	private isInSlashCommandContext(textBeforeCursor: string): boolean {
-		return this.isSlashMenuAllowed() && textBeforeCursor.trimStart().startsWith("/");
+		return (
+			this.isSlashMenuAllowed() &&
+			textBeforeCursor.trimStart().startsWith("/")
+		);
 	}
 
 	private createAutocompleteList(
 		prefix: string,
 		items: Array<{ value: string; label: string; description?: string }>,
 	): SelectList {
-		const layout = prefix.startsWith("/") ? SLASH_COMMAND_SELECT_LIST_LAYOUT : undefined;
+		const layout = prefix.startsWith("/")
+			? SLASH_COMMAND_SELECT_LIST_LAYOUT
+			: undefined;
 		const list = new SelectList(
 			items,
 			this.autocompleteMaxVisible,
@@ -1887,15 +2189,20 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 		);
 		list.onSelect = (selected) => {
 			if (!this.autocompleteProvider) return;
-			const applied = this.applyCompletionItem(selected, this.autocompletePrefix);
+			const applied = this.applyCompletionItem(
+				selected,
+				this.autocompletePrefix,
+			);
 			this.cancelAutocomplete();
 			if (applied) this.onChange?.(this.getText());
 		};
 		return list;
 	}
 
-	// Safe complete
-	private applyCompletionItem(item: AutocompleteItem, prefix: string): boolean {
+	private applyCompletionItem(
+		item: AutocompleteItem,
+		prefix: string,
+	): boolean {
 		let result: ReturnType<AutocompleteProvider["applyCompletion"]>;
 		try {
 			if (!this.autocompleteProvider) return false;
@@ -1907,6 +2214,7 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 				prefix,
 			);
 		} catch {
+			// best effort
 			return false;
 		}
 		this.pushUndoSnapshot();
@@ -1916,6 +2224,10 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 		this.setCursorCol(result.cursorCol);
 		return true;
 	}
+
+	// ----------------------------------------------------------------------------
+	// AUTOCOMPLETE
+	// ----------------------------------------------------------------------------
 
 	private tryTriggerAutocomplete(explicitTab: boolean = false): void {
 		this.requestAutocomplete({ force: false, explicitTab });
@@ -1927,7 +2239,10 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 		const currentLine = this.state.lines[this.state.cursorLine] || "";
 		const beforeCursor = currentLine.slice(0, this.state.cursorCol);
 
-		if (this.isInSlashCommandContext(beforeCursor) && !beforeCursor.trimStart().includes(" ")) {
+		if (
+			this.isInSlashCommandContext(beforeCursor) &&
+			!beforeCursor.trimStart().includes(" ")
+		) {
 			this.handleSlashCommandCompletion();
 		} else {
 			this.forceFileAutocomplete(true);
@@ -1942,7 +2257,10 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 		this.requestAutocomplete({ force: true, explicitTab });
 	}
 
-	private requestAutocomplete(options: { force: boolean; explicitTab: boolean }): void {
+	private requestAutocomplete(options: {
+		force: boolean;
+		explicitTab: boolean;
+	}): void {
 		if (!this.autocompleteProvider) return;
 
 		if (options.force) {
@@ -1979,8 +2297,14 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 	): Promise<void> {
 		const previousTask = this.autocompleteRequestTask;
 		this.autocompleteRequestTask = (async () => {
-			await waitForAutocompleteChain(previousTask, AUTOCOMPLETE_CHAIN_TIMEOUT_MS);
-			if (startToken !== this.autocompleteStartToken || !this.autocompleteProvider) {
+			await waitForAutocompleteChain(
+				previousTask,
+				AUTOCOMPLETE_CHAIN_TIMEOUT_MS,
+			);
+			if (
+				startToken !== this.autocompleteStartToken ||
+				!this.autocompleteProvider
+			) {
 				return;
 			}
 
@@ -2001,7 +2325,7 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 					options,
 				);
 			} catch {
-				// Safe hook
+				// best effort
 				if (requestId === this.autocompleteRequestId) {
 					this.cancelAutocomplete();
 					this.tui.requestRender();
@@ -2018,10 +2342,17 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 		this.autocompleteDebouncePattern = buildDebouncePattern(next);
 	}
 
-	private getAutocompleteDebounceMs(options: { force: boolean; explicitTab: boolean }): number {
+	private getAutocompleteDebounceMs(options: {
+		force: boolean;
+		explicitTab: boolean;
+	}): number {
 		const currentLine = this.state.lines[this.state.cursorLine] || "";
 		const textBeforeCursor = currentLine.slice(0, this.state.cursorCol);
-		return resolveDebounceMs(this.autocompleteDebouncePattern, options, textBeforeCursor);
+		return resolveDebounceMs(
+			this.autocompleteDebouncePattern,
+			options,
+			textBeforeCursor,
+		);
 	}
 
 	private async runAutocompleteRequest(
@@ -2055,21 +2386,34 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 
 		this.autocompleteAbort = undefined;
 
-		if (!suggestions || !Array.isArray(suggestions.items) || suggestions.items.length === 0) {
+		if (
+			!suggestions ||
+			!Array.isArray(suggestions.items) ||
+			suggestions.items.length === 0
+		) {
 			this.cancelAutocomplete();
 			this.tui.requestRender();
 			return;
 		}
 
-		if (options.force && options.explicitTab && suggestions.items.length === 1) {
-			if (this.applyCompletionItem(suggestions.items[0]!, suggestions.prefix)) {
+		if (
+			options.force &&
+			options.explicitTab &&
+			suggestions.items.length === 1
+		) {
+			if (
+				this.applyCompletionItem(suggestions.items[0]!, suggestions.prefix)
+			) {
 				if (this.onChange) this.onChange(this.getText());
 			}
 			this.tui.requestRender();
 			return;
 		}
 
-		this.applyAutocompleteSuggestions(suggestions, options.force ? "force" : "regular");
+		this.applyAutocompleteSuggestions(
+			suggestions,
+			options.force ? "force" : "regular",
+		);
 		this.tui.requestRender();
 	}
 
@@ -2094,9 +2438,15 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 		state: "regular" | "force",
 	): void {
 		this.autocompletePrefix = suggestions.prefix;
-		this.autocompleteList = this.createAutocompleteList(suggestions.prefix, suggestions.items);
+		this.autocompleteList = this.createAutocompleteList(
+			suggestions.prefix,
+			suggestions.items,
+		);
 
-		const bestMatchIndex = findBestMatchIndex(suggestions.items, suggestions.prefix);
+		const bestMatchIndex = findBestMatchIndex(
+			suggestions.items,
+			suggestions.prefix,
+		);
 		if (bestMatchIndex >= 0) {
 			this.autocompleteList.setSelectedIndex(bestMatchIndex);
 		}
@@ -2131,6 +2481,9 @@ export class Editor implements Component, Focusable, TuiTextSelectionTarget {
 
 	private updateAutocomplete(): void {
 		if (!this.autocompleteState || !this.autocompleteProvider) return;
-		this.requestAutocomplete({ force: this.autocompleteState === "force", explicitTab: false });
+		this.requestAutocomplete({
+			force: this.autocompleteState === "force",
+			explicitTab: false,
+		});
 	}
 }

@@ -1,16 +1,28 @@
+// LOADER ----------------------------------------------------------------------
+
+import { detectGlyphSetName } from "../glyphs.ts";
 import type { TUI } from "../screen.ts";
 import { Text } from "./text.ts";
 
-const DEFAULT_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const BRAILLE_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+const ASCII_FRAMES = ["|", "/", "-", "\\"];
+
+const DEFAULT_FRAMES =
+	detectGlyphSetName() === "ascii" ? ASCII_FRAMES : BRAILLE_FRAMES;
 
 const DEFAULT_INTERVAL_MS = 80;
 
 const DEFAULT_MESSAGE = "Loading...";
 
+// indicator options
+
 export interface LoaderIndicatorOptions {
 	frames?: string[];
 	intervalMs?: number;
 }
+
+// COMPONENT -------------------------------------------------------------------
 
 export class Loader extends Text {
 	private frames = [...DEFAULT_FRAMES];
@@ -60,7 +72,10 @@ export class Loader extends Text {
 		this.frames = [...(indicator?.frames ?? DEFAULT_FRAMES)];
 
 		const interval = indicator?.intervalMs;
-		this.intervalMs = interval !== undefined && interval > 0 ? interval : DEFAULT_INTERVAL_MS;
+		this.intervalMs =
+			interval !== undefined && interval > 0
+				? interval
+				: DEFAULT_INTERVAL_MS;
 
 		this.currentFrame = 0;
 		this.start();

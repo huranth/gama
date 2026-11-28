@@ -1,3 +1,5 @@
+// IMAGE -----------------------------------------------------------------------
+
 import type { Component } from "../screen.ts";
 import {
 	allocateImageId,
@@ -11,15 +13,28 @@ import {
 } from "../terminal-image.ts";
 import { truncateToWidth } from "../utils.ts";
 
+// STATE -----------------------------------------------------------------------
+
 let imageTranscoder: ImageTranscoder | undefined;
+
+// CONSTANTS -------------------------------------------------------------------
 
 const pngCache = new Map<string, string | null>();
 
-export type ImageTranscoder = (base64Data: string, mimeType: string) => string | null;
+// image transcoder
+
+export type ImageTranscoder = (
+	base64Data: string,
+	mimeType: string,
+) => string | null;
+
+// image theme
 
 export interface ImageTheme {
 	fallbackColor: (str: string) => string;
 }
+
+// image options
 
 export interface ImageOptions {
 	maxWidthCells?: number;
@@ -28,7 +43,11 @@ export interface ImageOptions {
 	imageId?: number;
 }
 
-export function setImageTranscoder(transcoder: ImageTranscoder | undefined): void {
+// API -------------------------------------------------------------------------
+
+export function setImageTranscoder(
+	transcoder: ImageTranscoder | undefined,
+): void {
 	imageTranscoder = transcoder;
 	pngCache.clear();
 }
@@ -39,11 +58,14 @@ const DEFAULT_WIDTH_PX = 800;
 
 const DEFAULT_HEIGHT_PX = 600;
 
+// to png
+
 function toPng(base64Data: string, mimeType: string): string | null {
 	if (!imageTranscoder) return null;
 
 	const cached = pngCache.get(base64Data);
-	const png = cached === undefined ? imageTranscoder(base64Data, mimeType) : cached;
+	const png =
+		cached === undefined ? imageTranscoder(base64Data, mimeType) : cached;
 
 	pngCache.delete(base64Data);
 	pngCache.set(base64Data, png);
@@ -54,6 +76,8 @@ function toPng(base64Data: string, mimeType: string): string | null {
 
 	return png;
 }
+
+// COMPONENT -------------------------------------------------------------------
 
 export class Image implements Component {
 	private base64Data: string;
@@ -100,11 +124,16 @@ export class Image implements Component {
 			return this.cachedLines;
 		}
 
-		const maxWidth = Math.max(1, Math.min(width - 2, this.options.maxWidthCells ?? 60));
+		const maxWidth = Math.max(
+			1,
+			Math.min(width - 2, this.options.maxWidthCells ?? 60),
+		);
 		const cellDimensions = getCellDimensions();
 		const defaultMaxHeight = Math.max(
 			1,
-			Math.ceil((maxWidth * cellDimensions.widthPx) / cellDimensions.heightPx),
+			Math.ceil(
+				(maxWidth * cellDimensions.widthPx) / cellDimensions.heightPx,
+			),
 		);
 		const maxHeight = this.options.maxHeightCells ?? defaultMaxHeight;
 
@@ -136,8 +165,14 @@ export class Image implements Component {
 			});
 
 			if (!result) {
-				const fallback = imageFallback(this.mimeType, this.dimensions, this.options.filename);
-				lines = [truncateToWidth(this.theme.fallbackColor(fallback), width)];
+				const fallback = imageFallback(
+					this.mimeType,
+					this.dimensions,
+					this.options.filename,
+				);
+				lines = [
+					truncateToWidth(this.theme.fallbackColor(fallback), width),
+				];
 			} else if (caps.images === "kitty") {
 				if (result.imageId) {
 					this.imageId = result.imageId;
@@ -160,7 +195,11 @@ export class Image implements Component {
 				lines.push(moveUp + result.sequence);
 			}
 		} else {
-			const fallback = imageFallback(this.mimeType, this.dimensions, this.options.filename);
+			const fallback = imageFallback(
+				this.mimeType,
+				this.dimensions,
+				this.options.filename,
+			);
 			lines = [truncateToWidth(this.theme.fallbackColor(fallback), width)];
 		}
 

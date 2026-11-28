@@ -1,10 +1,17 @@
+// BOX -------------------------------------------------------------------------
+
 import {
 	type Component,
 	dispatchMouseEvent,
+	removeFrom,
 	type TuiMouseDispatchResult,
 	type TuiMouseEvent,
 } from "../screen.ts";
 import { closeBeforePadding, visibleWidth } from "../utils.ts";
+
+export { removeFrom };
+
+// TYPES -----------------------------------------------------------------------
 
 type RenderCache = {
 	childLines: string[];
@@ -12,6 +19,10 @@ type RenderCache = {
 	bgSample: string | undefined;
 	lines: string[];
 };
+
+// BOX -------------------------------------------------------------------------
+
+// box
 
 export class Box implements Component {
 	children: Component[] = [];
@@ -37,9 +48,7 @@ export class Box implements Component {
 	}
 
 	removeChild(component: Component): void {
-		const index = this.children.indexOf(component);
-		if (index === -1) return;
-		this.children.splice(index, 1);
+		if (!removeFrom(this.children, component)) return;
 		this.invalidateCache();
 	}
 
@@ -86,6 +95,8 @@ export class Box implements Component {
 		return undefined;
 	}
 
+	// render ---------------------------------------------------------------------
+
 	render(width: number): string[] {
 		if (this.children.length === 0) {
 			this.mouseLayout = undefined;
@@ -121,7 +132,11 @@ export class Box implements Component {
 		return result;
 	}
 
-	private getMouseChildren(contentWidth: number): Array<{ component: Component; height: number }> {
+	// helpers --------------------------------------------------------------------
+
+	private getMouseChildren(
+		contentWidth: number,
+	): Array<{ component: Component; height: number }> {
 		if (this.mouseLayout?.width === contentWidth) {
 			return this.mouseLayout.children;
 		}
@@ -149,16 +164,24 @@ export class Box implements Component {
 	}
 
 	private emptyLines(width: number): string[] {
-		return Array.from({ length: this.paddingY }, () => this.applyBg("", width));
+		return Array.from({ length: this.paddingY }, () =>
+			this.applyBg("", width),
+		);
 	}
 
-	private matchCache(width: number, childLines: string[], bgSample: string | undefined): boolean {
+	private matchCache(
+		width: number,
+		childLines: string[],
+		bgSample: string | undefined,
+	): boolean {
 		const cache = this.cache;
 		const sameWidth = cache?.width === width;
 		const sameBg = cache?.bgSample === bgSample;
 		if (!cache || !sameWidth || !sameBg) return false;
 		if (cache.childLines.length !== childLines.length) return false;
-		return cache.childLines.every((line, index) => line === childLines[index]);
+		return cache.childLines.every(
+			(line, index) => line === childLines[index],
+		);
 	}
 
 	private invalidateCache(): void {
@@ -169,13 +192,17 @@ export class Box implements Component {
 	private applyBg(line: string, width: number): string {
 		const padNeeded = Math.max(0, width - visibleWidth(line));
 		const padded =
-			padNeeded > 0 ? `${line}${closeBeforePadding(line)} ${" ".repeat(padNeeded - 1)}` : line;
+			padNeeded > 0
+				? `${line}${closeBeforePadding(line)} ${" ".repeat(padNeeded - 1)}`
+				: line;
 		const bgFn = this.bgFn;
 		if (!bgFn) return padded;
 
 		return padded
 			.split(/(\x1b\[0m)/)
-			.map((part) => (part === "\x1b[0m" || part.length === 0 ? part : bgFn(part)))
+			.map((part) =>
+				part === "\x1b[0m" || part.length === 0 ? part : bgFn(part),
+			)
 			.join("");
 	}
 }

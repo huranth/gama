@@ -1,6 +1,10 @@
+// ALT SCREEN ------------------------------------------------------------------
+
 import { styleTextWithAnsi } from "../colors.ts";
 import type { Component } from "../screen.ts";
 import { truncateToWidth } from "../utils.ts";
+
+// flash entry
 
 interface FlashEntry {
 	id: number;
@@ -9,6 +13,8 @@ interface FlashEntry {
 }
 
 const DEFAULT_DURATION_MS = 1000;
+
+// flash container
 
 export class AltScreenFlashContainer implements Component {
 	private readonly entries: FlashEntry[] = [];
@@ -21,7 +27,10 @@ export class AltScreenFlashContainer implements Component {
 
 	flash(message: string, durationMs = DEFAULT_DURATION_MS): void {
 		const id = this.nextId++;
-		const timer = setTimeout(() => this.removeEntry(id), Math.max(0, durationMs));
+		const timer = setTimeout(
+			() => this.removeEntry(id),
+			Math.max(0, durationMs),
+		);
 		timer.unref();
 		this.entries.push({ id, message, timer });
 		this.requestRender();
@@ -48,7 +57,9 @@ export class AltScreenFlashContainer implements Component {
 	render(width: number): string[] {
 		return this.entries.map((entry) => {
 			const message = truncateToWidth(` ${entry.message} `, width, "");
-			return styleTextWithAnsi(message, undefined, undefined, { inverse: true });
+			return styleTextWithAnsi(message, undefined, undefined, {
+				inverse: true,
+			});
 		});
 	}
 }
