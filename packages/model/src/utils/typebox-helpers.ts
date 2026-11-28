@@ -1,4 +1,8 @@
+// TYPEBOX HELPERS -------------------------------------------------------------
+
 import { type TUnsafe, Type } from "typebox";
+
+// string enum
 
 export function StringEnum<T extends readonly string[]>(
 	values: T,
@@ -6,7 +10,7 @@ export function StringEnum<T extends readonly string[]>(
 ): TUnsafe<T[number]> {
 	return Type.Unsafe<T[number]>({
 		type: "string",
-		enum: values as any,
+		enum: [...values],
 		...(options?.description && { description: options.description }),
 		...(options?.default === undefined ? {} : { default: options.default }),
 	});

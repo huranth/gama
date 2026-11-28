@@ -1,5 +1,9 @@
+// NODE HTTP -------------------------------------------------------------------
+
 import type { ProviderEnv } from "../types.ts";
 import { getProviderEnvValue } from "./provider-env.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const DEFAULT_PROXY_PORTS: Record<string, number> = {
 	ftp: 21,
@@ -10,11 +14,17 @@ const DEFAULT_PROXY_PORTS: Record<string, number> = {
 	wss: 443,
 };
 
+// RESOLVE ---------------------------------------------------------------------
+
 export const UNSUPPORTED_PROXY_PROTOCOL_MESSAGE = "Unsupported proxy protocol";
+
+// HELPERS ---------------------------------------------------------------------
 
 function stripBrackets(host: string): string {
 	return host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
 }
+
+// INTERNAL --------------------------------------------------------------------
 
 function parseProxyTargetUrl(targetUrl: string | URL): URL | undefined {
 	if (targetUrl instanceof URL) {
@@ -24,9 +34,12 @@ function parseProxyTargetUrl(targetUrl: string | URL): URL | undefined {
 	try {
 		return new URL(targetUrl);
 	} catch {
+		// bad url
 		return undefined;
 	}
 }
+
+// proxy env
 
 function getProxyEnv(key: string, env?: ProviderEnv): string {
 	const lowercaseKey = key.toLowerCase();
@@ -39,6 +52,8 @@ function getProxyEnv(key: string, env?: ProviderEnv): string {
 		""
 	);
 }
+
+// API -------------------------------------------------------------------------
 
 export function resolveHttpProxyUrlForTarget(
 	targetUrl: string | URL,
@@ -58,11 +73,15 @@ export function resolveHttpProxyUrlForTarget(
 	}
 
 	if (proxyUrl.protocol !== "http:" && proxyUrl.protocol !== "https:") {
-		throw new Error(`${UNSUPPORTED_PROXY_PROTOCOL_MESSAGE}: ${proxyUrl.protocol}`);
+		throw new Error(
+			`${UNSUPPORTED_PROXY_PROTOCOL_MESSAGE}: ${proxyUrl.protocol}`,
+		);
 	}
 
 	return proxyUrl;
 }
+
+// PARSE -----------------------------------------------------------------------
 
 function getProxyForUrl(targetUrl: string | URL, env?: ProviderEnv): string {
 	const parsedUrl = parseProxyTargetUrl(targetUrl);
@@ -71,7 +90,8 @@ function getProxyForUrl(targetUrl: string | URL, env?: ProviderEnv): string {
 	}
 
 	const protocol = parsedUrl.protocol.split(":", 1)[0]!;
-	const rawHostname = parsedUrl.hostname || parsedUrl.host.replace(/:\d*$/, "");
+	const rawHostname =
+		parsedUrl.hostname || parsedUrl.host.replace(/:\d*$/, "");
 	const hostname = stripBrackets(rawHostname);
 	const requestedPort = Number.parseInt(parsedUrl.port, 10);
 	const port = requestedPort || DEFAULT_PROXY_PORTS[protocol] || 0;
@@ -80,14 +100,19 @@ function getProxyForUrl(targetUrl: string | URL, env?: ProviderEnv): string {
 		return "";
 	}
 
-	let proxy = getProxyEnv(`${protocol}_proxy`, env) || getProxyEnv("all_proxy", env);
+	let proxy =
+		getProxyEnv(`${protocol}_proxy`, env) || getProxyEnv("all_proxy", env);
 	if (proxy && !proxy.includes("://")) {
 		proxy = `${protocol}://${proxy}`;
 	}
 	return proxy;
 }
 
-function parseNoProxyEntry(entry: string): { host: string; port: number } | undefined {
+// proxy entry
+
+function parseNoProxyEntry(
+	entry: string,
+): { host: string; port: number } | undefined {
 	const trimmed = entry.trim().toLowerCase();
 	if (!trimmed) return undefined;
 
@@ -124,7 +149,13 @@ function parseNoProxyEntry(entry: string): { host: string; port: number } | unde
 	return { host: trimmed, port: 0 };
 }
 
-function shouldProxyHostname(hostname: string, port: number, env?: ProviderEnv): boolean {
+// GUARDS ----------------------------------------------------------------------
+
+function shouldProxyHostname(
+	hostname: string,
+	port: number,
+	env?: ProviderEnv,
+): boolean {
 	const noProxy = getProxyEnv("no_proxy", env).toLowerCase();
 	if (!noProxy) {
 		return true;

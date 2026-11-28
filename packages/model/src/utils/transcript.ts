@@ -1,3 +1,5 @@
+// TRANSCRIPT ------------------------------------------------------------------
+
 import type {
 	Context,
 	Message,
@@ -6,52 +8,89 @@ import type {
 	ToolReference,
 	TranscriptContext,
 } from "../types.ts";
-import { contentText, getSystemMessageText, renderSystemMessageUpdate } from "./text.ts";
+import {
+	contentText,
+	getSystemMessageText,
+	renderSystemMessageUpdate,
+} from "./text.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 export type { TranscriptContext } from "../types.ts";
 
+// CONTEXT ---------------------------------------------------------------------
+
 export type TranscriptMessages = readonly { role: string }[];
+
+// TOOLS -----------------------------------------------------------------------
 
 export interface ToolStateChanges {
 	toolsAdded: Tool[];
 	toolsRemoved: ToolReference[];
 }
 
+// transcript tools
+
 export interface TranscriptTools {
 	requestTools: Tool[];
 	anchorsAdditions: boolean;
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 export function normalizeContext(context: Context): TranscriptContext {
-	const initialMessage = createInitialSystemMessage(context.systemPrompt, context.tools);
-	const messages = initialMessage ? [initialMessage, ...context.messages] : context.messages;
+	const initialMessage = createInitialSystemMessage(
+		context.systemPrompt,
+		context.tools,
+	);
+	const messages = initialMessage
+		? [initialMessage, ...context.messages]
+		: context.messages;
 	return { messages } as TranscriptContext;
 }
+
+// guard
 
 function isSystemMessage(message: { role: string }): message is SystemMessage {
 	return message.role === "system";
 }
 
+// strip initial
+
 export function withoutInitialSystemMessage(messages: Message[]): Message[] {
 	return getInitialSystemMessage(messages) ? messages.slice(1) : messages;
 }
+
+// SYSTEM ----------------------------------------------------------------------
 
 export function getCurrentSystemPrompt(messages: TranscriptMessages): string {
 	const message = getCurrentSystemMessage(messages);
 	return message ? getSystemMessageText(message) : "";
 }
 
-export function collapseSystemMessages(context: TranscriptContext): TranscriptContext {
+// system messages
+
+export function collapseSystemMessages(
+	context: TranscriptContext,
+): TranscriptContext {
 	const head = getCurrentSystemMessage(context.messages);
-	const messages = context.messages.filter((message) => message.role !== "system");
-	return { messages: head ? [head, ...messages] : messages } as TranscriptContext;
+	const messages = context.messages.filter(
+		(message) => message.role !== "system",
+	);
+	return {
+		messages: head ? [head, ...messages] : messages,
+	} as TranscriptContext;
 }
 
-export function appendSystemUpdatesAsUser(context: TranscriptContext): TranscriptContext {
-	const [first, ...rest] = context.messages;
-	if (!first || !isSystemMessage(first)) return collapseSystemMessages(context);
+// as user
 
-	// Rewrite head.
+export function appendSystemUpdatesAsUser(
+	context: TranscriptContext,
+): TranscriptContext {
+	const [first, ...rest] = context.messages;
+	if (!first || !isSystemMessage(first))
+		return collapseSystemMessages(context);
+
 	if (
 		rest.some(
 			(message) =>
@@ -83,32 +122,51 @@ export function appendSystemUpdatesAsUser(context: TranscriptContext): Transcrip
 	return { messages } as TranscriptContext;
 }
 
+// API -------------------------------------------------------------------------
+
 export function resolveTranscript(
 	context: TranscriptContext,
 	supportsMidConvoSystemMessages: boolean | undefined,
 ): TranscriptContext {
-	return supportsMidConvoSystemMessages ? context : appendSystemUpdatesAsUser(context);
+	return supportsMidConvoSystemMessages
+		? context
+		: appendSystemUpdatesAsUser(context);
 }
+
+// TOOL DECLARATION ------------------------------------------------------------
 
 export function toToolDeclaration(tool: Tool): Tool {
 	return {
 		name: tool.name,
 		description: tool.description,
-		parameters: JSON.parse(JSON.stringify(tool.parameters)) as Tool["parameters"],
+		parameters: JSON.parse(
+			JSON.stringify(tool.parameters),
+		) as Tool["parameters"],
 		...(tool.constrainedSampling === undefined
 			? {}
 			: { constrainedSampling: tool.constrainedSampling }),
 	};
 }
 
+// declarations equal
+
 export function declarationsEqual(left: Tool, right: Tool): boolean {
-	return JSON.stringify(toToolDeclaration(left)) === JSON.stringify(toToolDeclaration(right));
+	return (
+		JSON.stringify(toToolDeclaration(left)) ===
+		JSON.stringify(toToolDeclaration(right))
+	);
 }
 
-export function getInitialSystemMessage(messages: TranscriptMessages): SystemMessage | undefined {
+// GUARDS ----------------------------------------------------------------------
+
+export function getInitialSystemMessage(
+	messages: TranscriptMessages,
+): SystemMessage | undefined {
 	const first = messages[0];
 	return first && isSystemMessage(first) ? first : undefined;
 }
+
+// state changes
 
 export function getToolStateChanges(
 	previous: readonly Tool[],
@@ -121,7 +179,10 @@ export function getToolStateChanges(
 
 	for (const tool of current) {
 		const previousTool = previousTools.get(tool.name);
-		if (previousTool === undefined || !declarationsEqual(previousTool, tool)) {
+		if (
+			previousTool === undefined ||
+			!declarationsEqual(previousTool, tool)
+		) {
 			toolsAdded.push(toToolDeclaration(tool));
 		}
 	}
@@ -136,11 +197,14 @@ export function getToolStateChanges(
 	return { toolsAdded, toolsRemoved };
 }
 
+// transcript tools
+
 export function resolveTranscriptTools(
 	messages: TranscriptMessages,
 	supportsToolAdditions: boolean,
 ): TranscriptTools {
-	const anchorsAdditions = supportsToolAdditions && !hasNonAdditiveToolChanges(messages);
+	const anchorsAdditions =
+		supportsToolAdditions && !hasNonAdditiveToolChanges(messages);
 	return {
 		requestTools: anchorsAdditions
 			? (getInitialSystemMessage(messages)?.toolsAdded ?? [])
@@ -149,11 +213,14 @@ export function resolveTranscriptTools(
 	};
 }
 
+// create initial
+
 export function createInitialSystemMessage(
 	systemPrompt: string | undefined,
 	tools: Tool[] | undefined,
 ): SystemMessage | undefined {
-	const hasSystemPrompt = systemPrompt !== undefined && systemPrompt.length > 0;
+	const hasSystemPrompt =
+		systemPrompt !== undefined && systemPrompt.length > 0;
 	const hasTools = tools !== undefined && tools.length > 0;
 	if (!hasSystemPrompt && !hasTools) return undefined;
 	return {
@@ -163,6 +230,8 @@ export function createInitialSystemMessage(
 		timestamp: 0,
 	};
 }
+
+// declared tools
 
 export function getDeclaredTools(messages: TranscriptMessages): Tool[] {
 	const definitions = new Map<string, Tool>();
@@ -175,20 +244,27 @@ export function getDeclaredTools(messages: TranscriptMessages): Tool[] {
 	return [...definitions.values()];
 }
 
+// tool redefinitions
+
 export function hasToolRedefinitions(messages: TranscriptMessages): boolean {
 	const declared = new Map<string, Tool>();
 	for (const message of messages) {
 		if (!isSystemMessage(message)) continue;
 		for (const tool of message.toolsAdded ?? []) {
 			const previous = declared.get(tool.name);
-			if (previous !== undefined && !declarationsEqual(previous, tool)) return true;
+			if (previous !== undefined && !declarationsEqual(previous, tool))
+				return true;
 			declared.set(tool.name, tool);
 		}
 	}
 	return false;
 }
 
-export function hasNonAdditiveToolChanges(messages: TranscriptMessages): boolean {
+// tool changes
+
+export function hasNonAdditiveToolChanges(
+	messages: TranscriptMessages,
+): boolean {
 	const declared = new Set<string>();
 	for (const message of messages) {
 		if (!isSystemMessage(message)) continue;
@@ -201,12 +277,16 @@ export function hasNonAdditiveToolChanges(messages: TranscriptMessages): boolean
 	return false;
 }
 
+// current tools
+
 export function getCurrentTools(messages: TranscriptMessages): Tool[] {
 	const tools = new Map<string, Tool | null>();
 	for (const message of messages) {
 		if (!isSystemMessage(message)) continue;
 
-		const removed = new Set((message.toolsRemoved ?? []).map((tool) => tool.name));
+		const removed = new Set(
+			(message.toolsRemoved ?? []).map((tool) => tool.name),
+		);
 		if (removed.size > 0) {
 			const onlyRemovedLeft = [...tools].every(
 				([name, tool]) => tool === null || removed.has(name),
@@ -225,7 +305,11 @@ export function getCurrentTools(messages: TranscriptMessages): Tool[] {
 	return [...tools.values()].filter((tool): tool is Tool => tool !== null);
 }
 
-export function getCurrentSystemMessage(messages: TranscriptMessages): SystemMessage | undefined {
+// CURRENT MESSAGE -------------------------------------------------------------
+
+export function getCurrentSystemMessage(
+	messages: TranscriptMessages,
+): SystemMessage | undefined {
 	const content: string[] = [];
 	const sections = new Map<string, string | null>();
 	let timestamp: number | undefined;
@@ -237,10 +321,14 @@ export function getCurrentSystemMessage(messages: TranscriptMessages): SystemMes
 		if (text.length > 0) content.push(text);
 
 		const patches = Object.entries(message.sections ?? {});
-		const removed = new Set(patches.filter(([, value]) => value === null).map(([name]) => name));
+		const removed = new Set(
+			patches.filter(([, value]) => value === null).map(([name]) => name),
+		);
 		if (
 			removed.size > 0 &&
-			[...sections].every(([name, value]) => value === null || removed.has(name))
+			[...sections].every(
+				([name, value]) => value === null || removed.has(name),
+			)
 		) {
 			sections.clear();
 		}
@@ -257,7 +345,9 @@ export function getCurrentSystemMessage(messages: TranscriptMessages): SystemMes
 	return {
 		role: "system",
 		content: content.join("\n\n"),
-		...(activeSections.length > 0 ? { sections: Object.fromEntries(activeSections) } : {}),
+		...(activeSections.length > 0
+			? { sections: Object.fromEntries(activeSections) }
+			: {}),
 		...(tools.length > 0 ? { toolsAdded: tools } : {}),
 		timestamp: timestamp ?? 0,
 	};

@@ -1,3 +1,5 @@
+// OVERFLOW --------------------------------------------------------------------
+
 import type { AssistantMessage } from "../types.ts";
 
 const OVERFLOW_PATTERNS = [
@@ -26,9 +28,10 @@ const OVERFLOW_PATTERNS = [
 	/context[_ ]length[_ ]exceeded/i,
 	/too many tokens/i,
 	/token limit exceeded/i,
+	/^4(?:00|13)\s*(?:status code)?\s*\(no body\)/i,
 ];
 
-const CEREBRAS_BODYLESS_OVERFLOW_PATTERN = /^4(?:00|13)\s*(?:status code)?\s*\(no body\)/i;
+const FULL_CONTEXT_RATIO = 0.99;
 
 const NON_OVERFLOW_PATTERNS = [
 	/^(Throttling error|Service unavailable):/i,
@@ -36,11 +39,18 @@ const NON_OVERFLOW_PATTERNS = [
 	/too many requests/i,
 ];
 
+// DETECT ----------------------------------------------------------------------
+
 export function getOverflowPatterns(): RegExp[] {
 	return [...OVERFLOW_PATTERNS];
 }
 
-export function isRecoverableLength(message: AssistantMessage, desiredMaxOutput: number): boolean {
+// recoverable length
+
+export function isRecoverableLength(
+	message: AssistantMessage,
+	desiredMaxOutput: number,
+): boolean {
 	return (
 		message.stopReason === "length" &&
 		desiredMaxOutput > 0 &&
@@ -48,27 +58,28 @@ export function isRecoverableLength(message: AssistantMessage, desiredMaxOutput:
 	);
 }
 
+// prompt tokens
+
 function promptTokensOf(message: AssistantMessage): number {
-	return message.usage.input + message.usage.cacheRead + message.usage.cacheWrite;
+	return (
+		message.usage.input + message.usage.cacheRead + message.usage.cacheWrite
+	);
 }
 
-export function isContextOverflow(message: AssistantMessage, contextWindow?: number): boolean {
+// context overflow
+
+export function isContextOverflow(
+	message: AssistantMessage,
+	contextWindow?: number,
+): boolean {
 	const errorMessage = message.errorMessage;
 
 	if (message.stopReason === "error" && errorMessage) {
-		const isNonOverflow = NON_OVERFLOW_PATTERNS.some((pattern) => pattern.test(errorMessage));
+		const isNonOverflow = NON_OVERFLOW_PATTERNS.some((pattern) =>
+			pattern.test(errorMessage),
+		);
 		if (!isNonOverflow) {
-			const mentionsOverflow = OVERFLOW_PATTERNS.some((pattern) => pattern.test(errorMessage));
-			if (mentionsOverflow) {
-				return true;
-			}
-
-			const isBodilessCerebras =
-				message.provider === "cerebras" &&
-				CEREBRAS_BODYLESS_OVERFLOW_PATTERN.test(errorMessage);
-			if (isBodilessCerebras) {
-				return true;
-			}
+			return OVERFLOW_PATTERNS.some((pattern) => pattern.test(errorMessage));
 		}
 	}
 
@@ -78,8 +89,12 @@ export function isContextOverflow(message: AssistantMessage, contextWindow?: num
 		}
 	}
 
-	if (contextWindow && message.stopReason === "length" && message.usage.output === 0) {
-		if (promptTokensOf(message) >= contextWindow * 0.99) {
+	if (
+		contextWindow &&
+		message.stopReason === "length" &&
+		message.usage.output === 0
+	) {
+		if (promptTokensOf(message) >= contextWindow * FULL_CONTEXT_RATIO) {
 			return true;
 		}
 	}

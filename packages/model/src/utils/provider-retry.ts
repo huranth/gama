@@ -1,21 +1,34 @@
+// PROVIDER RETRY --------------------------------------------------------------
+
+import { normalizeProviderError } from "./error-body.ts";
+import {
+	isRetryableProviderErrorText,
+	normalizeMaxAttempts,
+	sleep,
+} from "./retry.ts";
+
+// TYPES -----------------------------------------------------------------------
+
 interface ProviderRetryOptions {
 	maxRetries?: number;
 	maxRetryDelayMs?: number;
 	signal?: AbortSignal;
 }
 
+// provider error
+
 interface ProviderError extends Error {
 	status: number | undefined;
 	headers: Headers | undefined;
 }
 
-const DEFAULT_MAX_RETRY_DELAY_MS = 60_000;
+// CONSTANTS -------------------------------------------------------------------
 
-function normalizeRetryCount(value: number | undefined): number {
-	if (value === undefined || !Number.isFinite(value)) return 0;
+export const DEFAULT_MAX_RETRY_DELAY_MS = 60_000;
 
-	return Math.max(0, Math.floor(value));
-}
+// INTERNAL --------------------------------------------------------------------
+
+// abort error
 
 function createAbortError(): Error {
 	const error = new Error("Request aborted");
@@ -24,52 +37,50 @@ function createAbortError(): Error {
 	return error;
 }
 
-function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
-	return new Promise((resolve, reject) => {
-		if (signal?.aborted) {
-			reject(createAbortError());
-			return;
-		}
-
-		const onAbort = () => {
-			clearTimeout(timeout);
-			reject(createAbortError());
-		};
-
-		const timeout = setTimeout(
-			() => {
-				signal?.removeEventListener("abort", onAbort);
-				resolve();
-			},
-			Math.max(0, ms),
-		);
-
-		signal?.addEventListener("abort", onAbort, { once: true });
-	});
-}
+// provider error
 
 function isProviderError(error: unknown): error is ProviderError {
-	if (!(error instanceof Error) || !("status" in error) || !("headers" in error)) {
+	if (
+		!(error instanceof Error) ||
+		!("status" in error) ||
+		!("headers" in error)
+	) {
 		return false;
 	}
 
-	const hasValidStatus = error.status === undefined || typeof error.status === "number";
-	const hasValidHeaders = error.headers === undefined || error.headers instanceof Headers;
+	const hasValidStatus =
+		error.status === undefined || typeof error.status === "number";
+	const hasValidHeaders =
+		error.headers === undefined || error.headers instanceof Headers;
 
 	return hasValidStatus && hasValidHeaders;
 }
+
+// provider error
 
 function isRetryableProviderError(error: ProviderError): boolean {
 	const shouldRetry = error.headers?.get("x-should-retry");
 
 	if (shouldRetry === "true") return true;
 	if (shouldRetry === "false") return false;
+
+	const normalized = normalizeProviderError(error);
+	const errorText = [normalized.body, normalized.message]
+		.filter(Boolean)
+		.join("\n");
+
+	if (!isRetryableProviderErrorText(errorText)) return false;
 	if (error.status === undefined) return true;
 
 	return (
-		error.status === 408 || error.status === 409 || error.status === 429 || error.status >= 500
+		error.status === 408 ||
+		error.status === 409 ||
+		error.status === 429 ||
+		error.status >= 500
 	);
 }
+
+// delay ms
 
 function getRetryDelayMs(
 	error: ProviderError,
@@ -90,7 +101,9 @@ function getRetryDelayMs(
 
 	if (retryAfter) {
 		const seconds = Number.parseFloat(retryAfter);
-		const delayMs = Number.isNaN(seconds) ? Date.parse(retryAfter) - Date.now() : seconds * 1000;
+		const delayMs = Number.isNaN(seconds)
+			? Date.parse(retryAfter) - Date.now()
+			: seconds * 1000;
 
 		if (Number.isFinite(delayMs) && delayMs > 0) {
 			return validateServerRetryDelayMs(delayMs, maxRetryDelayMs);
@@ -103,24 +116,33 @@ function getRetryDelayMs(
 	return exponentialDelay * jitter;
 }
 
-function validateServerRetryDelayMs(delayMs: number, maxRetryDelayMs: number | undefined): number {
+// delay ms
+
+function validateServerRetryDelayMs(
+	delayMs: number,
+	maxRetryDelayMs: number | undefined,
+): number {
 	const maxDelayMs = maxRetryDelayMs ?? DEFAULT_MAX_RETRY_DELAY_MS;
 
 	if (maxDelayMs > 0 && delayMs > maxDelayMs) {
 		const requestedSeconds = Math.ceil(delayMs / 1000);
 		const maxSeconds = Math.ceil(maxDelayMs / 1000);
 
-		throw new Error(`Delay too long: ${requestedSeconds}s (max: ${maxSeconds}s)`);
+		throw new Error(
+			`Delay too long: ${requestedSeconds}s (max: ${maxSeconds}s)`,
+		);
 	}
 
 	return delayMs;
 }
 
+// RETRY -----------------------------------------------------------------------
+
 export async function retryProviderRequest<T>(
 	request: () => Promise<T>,
 	options: ProviderRetryOptions = {},
 ): Promise<T> {
-	const maxRetries = normalizeRetryCount(options.maxRetries);
+	const maxRetries = normalizeMaxAttempts(options.maxRetries);
 	let retriesRemaining = maxRetries;
 
 	for (;;) {
@@ -131,7 +153,8 @@ export async function retryProviderRequest<T>(
 		} catch (error) {
 			if (options.signal?.aborted) throw createAbortError();
 
-			const retryableError = isProviderError(error) && isRetryableProviderError(error);
+			const retryableError =
+				isProviderError(error) && isRetryableProviderError(error);
 			const canRetry = retriesRemaining > 0 && retryableError;
 
 			if (!canRetry) throw error;
@@ -139,8 +162,12 @@ export async function retryProviderRequest<T>(
 			const retryIndex = maxRetries - retriesRemaining;
 			retriesRemaining--;
 
-			const delayMs = getRetryDelayMs(error, retryIndex, options.maxRetryDelayMs);
-			await abortableSleep(delayMs, options.signal);
+			const delayMs = getRetryDelayMs(
+				error,
+				retryIndex,
+				options.maxRetryDelayMs,
+			);
+			await sleep(delayMs, options.signal, createAbortError);
 		}
 	}
 }

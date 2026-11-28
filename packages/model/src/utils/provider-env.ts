@@ -1,8 +1,15 @@
+// PROVIDER ENV ----------------------------------------------------------------
+
 import type { ProviderEnv } from "../types.ts";
 
 let procEnvCache: Map<string, string> | null = null;
 
-export function getProviderEnvValue(name: string, env?: ProviderEnv): string | undefined {
+// env value
+
+export function getProviderEnvValue(
+	name: string,
+	env?: ProviderEnv,
+): string | undefined {
 	if (env && Object.hasOwn(env, name)) return env[name];
 	return (
 		(typeof process !== "undefined" ? process.env[name] : undefined) ??
@@ -10,6 +17,8 @@ export function getProviderEnvValue(name: string, env?: ProviderEnv): string | u
 		undefined
 	);
 }
+
+// bun env
 
 function getBunSandboxEnvValue(name: string): string | undefined {
 	if (typeof process === "undefined" || !process.versions?.bun) {
@@ -35,7 +44,7 @@ function getBunSandboxEnvValue(name: string): string | undefined {
 				}
 			}
 		} catch {
-			// Unreadable environ
+			// best effort
 		}
 	}
 

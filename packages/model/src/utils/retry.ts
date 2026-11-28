@@ -1,4 +1,8 @@
+// RETRY -----------------------------------------------------------------------
+
 import type { AssistantMessage } from "../types.ts";
+
+// POLICY ----------------------------------------------------------------------
 
 export interface RetryPolicy {
 	enabled: boolean;
@@ -6,6 +10,8 @@ export interface RetryPolicy {
 	baseDelayMs: number;
 	maxAgentDelayMs?: number;
 }
+
+// retry callbacks
 
 export interface RetryCallbacks {
 	onRetryScheduled?: (
@@ -22,6 +28,8 @@ export interface RetryCallbacks {
 	) => void | Promise<void>;
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 export const DEFAULT_MAX_AGENT_RETRY_DELAY_MS = 60_000;
 
 const NON_RETRYABLE_PROVIDER_LIMIT_ERROR_PATTERN = buildProviderErrorPattern([
@@ -32,9 +40,13 @@ const NON_RETRYABLE_PROVIDER_LIMIT_ERROR_PATTERN = buildProviderErrorPattern([
 	"insufficient_quota",
 	"out of budget",
 	"quota exceeded",
+	"free allowance",
+	"allowance (?:is |has been )?used up",
 	"billing",
 	"subscription_sharing_usage_limit_exceeded",
 ]);
+
+// PATTERNS --------------------------------------------------------------------
 
 const RETRYABLE_PROVIDER_ERROR_PATTERN = buildProviderErrorPattern([
 	"overloaded",
@@ -76,6 +88,7 @@ const RETRYABLE_PROVIDER_ERROR_PATTERN = buildProviderErrorPattern([
 	"websocket.?closed",
 	"websocket.?error",
 	"ended without",
+	"no finish reason",
 	"stream ended before message_stop",
 	"stream ended before a terminal response event",
 	"http2 request did not get a response",
@@ -88,28 +101,33 @@ const RETRYABLE_PROVIDER_ERROR_PATTERN = buildProviderErrorPattern([
 	"subscription_sharing_user_unavailable",
 ]);
 
-function normalizeMaxAttempts(value: number | undefined): number {
+// HELPERS ---------------------------------------------------------------------
+
+export function normalizeMaxAttempts(value: number | undefined): number {
 	if (value === undefined || !Number.isFinite(value)) return 0;
 
 	return Math.max(0, Math.floor(value));
 }
 
-class RetrySleepAbortError extends Error {
-	constructor() {
-		super("Aborted");
-	}
-}
+// sleep
 
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+export function sleep(
+	ms: number,
+	signal?: AbortSignal,
+	abort: string | (() => Error) = "Aborted",
+): Promise<void> {
+	const makeError =
+		typeof abort === "function" ? abort : () => new Error(abort);
+
 	return new Promise((resolve, reject) => {
 		if (signal?.aborted) {
-			reject(new RetrySleepAbortError());
+			reject(makeError());
 			return;
 		}
 
 		const onAbort = () => {
 			clearTimeout(timeout);
-			reject(new RetrySleepAbortError());
+			reject(makeError());
 		};
 
 		const timeout = setTimeout(() => {
@@ -121,6 +139,8 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 	});
 }
 
+// error pattern
+
 function buildProviderErrorPattern(patterns: readonly string[]): RegExp {
 	const parts = patterns.map((pattern) =>
 		/^\d{3}$/.test(pattern) ? `\\b${pattern}\\b` : pattern,
@@ -129,14 +149,20 @@ function buildProviderErrorPattern(patterns: readonly string[]): RegExp {
 	return new RegExp(parts.join("|"), "i");
 }
 
+// delay ms
+
 export function retryDelayMs(
 	policy: Pick<RetryPolicy, "baseDelayMs" | "maxAgentDelayMs">,
 	attempt: number,
 ): number {
 	const baseDelayMs =
-		Number.isFinite(policy.baseDelayMs) && policy.baseDelayMs > 0 ? policy.baseDelayMs : 0;
+		Number.isFinite(policy.baseDelayMs) && policy.baseDelayMs > 0
+			? policy.baseDelayMs
+			: 0;
 	const delay = baseDelayMs * 2 ** Math.max(0, attempt - 1);
-	const safeDelay = Number.isSafeInteger(delay) ? Math.max(0, delay) : Number.MAX_SAFE_INTEGER;
+	const safeDelay = Number.isSafeInteger(delay)
+		? Math.max(0, delay)
+		: Number.MAX_SAFE_INTEGER;
 	const configuredMax = policy.maxAgentDelayMs;
 	const maxDelayMs =
 		configuredMax === undefined
@@ -150,15 +176,24 @@ export function retryDelayMs(
 	return Math.min(safeDelay, maxDelayMs);
 }
 
-export function isRetryableAssistantError(message: AssistantMessage): boolean {
-	if (message.stopReason !== "error" || !message.errorMessage) return false;
+// error text
 
-	const errorMessage = message.errorMessage;
-
-	if (NON_RETRYABLE_PROVIDER_LIMIT_ERROR_PATTERN.test(errorMessage)) return false;
+export function isRetryableProviderErrorText(errorMessage: string): boolean {
+	if (NON_RETRYABLE_PROVIDER_LIMIT_ERROR_PATTERN.test(errorMessage))
+		return false;
 
 	return RETRYABLE_PROVIDER_ERROR_PATTERN.test(errorMessage);
 }
+
+// assistant error
+
+export function isRetryableAssistantError(message: AssistantMessage): boolean {
+	if (message.stopReason !== "error" || !message.errorMessage) return false;
+
+	return isRetryableProviderErrorText(message.errorMessage);
+}
+
+// RETRY LOOP ------------------------------------------------------------------
 
 export async function retryAssistantCall(
 	produce: () => Promise<AssistantMessage>,
@@ -166,7 +201,9 @@ export async function retryAssistantCall(
 	signal: AbortSignal | undefined,
 	callbacks?: RetryCallbacks,
 ): Promise<AssistantMessage> {
-	const maxAttempts = policy?.enabled ? normalizeMaxAttempts(policy.maxRetries) : 0;
+	const maxAttempts = policy?.enabled
+		? normalizeMaxAttempts(policy.maxRetries)
+		: 0;
 
 	signal?.throwIfAborted();
 
@@ -181,7 +218,11 @@ export async function retryAssistantCall(
 			return;
 		}
 
-		await callbacks?.onRetryFinished?.(success, lastRetry.attempt, errorMessage);
+		await callbacks?.onRetryFinished?.(
+			success,
+			lastRetry.attempt,
+			errorMessage,
+		);
 	};
 
 	for (;;) {
@@ -213,23 +254,29 @@ export async function retryAssistantCall(
 		}
 
 		attempt++;
-		lastRetry = { attempt, errorMessage: response.errorMessage || "Unknown error" };
+		lastRetry = {
+			attempt,
+			errorMessage: response.errorMessage || "Unknown error",
+		};
 
 		const delayMs = retryDelayMs(policy!, attempt);
-		await callbacks?.onRetryScheduled?.(attempt, maxAttempts, delayMs, lastRetry.errorMessage);
+		await callbacks?.onRetryScheduled?.(
+			attempt,
+			maxAttempts,
+			delayMs,
+			lastRetry.errorMessage,
+		);
 
 		try {
 			await sleep(delayMs, signal);
 		} catch (error) {
 			await finish(false, lastRetry.errorMessage);
 
-			if (error instanceof RetrySleepAbortError) {
-				const { errorMessage: _errorMessage, ...rest } = response;
+			if (!signal?.aborted) throw error;
 
-				return { ...rest, stopReason: "aborted" };
-			}
+			const { errorMessage: _errorMessage, ...rest } = response;
 
-			throw error;
+			return { ...rest, stopReason: "aborted" };
 		}
 
 		await callbacks?.onRetryAttemptStart?.();

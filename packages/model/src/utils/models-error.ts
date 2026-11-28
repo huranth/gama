@@ -1,4 +1,8 @@
+// MODELS ERROR ----------------------------------------------------------------
+
 import { formatThrownValue } from "./diagnostics.ts";
+
+// error code
 
 export type ModelsErrorCode =
 	| "model_source"
@@ -8,6 +12,8 @@ export type ModelsErrorCode =
 	| "auth"
 	| "oauth";
 
+// cause detail
+
 function withCauseDetail(message: string, cause: unknown): string {
 	if (cause === undefined || cause === null) return message;
 	const detail = formatThrownValue(cause).trim();
@@ -15,10 +21,16 @@ function withCauseDetail(message: string, cause: unknown): string {
 	return `${message}: ${detail}`;
 }
 
+// models error
+
 export class ModelsError extends Error {
 	readonly code: ModelsErrorCode;
 
-	constructor(code: ModelsErrorCode, message: string, options?: { cause?: unknown }) {
+	constructor(
+		code: ModelsErrorCode,
+		message: string,
+		options?: { cause?: unknown },
+	) {
 		super(withCauseDetail(message, options?.cause), options);
 		this.name = "ModelsError";
 		this.code = code;
