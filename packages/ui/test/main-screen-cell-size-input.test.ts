@@ -1,3 +1,5 @@
+// MAIN SCREEN -----------------------------------------------------------------
+
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { MainScreen } from "../src/main-screen.ts";
@@ -8,6 +10,8 @@ import {
 	setCellDimensions,
 } from "../src/terminal-image.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
+
+// input recorder
 
 class InputRecorder implements Component {
 	readonly inputs: string[] = [];
@@ -22,6 +26,8 @@ class InputRecorder implements Component {
 
 	invalidate(): void {}
 }
+
+// image terminal
 
 function withImageTerminal<T>(fn: () => T): T {
 	const prevTermProgram = process.env.TERM_PROGRAM;
@@ -40,47 +46,58 @@ function withImageTerminal<T>(fn: () => T): T {
 		else process.env.TERM_PROGRAM = prevTermProgram;
 		if (prevTerm === undefined) delete process.env.TERM;
 		else process.env.TERM = prevTerm;
-		if (prevGhosttyResourcesDir === undefined) delete process.env.GHOSTTY_RESOURCES_DIR;
+		if (prevGhosttyResourcesDir === undefined)
+			delete process.env.GHOSTTY_RESOURCES_DIR;
 		else process.env.GHOSTTY_RESOURCES_DIR = prevGhosttyResourcesDir;
 		resetCapabilitiesCache();
 	}
 }
 
 describe("TUI cell size responses", () => {
-	it("forwards bare escape even when a cell size query was sent at startup", () => {
-		withImageTerminal(() => {
-			const terminal = new VirtualTerminal(80, 24);
-			const tui: TUI = new MainScreen(terminal);
-			const recorder = new InputRecorder();
+	it(
+		"forwards bare escape even when a " +
+			"cell size query was sent at startup",
+		() => {
+			withImageTerminal(() => {
+				const terminal = new VirtualTerminal(80, 24);
+				const tui: TUI = new MainScreen(terminal);
+				const recorder = new InputRecorder();
 
-			tui.setFocus(recorder);
-			tui.start();
+				tui.setFocus(recorder);
+				tui.start();
 
-			terminal.sendInput("\x1b");
+				terminal.sendInput("\x1b");
 
-			assert.deepStrictEqual(recorder.inputs, ["\x1b"]);
-			tui.stop();
-		});
-	});
+				assert.deepStrictEqual(recorder.inputs, ["\x1b"]);
+				tui.stop();
+			});
+		},
+	);
 
-	it("consumes cell size responses and still forwards later user input", () => {
-		withImageTerminal(() => {
-			setCellDimensions({ widthPx: 9, heightPx: 18 });
+	it(
+		"consumes cell size responses and " + "still forwards later user input",
+		() => {
+			withImageTerminal(() => {
+				setCellDimensions({ widthPx: 9, heightPx: 18 });
 
-			const terminal = new VirtualTerminal(80, 24);
-			const tui: TUI = new MainScreen(terminal);
-			const recorder = new InputRecorder();
+				const terminal = new VirtualTerminal(80, 24);
+				const tui: TUI = new MainScreen(terminal);
+				const recorder = new InputRecorder();
 
-			tui.setFocus(recorder);
-			tui.start();
+				tui.setFocus(recorder);
+				tui.start();
 
-			terminal.sendInput("\x1b[6;20;10t");
-			assert.deepStrictEqual(recorder.inputs, []);
-			assert.deepStrictEqual(getCellDimensions(), { widthPx: 10, heightPx: 20 });
+				terminal.sendInput("\x1b[6;20;10t");
+				assert.deepStrictEqual(recorder.inputs, []);
+				assert.deepStrictEqual(getCellDimensions(), {
+					widthPx: 10,
+					heightPx: 20,
+				});
 
-			terminal.sendInput("q");
-			assert.deepStrictEqual(recorder.inputs, ["q"]);
-			tui.stop();
-		});
-	});
+				terminal.sendInput("q");
+				assert.deepStrictEqual(recorder.inputs, ["q"]);
+				tui.stop();
+			});
+		},
+	);
 });

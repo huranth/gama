@@ -1,9 +1,14 @@
 #!/usr/bin/env node
+
+// KEY TESTER ------------------------------------------------------------------
+
 import { matchesKey } from "../src/keys.ts";
 import { MainScreen } from "../src/main-screen.ts";
 import type { Component, TUI } from "../src/screen.ts";
 import { ProcessTerminal } from "../src/terminal.ts";
 import { truncateToWidth } from "../src/utils.ts";
+
+// key logger
 
 class KeyLogger implements Component {
 	private log: string[] = [];
@@ -34,7 +39,9 @@ class KeyLogger implements Component {
 			.replace(/\t/g, "\\t")
 			.replace(/\x7f/g, "\\x7f");
 
-		const logLine = `Hex: ${hex.padEnd(20)} | Chars: [${charCodes.padEnd(15)}] | Repr: "${repr}"`;
+		const logLine =
+			`Hex: ${hex.padEnd(20)} | Chars: ` +
+			`[${charCodes.padEnd(15)}] | Repr: "${repr}"`;
 
 		this.log.push(logLine);
 
@@ -62,7 +69,10 @@ class KeyLogger implements Component {
 
 		lines.push("=".repeat(width));
 		lines.push(
-			this.fit("Key Code Tester - Press keys to see their codes (Ctrl+C to exit)", width),
+			this.fit(
+				"Key Code Tester - Press keys to see their codes (Ctrl+C to exit)",
+				width,
+			),
 		);
 		lines.push(this.fit(`Protocol: ${this.protocolName()}`, width));
 		lines.push("=".repeat(width));
@@ -80,7 +90,10 @@ class KeyLogger implements Component {
 		lines.push("=".repeat(width));
 		lines.push(this.fit("Test these:", width));
 		lines.push(
-			this.fit("  - Shift + Enter (should show: \\x1b[13;2u with Kitty protocol)", width),
+			this.fit(
+				"  - Shift + Enter (should show: \\x1b[13;2u with Kitty protocol)",
+				width,
+			),
 		);
 		lines.push(this.fit("  - Alt/Option + Enter", width));
 		lines.push(this.fit("  - Option/Alt + Backspace", width));

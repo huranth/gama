@@ -1,3 +1,5 @@
+// INPUT -----------------------------------------------------------------------
+
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { stripTerminalSequences, visibleWidth } from "../src/utils.ts";
@@ -43,11 +45,17 @@ describe("Input component", () => {
 
 			const [empty] = input.render(20);
 			assert.ok(empty?.includes("\x1b[2m"));
-			assert.strictEqual(stripTerminalSequences(empty ?? "").trimEnd(), "Find transcript");
+			assert.strictEqual(
+				stripTerminalSequences(empty ?? "").trimEnd(),
+				"Find transcript",
+			);
 
 			input.handleInput("n");
 			const [populated] = input.render(20);
-			assert.strictEqual(stripTerminalSequences(populated ?? "").trimEnd(), "n");
+			assert.strictEqual(
+				stripTerminalSequences(populated ?? "").trimEnd(),
+				"n",
+			);
 		});
 
 		it("renders stars instead of the value when masked", () => {
@@ -107,21 +115,24 @@ describe("Input component", () => {
 			}
 		});
 
-		it("keeps the cursor visible when horizontally scrolling wide text", () => {
-			const input = new Input();
-			const width = 20;
-			const text = "가나다라마바사아자차카타파하";
-			input.setValue(text);
-			input.focused = true;
-			input.handleInput("\x01");
-			for (let i = 0; i < 5; i++) {
-				input.handleInput("\x1b[C");
-			}
+		it(
+			"keeps the cursor visible when " + "horizontally scrolling wide text",
+			() => {
+				const input = new Input();
+				const width = 20;
+				const text = "가나다라마바사아자차카타파하";
+				input.setValue(text);
+				input.focused = true;
+				input.handleInput("\x01");
+				for (let i = 0; i < 5; i++) {
+					input.handleInput("\x1b[C");
+				}
 
-			const [line] = input.render(width);
-			assert.ok(line);
-			assert.ok(visibleWidth(line) <= width);
-		});
+				const [line] = input.render(width);
+				assert.ok(line);
+				assert.ok(visibleWidth(line) <= width);
+			},
+		);
 	});
 
 	describe("Kill ring", () => {
@@ -350,21 +361,25 @@ describe("Input component", () => {
 			assert.strictEqual(input.getValue(), "second");
 		});
 
-		it("backward deletions prepend, forward deletions append during accumulation", () => {
-			const input = new Input();
+		it(
+			"backward deletions prepend, forward deletions append during " +
+				"accumulation",
+			() => {
+				const input = new Input();
 
-			input.setValue("prefix|suffix");
-			input.handleInput("\x01");
-			for (let i = 0; i < 6; i++) {
-				input.handleInput("\x1b[C");
-			}
+				input.setValue("prefix|suffix");
+				input.handleInput("\x01");
+				for (let i = 0; i < 6; i++) {
+					input.handleInput("\x1b[C");
+				}
 
-			input.handleInput("\x0b");
-			assert.strictEqual(input.getValue(), "prefix");
+				input.handleInput("\x0b");
+				assert.strictEqual(input.getValue(), "prefix");
 
-			input.handleInput("\x19");
-			assert.strictEqual(input.getValue(), "prefix|suffix");
-		});
+				input.handleInput("\x19");
+				assert.strictEqual(input.getValue(), "prefix|suffix");
+			},
+		);
 
 		it("Alt+D deletes word forward and saves to kill ring", () => {
 			const input = new Input();

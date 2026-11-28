@@ -1,3 +1,5 @@
+// KEYS ------------------------------------------------------------------------
+
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import {
@@ -9,7 +11,13 @@ import {
 	setKittyProtocolActive,
 } from "../src/keys.ts";
 
-function withEnv(name: string, value: string | undefined, fn: () => void): void {
+// with env
+
+function withEnv(
+	name: string,
+	value: string | undefined,
+	fn: () => void,
+): void {
 	const previous = process.env[name];
 	if (value === undefined) delete process.env[name];
 	else process.env[name] = value;
@@ -21,7 +29,12 @@ function withEnv(name: string, value: string | undefined, fn: () => void): void 
 	}
 }
 
-function withEnvVars(vars: Record<string, string | undefined>, fn: () => void): void {
+// env vars
+
+function withEnvVars(
+	vars: Record<string, string | undefined>,
+	fn: () => void,
+): void {
 	const entries = Object.entries(vars);
 	const run = (index: number): void => {
 		if (index >= entries.length) {
@@ -35,32 +48,52 @@ function withEnvVars(vars: Record<string, string | undefined>, fn: () => void): 
 }
 
 describe("matchesKey", () => {
+	it("matches the plus symbol as a base key", () => {
+		assert.strictEqual(matchesKey("+", "+"), true);
+		assert.strictEqual(matchesKey("+", "a"), false);
+	});
+
 	describe("Kitty protocol with alternate keys (non-Latin layouts)", () => {
-		it("catch Ctrl+c when pressing Ctrl+С (Cyrillic) with base layout key", () => {
-			setKittyProtocolActive(true);
-			const cyrillicCtrlC = "\x1b[1089::99;5u";
-			assert.strictEqual(matchesKey(cyrillicCtrlC, "ctrl+c"), true);
-			setKittyProtocolActive(false);
-		});
+		it(
+			"catch Ctrl+c when pressing Ctrl+С " +
+				"(Cyrillic) with base layout key",
+			() => {
+				setKittyProtocolActive(true);
+				const cyrillicCtrlC = "\x1b[1089::99;5u";
+				assert.strictEqual(matchesKey(cyrillicCtrlC, "ctrl+c"), true);
+				setKittyProtocolActive(false);
+			},
+		);
 
-		it("catch Ctrl+d when pressing Ctrl+В (Cyrillic) with base layout key", () => {
-			setKittyProtocolActive(true);
-			const cyrillicCtrlD = "\x1b[1074::100;5u";
-			assert.strictEqual(matchesKey(cyrillicCtrlD, "ctrl+d"), true);
-			setKittyProtocolActive(false);
-		});
+		it(
+			"catch Ctrl+d when pressing Ctrl+В " +
+				"(Cyrillic) with base layout key",
+			() => {
+				setKittyProtocolActive(true);
+				const cyrillicCtrlD = "\x1b[1074::100;5u";
+				assert.strictEqual(matchesKey(cyrillicCtrlD, "ctrl+d"), true);
+				setKittyProtocolActive(false);
+			},
+		);
 
-		it("catch Ctrl+z when pressing Ctrl+Я (Cyrillic) with base layout key", () => {
-			setKittyProtocolActive(true);
-			const cyrillicCtrlZ = "\x1b[1103::122;5u";
-			assert.strictEqual(matchesKey(cyrillicCtrlZ, "ctrl+z"), true);
-			setKittyProtocolActive(false);
-		});
+		it(
+			"catch Ctrl+z when pressing Ctrl+Я " +
+				"(Cyrillic) with base layout key",
+			() => {
+				setKittyProtocolActive(true);
+				const cyrillicCtrlZ = "\x1b[1103::122;5u";
+				assert.strictEqual(matchesKey(cyrillicCtrlZ, "ctrl+z"), true);
+				setKittyProtocolActive(false);
+			},
+		);
 
 		it("catch Ctrl+Shift+p with base layout key", () => {
 			setKittyProtocolActive(true);
 			const cyrillicCtrlShiftP = "\x1b[1079::112;6u";
-			assert.strictEqual(matchesKey(cyrillicCtrlShiftP, "ctrl+shift+p"), true);
+			assert.strictEqual(
+				matchesKey(cyrillicCtrlShiftP, "ctrl+shift+p"),
+				true,
+			);
 			setKittyProtocolActive(false);
 		});
 
@@ -71,20 +104,33 @@ describe("matchesKey", () => {
 			setKittyProtocolActive(false);
 		});
 
-		it("catch super-modified Kitty bindings, including combined modifiers", () => {
-			setKittyProtocolActive(true);
-			assert.strictEqual(matchesKey("\x1b[107;9u", "super+k"), true);
-			assert.strictEqual(matchesKey("\x1b[13;9u", "super+enter"), true);
-			assert.strictEqual(matchesKey("\x1b[107;13u", Key.ctrlSuper("k")), true);
-			assert.strictEqual(matchesKey("\x1b[107;13u", "ctrl+super+k"), true);
-			assert.strictEqual(matchesKey("\x1b[107;14u", "ctrl+shift+super+k"), true);
-			assert.strictEqual(matchesKey("\x1b[107;13u", "super+k"), false);
-			assert.strictEqual(parseKey("\x1b[107;9u"), "super+k");
-			assert.strictEqual(parseKey("\x1b[13;9u"), "super+enter");
-			assert.strictEqual(parseKey("\x1b[107;13u"), "ctrl+super+k");
-			assert.strictEqual(parseKey("\x1b[107;14u"), "shift+ctrl+super+k");
-			setKittyProtocolActive(false);
-		});
+		it(
+			"catch super-modified Kitty bindings, " +
+				"including combined modifiers",
+			() => {
+				setKittyProtocolActive(true);
+				assert.strictEqual(matchesKey("\x1b[107;9u", "super+k"), true);
+				assert.strictEqual(matchesKey("\x1b[13;9u", "super+enter"), true);
+				assert.strictEqual(
+					matchesKey("\x1b[107;13u", Key.ctrlSuper("k")),
+					true,
+				);
+				assert.strictEqual(
+					matchesKey("\x1b[107;13u", "ctrl+super+k"),
+					true,
+				);
+				assert.strictEqual(
+					matchesKey("\x1b[107;14u", "ctrl+shift+super+k"),
+					true,
+				);
+				assert.strictEqual(matchesKey("\x1b[107;13u", "super+k"), false);
+				assert.strictEqual(parseKey("\x1b[107;9u"), "super+k");
+				assert.strictEqual(parseKey("\x1b[13;9u"), "super+enter");
+				assert.strictEqual(parseKey("\x1b[107;13u"), "ctrl+super+k");
+				assert.strictEqual(parseKey("\x1b[107;14u"), "shift+ctrl+super+k");
+				setKittyProtocolActive(false);
+			},
+		);
 
 		it("catch digit bindings via Kitty CSI-u", () => {
 			setKittyProtocolActive(true);
@@ -97,7 +143,8 @@ describe("matchesKey", () => {
 		});
 
 		it(
-			"normalize Kitty keypad functional keys " + "to logical digits, symbols, and navigation",
+			"normalize Kitty keypad functional keys " +
+				"to logical digits, symbols, and navigation",
 			() => {
 				setKittyProtocolActive(true);
 				assert.strictEqual(matchesKey("\x1b[57400u", "1"), true);
@@ -136,28 +183,38 @@ describe("matchesKey", () => {
 			setKittyProtocolActive(false);
 		});
 
-		it("handle full format with shifted key, base key, and event type", () => {
-			setKittyProtocolActive(true);
-			const fullFormat = "\x1b[1089:1057:99;6:2u";
-			assert.strictEqual(matchesKey(fullFormat, "ctrl+shift+c"), true);
-			setKittyProtocolActive(false);
-		});
+		it(
+			"handle full format with shifted " + "key, base key, and event type",
+			() => {
+				setKittyProtocolActive(true);
+				const fullFormat = "\x1b[1089:1057:99;6:2u";
+				assert.strictEqual(matchesKey(fullFormat, "ctrl+shift+c"), true);
+				setKittyProtocolActive(false);
+			},
+		);
 
-		it("prefer codepoint for Latin letters even when base layout differs", () => {
-			setKittyProtocolActive(true);
-			const dvorakCtrlK = "\x1b[107::118;5u";
-			assert.strictEqual(matchesKey(dvorakCtrlK, "ctrl+k"), true);
-			assert.strictEqual(matchesKey(dvorakCtrlK, "ctrl+v"), false);
-			setKittyProtocolActive(false);
-		});
+		it(
+			"prefer codepoint for Latin letters " +
+				"even when base layout differs",
+			() => {
+				setKittyProtocolActive(true);
+				const dvorakCtrlK = "\x1b[107::118;5u";
+				assert.strictEqual(matchesKey(dvorakCtrlK, "ctrl+k"), true);
+				assert.strictEqual(matchesKey(dvorakCtrlK, "ctrl+v"), false);
+				setKittyProtocolActive(false);
+			},
+		);
 
-		it("prefer codepoint for symbol keys even when base layout differs", () => {
-			setKittyProtocolActive(true);
-			const dvorakCtrlSlash = "\x1b[47::91;5u";
-			assert.strictEqual(matchesKey(dvorakCtrlSlash, "ctrl+/"), true);
-			assert.strictEqual(matchesKey(dvorakCtrlSlash, "ctrl+["), false);
-			setKittyProtocolActive(false);
-		});
+		it(
+			"prefer codepoint for symbol keys " + "even when base layout differs",
+			() => {
+				setKittyProtocolActive(true);
+				const dvorakCtrlSlash = "\x1b[47::91;5u";
+				assert.strictEqual(matchesKey(dvorakCtrlSlash, "ctrl+/"), true);
+				assert.strictEqual(matchesKey(dvorakCtrlSlash, "ctrl+["), false);
+				setKittyProtocolActive(false);
+			},
+		);
 
 		it("not match wrong key even with base layout", () => {
 			setKittyProtocolActive(true);
@@ -216,8 +273,14 @@ describe("matchesKey", () => {
 		it("catch xterm modifyOtherKeys Backspace variants", () => {
 			setKittyProtocolActive(false);
 			assert.strictEqual(matchesKey("\x1b[27;1;127~", "backspace"), true);
-			assert.strictEqual(matchesKey("\x1b[27;5;127~", "ctrl+backspace"), true);
-			assert.strictEqual(matchesKey("\x1b[27;3;127~", "alt+backspace"), true);
+			assert.strictEqual(
+				matchesKey("\x1b[27;5;127~", "ctrl+backspace"),
+				true,
+			);
+			assert.strictEqual(
+				matchesKey("\x1b[27;3;127~", "alt+backspace"),
+				true,
+			);
 			assert.strictEqual(parseKey("\x1b[27;1;127~"), "backspace");
 			assert.strictEqual(parseKey("\x1b[27;5;127~"), "ctrl+backspace");
 			assert.strictEqual(parseKey("\x1b[27;3;127~"), "alt+backspace");
@@ -362,23 +425,29 @@ describe("matchesKey", () => {
 			);
 		});
 
-		it("treat raw 0x08 as plain backspace in Windows Terminal over SSH", () => {
-			setKittyProtocolActive(false);
-			withEnvVars(
-				{
-					WT_SESSION: "test-session",
-					SSH_CONNECTION: "1 2 3 4",
-					SSH_CLIENT: "1 2 3",
-					SSH_TTY: "/dev/pts/1",
-				},
-				() => {
-					assert.strictEqual(matchesKey("\x08", "ctrl+backspace"), false);
-					assert.strictEqual(matchesKey("\x08", "backspace"), true);
-					assert.strictEqual(parseKey("\x08"), "backspace");
-					assert.strictEqual(matchesKey("\x08", "ctrl+h"), true);
-				},
-			);
-		});
+		it(
+			"treat raw 0x08 as plain backspace " + "in Windows Terminal over SSH",
+			() => {
+				setKittyProtocolActive(false);
+				withEnvVars(
+					{
+						WT_SESSION: "test-session",
+						SSH_CONNECTION: "1 2 3 4",
+						SSH_CLIENT: "1 2 3",
+						SSH_TTY: "/dev/pts/1",
+					},
+					() => {
+						assert.strictEqual(
+							matchesKey("\x08", "ctrl+backspace"),
+							false,
+						);
+						assert.strictEqual(matchesKey("\x08", "backspace"), true);
+						assert.strictEqual(parseKey("\x08"), "backspace");
+						assert.strictEqual(matchesKey("\x08", "ctrl+h"), true);
+					},
+				);
+			},
+		);
 
 		it("parse legacy alt-prefixed sequences when kitty inactive", () => {
 			setKittyProtocolActive(false);

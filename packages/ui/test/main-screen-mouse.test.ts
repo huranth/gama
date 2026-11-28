@@ -1,8 +1,16 @@
+// MAIN SCREEN -----------------------------------------------------------------
+
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { MainScreen } from "../src/main-screen.ts";
-import type { Component, TuiMouseEvent, TuiMouseEventResult } from "../src/screen.ts";
+import type {
+	Component,
+	TuiMouseEvent,
+	TuiMouseEventResult,
+} from "../src/screen.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
+
+// click target
 
 class ClickTarget implements Component {
 	presses = 0;
@@ -22,6 +30,8 @@ class ClickTarget implements Component {
 		return ["target"];
 	}
 }
+
+// create screen
 
 async function createScreen(): Promise<{
 	terminal: VirtualTerminal;
@@ -72,19 +82,23 @@ describe("MainScreen mouse", () => {
 		tui.stop();
 	});
 
-	it("ignores a click on an overlay that was closed before the next render", async () => {
-		const { terminal, tui, target } = await createScreen();
-		const overlay = new ClickTarget();
+	it(
+		"ignores a click on an overlay that " +
+			"was closed before the next render",
+		async () => {
+			const { terminal, tui, target } = await createScreen();
+			const overlay = new ClickTarget();
 
-		tui.showOverlay(overlay, { row: 0, col: 0, width: 20 });
-		await terminal.waitForRender();
-		tui.hideOverlay();
+			tui.showOverlay(overlay, { row: 0, col: 0, width: 20 });
+			await terminal.waitForRender();
+			tui.hideOverlay();
 
-		terminal.sendInput("\x1b[<0;3;1M");
-		terminal.sendInput("\x1b[<0;3;1m");
+			terminal.sendInput("\x1b[<0;3;1M");
+			terminal.sendInput("\x1b[<0;3;1m");
 
-		assert.strictEqual(overlay.presses, 0);
-		assert.strictEqual(target.presses, 1);
-		tui.stop();
-	});
+			assert.strictEqual(overlay.presses, 0);
+			assert.strictEqual(target.presses, 1);
+			tui.stop();
+		},
+	);
 });

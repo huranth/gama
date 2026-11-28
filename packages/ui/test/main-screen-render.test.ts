@@ -1,9 +1,10 @@
+// MAIN SCREEN -----------------------------------------------------------------
+
 import assert from "node:assert";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import type { Terminal as XtermTerminalType } from "@xterm/headless";
 import { MainScreen } from "../src/main-screen.ts";
 import type { Component, TUI } from "../src/screen.ts";
 import type { Terminal } from "../src/terminal.ts";
@@ -15,7 +16,9 @@ import {
 	setCellDimensions,
 } from "../src/terminal-image.ts";
 import { Image } from "../src/view/image.ts";
-import { VirtualTerminal } from "./virtual-terminal.ts";
+import { getCellItalic, VirtualTerminal } from "./virtual-terminal.ts";
+
+// test component
 
 class TestComponent implements Component {
 	lines: string[] = [];
@@ -24,6 +27,8 @@ class TestComponent implements Component {
 	}
 	invalidate(): void {}
 }
+
+// input component
 
 class InputComponent extends TestComponent {
 	renderCount = 0;
@@ -38,7 +43,11 @@ class InputComponent extends TestComponent {
 	}
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 const MAX_RENDER_WRITE_CHARS = 1024 * 1024;
+
+// bounded terminal
 
 class BoundedWriteTerminal implements Terminal {
 	readonly writes: string[] = [];
@@ -62,6 +71,8 @@ class BoundedWriteTerminal implements Terminal {
 	setProgress(_active: boolean): void {}
 }
 
+// virtual terminal
+
 class LoggingVirtualTerminal extends VirtualTerminal {
 	private writes: string[] = [];
 
@@ -78,6 +89,8 @@ class LoggingVirtualTerminal extends VirtualTerminal {
 		this.writes = [];
 	}
 }
+
+// with env
 
 async function withEnv<T>(
 	updates: Record<string, string | undefined>,
@@ -106,18 +119,10 @@ async function withEnv<T>(
 	}
 }
 
-function getCellItalic(terminal: VirtualTerminal, row: number, col: number): number {
-	const xterm = (terminal as unknown as { xterm: XtermTerminalType }).xterm;
-	const buffer = xterm.buffer.active;
-	const line = buffer.getLine(buffer.viewportY + row);
-	assert.ok(line, `Missing buffer line at row ${row}`);
-	const cell = line.getCell(col);
-	assert.ok(cell, `Missing cell at row ${row} col ${col}`);
-	return cell.isItalic();
-}
+// cell italic
 
 describe("TUI render scheduling", () => {
-	it("renders keyboard input without waiting for a throttled frame", async () => {
+	it("coalesces rapid keyboard input into one frame", async () => {
 		const terminal = new VirtualTerminal(40, 10);
 		const tui: TUI = new MainScreen(terminal);
 		const component = new InputComponent();
@@ -133,10 +138,34 @@ describe("TUI render scheduling", () => {
 		terminal.sendInput("first");
 		terminal.sendInput("second");
 		terminal.sendInput("typed");
-		await new Promise<void>((resolve) => process.nextTick(resolve));
+		await new Promise<void>((resolve) => setTimeout(resolve, 25));
 
 		assert.strictEqual(component.renderCount, renderCountBeforeInput + 1);
 		assert.deepStrictEqual(component.lines, ["typed"]);
+		tui.stop();
+	});
+
+	it("paces input-driven frames across ticks", async () => {
+		const terminal = new VirtualTerminal(40, 10);
+		const tui: TUI = new MainScreen(terminal);
+		const component = new InputComponent();
+		component.lines = ["initial"];
+		tui.addChild(component);
+		tui.setFocus(component);
+		tui.start();
+		tui.renderNow();
+		const renderCountBeforeInput = component.renderCount;
+		const inputCount = 12;
+
+		for (let index = 0; index < inputCount; index++) {
+			await new Promise<void>((resolve) => setTimeout(resolve, 5));
+			terminal.sendInput(String(index));
+		}
+		await new Promise<void>((resolve) => setTimeout(resolve, 50));
+
+		const renderCount = component.renderCount - renderCountBeforeInput;
+		assert.ok(renderCount > 0);
+		assert.ok(renderCount < inputCount);
 		tui.stop();
 	});
 });
@@ -179,9 +208,14 @@ describe("TUI bounded render output", () => {
 
 		tui.renderNow();
 
-		assert.ok(terminal.writes.length > 2, "large output should be split across terminal writes");
 		assert.ok(
-			terminal.writes.every((write) => write.length <= MAX_RENDER_WRITE_CHARS),
+			terminal.writes.length > 2,
+			"large output should be split across terminal writes",
+		);
+		assert.ok(
+			terminal.writes.every(
+				(write) => write.length <= MAX_RENDER_WRITE_CHARS,
+			),
 			"each terminal write should stay below the configured limit",
 		);
 		assert.strictEqual(
@@ -206,8 +240,15 @@ describe("TUI bounded render output", () => {
 		component.lines = ["before", kittyLine, kittyLine];
 		tui.renderNow();
 
-		assert.ok(terminal.writes.length > 2, "large output should be split across terminal writes");
-		assert.ok(terminal.writes.every((write) => write.length <= MAX_RENDER_WRITE_CHARS));
+		assert.ok(
+			terminal.writes.length > 2,
+			"large output should be split across terminal writes",
+		);
+		assert.ok(
+			terminal.writes.every(
+				(write) => write.length <= MAX_RENDER_WRITE_CHARS,
+			),
+		);
 		const output = terminal.writes.join("");
 		assert.ok(output.startsWith("\x1b[?2026h"));
 		assert.ok(output.endsWith("\x1b[?2026l"));
@@ -219,8 +260,12 @@ describe("TUI bounded render output", () => {
 	});
 });
 
+// override env
+
 function overrideEnv(names: readonly string[], value: string): () => void {
-	const previousValues = names.map((name) => [name, process.env[name]] as const);
+	const previousValues = names.map(
+		(name) => [name, process.env[name]] as const,
+	);
 	for (const name of names) {
 		process.env[name] = value;
 	}
@@ -233,244 +278,322 @@ function overrideEnv(names: readonly string[], value: string): () => void {
 }
 
 describe("TUI crash dump without configured log directory", () => {
-	it("writes the crash dump to the OS temp directory instead of a home-directory default", async () => {
-		const crashDir = mkdtempSync(join(tmpdir(), "gama-tui-crash-"));
-		const crashLogPath = join(crashDir, "gama-tui-crash.log");
-		const restoreTmpdirEnv = overrideEnv(["TMPDIR", "TEMP", "TMP"], crashDir);
-		try {
-			const terminal = new VirtualTerminal(40, 10);
-			const tui: TUI = new MainScreen(terminal);
-			const component = new TestComponent();
-			tui.addChild(component);
-			component.lines = ["ok"];
-			tui.start();
-			await terminal.waitForRender();
-
-			component.lines = ["ok", "x".repeat(60)];
-			assert.throws(
-				() => tui.renderNow(),
-				(error: unknown) => {
-					assert.ok(error instanceof Error);
-					assert.ok(
-						error.message.includes(crashLogPath),
-						`error message should reference ${crashLogPath}`,
-					);
-					return true;
-				},
+	it(
+		"writes the crash dump to the OS temp directory instead of a " +
+			"home-directory default",
+		async () => {
+			const crashDir = mkdtempSync(join(tmpdir(), "gama-tui-crash-"));
+			const crashLogPath = join(crashDir, "gama-tui-crash.log");
+			const restoreTmpdirEnv = overrideEnv(
+				["TMPDIR", "TEMP", "TMP"],
+				crashDir,
 			);
-			assert.match(readFileSync(crashLogPath, "utf-8"), /Terminal width: 40/);
-		} finally {
-			restoreTmpdirEnv();
-			rmSync(crashDir, { recursive: true, force: true });
-		}
-	});
+			try {
+				const terminal = new VirtualTerminal(40, 10);
+				const tui: TUI = new MainScreen(terminal);
+				const component = new TestComponent();
+				tui.addChild(component);
+				component.lines = ["ok"];
+				tui.start();
+				await terminal.waitForRender();
+
+				component.lines = ["ok", "x".repeat(60)];
+				assert.throws(
+					() => tui.renderNow(),
+					(error: unknown) => {
+						assert.ok(error instanceof Error);
+						assert.ok(
+							error.message.includes(crashLogPath),
+							`error message should reference ${crashLogPath}`,
+						);
+						return true;
+					},
+				);
+				assert.match(
+					readFileSync(crashLogPath, "utf-8"),
+					/Terminal width: 40/,
+				);
+			} finally {
+				restoreTmpdirEnv();
+				rmSync(crashDir, { recursive: true, force: true });
+			}
+		},
+	);
 });
 
 describe("TUI full render width guard", () => {
-	it("rejects an over-width line before the first full render writes anything", () => {
-		const crashDir = mkdtempSync(join(tmpdir(), "gama-tui-crash-"));
-		const crashLogPath = join(crashDir, "gama-tui-crash.log");
-		const restoreTmpdirEnv = overrideEnv(["TMPDIR", "TEMP", "TMP"], crashDir);
-		try {
-			const terminal = new BoundedWriteTerminal();
-			const tui = new MainScreen(terminal);
-			const component = new TestComponent();
-			tui.addChild(component);
-			component.lines = ["x".repeat(100)];
-			tui.start();
-			terminal.writes.length = 0;
+	it(
+		"rejects an over-width line before the first full render writes " +
+			"anything",
+		() => {
+			const crashDir = mkdtempSync(join(tmpdir(), "gama-tui-crash-"));
+			const crashLogPath = join(crashDir, "gama-tui-crash.log");
+			const restoreTmpdirEnv = overrideEnv(
+				["TMPDIR", "TEMP", "TMP"],
+				crashDir,
+			);
+			try {
+				const terminal = new BoundedWriteTerminal();
+				const tui = new MainScreen(terminal);
+				const component = new TestComponent();
+				tui.addChild(component);
+				component.lines = ["x".repeat(100)];
+				tui.start();
+				terminal.writes.length = 0;
 
-			assert.throws(() => tui.renderNow(), /exceeds terminal width \(100 > 80\)/);
-			assert.deepStrictEqual(terminal.writes, [], "no partial screen should be written");
-			assert.match(readFileSync(crashLogPath, "utf-8"), /Line 0 visible width: 100/);
-		} finally {
-			restoreTmpdirEnv();
-			rmSync(crashDir, { recursive: true, force: true });
-		}
-	});
+				assert.throws(
+					() => tui.renderNow(),
+					/exceeds terminal width \(100 > 80\)/,
+				);
+				assert.deepStrictEqual(
+					terminal.writes,
+					[],
+					"no partial screen should be written",
+				);
+				assert.match(
+					readFileSync(crashLogPath, "utf-8"),
+					/Line 0 visible width: 100/,
+				);
+			} finally {
+				restoreTmpdirEnv();
+				rmSync(crashDir, { recursive: true, force: true });
+			}
+		},
+	);
 });
 
 describe("TUI Kitty image cleanup", () => {
-	it("clears reserved Kitty image rows before drawing appended image placements", async () => {
-		setCapabilities({ images: "kitty", trueColor: true, hyperlinks: true });
-		setCellDimensions({ widthPx: 10, heightPx: 10 });
-		try {
-			const terminal = new LoggingVirtualTerminal(40, 10);
-			const tui: TUI = new MainScreen(terminal);
-			const component = new TestComponent();
-			tui.addChild(component);
+	it(
+		"clears reserved Kitty image rows before drawing appended image " +
+			"placements",
+		async () => {
+			setCapabilities({
+				images: "kitty",
+				trueColor: true,
+				hyperlinks: true,
+			});
+			setCellDimensions({ widthPx: 10, heightPx: 10 });
+			try {
+				const terminal = new LoggingVirtualTerminal(40, 10);
+				const tui: TUI = new MainScreen(terminal);
+				const component = new TestComponent();
+				tui.addChild(component);
 
-			component.lines = ["before"];
-			tui.start();
-			await terminal.waitForRender();
-			terminal.clearWrites();
+				component.lines = ["before"];
+				tui.start();
+				await terminal.waitForRender();
+				terminal.clearWrites();
 
-			const image = new Image(
-				"AAAA",
-				"image/png",
-				{ fallbackColor: (value) => value },
-				{ maxWidthCells: 2 },
-				{ widthPx: 20, heightPx: 20 },
-			);
-			const imageLines = image.render(40);
-			const imageSequence = imageLines[0];
-			component.lines = ["before", ...imageLines, "after"];
-			tui.requestRender();
-			await terminal.waitForRender();
+				const image = new Image(
+					"AAAA",
+					"image/png",
+					{ fallbackColor: (value) => value },
+					{ maxWidthCells: 2 },
+					{ widthPx: 20, heightPx: 20 },
+				);
+				const imageLines = image.render(40);
+				const imageSequence = imageLines[0];
+				component.lines = ["before", ...imageLines, "after"];
+				tui.requestRender();
+				await terminal.waitForRender();
 
-			const writes = terminal.getWrites();
-			assert.ok(
-				writes.includes(`\x1b[2K\r\n\x1b[2K\x1b[1A${imageSequence}\x1b[1B`),
-				"reserved rows should be cleared before the image placement is drawn",
-			);
-			assert.ok(
-				!writes.includes(`${imageSequence}\r\n\x1b[2K`),
-				"reserved row clears must not run after the image placement is drawn",
-			);
+				const writes = terminal.getWrites();
+				assert.ok(
+					writes.includes(
+						`\x1b[2K\r\n\x1b[2K\x1b[1A${imageSequence}\x1b[1B`,
+					),
+					"reserved rows should be cleared before the image placement is " +
+						"drawn",
+				);
+				assert.ok(
+					!writes.includes(`${imageSequence}\r\n\x1b[2K`),
+					"reserved row clears must not run after the image placement is " +
+						"drawn",
+				);
 
-			tui.stop();
-		} finally {
-			resetCapabilitiesCache();
-			setCellDimensions({ widthPx: 9, heightPx: 18 });
-		}
-	});
+				tui.stop();
+			} finally {
+				resetCapabilitiesCache();
+				setCellDimensions({ widthPx: 9, heightPx: 18 });
+			}
+		},
+	);
 
-	it("falls back to full redraw when Kitty image pre-clear would scroll", async () => {
-		setCapabilities({ images: "kitty", trueColor: true, hyperlinks: true });
-		setCellDimensions({ widthPx: 10, heightPx: 10 });
-		try {
-			const terminal = new LoggingVirtualTerminal(40, 2);
-			const tui: TUI = new MainScreen(terminal);
-			const component = new TestComponent();
-			tui.addChild(component);
+	it(
+		"falls back to full redraw when " + "Kitty image pre-clear would scroll",
+		async () => {
+			setCapabilities({
+				images: "kitty",
+				trueColor: true,
+				hyperlinks: true,
+			});
+			setCellDimensions({ widthPx: 10, heightPx: 10 });
+			try {
+				const terminal = new LoggingVirtualTerminal(40, 2);
+				const tui: TUI = new MainScreen(terminal);
+				const component = new TestComponent();
+				tui.addChild(component);
 
-			component.lines = ["before"];
-			tui.start();
-			await terminal.waitForRender();
-			const redrawsBeforeImage = tui.fullRedraws;
-			terminal.clearWrites();
+				component.lines = ["before"];
+				tui.start();
+				await terminal.waitForRender();
+				const redrawsBeforeImage = tui.fullRedraws;
+				terminal.clearWrites();
 
-			const image = new Image(
-				"AAAA",
-				"image/png",
-				{ fallbackColor: (value) => value },
-				{ maxWidthCells: 3 },
-				{ widthPx: 30, heightPx: 30 },
-			);
-			component.lines = ["before", ...image.render(40), "after"];
-			tui.requestRender();
-			await terminal.waitForRender();
+				const image = new Image(
+					"AAAA",
+					"image/png",
+					{ fallbackColor: (value) => value },
+					{ maxWidthCells: 3 },
+					{ widthPx: 30, heightPx: 30 },
+				);
+				component.lines = ["before", ...image.render(40), "after"];
+				tui.requestRender();
+				await terminal.waitForRender();
 
-			assert.ok(
-				tui.fullRedraws > redrawsBeforeImage,
-				"unsafe image pre-clear should force a full redraw",
-			);
-			assert.ok(
-				terminal.getWrites().includes("\x1b[2J"),
-				"fallback should clear and fully redraw",
-			);
+				assert.ok(
+					tui.fullRedraws > redrawsBeforeImage,
+					"unsafe image pre-clear should force a full redraw",
+				);
+				assert.ok(
+					terminal.getWrites().includes("\x1b[2J"),
+					"fallback should clear and fully redraw",
+				);
 
-			tui.stop();
-		} finally {
-			resetCapabilitiesCache();
-			setCellDimensions({ widthPx: 9, heightPx: 18 });
-		}
-	});
+				tui.stop();
+			} finally {
+				resetCapabilitiesCache();
+				setCellDimensions({ widthPx: 9, heightPx: 18 });
+			}
+		},
+	);
 
-	it("reserves Kitty image rows before drawing during full redraw fallbacks", async () => {
-		setCapabilities({ images: "kitty", trueColor: true, hyperlinks: true });
-		setCellDimensions({ widthPx: 10, heightPx: 10 });
-		try {
-			const terminal = new LoggingVirtualTerminal(40, 5);
-			const tui: TUI = new MainScreen(terminal);
-			const component = new TestComponent();
-			tui.addChild(component);
+	it(
+		"reserves Kitty image rows before " +
+			"drawing during full redraw fallbacks",
+		async () => {
+			setCapabilities({
+				images: "kitty",
+				trueColor: true,
+				hyperlinks: true,
+			});
+			setCellDimensions({ widthPx: 10, heightPx: 10 });
+			try {
+				const terminal = new LoggingVirtualTerminal(40, 5);
+				const tui: TUI = new MainScreen(terminal);
+				const component = new TestComponent();
+				tui.addChild(component);
 
-			component.lines = ["l0", "l1", "l2", "l3", "l4"];
-			tui.start();
-			await terminal.waitForRender();
-			const redrawsBeforeImage = tui.fullRedraws;
-			terminal.clearWrites();
+				component.lines = ["l0", "l1", "l2", "l3", "l4"];
+				tui.start();
+				await terminal.waitForRender();
+				const redrawsBeforeImage = tui.fullRedraws;
+				terminal.clearWrites();
 
-			const image = new Image(
-				"AAAA",
-				"image/png",
-				{ fallbackColor: (value) => value },
-				{ maxWidthCells: 3 },
-				{ widthPx: 30, heightPx: 30 },
-			);
-			const imageLines = image.render(40);
-			const imageSequence = imageLines[0];
-			component.lines = ["l0", "l1", "l2", "l3", "l4", ...imageLines, "after"];
-			tui.requestRender();
-			await terminal.waitForRender();
+				const image = new Image(
+					"AAAA",
+					"image/png",
+					{ fallbackColor: (value) => value },
+					{ maxWidthCells: 3 },
+					{ widthPx: 30, heightPx: 30 },
+				);
+				const imageLines = image.render(40);
+				const imageSequence = imageLines[0];
+				component.lines = [
+					"l0",
+					"l1",
+					"l2",
+					"l3",
+					"l4",
+					...imageLines,
+					"after",
+				];
+				tui.requestRender();
+				await terminal.waitForRender();
 
-			const writes = terminal.getWrites();
-			assert.ok(
-				tui.fullRedraws > redrawsBeforeImage,
-				"scrolling image append should force a full redraw",
-			);
-			assert.ok(
-				writes.includes(`\r\n\r\n\x1b[2A${imageSequence}\x1b[2B`),
-				"full redraw should reserve visible image rows before drawing the placement",
-			);
-			assert.ok(
-				!writes.includes(`${imageSequence}\r\n\x1b[0m`),
-				"full redraw must not write reserved padding rows after drawing the placement",
-			);
+				const writes = terminal.getWrites();
+				assert.ok(
+					tui.fullRedraws > redrawsBeforeImage,
+					"scrolling image append should force a full redraw",
+				);
+				assert.ok(
+					writes.includes(`\r\n\r\n\x1b[2A${imageSequence}\x1b[2B`),
+					"full redraw should reserve visible image rows before drawing the " +
+						"placement",
+				);
+				assert.ok(
+					!writes.includes(`${imageSequence}\r\n\x1b[0m`),
+					"full redraw must not write reserved padding rows after drawing " +
+						"the placement",
+				);
 
-			tui.stop();
-		} finally {
-			resetCapabilitiesCache();
-			setCellDimensions({ widthPx: 9, heightPx: 18 });
-		}
-	});
+				tui.stop();
+			} finally {
+				resetCapabilitiesCache();
+				setCellDimensions({ widthPx: 9, heightPx: 18 });
+			}
+		},
+	);
 
-	it("does not use cursor-up placement for Kitty images taller than the viewport", async () => {
-		setCapabilities({ images: "kitty", trueColor: true, hyperlinks: true });
-		setCellDimensions({ widthPx: 10, heightPx: 10 });
-		try {
-			const terminal = new LoggingVirtualTerminal(40, 5);
-			const tui: TUI = new MainScreen(terminal);
-			const component = new TestComponent();
-			tui.addChild(component);
+	it(
+		"does not use cursor-up placement for Kitty images taller than the " +
+			"viewport",
+		async () => {
+			setCapabilities({
+				images: "kitty",
+				trueColor: true,
+				hyperlinks: true,
+			});
+			setCellDimensions({ widthPx: 10, heightPx: 10 });
+			try {
+				const terminal = new LoggingVirtualTerminal(40, 5);
+				const tui: TUI = new MainScreen(terminal);
+				const component = new TestComponent();
+				tui.addChild(component);
 
-			component.lines = ["before"];
-			tui.start();
-			await terminal.waitForRender();
-			terminal.clearWrites();
+				component.lines = ["before"];
+				tui.start();
+				await terminal.waitForRender();
+				terminal.clearWrites();
 
-			const image = new Image(
-				"AAAA",
-				"image/png",
-				{ fallbackColor: (value) => value },
-				{ maxWidthCells: 6 },
-				{ widthPx: 60, heightPx: 60 },
-			);
-			const imageLines = image.render(40);
-			const imageSequence = imageLines[0];
-			assert.ok(
-				imageLines.length > terminal.rows,
-				"test image should exceed the viewport height",
-			);
+				const image = new Image(
+					"AAAA",
+					"image/png",
+					{ fallbackColor: (value) => value },
+					{ maxWidthCells: 6 },
+					{ widthPx: 60, heightPx: 60 },
+				);
+				const imageLines = image.render(40);
+				const imageSequence = imageLines[0];
+				assert.ok(
+					imageLines.length > terminal.rows,
+					"test image should exceed the viewport height",
+				);
 
-			component.lines = ["before", ...imageLines, "after"];
-			tui.requestRender(true);
-			await terminal.waitForRender();
+				component.lines = ["before", ...imageLines, "after"];
+				tui.requestRender(true);
+				await terminal.waitForRender();
 
-			const writes = terminal.getWrites();
-			assert.ok(writes.includes(imageSequence), "image placement should be drawn");
-			assert.ok(
-				!writes.includes(`\x1b[${imageLines.length - 1}A${imageSequence}`),
-				"taller-than-viewport images must keep the #4461 first-row placement path",
-			);
+				const writes = terminal.getWrites();
+				assert.ok(
+					writes.includes(imageSequence),
+					"image placement should be drawn",
+				);
+				assert.ok(
+					!writes.includes(
+						`\x1b[${imageLines.length - 1}A${imageSequence}`,
+					),
+					"taller-than-viewport images must keep the #4461 first-row " +
+						"placement path",
+				);
 
-			tui.stop();
-		} finally {
-			resetCapabilitiesCache();
-			setCellDimensions({ widthPx: 9, heightPx: 18 });
-		}
-	});
+				tui.stop();
+			} finally {
+				resetCapabilitiesCache();
+				setCellDimensions({ widthPx: 9, heightPx: 18 });
+			}
+		},
+	);
 
 	it("deletes changed image ids before drawing moved placements", async () => {
 		const terminal = new LoggingVirtualTerminal(40, 10);
@@ -478,13 +601,23 @@ describe("TUI Kitty image cleanup", () => {
 		const component = new TestComponent();
 		tui.addChild(component);
 
-		const oldImage = encodeKitty("AAAA", { columns: 2, rows: 2, imageId: 42, moveCursor: false });
+		const oldImage = encodeKitty("AAAA", {
+			columns: 2,
+			rows: 2,
+			imageId: 42,
+			moveCursor: false,
+		});
 		component.lines = ["top", oldImage];
 		tui.start();
 		await terminal.waitForRender();
 		terminal.clearWrites();
 
-		const newImage = encodeKitty("BBBB", { columns: 2, rows: 1, imageId: 42, moveCursor: false });
+		const newImage = encodeKitty("BBBB", {
+			columns: 2,
+			rows: 1,
+			imageId: 42,
+			moveCursor: false,
+		});
 		component.lines = [newImage, ""];
 		tui.requestRender();
 		await terminal.waitForRender();
@@ -502,38 +635,52 @@ describe("TUI Kitty image cleanup", () => {
 		tui.stop();
 	});
 
-	it("redraws image lines when an earlier reserved image row changes", async () => {
-		const terminal = new LoggingVirtualTerminal(40, 10);
-		const tui: TUI = new MainScreen(terminal);
-		const component = new TestComponent();
-		tui.addChild(component);
+	it(
+		"redraws image lines when an " + "earlier reserved image row changes",
+		async () => {
+			const terminal = new LoggingVirtualTerminal(40, 10);
+			const tui: TUI = new MainScreen(terminal);
+			const component = new TestComponent();
+			tui.addChild(component);
 
-		const image = encodeKitty("AAAA", { columns: 2, rows: 2, imageId: 88, moveCursor: false });
-		component.lines = ["", image];
-		tui.start();
-		await terminal.waitForRender();
-		terminal.clearWrites();
+			const image = encodeKitty("AAAA", {
+				columns: 2,
+				rows: 2,
+				imageId: 88,
+				moveCursor: false,
+			});
+			component.lines = ["", image];
+			tui.start();
+			await terminal.waitForRender();
+			terminal.clearWrites();
 
-		component.lines = ["covered", image];
-		tui.requestRender();
-		await terminal.waitForRender();
+			component.lines = ["covered", image];
+			tui.requestRender();
+			await terminal.waitForRender();
 
-		const writes = terminal.getWrites();
-		const deleteIndex = writes.indexOf(deleteKittyImage(88));
-		const drawIndex = writes.indexOf(image);
-		assert.ok(deleteIndex >= 0, "image should be deleted when a reserved row changes");
-		assert.ok(
-			drawIndex >= 0,
-			"unchanged image line should be redrawn after deleting the placement",
-		);
-		assert.ok(
-			deleteIndex < drawIndex,
-			"old placement must be deleted before the image line is redrawn",
-		);
-		assert.ok(!writes.includes("\x1b[2J"), "reserved row changes should not force a full redraw");
+			const writes = terminal.getWrites();
+			const deleteIndex = writes.indexOf(deleteKittyImage(88));
+			const drawIndex = writes.indexOf(image);
+			assert.ok(
+				deleteIndex >= 0,
+				"image should be deleted when a reserved row changes",
+			);
+			assert.ok(
+				drawIndex >= 0,
+				"unchanged image line should be redrawn after deleting the placement",
+			);
+			assert.ok(
+				deleteIndex < drawIndex,
+				"old placement must be deleted before the image line is redrawn",
+			);
+			assert.ok(
+				!writes.includes("\x1b[2J"),
+				"reserved row changes should not force a full redraw",
+			);
 
-		tui.stop();
-	});
+			tui.stop();
+		},
+	);
 
 	it("deletes previously rendered image ids during full redraws", async () => {
 		const terminal = new LoggingVirtualTerminal(40, 10);
@@ -542,7 +689,12 @@ describe("TUI Kitty image cleanup", () => {
 		tui.addChild(component);
 
 		component.lines = [
-			encodeKitty("AAAA", { columns: 2, rows: 2, imageId: 77, moveCursor: false }),
+			encodeKitty("AAAA", {
+				columns: 2,
+				rows: 2,
+				imageId: 77,
+				moveCursor: false,
+			}),
 		];
 		tui.start();
 		await terminal.waitForRender();
@@ -555,7 +707,10 @@ describe("TUI Kitty image cleanup", () => {
 		const writes = terminal.getWrites();
 		const deleteIndex = writes.indexOf(deleteKittyImage(77));
 		const clearIndex = writes.indexOf("\x1b[2J");
-		assert.ok(deleteIndex >= 0, "previous image should be deleted during full redraw");
+		assert.ok(
+			deleteIndex >= 0,
+			"previous image should be deleted during full redraw",
+		);
 		assert.ok(clearIndex >= 0, "full redraw should clear the screen");
 		assert.ok(
 			deleteIndex < clearIndex,
@@ -583,10 +738,16 @@ describe("TUI resize handling", () => {
 			terminal.resize(40, 15);
 			await terminal.waitForRender();
 
-			assert.ok(tui.fullRedraws > initialRedraws, "Height change should trigger full redraw");
+			assert.ok(
+				tui.fullRedraws > initialRedraws,
+				"Height change should trigger full redraw",
+			);
 
 			const viewport = terminal.getViewport();
-			assert.ok(viewport[0]?.includes("Line 0"), "Content preserved after height change");
+			assert.ok(
+				viewport[0]?.includes("Line 0"),
+				"Content preserved after height change",
+			);
 
 			tui.stop();
 		});
@@ -649,7 +810,10 @@ describe("TUI resize handling", () => {
 		terminal.resize(60, 10);
 		await terminal.waitForRender();
 
-		assert.ok(tui.fullRedraws > initialRedraws, "Width change should trigger full redraw");
+		assert.ok(
+			tui.fullRedraws > initialRedraws,
+			"Width change should trigger full redraw",
+		);
 
 		tui.stop();
 	});
@@ -663,7 +827,14 @@ describe("TUI content shrinkage", () => {
 		const component = new TestComponent();
 		tui.addChild(component);
 
-		component.lines = ["Line 0", "Line 1", "Line 2", "Line 3", "Line 4", "Line 5"];
+		component.lines = [
+			"Line 0",
+			"Line 1",
+			"Line 2",
+			"Line 3",
+			"Line 4",
+			"Line 5",
+		];
 		tui.start();
 		await terminal.waitForRender();
 
@@ -673,7 +844,10 @@ describe("TUI content shrinkage", () => {
 		tui.requestRender();
 		await terminal.waitForRender();
 
-		assert.ok(tui.fullRedraws > initialRedraws, "Content shrinkage should trigger full redraw");
+		assert.ok(
+			tui.fullRedraws > initialRedraws,
+			"Content shrinkage should trigger full redraw",
+		);
 
 		const viewport = terminal.getViewport();
 		assert.ok(viewport[0]?.includes("Line 0"), "First line preserved");
@@ -730,57 +904,73 @@ describe("TUI content shrinkage", () => {
 });
 
 describe("TUI differential rendering", () => {
-	it("tracks cursor correctly when content shrinks with unchanged remaining lines", async () => {
-		const terminal = new VirtualTerminal(40, 10);
-		const tui: TUI = new MainScreen(terminal);
-		const component = new TestComponent();
-		tui.addChild(component);
+	it(
+		"tracks cursor correctly when content shrinks with unchanged remaining " +
+			"lines",
+		async () => {
+			const terminal = new VirtualTerminal(40, 10);
+			const tui: TUI = new MainScreen(terminal);
+			const component = new TestComponent();
+			tui.addChild(component);
 
-		component.lines = ["Line 0", "Line 1", "Line 2", "Line 3", "Line 4"];
-		tui.start();
-		await terminal.waitForRender();
+			component.lines = ["Line 0", "Line 1", "Line 2", "Line 3", "Line 4"];
+			tui.start();
+			await terminal.waitForRender();
 
-		component.lines = ["Line 0", "Line 1", "Line 2"];
-		tui.requestRender();
-		await terminal.waitForRender();
+			component.lines = ["Line 0", "Line 1", "Line 2"];
+			tui.requestRender();
+			await terminal.waitForRender();
 
-		component.lines = ["Line 0", "CHANGED", "Line 2"];
-		tui.requestRender();
-		await terminal.waitForRender();
-
-		const viewport = terminal.getViewport();
-		assert.ok(
-			viewport[1]?.includes("CHANGED"),
-			`Expected "CHANGED" on line 1, got: ${viewport[1]}`,
-		);
-
-		tui.stop();
-	});
-
-	it("renders correctly when only a middle line changes (spinner case)", async () => {
-		const terminal = new VirtualTerminal(40, 10);
-		const tui: TUI = new MainScreen(terminal);
-		const component = new TestComponent();
-		tui.addChild(component);
-
-		component.lines = ["Header", "Working...", "Footer"];
-		tui.start();
-		await terminal.waitForRender();
-
-		const spinnerFrames = ["|", "/", "-", "\\"];
-		for (const frame of spinnerFrames) {
-			component.lines = ["Header", `Working ${frame}`, "Footer"];
+			component.lines = ["Line 0", "CHANGED", "Line 2"];
 			tui.requestRender();
 			await terminal.waitForRender();
 
 			const viewport = terminal.getViewport();
-			assert.ok(viewport[0]?.includes("Header"), `Header preserved: ${viewport[0]}`);
-			assert.ok(viewport[1]?.includes(`Working ${frame}`), `Spinner updated: ${viewport[1]}`);
-			assert.ok(viewport[2]?.includes("Footer"), `Footer preserved: ${viewport[2]}`);
-		}
+			assert.ok(
+				viewport[1]?.includes("CHANGED"),
+				`Expected "CHANGED" on line 1, got: ${viewport[1]}`,
+			);
 
-		tui.stop();
-	});
+			tui.stop();
+		},
+	);
+
+	it(
+		"renders correctly when only a " + "middle line changes (spinner case)",
+		async () => {
+			const terminal = new VirtualTerminal(40, 10);
+			const tui: TUI = new MainScreen(terminal);
+			const component = new TestComponent();
+			tui.addChild(component);
+
+			component.lines = ["Header", "Working...", "Footer"];
+			tui.start();
+			await terminal.waitForRender();
+
+			const spinnerFrames = ["|", "/", "-", "\\"];
+			for (const frame of spinnerFrames) {
+				component.lines = ["Header", `Working ${frame}`, "Footer"];
+				tui.requestRender();
+				await terminal.waitForRender();
+
+				const viewport = terminal.getViewport();
+				assert.ok(
+					viewport[0]?.includes("Header"),
+					`Header preserved: ${viewport[0]}`,
+				);
+				assert.ok(
+					viewport[1]?.includes(`Working ${frame}`),
+					`Spinner updated: ${viewport[1]}`,
+				);
+				assert.ok(
+					viewport[2]?.includes("Footer"),
+					`Footer preserved: ${viewport[2]}`,
+				);
+			}
+
+			tui.stop();
+		},
+	);
 
 	it("resets styles after each rendered line", async () => {
 		const terminal = new VirtualTerminal(20, 6);
@@ -796,51 +986,81 @@ describe("TUI differential rendering", () => {
 		tui.stop();
 	});
 
-	it("renders correctly when first line changes but rest stays same", async () => {
-		const terminal = new VirtualTerminal(40, 10);
-		const tui: TUI = new MainScreen(terminal);
-		const component = new TestComponent();
-		tui.addChild(component);
+	it(
+		"renders correctly when first " + "line changes but rest stays same",
+		async () => {
+			const terminal = new VirtualTerminal(40, 10);
+			const tui: TUI = new MainScreen(terminal);
+			const component = new TestComponent();
+			tui.addChild(component);
 
-		component.lines = ["Line 0", "Line 1", "Line 2", "Line 3"];
-		tui.start();
-		await terminal.waitForRender();
+			component.lines = ["Line 0", "Line 1", "Line 2", "Line 3"];
+			tui.start();
+			await terminal.waitForRender();
 
-		component.lines = ["CHANGED", "Line 1", "Line 2", "Line 3"];
-		tui.requestRender();
-		await terminal.waitForRender();
+			component.lines = ["CHANGED", "Line 1", "Line 2", "Line 3"];
+			tui.requestRender();
+			await terminal.waitForRender();
 
-		const viewport = terminal.getViewport();
-		assert.ok(viewport[0]?.includes("CHANGED"), `First line changed: ${viewport[0]}`);
-		assert.ok(viewport[1]?.includes("Line 1"), `Line 1 preserved: ${viewport[1]}`);
-		assert.ok(viewport[2]?.includes("Line 2"), `Line 2 preserved: ${viewport[2]}`);
-		assert.ok(viewport[3]?.includes("Line 3"), `Line 3 preserved: ${viewport[3]}`);
+			const viewport = terminal.getViewport();
+			assert.ok(
+				viewport[0]?.includes("CHANGED"),
+				`First line changed: ${viewport[0]}`,
+			);
+			assert.ok(
+				viewport[1]?.includes("Line 1"),
+				`Line 1 preserved: ${viewport[1]}`,
+			);
+			assert.ok(
+				viewport[2]?.includes("Line 2"),
+				`Line 2 preserved: ${viewport[2]}`,
+			);
+			assert.ok(
+				viewport[3]?.includes("Line 3"),
+				`Line 3 preserved: ${viewport[3]}`,
+			);
 
-		tui.stop();
-	});
+			tui.stop();
+		},
+	);
 
-	it("renders correctly when last line changes but rest stays same", async () => {
-		const terminal = new VirtualTerminal(40, 10);
-		const tui: TUI = new MainScreen(terminal);
-		const component = new TestComponent();
-		tui.addChild(component);
+	it(
+		"renders correctly when last line " + "changes but rest stays same",
+		async () => {
+			const terminal = new VirtualTerminal(40, 10);
+			const tui: TUI = new MainScreen(terminal);
+			const component = new TestComponent();
+			tui.addChild(component);
 
-		component.lines = ["Line 0", "Line 1", "Line 2", "Line 3"];
-		tui.start();
-		await terminal.waitForRender();
+			component.lines = ["Line 0", "Line 1", "Line 2", "Line 3"];
+			tui.start();
+			await terminal.waitForRender();
 
-		component.lines = ["Line 0", "Line 1", "Line 2", "CHANGED"];
-		tui.requestRender();
-		await terminal.waitForRender();
+			component.lines = ["Line 0", "Line 1", "Line 2", "CHANGED"];
+			tui.requestRender();
+			await terminal.waitForRender();
 
-		const viewport = terminal.getViewport();
-		assert.ok(viewport[0]?.includes("Line 0"), `Line 0 preserved: ${viewport[0]}`);
-		assert.ok(viewport[1]?.includes("Line 1"), `Line 1 preserved: ${viewport[1]}`);
-		assert.ok(viewport[2]?.includes("Line 2"), `Line 2 preserved: ${viewport[2]}`);
-		assert.ok(viewport[3]?.includes("CHANGED"), `Last line changed: ${viewport[3]}`);
+			const viewport = terminal.getViewport();
+			assert.ok(
+				viewport[0]?.includes("Line 0"),
+				`Line 0 preserved: ${viewport[0]}`,
+			);
+			assert.ok(
+				viewport[1]?.includes("Line 1"),
+				`Line 1 preserved: ${viewport[1]}`,
+			);
+			assert.ok(
+				viewport[2]?.includes("Line 2"),
+				`Line 2 preserved: ${viewport[2]}`,
+			);
+			assert.ok(
+				viewport[3]?.includes("CHANGED"),
+				`Last line changed: ${viewport[3]}`,
+			);
 
-		tui.stop();
-	});
+			tui.stop();
+		},
+	);
 
 	it("renders correctly when multiple non-adjacent lines change", async () => {
 		const terminal = new VirtualTerminal(40, 10);
@@ -852,169 +1072,231 @@ describe("TUI differential rendering", () => {
 		tui.start();
 		await terminal.waitForRender();
 
-		component.lines = ["Line 0", "CHANGED 1", "Line 2", "CHANGED 3", "Line 4"];
-		tui.requestRender();
-		await terminal.waitForRender();
-
-		const viewport = terminal.getViewport();
-		assert.ok(viewport[0]?.includes("Line 0"), `Line 0 preserved: ${viewport[0]}`);
-		assert.ok(viewport[1]?.includes("CHANGED 1"), `Line 1 changed: ${viewport[1]}`);
-		assert.ok(viewport[2]?.includes("Line 2"), `Line 2 preserved: ${viewport[2]}`);
-		assert.ok(viewport[3]?.includes("CHANGED 3"), `Line 3 changed: ${viewport[3]}`);
-		assert.ok(viewport[4]?.includes("Line 4"), `Line 4 preserved: ${viewport[4]}`);
-
-		tui.stop();
-	});
-
-	it("handles transition from content to empty and back to content", async () => {
-		const terminal = new VirtualTerminal(40, 10);
-		const tui: TUI = new MainScreen(terminal);
-		const component = new TestComponent();
-		tui.addChild(component);
-
-		component.lines = ["Line 0", "Line 1", "Line 2"];
-		tui.start();
-		await terminal.waitForRender();
-
-		let viewport = terminal.getViewport();
-		assert.ok(viewport[0]?.includes("Line 0"), "Initial content rendered");
-
-		component.lines = [];
-		tui.requestRender();
-		await terminal.waitForRender();
-
-		component.lines = ["New Line 0", "New Line 1"];
-		tui.requestRender();
-		await terminal.waitForRender();
-
-		viewport = terminal.getViewport();
-		assert.ok(viewport[0]?.includes("New Line 0"), `New content rendered: ${viewport[0]}`);
-		assert.ok(viewport[1]?.includes("New Line 1"), `New content line 1: ${viewport[1]}`);
-
-		tui.stop();
-	});
-
-	it("full re-renders when deleted lines move the viewport upward", async () => {
-		const terminal = new VirtualTerminal(20, 5);
-		const tui: TUI = new MainScreen(terminal);
-		const component = new TestComponent();
-		tui.addChild(component);
-
-		component.lines = Array.from({ length: 12 }, (_, i) => `Line ${i}`);
-		tui.start();
-		await terminal.waitForRender();
-
-		const initialRedraws = tui.fullRedraws;
-
-		component.lines = Array.from({ length: 7 }, (_, i) => `Line ${i}`);
-		tui.requestRender();
-		await terminal.waitForRender();
-
-		assert.ok(tui.fullRedraws > initialRedraws, "Shrink should trigger a full redraw");
-		assert.deepStrictEqual(terminal.getViewport(), [
+		component.lines = [
+			"Line 0",
+			"CHANGED 1",
 			"Line 2",
-			"Line 3",
+			"CHANGED 3",
 			"Line 4",
-			"Line 5",
-			"Line 6",
-		]);
-
-		tui.stop();
-	});
-
-	it("appends after a shrink without another full redraw once the viewport is reset", async () => {
-		const terminal = new VirtualTerminal(20, 5);
-		const tui: TUI = new MainScreen(terminal);
-		const component = new TestComponent();
-		tui.addChild(component);
-
-		component.lines = Array.from({ length: 8 }, (_, i) => `Line ${i}`);
-		tui.start();
-		await terminal.waitForRender();
-
-		const initialRedraws = tui.fullRedraws;
-
-		component.lines = ["Line 0", "Line 1"];
+		];
 		tui.requestRender();
 		await terminal.waitForRender();
-
-		assert.ok(
-			tui.fullRedraws > initialRedraws,
-			"Shrink should reset the viewport with a full redraw",
-		);
-		const redrawsAfterShrink = tui.fullRedraws;
-
-		component.lines = ["Line 0", "Line 1", "Line 2"];
-		tui.requestRender();
-		await terminal.waitForRender();
-
-		assert.strictEqual(
-			tui.fullRedraws,
-			redrawsAfterShrink,
-			"Append should stay on the differential path",
-		);
-		assert.deepStrictEqual(terminal.getViewport(), ["Line 0", "Line 1", "Line 2", "", ""]);
-
-		tui.stop();
-	});
-
-	it("clears stale content when maxLinesRendered was inflated by a transient component", async () => {
-		const terminal = new VirtualTerminal(40, 10);
-		const tui: TUI = new MainScreen(terminal);
-		const chat = new TestComponent();
-		const editor = new TestComponent();
-		tui.addChild(chat);
-		tui.addChild(editor);
-
-		const longChat = Array.from({ length: 15 }, (_, i) => `Chat ${i}`);
-		const shortChat = Array.from({ length: 12 }, (_, i) => `Chat ${i}`);
-		const editorLines = ["Editor 0", "Editor 1", "Editor 2"];
-		const selectorLines = Array.from({ length: 8 }, (_, i) => `Selector ${i}`);
-
-		chat.lines = longChat;
-		editor.lines = editorLines;
-		tui.start();
-		await terminal.waitForRender();
-
-		editor.lines = selectorLines;
-		tui.requestRender();
-		await terminal.waitForRender();
-
-		editor.lines = editorLines;
-		tui.requestRender();
-		await terminal.waitForRender();
-
-		const redrawsBeforeSwitch = tui.fullRedraws;
-		chat.lines = shortChat;
-		tui.requestRender();
-		await terminal.waitForRender();
-
-		assert.ok(
-			tui.fullRedraws > redrawsBeforeSwitch,
-			"Branch switch should trigger a full redraw",
-		);
 
 		const viewport = terminal.getViewport();
-		for (let i = 0; i < 10; i++) {
-			const line = viewport[i] ?? "";
-			assert.ok(!line.includes("Chat 12"), `Stale "Chat 12" at viewport row ${i}`);
-			assert.ok(!line.includes("Chat 13"), `Stale "Chat 13" at viewport row ${i}`);
-			assert.ok(!line.includes("Chat 14"), `Stale "Chat 14" at viewport row ${i}`);
-		}
-
-		assert.deepStrictEqual(viewport, [
-			"Chat 5",
-			"Chat 6",
-			"Chat 7",
-			"Chat 8",
-			"Chat 9",
-			"Chat 10",
-			"Chat 11",
-			"Editor 0",
-			"Editor 1",
-			"Editor 2",
-		]);
+		assert.ok(
+			viewport[0]?.includes("Line 0"),
+			`Line 0 preserved: ${viewport[0]}`,
+		);
+		assert.ok(
+			viewport[1]?.includes("CHANGED 1"),
+			`Line 1 changed: ${viewport[1]}`,
+		);
+		assert.ok(
+			viewport[2]?.includes("Line 2"),
+			`Line 2 preserved: ${viewport[2]}`,
+		);
+		assert.ok(
+			viewport[3]?.includes("CHANGED 3"),
+			`Line 3 changed: ${viewport[3]}`,
+		);
+		assert.ok(
+			viewport[4]?.includes("Line 4"),
+			`Line 4 preserved: ${viewport[4]}`,
+		);
 
 		tui.stop();
 	});
+
+	it(
+		"handles transition from content " + "to empty and back to content",
+		async () => {
+			const terminal = new VirtualTerminal(40, 10);
+			const tui: TUI = new MainScreen(terminal);
+			const component = new TestComponent();
+			tui.addChild(component);
+
+			component.lines = ["Line 0", "Line 1", "Line 2"];
+			tui.start();
+			await terminal.waitForRender();
+
+			let viewport = terminal.getViewport();
+			assert.ok(viewport[0]?.includes("Line 0"), "Initial content rendered");
+
+			component.lines = [];
+			tui.requestRender();
+			await terminal.waitForRender();
+
+			component.lines = ["New Line 0", "New Line 1"];
+			tui.requestRender();
+			await terminal.waitForRender();
+
+			viewport = terminal.getViewport();
+			assert.ok(
+				viewport[0]?.includes("New Line 0"),
+				`New content rendered: ${viewport[0]}`,
+			);
+			assert.ok(
+				viewport[1]?.includes("New Line 1"),
+				`New content line 1: ${viewport[1]}`,
+			);
+
+			tui.stop();
+		},
+	);
+
+	it(
+		"full re-renders when deleted " + "lines move the viewport upward",
+		async () => {
+			const terminal = new VirtualTerminal(20, 5);
+			const tui: TUI = new MainScreen(terminal);
+			const component = new TestComponent();
+			tui.addChild(component);
+
+			component.lines = Array.from({ length: 12 }, (_, i) => `Line ${i}`);
+			tui.start();
+			await terminal.waitForRender();
+
+			const initialRedraws = tui.fullRedraws;
+
+			component.lines = Array.from({ length: 7 }, (_, i) => `Line ${i}`);
+			tui.requestRender();
+			await terminal.waitForRender();
+
+			assert.ok(
+				tui.fullRedraws > initialRedraws,
+				"Shrink should trigger a full redraw",
+			);
+			assert.deepStrictEqual(terminal.getViewport(), [
+				"Line 2",
+				"Line 3",
+				"Line 4",
+				"Line 5",
+				"Line 6",
+			]);
+
+			tui.stop();
+		},
+	);
+
+	it(
+		"appends after a shrink without another full redraw once the viewport " +
+			"is reset",
+		async () => {
+			const terminal = new VirtualTerminal(20, 5);
+			const tui: TUI = new MainScreen(terminal);
+			const component = new TestComponent();
+			tui.addChild(component);
+
+			component.lines = Array.from({ length: 8 }, (_, i) => `Line ${i}`);
+			tui.start();
+			await terminal.waitForRender();
+
+			const initialRedraws = tui.fullRedraws;
+
+			component.lines = ["Line 0", "Line 1"];
+			tui.requestRender();
+			await terminal.waitForRender();
+
+			assert.ok(
+				tui.fullRedraws > initialRedraws,
+				"Shrink should reset the viewport with a full redraw",
+			);
+			const redrawsAfterShrink = tui.fullRedraws;
+
+			component.lines = ["Line 0", "Line 1", "Line 2"];
+			tui.requestRender();
+			await terminal.waitForRender();
+
+			assert.strictEqual(
+				tui.fullRedraws,
+				redrawsAfterShrink,
+				"Append should stay on the differential path",
+			);
+			assert.deepStrictEqual(terminal.getViewport(), [
+				"Line 0",
+				"Line 1",
+				"Line 2",
+				"",
+				"",
+			]);
+
+			tui.stop();
+		},
+	);
+
+	it(
+		"clears stale content when maxLinesRendered was inflated by a transient " +
+			"component",
+		async () => {
+			const terminal = new VirtualTerminal(40, 10);
+			const tui: TUI = new MainScreen(terminal);
+			const chat = new TestComponent();
+			const editor = new TestComponent();
+			tui.addChild(chat);
+			tui.addChild(editor);
+
+			const longChat = Array.from({ length: 15 }, (_, i) => `Chat ${i}`);
+			const shortChat = Array.from({ length: 12 }, (_, i) => `Chat ${i}`);
+			const editorLines = ["Editor 0", "Editor 1", "Editor 2"];
+			const selectorLines = Array.from(
+				{ length: 8 },
+				(_, i) => `Selector ${i}`,
+			);
+
+			chat.lines = longChat;
+			editor.lines = editorLines;
+			tui.start();
+			await terminal.waitForRender();
+
+			editor.lines = selectorLines;
+			tui.requestRender();
+			await terminal.waitForRender();
+
+			editor.lines = editorLines;
+			tui.requestRender();
+			await terminal.waitForRender();
+
+			const redrawsBeforeSwitch = tui.fullRedraws;
+			chat.lines = shortChat;
+			tui.requestRender();
+			await terminal.waitForRender();
+
+			assert.ok(
+				tui.fullRedraws > redrawsBeforeSwitch,
+				"Branch switch should trigger a full redraw",
+			);
+
+			const viewport = terminal.getViewport();
+			for (let i = 0; i < 10; i++) {
+				const line = viewport[i] ?? "";
+				assert.ok(
+					!line.includes("Chat 12"),
+					`Stale "Chat 12" at viewport row ${i}`,
+				);
+				assert.ok(
+					!line.includes("Chat 13"),
+					`Stale "Chat 13" at viewport row ${i}`,
+				);
+				assert.ok(
+					!line.includes("Chat 14"),
+					`Stale "Chat 14" at viewport row ${i}`,
+				);
+			}
+
+			assert.deepStrictEqual(viewport, [
+				"Chat 5",
+				"Chat 6",
+				"Chat 7",
+				"Chat 8",
+				"Chat 9",
+				"Chat 10",
+				"Chat 11",
+				"Editor 0",
+				"Editor 1",
+				"Editor 2",
+			]);
+
+			tui.stop();
+		},
+	);
 });

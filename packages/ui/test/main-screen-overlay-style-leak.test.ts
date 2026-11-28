@@ -1,9 +1,16 @@
+// MAIN SCREEN -----------------------------------------------------------------
+
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import type { Terminal as XtermTerminalType } from "@xterm/headless";
 import { MainScreen } from "../src/main-screen.ts";
 import type { Component, TUI } from "../src/screen.ts";
-import { VirtualTerminal } from "./virtual-terminal.ts";
+import {
+	getCellItalic,
+	renderAndFlush,
+	VirtualTerminal,
+} from "./virtual-terminal.ts";
+
+// static lines
 
 class StaticLines implements Component {
 	private readonly lines: string[];
@@ -19,6 +26,8 @@ class StaticLines implements Component {
 	invalidate(): void {}
 }
 
+// static overlay
+
 class StaticOverlay implements Component {
 	private readonly line: string;
 
@@ -33,25 +42,13 @@ class StaticOverlay implements Component {
 	invalidate(): void {}
 }
 
-function getCellItalic(terminal: VirtualTerminal, row: number, col: number): number {
-	const xterm = (terminal as unknown as { xterm: XtermTerminalType }).xterm;
-	const buffer = xterm.buffer.active;
-	const line = buffer.getLine(buffer.viewportY + row);
-	assert.ok(line, `Missing buffer line at row ${row}`);
-	const cell = line.getCell(col);
-	assert.ok(cell, `Missing cell at row ${row} col ${col}`);
-	return cell.isItalic();
-}
+// cell italic
 
-async function renderAndFlush(tui: TUI, terminal: VirtualTerminal): Promise<void> {
-	tui.requestRender(true);
-	await new Promise<void>((resolve) => process.nextTick(resolve));
-	await terminal.waitForRender();
-}
+// and flush
 
 describe("TUI overlay compositing", () => {
 	it(
-		"nott leak styles when a trailing reset sits beyond the last " +
+		"not leak styles when a trailing reset sits beyond the last " +
 			"visible column (no overlay)",
 		async () => {
 			const width = 20;
@@ -67,19 +64,26 @@ describe("TUI overlay compositing", () => {
 		},
 	);
 
-	it("not leak styles when overlay slicing drops trailing SGR resets", async () => {
-		const width = 20;
-		const baseLine = `\x1b[3m${"X".repeat(width)}\x1b[23m`;
+	it(
+		"not leak styles when overlay " + "slicing drops trailing SGR resets",
+		async () => {
+			const width = 20;
+			const baseLine = `\x1b[3m${"X".repeat(width)}\x1b[23m`;
 
-		const terminal = new VirtualTerminal(width, 6);
-		const tui: TUI = new MainScreen(terminal);
-		tui.addChild(new StaticLines([baseLine, "INPUT"]));
+			const terminal = new VirtualTerminal(width, 6);
+			const tui: TUI = new MainScreen(terminal);
+			tui.addChild(new StaticLines([baseLine, "INPUT"]));
 
-		tui.showOverlay(new StaticOverlay("OVR"), { row: 0, col: 5, width: 3 });
-		tui.start();
-		await renderAndFlush(tui, terminal);
+			tui.showOverlay(new StaticOverlay("OVR"), {
+				row: 0,
+				col: 5,
+				width: 3,
+			});
+			tui.start();
+			await renderAndFlush(tui, terminal);
 
-		assert.strictEqual(getCellItalic(terminal, 1, 0), 0);
-		tui.stop();
-	});
+			assert.strictEqual(getCellItalic(terminal, 1, 0), 0);
+			tui.stop();
+		},
+	);
 });

@@ -1,10 +1,14 @@
+// MAIN SCREEN -----------------------------------------------------------------
+
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import type { Terminal as XtermTerminalType } from "@xterm/headless";
 import { MainScreen } from "../src/main-screen.ts";
 import type { Component, TUI } from "../src/screen.ts";
 import { Text } from "../src/view/text.ts";
-import { VirtualTerminal } from "./virtual-terminal.ts";
+import { renderAndFlush, VirtualTerminal } from "./virtual-terminal.ts";
+
+// struck columns
 
 function struckColumns(terminal: VirtualTerminal, row: number): number[] {
 	const xterm = (terminal as unknown as { xterm: XtermTerminalType }).xterm;
@@ -18,6 +22,8 @@ function struckColumns(terminal: VirtualTerminal, row: number): number[] {
 	return columns;
 }
 
+// underlined columns
+
 function underlinedColumns(terminal: VirtualTerminal, row: number): number[] {
 	const xterm = (terminal as unknown as { xterm: XtermTerminalType }).xterm;
 	const buffer = xterm.buffer.active;
@@ -29,6 +35,8 @@ function underlinedColumns(terminal: VirtualTerminal, row: number): number[] {
 	}
 	return columns;
 }
+
+// inverse columns
 
 function inverseColumns(terminal: VirtualTerminal, row: number): number[] {
 	const xterm = (terminal as unknown as { xterm: XtermTerminalType }).xterm;
@@ -42,32 +50,31 @@ function inverseColumns(terminal: VirtualTerminal, row: number): number[] {
 	return columns;
 }
 
-async function renderAndFlush(tui: TUI, terminal: VirtualTerminal): Promise<void> {
-	tui.requestRender(true);
-	await new Promise<void>((resolve) => process.nextTick(resolve));
-	await terminal.waitForRender();
-}
+// and flush
 
 describe("TUI line padding", () => {
-	it("keeps a strike out of the card fill after a failed command", async () => {
-		const width = 40;
-		const text = "  bash failed";
-		const bg = "\x1b[48;2;51;44;45m";
-		const line = `${bg}\x1b[9m${text}${" ".repeat(width - text.length)}\x1b[49m`;
+	it(
+		"keeps a strike out of the card " + "fill after a failed command",
+		async () => {
+			const width = 40;
+			const text = "  bash failed";
+			const bg = "\x1b[48;2;51;44;45m";
+			const line = `${bg}\x1b[9m${text}${" ".repeat(width - text.length)}\x1b[49m`;
 
-		const terminal = new VirtualTerminal(width, 6);
-		const tui: TUI = new MainScreen(terminal);
-		tui.addChild(new StaticLines([line, "next row"]));
-		tui.start();
-		await renderAndFlush(tui, terminal);
+			const terminal = new VirtualTerminal(width, 6);
+			const tui: TUI = new MainScreen(terminal);
+			tui.addChild(new StaticLines([line, "next row"]));
+			tui.start();
+			await renderAndFlush(tui, terminal);
 
-		assert.deepStrictEqual(
-			struckColumns(terminal, 0),
-			Array.from({ length: text.length }, (_, i) => i),
-		);
-		assert.deepStrictEqual(struckColumns(terminal, 1), []);
-		tui.stop();
-	});
+			assert.deepStrictEqual(
+				struckColumns(terminal, 0),
+				Array.from({ length: text.length }, (_, i) => i),
+			);
+			assert.deepStrictEqual(struckColumns(terminal, 1), []);
+			tui.stop();
+		},
+	);
 
 	it("keeps the cursor cell after typed text", async () => {
 		const width = 20;
@@ -83,43 +90,51 @@ describe("TUI line padding", () => {
 		tui.stop();
 	});
 
-	it("keeps an underline out of the padding after a clipped link", async () => {
-		const width = 30;
-		const text = "/tmp/some/file.ts";
-		const line = `\x1b[4m${text}${" ".repeat(width - text.length)}\x1b[24m`;
+	it(
+		"keeps an underline out of the " + "padding after a clipped link",
+		async () => {
+			const width = 30;
+			const text = "/tmp/some/file.ts";
+			const line = `\x1b[4m${text}${" ".repeat(width - text.length)}\x1b[24m`;
 
-		const terminal = new VirtualTerminal(width, 6);
-		const tui: TUI = new MainScreen(terminal);
-		tui.addChild(new StaticLines([line]));
-		tui.start();
-		await renderAndFlush(tui, terminal);
+			const terminal = new VirtualTerminal(width, 6);
+			const tui: TUI = new MainScreen(terminal);
+			tui.addChild(new StaticLines([line]));
+			tui.start();
+			await renderAndFlush(tui, terminal);
 
-		assert.deepStrictEqual(
-			underlinedColumns(terminal, 0),
-			Array.from({ length: text.length }, (_, i) => i),
-		);
-		tui.stop();
-	});
+			assert.deepStrictEqual(
+				underlinedColumns(terminal, 0),
+				Array.from({ length: text.length }, (_, i) => i),
+			);
+			tui.stop();
+		},
+	);
 
-	it("keeps an underline out of the fill when a line ends styled", async () => {
-		const width = 30;
-		const text = "styled tail";
-		const line = `\x1b[4m${text}`;
+	it(
+		"keeps an underline out of the " + "fill when a line ends styled",
+		async () => {
+			const width = 30;
+			const text = "styled tail";
+			const line = `\x1b[4m${text}`;
 
-		const terminal = new VirtualTerminal(width, 6);
-		const tui: TUI = new MainScreen(terminal);
-		tui.addChild(new Text(line, 0, 0));
-		tui.start();
-		await renderAndFlush(tui, terminal);
+			const terminal = new VirtualTerminal(width, 6);
+			const tui: TUI = new MainScreen(terminal);
+			tui.addChild(new Text(line, 0, 0));
+			tui.start();
+			await renderAndFlush(tui, terminal);
 
-		const columns = underlinedColumns(terminal, 0);
-		assert.ok(
-			columns.every((column) => column < text.length),
-			`underline reached into padding: ${columns.join(",")}`,
-		);
-		tui.stop();
-	});
+			const columns = underlinedColumns(terminal, 0);
+			assert.ok(
+				columns.every((column) => column < text.length),
+				`underline reached into padding: ${columns.join(",")}`,
+			);
+			tui.stop();
+		},
+	);
 });
+
+// static lines
 
 class StaticLines implements Component {
 	private readonly lines: string[];

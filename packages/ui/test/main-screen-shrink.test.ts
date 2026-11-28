@@ -1,8 +1,12 @@
+// MAIN SCREEN -----------------------------------------------------------------
+
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { MainScreen } from "../src/main-screen.ts";
 import type { Component, TUI } from "../src/screen.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
+
+// lines
 
 class Lines implements Component {
 	private lines: string[];
@@ -36,9 +40,18 @@ describe("TUI shrinking content", () => {
 		await terminal.waitForRender();
 
 		const viewport = terminal.getViewport();
-		assert.ok(!viewport.some((line) => line.includes("first")), "first line should be cleared");
-		assert.ok(!viewport.some((line) => line.includes("second")), "second line should be cleared");
-		assert.ok(!viewport.some((line) => line.includes("third")), "third line should be cleared");
+		assert.ok(
+			!viewport.some((line) => line.includes("first")),
+			"first line should be cleared",
+		);
+		assert.ok(
+			!viewport.some((line) => line.includes("second")),
+			"second line should be cleared",
+		);
+		assert.ok(
+			!viewport.some((line) => line.includes("third")),
+			"third line should be cleared",
+		);
 
 		tui.stop();
 	});

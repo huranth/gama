@@ -1,8 +1,14 @@
+// LATEX -----------------------------------------------------------------------
+
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { renderLatex } from "../src/index.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 type LatexCase = readonly [source: string, expected: string];
+
+// define cases
 
 function defineCases(cases: readonly LatexCase[]): void {
 	for (const [source, expected] of cases) {
@@ -80,7 +86,10 @@ describe("renderLatex", () => {
 				String.raw`\boxed{1\ \text{milliwatt per square metre}}`,
 				"[1 milliwatt per square metre]",
 			],
-			[String.raw`5\ \text{km}^2 = 5{,}000{,}000\ \text{m}^2`, "5 km² = 5,000,000 m²"],
+			[
+				String.raw`5\ \text{km}^2 = 5{,}000{,}000\ \text{m}^2`,
+				"5 km² = 5,000,000 m²",
+			],
 			[
 				String.raw`P_{\text{light}} = 0.001 \times 5{,}000{,}000
 = \boxed{5{,}000\ \text{W}}`,
@@ -91,7 +100,10 @@ describe("renderLatex", () => {
 = \boxed{1\ \text{kW}}`,
 				"P_electric = 5 kW × 0.2 = [1 kW]",
 			],
-			[String.raw`\pi(2.5\ \text{km})^2 = 19.6\ \text{km}^2`, "π(2.5 km)² = 19.6 km²"],
+			[
+				String.raw`\pi(2.5\ \text{km})^2 = 19.6\ \text{km}^2`,
+				"π(2.5 km)² = 19.6 km²",
+			],
 			[
 				String.raw`0.001\ \text{W/m}^2 \times 19.6 \times 10^6\ \text{m}^2
 \approx \boxed{20\ \text{kW optical}}`,
@@ -105,25 +117,30 @@ describe("renderLatex", () => {
 		]);
 	});
 
-	describe("Jacobian conjecture sessions using parenthesis and bracket delimiters", () => {
-		defineCases([
-			[
-				String.raw`\det\!\left(\frac{\partial(F_1,F_2,F_3)}{\partial(x,y,z)}\right)=-2.`,
-				"det((∂(F₁,F₂,F₃))/(∂(x,y,z))) = -2.",
-			],
-			[
-				String.raw`\begin{aligned}
+	describe(
+		"Jacobian conjecture sessions using parenthesis and bracket " +
+			"delimiters",
+		() => {
+			defineCases([
+				[
+					String.raw`\det\!\left(\frac{\partial(F_1,F_2,F_3)}{\partial(x,y,z)}\right)=-2.`,
+					"det((∂(F₁,F₂,F₃))/(∂(x,y,z))) = -2.",
+				],
+				[
+					String.raw`\begin{aligned}
 F(0,0,-\tfrac14)&=(-\tfrac14,0,0),\\
 F(1,-\tfrac32,\tfrac{13}2)&=(-\tfrac14,0,0),\\
 F(-1,\tfrac32,\tfrac{13}2)&=(-\tfrac14,0,0).
 \end{aligned}`,
-				"F(0,0,-1/4) = (-1/4,0,0),\nF(1,-3/2,13/2) = (-1/4,0,0),\nF(-1,3/2,13/2) = (-1/4,0,0).",
-			],
-			["F=(F_1,F_2,F_3)", "F = (F₁,F₂,F₃)"],
-			["F", "F"],
-			["3", "3"],
-		]);
-	});
+					"F(0,0,-1/4) = (-1/4,0,0),\nF(1,-3/2,13/2) = " +
+						"(-1/4,0,0),\nF(-1,3/2,13/2) = (-1/4,0,0).",
+				],
+				["F=(F_1,F_2,F_3)", "F = (F₁,F₂,F₃)"],
+				["F", "F"],
+				["3", "3"],
+			]);
+		},
+	);
 
 	describe("Jacobian matrix session using dollar delimiters", () => {
 		defineCases([
@@ -237,7 +254,8 @@ R_{\mu\nu}-\frac12 Rg_{\mu\nu}+\Lambda g_{\mu\nu}
 \end{pmatrix}
 =0.`,
 				[
-					"f(z) = 1/(2π i) ∮_γ (f(ζ))/(ζ-z) dζ, det⎛ λ-a │ -b  │ 0   ⎞ = 0.",
+					"f(z) = 1/(2π i) ∮_γ (f(ζ))/(ζ-z) dζ, det⎛ λ-a │ -b  │ 0   ⎞ = " +
+						"0.",
 					`${" ".repeat(40)}⎜ -c  │ λ-d │ -e  ⎟`,
 					`${" ".repeat(40)}⎝ 0   │ -f  │ λ-g ⎠`,
 				].join("\n"),
@@ -263,11 +281,26 @@ c_n
 					`exp(-(iℏ n²π²)/(2mL²)t), |Ψ(x,t)|² = ⎨\n` +
 					`${" ".repeat(97)}⎩ 0    otherwise.`,
 			],
-			[String.raw`x=\frac{-b\pm\sqrt{b^2-4ac}}{2a}`, "x = (-b±√(b²-4ac))/(2a)"],
-			[String.raw`\int_0^\infty e^{-x^2}\,dx=\frac{\sqrt{\pi}}{2}`, "∫₀^∞ e^(-x²) dx = (√π)/2"],
-			[String.raw`e^{i\theta}=\cos\theta+i\sin\theta`, "e^(iθ) = cos θ+i sin θ"],
-			[String.raw`\sum_{n=1}^{\infty}\frac{1}{n^2}=\frac{\pi^2}{6}`, "∑ₙ₌₁^∞1/(n²) = π²/6"],
-			[String.raw`\lim_{x\to 0}\frac{\sin x}{x}=1`, "lim[x→0] (sin x)/x = 1"],
+			[
+				String.raw`x=\frac{-b\pm\sqrt{b^2-4ac}}{2a}`,
+				"x = (-b±√(b²-4ac))/(2a)",
+			],
+			[
+				String.raw`\int_0^\infty e^{-x^2}\,dx=\frac{\sqrt{\pi}}{2}`,
+				"∫₀^∞ e^(-x²) dx = (√π)/2",
+			],
+			[
+				String.raw`e^{i\theta}=\cos\theta+i\sin\theta`,
+				"e^(iθ) = cos θ+i sin θ",
+			],
+			[
+				String.raw`\sum_{n=1}^{\infty}\frac{1}{n^2}=\frac{\pi^2}{6}`,
+				"∑ₙ₌₁^∞1/(n²) = π²/6",
+			],
+			[
+				String.raw`\lim_{x\to 0}\frac{\sin x}{x}=1`,
+				"lim[x→0] (sin x)/x = 1",
+			],
 			[
 				String.raw`\lim_{n\to\infty}
 \left(1+\frac{1}{n}\right)^n=e`,
@@ -325,7 +358,9 @@ c_n
 
 	it("renders common symbols, roots, sums, and integrals", () => {
 		assert.strictEqual(
-			renderLatex(String.raw`\sum_{i=0}^n \alpha_i + \int_0^\infty e^{-x^2}\,dx = \sqrt{\pi}`),
+			renderLatex(
+				String.raw`\sum_{i=0}^n \alpha_i + \int_0^\infty e^{-x^2}\,dx = \sqrt{\pi}`,
+			),
 			"∑ᵢ₌₀ⁿ αᵢ + ∫₀^∞ e^(-x²) dx = √π",
 		);
 	});
@@ -351,8 +386,14 @@ c_n
 	});
 
 	it("renders relational algebra join operators", () => {
-		assert.strictEqual(renderLatex(String.raw`R\bowtie S,\quad R\Join S`), "R ⋈ S, R ⋈ S");
-		assert.strictEqual(renderLatex(String.raw`R\ltimes S,\quad R\rtimes S`), "R ⋉ S, R ⋊ S");
+		assert.strictEqual(
+			renderLatex(String.raw`R\bowtie S,\quad R\Join S`),
+			"R ⋈ S, R ⋈ S",
+		);
+		assert.strictEqual(
+			renderLatex(String.raw`R\ltimes S,\quad R\rtimes S`),
+			"R ⋉ S, R ⋊ S",
+		);
 		assert.strictEqual(
 			renderLatex(
 				String.raw`R\leftouterjoin S,\quad R\rightouterjoin S,\quad R\fullouterjoin S`,
@@ -363,7 +404,9 @@ c_n
 
 	it("renders delimiter commands and invisible delimiters", () => {
 		assert.strictEqual(
-			renderLatex(String.raw`\lvert{x}\rvert+\lVert{v}\rVert+\left.\frac{dy}{dx}\right|_{x=0}`),
+			renderLatex(
+				String.raw`\lvert{x}\rvert+\lVert{v}\rVert+\left.\frac{dy}{dx}\right|_{x=0}`,
+			),
 			"|x|+‖v‖+dy/(dx)|ₓ₌₀",
 		);
 		assert.strictEqual(
@@ -382,18 +425,24 @@ c_n
 			"a mod n, a ≡ b (mod n)",
 		);
 		assert.strictEqual(
-			renderLatex(String.raw`\overset{!}{=}+\underset{n}{x}+\stackrel{def}{=}`),
+			renderLatex(
+				String.raw`\overset{!}{=}+\underset{n}{x}+\stackrel{def}{=}`,
+			),
 			"=^!+xₙ+=ᵈᵉᶠ",
 		);
 	});
 
 	it("renders indexed roots and additional accents and wrappers", () => {
 		assert.strictEqual(
-			renderLatex(String.raw`\sqrt[2]{x}+\sqrt[3]{x}+\sqrt[4]{x}+\sqrt[n]{x}+\sqrt[k]{x+1}`),
+			renderLatex(
+				String.raw`\sqrt[2]{x}+\sqrt[3]{x}+\sqrt[4]{x}+\sqrt[n]{x}+\sqrt[k]{x+1}`,
+			),
 			"√x+∛x+∜x+ⁿ√x+ᵏ√(x+1)",
 		);
 		assert.strictEqual(
-			renderLatex(String.raw`\acute{x}+\grave{y}+\widehat{xyz}+\overrightarrow{AB}`),
+			renderLatex(
+				String.raw`\acute{x}+\grave{y}+\widehat{xyz}+\overrightarrow{AB}`,
+			),
 			"x́+ỳ+widehat(xyz)+overrightarrow(AB)",
 		);
 		assert.strictEqual(
@@ -407,11 +456,15 @@ c_n
 
 	it("renders additional display environments", () => {
 		assert.strictEqual(
-			renderLatex(String.raw`\begin{equation}\begin{split}a&=b\\&=c\end{split}\end{equation}`),
+			renderLatex(
+				String.raw`\begin{equation}\begin{split}a&=b\\&=c\end{split}\end{equation}`,
+			),
 			"a = b\n= c",
 		);
 		assert.strictEqual(
-			renderLatex(String.raw`\begin{alignedat}{2}a&=b&\quad c&=d\\e&=f&g&=h\end{alignedat}`),
+			renderLatex(
+				String.raw`\begin{alignedat}{2}a&=b&\quad c&=d\\e&=f&g&=h\end{alignedat}`,
+			),
 			"a = b c = d\ne = f g = h",
 		);
 	});
@@ -452,7 +505,8 @@ R\left(\frac{\pi}{4}\right)
 \begin{pmatrix}\frac{\sqrt{2}}{2}\\\frac{\sqrt{2}}{2}\end{pmatrix}.`,
 				{ display: true },
 			),
-			"       π\nw = R( ─ ) ⎛ 1 ⎞ = ⎛ (√2)/2 ⎞\n       4   ⎝ 0 ⎠   ⎝ (√2)/2 ⎠.",
+			"       π\nw = R( ─ ) ⎛ 1 ⎞ = ⎛ (√2)/2 ⎞\n       4   ⎝ 0 ⎠   ⎝ " +
+				"(√2)/2 ⎠.",
 		);
 		assert.strictEqual(
 			renderLatex(
@@ -463,9 +517,12 @@ R\left(\frac{\pi}{4}\right)
 			"Ae₁ = ⎛ π ⎞, Ae₂ = ⎛ 0   ⎞\n      ⎝ 0 ⎠        ⎝ 1/π ⎠.",
 		);
 		assert.strictEqual(
-			renderLatex(String.raw`\sum_{i=0}^n x_i=\begin{pmatrix}a&b\\c&d\end{pmatrix}.`, {
-				display: true,
-			}),
+			renderLatex(
+				String.raw`\sum_{i=0}^n x_i=\begin{pmatrix}a&b\\c&d\end{pmatrix}.`,
+				{
+					display: true,
+				},
+			),
 			" n\n ∑  xᵢ = ⎛ a │ b ⎞\ni=0      ⎝ c │ d ⎠.",
 		);
 	});
@@ -477,7 +534,10 @@ R\left(\frac{\pi}{4}\right)
 		assert.strictEqual(renderLatex("x_{i=0}"), "xᵢ₌₀");
 		assert.strictEqual(renderLatex(String.raw`x\neq0`), "x ≠ 0");
 		assert.strictEqual(renderLatex(String.raw`A\to B`), "A → B");
-		assert.strictEqual(renderLatex(String.raw`\pi\cdot\frac{1}{\pi}`), "π · 1/π");
+		assert.strictEqual(
+			renderLatex(String.raw`\pi\cdot\frac{1}{\pi}`),
+			"π · 1/π",
+		);
 		assert.strictEqual(renderLatex(String.raw`\sin\theta`), "sin θ");
 		assert.strictEqual(renderLatex(String.raw`\sin^2 x`), "sin² x");
 		assert.strictEqual(renderLatex(String.raw`-\sin\theta`), "-sin θ");
@@ -492,7 +552,8 @@ R\left(\frac{\pi}{4}\right)
 }.`;
 		assert.strictEqual(
 			renderLatex(source, { display: true }),
-			"[(1,1,1), (1,1,2), (1,2,5), (1,5,13), (2,5,29), (1,13,34), (1,34,89)].",
+			"[(1,1,1), (1,1,2), (1,2,5), (1,5,13), (2,5,29), (1,13,34), " +
+				"(1,34,89)].",
 		);
 		assert.strictEqual(renderLatex("a\\\r\nb"), "a b");
 	});
@@ -524,7 +585,9 @@ R\left(\frac{\pi}{4}\right)
 
 	it("centers even case rows around a middle brace", () => {
 		assert.strictEqual(
-			renderLatex(String.raw`f(x) = \begin{cases} x^{2} & x \geq 0 \\ -x & x < 0 \end{cases}`),
+			renderLatex(
+				String.raw`f(x) = \begin{cases} x^{2} & x \geq 0 \\ -x & x < 0 \end{cases}`,
+			),
 			"       ⎧ x² if x ≥ 0\nf(x) = ⎨\n       ⎩ -x if x < 0",
 		);
 	});
@@ -540,14 +603,19 @@ R\left(\frac{\pi}{4}\right)
 			renderLatex(String.raw`\frac{x^2+1}{x-1}`, { display: true }),
 			"x²+1\n────\nx-1",
 		);
-		assert.strictEqual(renderLatex("\\frac{1}\n{2}", { display: true }), "1\n─\n2");
+		assert.strictEqual(
+			renderLatex("\\frac{1}\n{2}", { display: true }),
+			"1\n─\n2",
+		);
 	});
 
 	it("keeps nested display fractions linear", () => {
 		const cases: Array<[string, string]> = [
 			[
 				String.raw`\frac{\frac{x^2+1}{x-1}-\frac{2x}{x+1}}{\frac{x}{x^2-1}}`,
-				"(x²+1)/(x-1)-2x/(x+1)\n" + "─────────────────────\n" + "      x/(x²-1)",
+				"(x²+1)/(x-1)-2x/(x+1)\n" +
+					"─────────────────────\n" +
+					"      x/(x²-1)",
 			],
 			[
 				String.raw`\lim_{x\to 0}\frac{\frac{\sin x}{x}-1}{\frac{e^x-1}{x}-1}=0`,
@@ -563,29 +631,43 @@ R\left(\frac{\pi}{4}\right)
 		}
 	});
 
-	it("lays out unsupported and nested scripts while keeping script fractions linear", () => {
-		assert.strictEqual(
-			renderLatex(String.raw`\partial_tU_2(t,0)=Aj_*(1-t)^{-A-1}.\qquad x^{n^2}+x_{i_j}`, {
-				display: true,
-			}),
-			"                            2\n" +
-				"                    -A-1   n\n" +
-				"∂ₜU₂(t,0) = Aj (1-t)    . x  +x\n" +
-				"              *                i\n" +
-				"                                j",
-		);
-		assert.strictEqual(
-			renderLatex(String.raw`e^{\frac{1}{2}}+\tfrac{1}{2}`, { display: true }),
-			"e^(1/2)+1/2",
-		);
-	});
+	it(
+		"lays out unsupported and nested scripts while keeping script fractions " +
+			"linear",
+		() => {
+			assert.strictEqual(
+				renderLatex(
+					String.raw`\partial_tU_2(t,0)=Aj_*(1-t)^{-A-1}.\qquad x^{n^2}+x_{i_j}`,
+					{
+						display: true,
+					},
+				),
+				"                            2\n" +
+					"                    -A-1   n\n" +
+					"∂ₜU₂(t,0) = Aj (1-t)    . x  +x\n" +
+					"              *                i\n" +
+					"                                j",
+			);
+			assert.strictEqual(
+				renderLatex(String.raw`e^{\frac{1}{2}}+\tfrac{1}{2}`, {
+					display: true,
+				}),
+				"e^(1/2)+1/2",
+			);
+		},
+	);
 
 	it("returns undefined for unsupported commands", () => {
 		assert.strictEqual(renderLatex(String.raw`x + \unknown{y}`), undefined);
 	});
 
 	it("returns undefined for malformed groups and environments", () => {
-		const malformed = [String.raw`\frac{1}{x`, "x}", String.raw`\begin{matrix}1 & 2`, "x\\"];
+		const malformed = [
+			String.raw`\frac{1}{x`,
+			"x}",
+			String.raw`\begin{matrix}1 & 2`,
+			"x\\",
+		];
 		for (const source of malformed) {
 			assert.strictEqual(renderLatex(source), undefined);
 		}
