@@ -1,8 +1,16 @@
+// PINNED FETCH ----------------------------------------------------------------
+
 import http, { type IncomingMessage } from "node:http";
 import https from "node:https";
 import net from "node:net";
-import { pipeline, Readable, Transform, type TransformCallback } from "node:stream";
+import {
+	pipeline,
+	Readable,
+	Transform,
+	type TransformCallback,
+} from "node:stream";
 import zlib from "node:zlib";
+import { ACCEPT_ENCODING } from "./const.ts";
 import {
 	type AddressPolicy,
 	decodeIpv4Literal,
@@ -12,18 +20,16 @@ import {
 	validatingLookup,
 } from "./security/ssrf.ts";
 
-// Status range
+// CONSTANTS -------------------------------------------------------------------
+
 const MIN_STATUS = 200;
 
 const MAX_STATUS = 599;
 
-// Empty bodies
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 
-// Requested codings
-const ACCEPT_ENCODING = "gzip, deflate, br";
+// DECODERS --------------------------------------------------------------------
 
-// Known decoders
 const DECODERS = new Map<string, () => NodeJS.ReadWriteStream>([
 	["gzip", () => zlib.createGunzip()],
 	["x-gzip", () => zlib.createGunzip()],
@@ -31,11 +37,15 @@ const DECODERS = new Map<string, () => NodeJS.ReadWriteStream>([
 	["br", () => zlib.createBrotliDecompress()],
 ]);
 
+// HELPERS ---------------------------------------------------------------------
+
 function abortError(): Error {
 	const error = new Error("Request aborted");
 	error.name = "AbortError";
 	return error;
 }
+
+// content encodings
 
 function contentEncodings(response: IncomingMessage): string[] {
 	return String(response.headers["content-encoding"] ?? "")
@@ -45,25 +55,32 @@ function contentEncodings(response: IncomingMessage): string[] {
 		.filter((encoding) => encoding && encoding !== "identity");
 }
 
+// decoder for
+
 function decoderFor(encoding: string): NodeJS.ReadWriteStream | undefined {
 	return DECODERS.get(encoding)?.();
 }
 
+// decoded body
+
 function decodedBody(response: IncomingMessage, encodings: string[]): Readable {
 	let body: Readable = response;
 
-	// Reverse order
 	for (const encoding of [...encodings].reverse()) {
 		const decoder = decoderFor(encoding);
 		if (!decoder) {
 			response.destroy();
 			throw new Error(`Unsupported content-encoding: ${encoding}`);
 		}
-		body = pipeline(body, decoder, () => {}) as unknown as Readable;
+		body = pipeline(body, decoder, () => {
+			// handled
+		}) as unknown as Readable;
 	}
 
 	return body;
 }
+
+// RESPONSE --------------------------------------------------------------------
 
 function toResponse(response: IncomingMessage): Response {
 	const status = response.statusCode ?? 0;
@@ -78,7 +95,11 @@ function toResponse(response: IncomingMessage): Response {
 
 	for (const [name, value] of Object.entries(response.headers)) {
 		if (value === undefined) continue;
-		if (decoding && (name === "content-encoding" || name === "content-length")) continue;
+		if (
+			decoding &&
+			(name === "content-encoding" || name === "content-length")
+		)
+			continue;
 
 		if (Array.isArray(value)) {
 			for (const item of value) headers.append(name, item);
@@ -108,7 +129,8 @@ function toResponse(response: IncomingMessage): Response {
 	}
 }
 
-// DNS pinned
+// TRANSPORT -------------------------------------------------------------------
+
 export function pinnedFetch(
 	url: string | URL,
 	init: {
@@ -129,7 +151,6 @@ export function pinnedFetch(
 	const host = unwrapHost(target.hostname);
 	const blocked = init.isBlocked ?? isBlockedAddress;
 
-	// Literal check
 	const literal = net.isIP(host) !== 0 ? host : decodeIpv4Literal(host);
 	if (literal && blocked(literal)) {
 		return Promise.reject(new Error("Private address blocked"));
@@ -148,7 +169,6 @@ export function pinnedFetch(
 				...init.headers,
 				"accept-encoding": ACCEPT_ENCODING,
 			},
-			// No reuse
 			agent: false,
 			lookup: validatingLookup({
 				lookupHost: init.lookupHost,
@@ -159,8 +179,9 @@ export function pinnedFetch(
 		let response: IncomingMessage | undefined;
 		const onAbort = () => {
 			const error = abortError();
-			// Error guard
-			response?.on("error", () => {});
+			response?.on("error", () => {
+				// destroyed
+			});
 			request.destroy(error);
 			response?.destroy(error);
 			reject(error);
@@ -179,7 +200,9 @@ export function pinnedFetch(
 			incoming.on("close", done);
 
 			if (signal?.aborted) {
-				incoming.on("error", () => {});
+				incoming.on("error", () => {
+					// destroyed
+				});
 				incoming.destroy();
 				done();
 				return;
@@ -203,7 +226,8 @@ export function pinnedFetch(
 	});
 }
 
-// Zlib checksum
+// INFLATE ---------------------------------------------------------------------
+
 function isZlibHeader(head: Buffer): boolean {
 	const method = head[0]! & 0x0f;
 	if (method !== 8) return false;
@@ -211,13 +235,18 @@ function isZlibHeader(head: Buffer): boolean {
 	return ((head[0]! << 8) | head[1]!) % 31 === 0;
 }
 
-// Lenient inflate
+// flexible inflate
+
 function flexibleInflate(): Transform {
 	let decoder: zlib.Inflate | zlib.InflateRaw | undefined;
 	let head: Buffer | undefined;
 
 	const bridge = new Transform({
-		transform(chunk: Buffer, _encoding: BufferEncoding, callback: TransformCallback) {
+		transform(
+			chunk: Buffer,
+			_encoding: BufferEncoding,
+			callback: TransformCallback,
+		) {
 			if (decoder) {
 				decoder.write(chunk, callback);
 				return;
@@ -229,7 +258,9 @@ function flexibleInflate(): Transform {
 				return;
 			}
 
-			decoder = isZlibHeader(head) ? zlib.createInflate() : zlib.createInflateRaw();
+			decoder = isZlibHeader(head)
+				? zlib.createInflate()
+				: zlib.createInflateRaw();
 			decoder.on("data", (data: Buffer) => {
 				if (!bridge.push(data)) decoder!.pause();
 			});
@@ -245,7 +276,6 @@ function flexibleInflate(): Transform {
 				return;
 			}
 			if (!decoder.destroyed) decoder.end();
-			// Flush first
 			decoder.once("end", () => callback());
 		},
 	});

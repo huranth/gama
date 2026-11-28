@@ -1,11 +1,26 @@
+// BROWSER ---------------------------------------------------------------------
+
 import { execFile, spawn } from "node:child_process";
+import { lookup } from "node:dns/promises";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
+import {
+	createServer,
+	request as httpRequest,
+	type IncomingHttpHeaders,
+	type IncomingMessage,
+	type OutgoingHttpHeaders,
+	type ServerResponse,
+} from "node:http";
+import { isIP, connect as netConnect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Duplex } from "node:stream";
+import { BRAND } from "../../../config.ts";
 import { sleep } from "./util.ts";
 
-// Chrome launch
+// CONSTANTS -------------------------------------------------------------------
+
 const LAUNCH_TIMEOUT_MS = 10_000;
 
 const PAGE_TIMEOUT_MS = 20_000;
@@ -14,10 +29,13 @@ const MIN_TEXT = 20;
 
 const POLL_MS = 150;
 
-// Socket types
+// TYPES -----------------------------------------------------------------------
+
 interface SocketEvent {
 	data: unknown;
 }
+
+// socket
 
 interface Socket {
 	addEventListener(
@@ -28,7 +46,11 @@ interface Socket {
 	send(data: string): void;
 }
 
+// socket ctor
+
 type SocketCtor = new (url: string) => Socket;
+
+// cdp message
 
 interface CdpMessage {
 	id?: number;
@@ -39,37 +61,67 @@ interface CdpMessage {
 	sessionId?: string;
 }
 
+// cdp handler
+
 type CdpHandler = (params: Record<string, unknown>) => void;
 
-// Rendered page
+// browser page
+
 export interface BrowserPage {
 	html: string;
 	finalUrl: string;
 	title?: string;
 }
 
-// Candidate paths
+// DISCOVERY -------------------------------------------------------------------
+
 function chromeCandidates(): string[] {
 	const env = process.env;
 	const paths: string[] = [];
 
-	for (const key of ["CHROME_PATH", "CHROME_BIN", "PUPPETEER_EXECUTABLE_PATH"]) {
+	for (const key of [
+		"CHROME_PATH",
+		"CHROME_BIN",
+		"PUPPETEER_EXECUTABLE_PATH",
+	]) {
 		const value = env[key]?.trim();
 		if (value) paths.push(value);
 	}
 
 	if (process.platform === "win32") {
-		for (const root of [env.PROGRAMFILES, env["PROGRAMFILES(X86)"], env.LOCALAPPDATA]) {
+		for (const root of [
+			env.PROGRAMFILES,
+			env["PROGRAMFILES(X86)"],
+			env.LOCALAPPDATA,
+		]) {
 			if (!root) continue;
-			paths.push(join(root, "Google", "Chrome", "Application", "chrome.exe"));
-			paths.push(join(root, "Microsoft", "Edge", "Application", "msedge.exe"));
-			paths.push(join(root, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"));
+			paths.push(
+				join(root, "Google", "Chrome", "Application", "chrome.exe"),
+			);
+			paths.push(
+				join(root, "Microsoft", "Edge", "Application", "msedge.exe"),
+			);
+			paths.push(
+				join(
+					root,
+					"BraveSoftware",
+					"Brave-Browser",
+					"Application",
+					"brave.exe",
+				),
+			);
 		}
 	} else if (process.platform === "darwin") {
-		paths.push("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+		paths.push(
+			"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+		);
 		paths.push("/Applications/Chromium.app/Contents/MacOS/Chromium");
-		paths.push("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge");
-		paths.push("/Applications/Brave Browser.app/Contents/MacOS/Brave Browser");
+		paths.push(
+			"/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+		);
+		paths.push(
+			"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+		);
 	} else {
 		paths.push("/usr/bin/google-chrome");
 		paths.push("/usr/bin/google-chrome-stable");
@@ -82,11 +134,14 @@ function chromeCandidates(): string[] {
 	return paths;
 }
 
+// find chrome
+
 export function findChrome(): string | undefined {
 	return chromeCandidates().find((path) => path && existsSync(path));
 }
 
-// Process stop
+// HELPERS ---------------------------------------------------------------------
+
 function stopProcess(child: ReturnType<typeof spawn>): void {
 	const pid = child.pid;
 	if (!pid) return;
@@ -99,12 +154,16 @@ function stopProcess(child: ReturnType<typeof spawn>): void {
 	try {
 		child.kill("SIGKILL");
 	} catch {
-		// Already gone
+		// cleanup
 	}
 }
 
-// Debug port
-async function readPort(dir: string, child: ReturnType<typeof spawn>): Promise<number> {
+// PORT ------------------------------------------------------------------------
+
+async function readPort(
+	dir: string,
+	child: ReturnType<typeof spawn>,
+): Promise<number> {
 	const file = join(dir, "DevToolsActivePort");
 	const started = Date.now();
 
@@ -124,7 +183,8 @@ async function readPort(dir: string, child: ReturnType<typeof spawn>): Promise<n
 	throw new Error("Chrome failed");
 }
 
-// Devtools socket
+// SOCKET ----------------------------------------------------------------------
+
 async function browserSocket(port: number): Promise<string> {
 	const endpoint = `http://127.0.0.1:${port}/json/version`;
 	const response = await fetch(endpoint);
@@ -137,12 +197,16 @@ async function browserSocket(port: number): Promise<string> {
 	return url;
 }
 
-// Cdp client
+// CDP -------------------------------------------------------------------------
+
 class Cdp {
 	private readonly socket: Socket;
 	private readonly pending = new Map<
 		number,
-		{ resolve: (value: Record<string, unknown>) => void; reject: (error: Error) => void }
+		{
+			resolve: (value: Record<string, unknown>) => void;
+			reject: (error: Error) => void;
+		}
 	>();
 	private readonly handlers = new Map<string, Set<CdpHandler>>();
 	private nextId = 1;
@@ -157,6 +221,7 @@ class Cdp {
 			try {
 				message = JSON.parse(event.data) as CdpMessage;
 			} catch {
+				// bad json
 				return;
 			}
 
@@ -165,7 +230,8 @@ class Cdp {
 				if (!pending) return;
 
 				this.pending.delete(message.id);
-				if (message.error) pending.reject(new Error(message.error.message ?? "CDP error"));
+				if (message.error)
+					pending.reject(new Error(message.error.message ?? "CDP error"));
 				else pending.resolve(message.result ?? {});
 				return;
 			}
@@ -191,7 +257,9 @@ class Cdp {
 		const socket = new Ctor(url);
 		await new Promise<void>((resolve, reject) => {
 			socket.addEventListener("open", () => resolve());
-			socket.addEventListener("error", () => reject(new Error("CDP socket failed")));
+			socket.addEventListener("error", () =>
+				reject(new Error("CDP socket failed")),
+			);
 		});
 
 		return new Cdp(socket);
@@ -232,13 +300,18 @@ class Cdp {
 		try {
 			this.socket.close();
 		} catch {
-			// Already closed
+			// cleanup
 		}
 	}
 }
 
-// Load wait
-function waitForLoad(cdp: Cdp, sessionId: string, timeoutMs: number): Promise<void> {
+// WAIT ------------------------------------------------------------------------
+
+function waitForLoad(
+	cdp: Cdp,
+	sessionId: string,
+	timeoutMs: number,
+): Promise<void> {
 	return new Promise((resolve) => {
 		let done = false;
 		const finish = () => {
@@ -257,7 +330,6 @@ function waitForLoad(cdp: Cdp, sessionId: string, timeoutMs: number): Promise<vo
 		});
 		const timer = setTimeout(finish, timeoutMs);
 
-		// Already loaded
 		void cdp
 			.send(
 				"Runtime.evaluate",
@@ -265,15 +337,21 @@ function waitForLoad(cdp: Cdp, sessionId: string, timeoutMs: number): Promise<vo
 				sessionId,
 			)
 			.then((result) => {
-				const state = (result.result as { value?: string } | undefined)?.value;
+				const state = (result.result as { value?: string } | undefined)
+					?.value;
 				if (state === "complete") finish();
 			})
 			.catch(() => {});
 	});
 }
 
-// Text wait
-async function waitForText(cdp: Cdp, sessionId: string, timeoutMs: number): Promise<void> {
+// for text
+
+async function waitForText(
+	cdp: Cdp,
+	sessionId: string,
+	timeoutMs: number,
+): Promise<void> {
 	const started = Date.now();
 
 	while (Date.now() - started < timeoutMs) {
@@ -288,15 +366,21 @@ async function waitForText(cdp: Cdp, sessionId: string, timeoutMs: number): Prom
 			)
 			.catch(() => undefined);
 
-		const length = (result?.result as { value?: number } | undefined)?.value ?? 0;
+		const length =
+			(result?.result as { value?: number } | undefined)?.value ?? 0;
 		if (length >= MIN_TEXT) return;
 
 		await sleep(POLL_MS);
 	}
 }
 
-// Evaluate string
-async function evaluateString(cdp: Cdp, sessionId: string, expression: string): Promise<string> {
+// EVALUATE --------------------------------------------------------------------
+
+async function evaluateString(
+	cdp: Cdp,
+	sessionId: string,
+	expression: string,
+): Promise<string> {
 	const result = await cdp.send(
 		"Runtime.evaluate",
 		{ expression, returnByValue: true, awaitPromise: true },
@@ -307,7 +391,8 @@ async function evaluateString(cdp: Cdp, sessionId: string, expression: string): 
 	return typeof value === "string" ? value : "";
 }
 
-// Page metadata
+// META ------------------------------------------------------------------------
+
 async function pageMeta(
 	cdp: Cdp,
 	sessionId: string,
@@ -325,31 +410,250 @@ async function pageMeta(
 			finalUrl: data.url ?? "",
 		};
 	} catch {
+		// bad json
 		return { finalUrl: "" };
 	}
 }
 
-// Rendered fetch
+// PROXY -----------------------------------------------------------------------
+
+export type ResolveRequest = (url: URL) => Promise<string[]>;
+
+export interface BrowserProxy {
+	port: number;
+	close: () => void;
+}
+
+const HTTP_PORT = 80;
+
+const HTTPS_PORT = 443;
+
+const HOP_BY_HOP = new Set([
+	"connection",
+	"keep-alive",
+	"proxy-authenticate",
+	"proxy-authorization",
+	"te",
+	"trailer",
+	"transfer-encoding",
+	"upgrade",
+]);
+
+// lookup
+
+async function lookupAddresses(hostname: string): Promise<string[]> {
+	const host = hostname.replace(/^\[|\]$/g, "");
+	const addresses = await lookup(host, { all: true, verbatim: true });
+	const values = addresses.map((entry) => entry.address);
+	if (values.length === 0) throw new Error("Unknown host");
+
+	return values;
+}
+
+// target
+
+async function resolveTarget(
+	url: URL,
+	resolveRequest?: ResolveRequest,
+): Promise<{ addresses: string[]; port: number }> {
+	const port = url.port
+		? Number(url.port)
+		: url.protocol === "https:"
+			? HTTPS_PORT
+			: HTTP_PORT;
+	const addresses = resolveRequest
+		? await resolveRequest(url)
+		: await lookupAddresses(url.hostname);
+	if (addresses.length === 0) throw new Error("Unknown host");
+
+	return { addresses, port };
+}
+
+// connect
+
+function connectAddress(addresses: string[], port: number): Promise<Duplex> {
+	return new Promise((resolve, reject) => {
+		let index = 0;
+		const attempt = () => {
+			const address = addresses[index];
+			if (!address) {
+				reject(new Error("Unknown host"));
+				return;
+			}
+
+			const socket = netConnect({ host: address, port });
+			socket.once("connect", () => resolve(socket));
+			socket.once("error", (error) => {
+				socket.destroy();
+				index += 1;
+				if (index < addresses.length) attempt();
+				else reject(error);
+			});
+		};
+		attempt();
+	});
+}
+
+// hop headers
+
+function hopHeaders(headers: IncomingHttpHeaders): OutgoingHttpHeaders {
+	const copy: OutgoingHttpHeaders = {};
+
+	for (const [name, value] of Object.entries(headers)) {
+		if (value === undefined || HOP_BY_HOP.has(name)) continue;
+		copy[name] = value;
+	}
+
+	return copy;
+}
+
+// forward
+
+async function forward(
+	req: IncomingMessage,
+	res: ServerResponse,
+	resolveRequest?: ResolveRequest,
+): Promise<void> {
+	let url: URL;
+	let target: { addresses: string[]; port: number };
+	try {
+		url = new URL(req.url ?? "");
+		target = await resolveTarget(url, resolveRequest);
+	} catch {
+		// bad target
+		res.writeHead(403);
+		res.end();
+		return;
+	}
+
+	const headers = hopHeaders(req.headers);
+	headers.host = url.host;
+
+	const upstream = httpRequest({
+		host: url.hostname.replace(/^\[|\]$/g, ""),
+		port: target.port,
+		path: `${url.pathname}${url.search}`,
+		method: req.method,
+		headers,
+		agent: false,
+		lookup: (_hostname, options, callback) => {
+			const addresses = target.addresses.map((address) => ({
+				address,
+				family: isIP(address) === 6 ? 6 : 4,
+			}));
+			const first = addresses[0];
+
+			if (!first) {
+				callback(new Error("Unknown host"), "", 0);
+				return;
+			}
+
+			if (options.all) callback(null, addresses);
+			else callback(null, first.address, first.family);
+		},
+	});
+
+	req.on("error", () => upstream.destroy());
+	res.on("error", () => upstream.destroy());
+	req.pipe(upstream);
+
+	upstream.on("response", (response) => {
+		response.on("error", () => res.destroy());
+		res.writeHead(response.statusCode ?? 502, hopHeaders(response.headers));
+		response.pipe(res);
+	});
+	upstream.on("error", () => {
+		if (!res.headersSent) res.writeHead(502);
+		res.end();
+	});
+}
+
+// tunnel
+
+async function tunnel(
+	req: IncomingMessage,
+	socket: Duplex,
+	head: Buffer | undefined,
+	resolveRequest?: ResolveRequest,
+): Promise<void> {
+	const url = new URL(`https://${req.url ?? ""}/`);
+	const target = await resolveTarget(url, resolveRequest);
+	const upstream = await connectAddress(target.addresses, target.port);
+
+	socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+	if (head && head.length > 0) upstream.write(head);
+
+	socket.pipe(upstream);
+	upstream.pipe(socket);
+	socket.on("close", () => upstream.destroy());
+	socket.on("error", () => upstream.destroy());
+	upstream.on("error", () => socket.destroy());
+}
+
+// proxy
+
+export function startProxy(
+	resolveRequest?: ResolveRequest,
+): Promise<BrowserProxy> {
+	const server = createServer((req, res) => {
+		void forward(req, res, resolveRequest).catch(() => res.destroy());
+	});
+
+	server.on("connect", (req, socket, head) => {
+		void tunnel(req, socket, head, resolveRequest).catch(() =>
+			socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"),
+		);
+	});
+
+	const sockets = new Set<Duplex>();
+	server.on("connection", (socket) => {
+		sockets.add(socket);
+		socket.on("error", () => socket.destroy());
+		socket.on("close", () => sockets.delete(socket));
+	});
+
+	server.on("clientError", (_error, socket) => socket.destroy());
+
+	return new Promise((resolve, reject) => {
+		server.once("error", reject);
+		server.listen(0, "127.0.0.1", () => {
+			server.off("error", reject);
+			const address = server.address();
+			const port = typeof address === "object" && address ? address.port : 0;
+
+			resolve({
+				port,
+				close: () => {
+					server.close();
+					for (const socket of sockets) socket.destroy();
+				},
+			});
+		});
+	});
+}
+
+// IMPLEMENTATION --------------------------------------------------------------
+
 export async function browserFetch(
 	url: string,
 	options: {
 		signal?: AbortSignal;
 		timeoutMs?: number;
-		allowRequest?: (url: string) => Promise<void>;
+		resolveRequest?: ResolveRequest;
 	} = {},
 ): Promise<BrowserPage> {
 	const chrome = findChrome();
 	if (!chrome) throw new Error("No browser");
 
-	const dir = await mkdtemp(join(tmpdir(), "gama-chrome-"));
+	const dir = await mkdtemp(join(tmpdir(), `${BRAND.slug}-chrome-`));
 	const timeoutMs = options.timeoutMs ?? PAGE_TIMEOUT_MS;
 	const deadline = Date.now() + timeoutMs;
 	const remaining = () => Math.max(1, deadline - Date.now());
 	let stderr = "";
+	let proxy: BrowserProxy | undefined;
 	let child: ReturnType<typeof spawn> | undefined;
 	let cdp: Cdp | undefined;
 	let targetId: string | undefined;
-	let offRequest: (() => void) | undefined;
 	let cancelWait: (error: Error) => void = () => {};
 	const cancelled = new Promise<never>((_, reject) => {
 		cancelWait = reject;
@@ -360,10 +664,11 @@ export async function browserFetch(
 		if (child) stopProcess(child);
 	};
 
-	if (options.signal?.aborted) throw new Error("Cancelled");
 	options.signal?.addEventListener("abort", abort, { once: true });
 
 	try {
+		if (options.signal?.aborted) throw new Error("Cancelled");
+		proxy = await startProxy(options.resolveRequest);
 		child = spawn(
 			chrome,
 			[
@@ -378,6 +683,9 @@ export async function browserFetch(
 				"--disable-sync",
 				"--disable-extensions",
 				"--disable-default-apps",
+				`--proxy-server=http://127.0.0.1:${proxy.port}`,
+				"--proxy-bypass-list=<-loopback>",
+				"--disable-quic",
 				"--mute-audio",
 				"--hide-scrollbars",
 				"--window-size=1280,720",
@@ -412,40 +720,18 @@ export async function browserFetch(
 		if (!sessionId) throw new Error("Chrome failed");
 
 		await Promise.race([cdp.send("Page.enable", {}, sessionId), cancelled]);
-		await Promise.race([cdp.send("Runtime.enable", {}, sessionId), cancelled]);
 		await Promise.race([
-			cdp.send("Page.setLifecycleEventsEnabled", { enabled: true }, sessionId),
+			cdp.send("Runtime.enable", {}, sessionId),
 			cancelled,
 		]);
-
-		if (options.allowRequest) {
-			offRequest = cdp.on("Fetch.requestPaused", (params) => {
-				const requestId = String(params.requestId ?? "");
-				const request = params.request as { url?: string } | undefined;
-				if (!requestId || !request?.url) return;
-
-				void options.allowRequest!(request.url)
-					.then(() => cdp?.send("Fetch.continueRequest", { requestId }, sessionId))
-					.catch(() =>
-						cdp
-							?.send(
-								"Fetch.failRequest",
-								{ requestId, errorReason: "BlockedByClient" },
-								sessionId,
-							)
-							.catch(() => {}),
-					);
-			});
-
-			await Promise.race([
-				cdp.send(
-					"Fetch.enable",
-					{ patterns: [{ urlPattern: "*", requestStage: "Request" }] },
-					sessionId,
-				),
-				cancelled,
-			]);
-		}
+		await Promise.race([
+			cdp.send(
+				"Page.setLifecycleEventsEnabled",
+				{ enabled: true },
+				sessionId,
+			),
+			cancelled,
+		]);
 
 		const navigation = await Promise.race([
 			cdp.send("Page.navigate", { url }, sessionId),
@@ -475,7 +761,6 @@ export async function browserFetch(
 		};
 	} finally {
 		options.signal?.removeEventListener("abort", abort);
-		offRequest?.();
 
 		if (cdp && targetId) {
 			await cdp.send("Target.closeTarget", { targetId }).catch(() => {});
@@ -484,7 +769,8 @@ export async function browserFetch(
 
 		if (child) stopProcess(child);
 
-		// Profile delay
+		proxy?.close();
+
 		await sleep(100);
 		await rm(dir, { recursive: true, force: true }).catch(() => {});
 	}
