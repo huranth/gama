@@ -1,3 +1,5 @@
+// SESSION BRANCHING -----------------------------------------------------------
+
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +18,8 @@ import type { RunSession } from "../src/core/session/session.ts";
 import { SessionStore } from "../src/core/sessions.ts";
 import { AuthStorage } from "../src/core/vault.ts";
 
-// Turns
+// CONSTANTS -------------------------------------------------------------------
+
 const conversation = (target: RunSession) =>
 	target.messages.filter((message) => message.role !== "system");
 
@@ -50,9 +53,14 @@ describe("RunSession forking", () => {
 			fauxAssistantMessage("two"),
 			fauxAssistantMessage("three"),
 		]);
-		sessionManager = noSession ? SessionStore.inMemory(tempDir) : SessionStore.create(tempDir);
+		sessionManager = noSession
+			? SessionStore.inMemory(tempDir)
+			: SessionStore.create(tempDir);
 		const authStorage = AuthStorage.create(join(tempDir, "auth.json"));
-		await authStorage.modify(model.provider, async () => ({ type: "api_key", key: "faux-key" }));
+		await authStorage.modify(model.provider, async () => ({
+			type: "api_key",
+			key: "faux-key",
+		}));
 
 		const modelRuntime = await ModelHub.create({
 			authPath: join(tempDir, "auth.json"),

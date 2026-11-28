@@ -1,3 +1,5 @@
+// SESSION CWD -----------------------------------------------------------------
+
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,14 +8,24 @@ import {
 	type CreateAgentSessionRuntimeFactory,
 	createAgentSessionRuntime,
 } from "../src/core/session/runtime.ts";
-import { getMissingSessionCwdIssue, MissingSessionCwdError } from "../src/core/session-cwd.ts";
+import {
+	getMissingSessionCwdIssue,
+	MissingSessionCwdError,
+} from "../src/core/session-cwd.ts";
 import { SessionStore } from "../src/core/sessions.ts";
 
+// temp dir
+
 function createTempDir(name: string): string {
-	const dir = join(tmpdir(), `${name}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+	const dir = join(
+		tmpdir(),
+		`${name}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+	);
 	mkdirSync(dir, { recursive: true });
 	return dir;
 }
+
+// session file
 
 function writeSessionFile(path: string, cwd: string): void {
 	writeFileSync(
@@ -62,17 +74,26 @@ describe("session cwd handling", () => {
 		cleanupPaths.push(fallbackCwd, sessionDir);
 		writeSessionFile(sessionFile, missingCwd);
 
-		const sessionManager = SessionStore.open(sessionFile, undefined, fallbackCwd);
+		const sessionManager = SessionStore.open(
+			sessionFile,
+			undefined,
+			fallbackCwd,
+		);
 		expect(sessionManager.getCwd()).toBe(fallbackCwd);
-		expect(getMissingSessionCwdIssue(sessionManager, fallbackCwd)).toBeUndefined();
+		expect(
+			getMissingSessionCwdIssue(sessionManager, fallbackCwd),
+		).toBeUndefined();
 	});
 
 	it(
-		"throws a controlled error before runtime creation when " + "the stored cwd is missing",
+		"throws a controlled error before runtime creation when " +
+			"the stored cwd is missing",
 		async () => {
 			const fallbackCwd = createTempDir("gama-session-cwd-runtime");
 			const missingCwd = join(fallbackCwd, "does-not-exist");
-			const sessionDir = createTempDir("gama-session-cwd-runtime-session-dir");
+			const sessionDir = createTempDir(
+				"gama-session-cwd-runtime-session-dir",
+			);
 			const sessionFile = join(sessionDir, "session.jsonl");
 			cleanupPaths.push(fallbackCwd, sessionDir);
 			writeSessionFile(sessionFile, missingCwd);

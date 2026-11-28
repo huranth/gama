@@ -1,3 +1,5 @@
+// SESSION DYNAMIC -------------------------------------------------------------
+
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,12 +32,17 @@ describe("RunSession dynamic tool registration", () => {
 	});
 
 	it(
-		"exposes session state before custom bash spawn hooks " + "and supports opting out",
+		"exposes session state before custom bash spawn hooks " +
+			"and supports opting out",
 		async () => {
 			const settingsManager = SettingsStore.create(tempDir, agentDir);
-			const sessionManager = SessionStore.create(tempDir, join(agentDir, "sessions"), {
-				id: "bash-env-test",
-			});
+			const sessionManager = SessionStore.create(
+				tempDir,
+				join(agentDir, "sessions"),
+				{
+					id: "bash-env-test",
+				},
+			);
 			let sessionEnv: NodeJS.ProcessEnv | undefined;
 			let optedOutEnv: NodeJS.ProcessEnv | undefined;
 			const resourceLoader = new DefaultResourceLoader({
@@ -79,11 +86,17 @@ describe("RunSession dynamic tool registration", () => {
 				resourceLoader,
 			});
 
-			const bashTool = session.agent.state.tools.find((tool) => tool.name === "bash")!;
+			const bashTool = session.agent.state.tools.find(
+				(tool) => tool.name === "bash",
+			)!;
 			expect(session.systemPrompt).toContain(
-				"You can inspect GAMA_* environment variables for current model and session details.",
+				"You can inspect GAMA_* environment variables for current model " +
+					"and session details.",
 			);
-			await bashTool.execute("bash-env", { command: "printf ok", timeout: 30 });
+			await bashTool.execute("bash-env", {
+				command: "printf ok",
+				timeout: 30,
+			});
 			expect(sessionEnv).toMatchObject({
 				GAMA_SESSION_ID: session.sessionId,
 				GAMA_SESSION_FILE: session.sessionFile,
@@ -95,7 +108,10 @@ describe("RunSession dynamic tool registration", () => {
 			const optedOutBashTool = session.agent.state.tools.find(
 				(tool) => tool.name === "bash_without_session_env",
 			)!;
-			await optedOutBashTool.execute("bash-no-env", { command: "printf ok" });
+			await optedOutBashTool.execute("bash-no-env", {
+				command: "printf ok",
+				timeout: 30,
+			});
 			expect(optedOutEnv).not.toHaveProperty("GAMA_SESSION_ID");
 			expect(optedOutEnv).not.toHaveProperty("GAMA_SESSION_FILE");
 			expect(optedOutEnv).not.toHaveProperty("GAMA_PROVIDER");
@@ -106,78 +122,89 @@ describe("RunSession dynamic tool registration", () => {
 		},
 	);
 
-	it("refreshes tool registry when tools are registered after initialization", async () => {
-		const settingsManager = SettingsStore.create(tempDir, agentDir);
-		const sessionManager = SessionStore.inMemory();
+	it(
+		"refreshes tool registry when tools " +
+			"are registered after initialization",
+		async () => {
+			const settingsManager = SettingsStore.create(tempDir, agentDir);
+			const sessionManager = SessionStore.inMemory();
 
-		const resourceLoader = new DefaultResourceLoader({
-			cwd: tempDir,
-			agentDir,
-			settingsManager,
-			extensionFactories: [
-				(gama) => {
-					gama.on("session_start", () => {
-						gama.registerTool({
-							name: "dynamic_tool",
-							label: "Dynamic Tool",
-							description: "Tool registered from session_start",
-							promptSnippet: "Run dynamic test behavior",
-							promptGuidelines: [
-								"Use dynamic_tool when the user asks for dynamic behavior tests.",
-							],
-							parameters: Type.Object({}),
-							execute: async () => ({
-								content: [{ type: "text", text: "ok" }],
-								details: {},
-							}),
+			const resourceLoader = new DefaultResourceLoader({
+				cwd: tempDir,
+				agentDir,
+				settingsManager,
+				extensionFactories: [
+					(gama) => {
+						gama.on("session_start", () => {
+							gama.registerTool({
+								name: "dynamic_tool",
+								label: "Dynamic Tool",
+								description: "Tool registered from session_start",
+								promptSnippet: "Run dynamic test behavior",
+								promptGuidelines: [
+									"Use dynamic_tool when the user asks for dynamic " +
+										"behavior tests.",
+								],
+								parameters: Type.Object({}),
+								execute: async () => ({
+									content: [{ type: "text", text: "ok" }],
+									details: {},
+								}),
+							});
 						});
-					});
-				},
-			],
-		});
-		await resourceLoader.reload();
+					},
+				],
+			});
+			await resourceLoader.reload();
 
-		const { session } = await createAgentSession({
-			cwd: tempDir,
-			agentDir,
-			model: testAnthropicModel,
-			settingsManager,
-			sessionManager,
-			resourceLoader,
-		});
+			const { session } = await createAgentSession({
+				cwd: tempDir,
+				agentDir,
+				model: testAnthropicModel,
+				settingsManager,
+				sessionManager,
+				resourceLoader,
+			});
 
-		expect(session.getAllTools().map((tool) => tool.name)).not.toContain("dynamic_tool");
+			expect(session.getAllTools().map((tool) => tool.name)).not.toContain(
+				"dynamic_tool",
+			);
 
-		await session.bindExtensions({});
+			await session.bindExtensions({});
 
-		const allTools = session.getAllTools();
-		const dynamicTool = allTools.find((tool) => tool.name === "dynamic_tool");
-		const readTool = allTools.find((tool) => tool.name === "read");
+			const allTools = session.getAllTools();
+			const dynamicTool = allTools.find(
+				(tool) => tool.name === "dynamic_tool",
+			);
+			const readTool = allTools.find((tool) => tool.name === "read");
 
-		expect(allTools.map((tool) => tool.name)).toContain("dynamic_tool");
-		expect(dynamicTool?.promptGuidelines).toEqual([
-			"Use dynamic_tool when the user asks for dynamic behavior tests.",
-		]);
-		expect(dynamicTool?.sourceInfo).toMatchObject({
-			path: "<inline:1>",
-			source: "inline",
-			scope: "temporary",
-			origin: "top-level",
-		});
-		expect(readTool?.sourceInfo).toMatchObject({
-			path: "builtin:read",
-			source: "builtin",
-			scope: "temporary",
-			origin: "top-level",
-		});
-		expect(session.getActiveToolNames()).toContain("dynamic_tool");
-		expect(session.systemPrompt).toContain("- dynamic_tool: Run dynamic test behavior");
-		expect(session.systemPrompt).toContain(
-			"- Use dynamic_tool when the user asks for dynamic behavior tests.",
-		);
+			expect(allTools.map((tool) => tool.name)).toContain("dynamic_tool");
+			expect(dynamicTool?.promptGuidelines).toEqual([
+				"Use dynamic_tool when the user asks for dynamic behavior tests.",
+			]);
+			expect(dynamicTool?.sourceInfo).toMatchObject({
+				path: "<inline:1>",
+				source: "inline",
+				scope: "temporary",
+				origin: "top-level",
+			});
+			expect(readTool?.sourceInfo).toMatchObject({
+				path: "builtin:read",
+				source: "builtin",
+				scope: "temporary",
+				origin: "top-level",
+			});
+			expect(session.getActiveToolNames()).toContain("dynamic_tool");
+			expect(session.systemPrompt).toContain(
+				"- dynamic_tool: Run dynamic test behavior",
+			);
+			expect(session.systemPrompt).toContain(
+				"- Use dynamic_tool when the user asks for dynamic behavior tests.",
+			);
 
-		session.dispose();
-	});
+			session.dispose();
+		},
+	);
 
 	it("returns source metadata for SDK custom tools", async () => {
 		const settingsManager = SettingsStore.create(tempDir, agentDir);
@@ -210,7 +237,9 @@ describe("RunSession dynamic tool registration", () => {
 			],
 		});
 
-		const sdkTool = session.getAllTools().find((tool) => tool.name === "sdk_tool");
+		const sdkTool = session
+			.getAllTools()
+			.find((tool) => tool.name === "sdk_tool");
 		expect(sdkTool?.sourceInfo).toMatchObject({
 			path: "<sdk:sdk_tool>",
 			source: "sdk",
@@ -239,7 +268,8 @@ describe("RunSession dynamic tool registration", () => {
 							gama.registerTool({
 								name: "hidden_tool",
 								label: "Hidden Tool",
-								description: "Description should not appear in available tools",
+								description:
+									"Description should not appear in available tools",
 								parameters: Type.Object({}),
 								execute: async () => ({
 									content: [{ type: "text", text: "ok" }],
@@ -263,7 +293,9 @@ describe("RunSession dynamic tool registration", () => {
 
 			await session.bindExtensions({});
 
-			expect(session.getAllTools().map((tool) => tool.name)).toContain("hidden_tool");
+			expect(session.getAllTools().map((tool) => tool.name)).toContain(
+				"hidden_tool",
+			);
 			expect(session.getActiveToolNames()).toContain("hidden_tool");
 			expect(session.systemPrompt).not.toContain("hidden_tool");
 			expect(session.systemPrompt).not.toContain(

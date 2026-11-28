@@ -1,3 +1,5 @@
+// SCOPED MODELS ---------------------------------------------------------------
+
 import { setKeybindings } from "@huranth/gama-tui";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Keymap } from "../src/core/hotkeys.ts";
@@ -6,16 +8,25 @@ import { initTheme } from "../src/term/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
 import { createHarness, type Harness } from "./suite/harness.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 interface ModelState {
 	id: string;
 	name: string;
 	enabled: boolean;
 }
 
-function getMarkerStates(selector: ScopedModelsSelectorComponent, models: ModelState[]): boolean[] {
+// marker states
+
+function getMarkerStates(
+	selector: ScopedModelsSelectorComponent,
+	models: ModelState[],
+): boolean[] {
 	const lines = stripAnsi(selector.render(120).join("\n")).split("\n");
 	return models.map((model) => {
-		const line = lines.find((candidate) => candidate.includes(`${model.id} [`));
+		const line = lines.find((candidate) =>
+			candidate.includes(`${model.id} [`),
+		);
 		if (!line) throw new Error(`Expected rendered row for ${model.id}`);
 		return line.startsWith("on ");
 	});
@@ -74,7 +85,9 @@ describe("scoped models selector", () => {
 
 		expect(models.map((model) => model.enabled)).toEqual([true, true, true]);
 		expect(getMarkerStates(selector, models)).toEqual([true, true, true]);
-		expect(stripAnsi(selector.render(120).join("\n"))).toContain("all enabled");
+		expect(stripAnsi(selector.render(120).join("\n"))).toContain(
+			"all enabled",
+		);
 	});
 
 	it("disables only the selected model after enabling all", async () => {
@@ -101,30 +114,48 @@ describe("scoped models selector", () => {
 		const selector = await createSelector(models);
 
 		selector.handleInput("\x18");
-		expect(models.map((model) => model.enabled)).toEqual([false, false, false]);
+		expect(models.map((model) => model.enabled)).toEqual([
+			false,
+			false,
+			false,
+		]);
 		expect(getMarkerStates(selector, models)).toEqual([false, false, false]);
 
 		selector.handleInput("\r");
-		expect(models.map((model) => model.enabled)).toEqual([true, false, false]);
+		expect(models.map((model) => model.enabled)).toEqual([
+			true,
+			false,
+			false,
+		]);
 		expect(getMarkerStates(selector, models)).toEqual([true, false, false]);
 	});
 
-	it("restores the all-enabled state after re-enabling the last disabled model", async () => {
-		const models = [
-			{ id: "model-a", name: "Model A", enabled: true },
-			{ id: "model-b", name: "Model B", enabled: false },
-			{ id: "model-c", name: "Model C", enabled: false },
-		];
-		const selector = await createSelector(models);
+	it(
+		"restores the all-enabled state after re-enabling the last disabled " +
+			"model",
+		async () => {
+			const models = [
+				{ id: "model-a", name: "Model A", enabled: true },
+				{ id: "model-b", name: "Model B", enabled: false },
+				{ id: "model-c", name: "Model C", enabled: false },
+			];
+			const selector = await createSelector(models);
 
-		selector.handleInput("\x01");
-		selector.handleInput("\r");
-		selector.handleInput("\x1b[B");
-		selector.handleInput("\x1b[B");
-		selector.handleInput("\r");
+			selector.handleInput("\x01");
+			selector.handleInput("\r");
+			selector.handleInput("\x1b[B");
+			selector.handleInput("\x1b[B");
+			selector.handleInput("\r");
 
-		expect(models.map((model) => model.enabled)).toEqual([true, true, true]);
-		expect(getMarkerStates(selector, models)).toEqual([true, true, true]);
-		expect(stripAnsi(selector.render(120).join("\n"))).toContain("all enabled");
-	});
+			expect(models.map((model) => model.enabled)).toEqual([
+				true,
+				true,
+				true,
+			]);
+			expect(getMarkerStates(selector, models)).toEqual([true, true, true]);
+			expect(stripAnsi(selector.render(120).join("\n"))).toContain(
+				"all enabled",
+			);
+		},
+	);
 });

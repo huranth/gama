@@ -1,3 +1,5 @@
+// SESSION DYNAMIC -------------------------------------------------------------
+
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +14,8 @@ import { SettingsStore } from "../src/core/settings.ts";
 import { AuthStorage } from "../src/core/vault.ts";
 import { testAnthropicModel } from "./model-run-test-utils.ts";
 
+// anthropic provider
+
 function nativeAnthropicProvider(baseUrl: string): Provider {
 	const model = { ...testAnthropicModel, baseUrl };
 	return {
@@ -21,7 +25,10 @@ function nativeAnthropicProvider(baseUrl: string): Provider {
 		auth: {
 			apiKey: {
 				name: "Test API key",
-				resolve: async () => ({ auth: { apiKey: "test-key" }, source: "test" }),
+				resolve: async () => ({
+					auth: { apiKey: "test-key" },
+					source: "test",
+				}),
 			},
 		},
 		getModels: () => [model],
@@ -60,7 +67,10 @@ describe("RunSession dynamic provider registration", () => {
 		const settingsManager = SettingsStore.create(tempDir, agentDir);
 		const sessionManager = SessionStore.inMemory();
 		const authStorage = AuthStorage.create(join(agentDir, "auth.json"));
-		await authStorage.modify("anthropic", async () => ({ type: "api_key", key: "test-key" }));
+		await authStorage.modify("anthropic", async () => ({
+			type: "api_key",
+			key: "test-key",
+		}));
 		if (options.seedModelsJson ?? true) {
 			writeFileSync(
 				join(agentDir, "models.json"),
@@ -123,76 +133,107 @@ describe("RunSession dynamic provider registration", () => {
 		return baseUrl;
 	}
 
-	it("applies top-level registerProvider overrides to the active model", async () => {
-		const session = await createSession([
-			(gama) => {
-				gama.registerProvider("anthropic", { baseUrl: "http://localhost:8080/top-level" });
-			},
-		]);
-
-		expect(session.model?.baseUrl).toBe("http://localhost:8080/top-level");
-		expect(await capturePromptBaseUrl(session)).toBe("http://localhost:8080/top-level");
-
-		session.dispose();
-	});
-
-	it("applies session_start registerProvider overrides to the active model", async () => {
-		const session = await createSession([
-			(gama) => {
-				gama.on("session_start", () => {
-					gama.registerProvider("anthropic", {
-						baseUrl: "http://localhost:8080/session-start",
-					});
-				});
-			},
-		]);
-
-		await session.bindExtensions({});
-
-		expect(session.model?.baseUrl).toBe("http://localhost:8080/session-start");
-		expect(await capturePromptBaseUrl(session)).toBe("http://localhost:8080/session-start");
-
-		session.dispose();
-	});
-
-	it("registers native gama-ai providers during extension loading", async () => {
-		const session = await createSession(
-			[
+	it(
+		"applies top-level registerProvider " + "overrides to the active model",
+		async () => {
+			const session = await createSession([
 				(gama) => {
-					gama.registerProvider(
-						nativeAnthropicProvider("http://localhost:8080/native-top-level"),
-					);
+					gama.registerProvider("anthropic", {
+						baseUrl: "http://localhost:8080/top-level",
+					});
 				},
-			],
-			{ seedModelsJson: false },
-		);
+			]);
 
-		expect(session.model?.baseUrl).toBe("http://localhost:8080/native-top-level");
-		expect(await capturePromptBaseUrl(session)).toBe("http://localhost:8080/native-top-level");
+			expect(session.model?.baseUrl).toBe("http://localhost:8080/top-level");
+			expect(await capturePromptBaseUrl(session)).toBe(
+				"http://localhost:8080/top-level",
+			);
 
-		session.dispose();
-	});
+			session.dispose();
+		},
+	);
 
-	it("applies command-time registerProvider overrides without reload", async () => {
-		const session = await createSession([
-			(gama) => {
-				gama.registerCommand("use-proxy", {
-					description: "Use proxy",
-					handler: async () => {
-						gama.registerProvider("anthropic", { baseUrl: "http://localhost:8080/command" });
+	it(
+		"applies session_start registerProvider " +
+			"overrides to the active model",
+		async () => {
+			const session = await createSession([
+				(gama) => {
+					gama.on("session_start", () => {
+						gama.registerProvider("anthropic", {
+							baseUrl: "http://localhost:8080/session-start",
+						});
+					});
+				},
+			]);
+
+			await session.bindExtensions({});
+
+			expect(session.model?.baseUrl).toBe(
+				"http://localhost:8080/session-start",
+			);
+			expect(await capturePromptBaseUrl(session)).toBe(
+				"http://localhost:8080/session-start",
+			);
+
+			session.dispose();
+		},
+	);
+
+	it(
+		"registers native gama-ai " + "providers during extension loading",
+		async () => {
+			const session = await createSession(
+				[
+					(gama) => {
+						gama.registerProvider(
+							nativeAnthropicProvider(
+								"http://localhost:8080/native-top-level",
+							),
+						);
 					},
-				});
-			},
-		]);
+				],
+				{ seedModelsJson: false },
+			);
 
-		await session.bindExtensions({});
-		await session.prompt("/use-proxy");
+			expect(session.model?.baseUrl).toBe(
+				"http://localhost:8080/native-top-level",
+			);
+			expect(await capturePromptBaseUrl(session)).toBe(
+				"http://localhost:8080/native-top-level",
+			);
 
-		expect(session.model?.baseUrl).toBe("http://localhost:8080/command");
-		expect(await capturePromptBaseUrl(session)).toBe("http://localhost:8080/command");
+			session.dispose();
+		},
+	);
 
-		session.dispose();
-	});
+	it(
+		"applies command-time registerProvider " + "overrides without reload",
+		async () => {
+			const session = await createSession([
+				(gama) => {
+					gama.registerCommand("use-proxy", {
+						description: "Use proxy",
+						handler: async () => {
+							gama.registerProvider("anthropic", {
+								baseUrl: "http://localhost:8080/command",
+							});
+						},
+					});
+				},
+			]);
+
+			await session.bindExtensions({});
+			await session.prompt("/use-proxy");
+
+			expect(session.model?.baseUrl).toBe("http://localhost:8080/command");
+			expect(await capturePromptBaseUrl(session)).toBe(
+				"http://localhost:8080/command",
+			);
+
+			session.dispose();
+		},
+	);
 
 	it("registers native gama-ai providers at command time", async () => {
 		const session = await createSession(
@@ -202,7 +243,9 @@ describe("RunSession dynamic provider registration", () => {
 						description: "Use native provider",
 						handler: async () => {
 							gama.registerProvider(
-								nativeAnthropicProvider("http://localhost:8080/native-command"),
+								nativeAnthropicProvider(
+									"http://localhost:8080/native-command",
+								),
 							);
 						},
 					});
@@ -214,8 +257,12 @@ describe("RunSession dynamic provider registration", () => {
 		await session.bindExtensions({});
 		await session.prompt("/use-native");
 
-		expect(session.model?.baseUrl).toBe("http://localhost:8080/native-command");
-		expect(await capturePromptBaseUrl(session)).toBe("http://localhost:8080/native-command");
+		expect(session.model?.baseUrl).toBe(
+			"http://localhost:8080/native-command",
+		);
+		expect(await capturePromptBaseUrl(session)).toBe(
+			"http://localhost:8080/native-command",
+		);
 
 		session.dispose();
 	});

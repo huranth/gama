@@ -1,3 +1,5 @@
+// SESSION COMPACTION ----------------------------------------------------------
+
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +12,10 @@ import { SessionStore } from "../src/core/sessions.ts";
 import { SettingsStore } from "../src/core/settings.ts";
 import { AuthStorage } from "../src/core/vault.ts";
 import { createCodingTools } from "../src/index.ts";
-import { createModelRegistry, getModelRuntime } from "./model-run-test-utils.ts";
+import {
+	createModelRegistry,
+	getModelRuntime,
+} from "./model-run-test-utils.ts";
 import { createTestResourceLoader } from "./test-helpers.ts";
 
 describe("RunSession compaction e2e", () => {
@@ -38,9 +43,12 @@ describe("RunSession compaction e2e", () => {
 	async function createSession(inMemory = false) {
 		const faux = registerFauxProvider();
 		const model = faux.getModel();
-		// Responses
 		faux.setResponses(
-			Array.from({ length: 12 }, (_, index) => fauxAssistantMessage(`response ${index}`)),
+			Array.from({ length: 12 }, (_, index) =>
+				fauxAssistantMessage(
+					`## Objective\n- response ${index}\n${"- detail\n".repeat(40)}`,
+				),
+			),
 		);
 		const agent = new Runner({
 			getApiKey: () => "faux-key",
@@ -52,11 +60,16 @@ describe("RunSession compaction e2e", () => {
 			},
 		});
 
-		sessionManager = inMemory ? SessionStore.inMemory() : SessionStore.create(tempDir);
+		sessionManager = inMemory
+			? SessionStore.inMemory()
+			: SessionStore.create(tempDir);
 		const settingsManager = SettingsStore.create(tempDir, tempDir);
 		settingsManager.applyOverrides({ compaction: { keepRecentTokens: 1 } });
 		const authStorage = AuthStorage.create(join(tempDir, "auth.json"));
-		await authStorage.modify(model.provider, async () => ({ type: "api_key", key: "faux-key" }));
+		await authStorage.modify(model.provider, async () => ({
+			type: "api_key",
+			key: "faux-key",
+		}));
 		const modelRegistry = await createModelRegistry(authStorage);
 		modelRegistry.registerProvider(model.provider, {
 			baseUrl: model.baseUrl,
@@ -129,7 +142,9 @@ describe("RunSession compaction e2e", () => {
 
 		expect(session.messages.length).toBeGreaterThan(0);
 
-		const assistantMessages = session.messages.filter((m) => m.role === "assistant");
+		const assistantMessages = session.messages.filter(
+			(m) => m.role === "assistant",
+		);
 		expect(assistantMessages.length).toBeGreaterThan(0);
 	}, 180000);
 
@@ -189,7 +204,10 @@ describe("RunSession compaction e2e", () => {
 			(e) => e.type === "compaction_start" || e.type === "compaction_end",
 		);
 		expect(compactionEvents).toHaveLength(2);
-		expect(compactionEvents[0]).toEqual({ type: "compaction_start", reason: "manual" });
+		expect(compactionEvents[0]).toEqual({
+			type: "compaction_start",
+			reason: "manual",
+		});
 		expect(compactionEvents[1]).toMatchObject({
 			type: "compaction_end",
 			reason: "manual",

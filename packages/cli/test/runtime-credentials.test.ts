@@ -1,20 +1,36 @@
+// RUNTIME CREDENTIALS ---------------------------------------------------------
+
 import type { CredentialStore } from "@huranth/gama-ai";
 import { describe, expect, test, vi } from "vitest";
 import { RuntimeCredentials } from "../src/core/runtime-credentials.ts";
 import { AuthStorage } from "../src/core/vault.ts";
 
 describe("RuntimeCredentials", () => {
-	test("runtime overrides mask stored credentials without persisting", async () => {
-		const storage = AuthStorage.inMemory({ anthropic: { type: "api_key", key: "stored-key" } });
-		const credentials = new RuntimeCredentials(storage);
+	test(
+		"runtime overrides mask stored " + "credentials without persisting",
+		async () => {
+			const storage = AuthStorage.inMemory({
+				anthropic: { type: "api_key", key: "stored-key" },
+			});
+			const credentials = new RuntimeCredentials(storage);
 
-		credentials.setRuntimeApiKey("anthropic", "runtime-key");
-		expect(await credentials.read("anthropic")).toEqual({ type: "api_key", key: "runtime-key" });
-		expect(await storage.read("anthropic")).toEqual({ type: "api_key", key: "stored-key" });
+			credentials.setRuntimeApiKey("anthropic", "runtime-key");
+			expect(await credentials.read("anthropic")).toEqual({
+				type: "api_key",
+				key: "runtime-key",
+			});
+			expect(await storage.read("anthropic")).toEqual({
+				type: "api_key",
+				key: "stored-key",
+			});
 
-		credentials.removeRuntimeApiKey("anthropic");
-		expect(await credentials.read("anthropic")).toEqual({ type: "api_key", key: "stored-key" });
-	});
+			credentials.removeRuntimeApiKey("anthropic");
+			expect(await credentials.read("anthropic")).toEqual({
+				type: "api_key",
+				key: "stored-key",
+			});
+		},
+	);
 
 	test("enumeration merges overrides without exposing keys", async () => {
 		const storage = AuthStorage.inMemory({
@@ -54,7 +70,9 @@ describe("RuntimeCredentials", () => {
 
 		await credentials.read("anthropic", { signal: controller.signal });
 		await credentials.list({ signal: controller.signal });
-		await credentials.modify("anthropic", async () => undefined, { signal: controller.signal });
+		await credentials.modify("anthropic", async () => undefined, {
+			signal: controller.signal,
+		});
 		await credentials.delete("anthropic", { signal: controller.signal });
 
 		expect(received).toEqual([
@@ -65,29 +83,46 @@ describe("RuntimeCredentials", () => {
 		]);
 	});
 
-	test("keeps a runtime override when persistent deletion is cancelled", async () => {
-		const aborted = new Error("cancelled");
-		aborted.name = "AbortError";
-		const storage = AuthStorage.inMemory({ anthropic: { type: "api_key", key: "stored-key" } });
-		const deleteSpy = vi.spyOn(storage, "delete").mockRejectedValueOnce(aborted);
-		const credentials = new RuntimeCredentials(storage);
-		credentials.setRuntimeApiKey("anthropic", "runtime-key");
+	test(
+		"keeps a runtime override when " + "persistent deletion is cancelled",
+		async () => {
+			const aborted = new Error("cancelled");
+			aborted.name = "AbortError";
+			const storage = AuthStorage.inMemory({
+				anthropic: { type: "api_key", key: "stored-key" },
+			});
+			const deleteSpy = vi
+				.spyOn(storage, "delete")
+				.mockRejectedValueOnce(aborted);
+			const credentials = new RuntimeCredentials(storage);
+			credentials.setRuntimeApiKey("anthropic", "runtime-key");
 
-		await expect(
-			credentials.delete("anthropic", { signal: new AbortController().signal }),
-		).rejects.toBe(aborted);
-		expect(deleteSpy).toHaveBeenCalledTimes(1);
-		expect(await credentials.read("anthropic")).toEqual({ type: "api_key", key: "runtime-key" });
-	});
+			await expect(
+				credentials.delete("anthropic", {
+					signal: new AbortController().signal,
+				}),
+			).rejects.toBe(aborted);
+			expect(deleteSpy).toHaveBeenCalledTimes(1);
+			expect(await credentials.read("anthropic")).toEqual({
+				type: "api_key",
+				key: "runtime-key",
+			});
+		},
+	);
 
-	test("delete clears both the override and persisted credential", async () => {
-		const storage = AuthStorage.inMemory({ anthropic: { type: "api_key", key: "stored-key" } });
-		const credentials = new RuntimeCredentials(storage);
-		credentials.setRuntimeApiKey("anthropic", "runtime-key");
+	test(
+		"delete clears both the override " + "and persisted credential",
+		async () => {
+			const storage = AuthStorage.inMemory({
+				anthropic: { type: "api_key", key: "stored-key" },
+			});
+			const credentials = new RuntimeCredentials(storage);
+			credentials.setRuntimeApiKey("anthropic", "runtime-key");
 
-		await credentials.delete("anthropic");
+			await credentials.delete("anthropic");
 
-		expect(await credentials.read("anthropic")).toBeUndefined();
-		expect(await credentials.list()).toEqual([]);
-	});
+			expect(await credentials.read("anthropic")).toBeUndefined();
+			expect(await credentials.list()).toEqual([]);
+		},
+	);
 });

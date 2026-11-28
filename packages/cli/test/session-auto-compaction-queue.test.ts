@@ -1,10 +1,17 @@
+// SESSION AUTO ----------------------------------------------------------------
+
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Runner } from "@huranth/gama-agent-core";
-import { type AssistantMessage, createReplyStream, fauxAssistantMessage } from "@huranth/gama-ai";
+import {
+	type AssistantMessage,
+	createReplyStream,
+	fauxAssistantMessage,
+} from "@huranth/gama-ai";
 import { streamSimple } from "@huranth/gama-ai/compat";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getCompactionTriggerTokens } from "../src/core/comp/index.ts";
 import { RunSession } from "../src/core/session/session.ts";
 import { SessionStore } from "../src/core/sessions.ts";
 import { SettingsStore } from "../src/core/settings.ts";
@@ -40,7 +47,10 @@ describe("RunSession auto-compaction queue resume", () => {
 		sessionManager = SessionStore.inMemory();
 		settingsManager = SettingsStore.create(tempDir, tempDir);
 		const authStorage = AuthStorage.create(join(tempDir, "auth.json"));
-		await authStorage.modify("anthropic", async () => ({ type: "api_key", key: "test-key" }));
+		await authStorage.modify("anthropic", async () => ({
+			type: "api_key",
+			key: "test-key",
+		}));
 		const modelRegistry = await createModelRegistry(authStorage, tempDir);
 		registerTestAnthropicProvider(modelRegistry);
 
@@ -62,159 +72,202 @@ describe("RunSession auto-compaction queue resume", () => {
 		}
 	});
 
-	it("resumes after threshold compaction when only agent-level queued messages exist", async () => {
-		settingsManager.applyOverrides({ compaction: { keepRecentTokens: 1 } });
-		const model = session.model!;
-		const now = Date.now();
-		sessionManager.appendMessage({
-			role: "user",
-			content: [{ type: "text", text: "message to compact" }],
-			timestamp: now - 1000,
-		});
-		sessionManager.appendMessage({
-			role: "assistant",
-			content: [{ type: "text", text: "assistant response to compact" }],
-			api: model.api,
-			provider: model.provider,
-			model: model.id,
-			usage: {
-				input: 100,
-				output: 0,
-				cacheRead: 0,
-				cacheWrite: 0,
-				totalTokens: 100,
-				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-			},
-			stopReason: "stop",
-			timestamp: now - 500,
-		});
-		session.agent.state.messages = sessionManager.buildSessionContext().messages;
-		session.agent.streamFunction = (summaryModel) => {
-			const stream = createReplyStream();
-			void Promise.resolve().then(() => {
-				stream.push({
-					type: "done",
-					reason: "stop",
-					message: {
-						...fauxAssistantMessage("compacted"),
-						api: summaryModel.api,
-						provider: summaryModel.provider,
-						model: summaryModel.id,
-						usage: {
-							input: 10,
-							output: 0,
-							cacheRead: 0,
-							cacheWrite: 0,
-							totalTokens: 10,
-							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-						},
-					},
-				});
+	it(
+		"resumes after threshold compaction when only agent-level queued " +
+			"messages exist",
+		async () => {
+			settingsManager.applyOverrides({
+				compaction: { keepRecentTokens: 1 },
 			});
-			return stream;
-		};
+			const model = session.model!;
+			const now = Date.now();
+			sessionManager.appendMessage({
+				role: "user",
+				content: [{ type: "text", text: "message to compact" }],
+				timestamp: now - 1000,
+			});
+			sessionManager.appendMessage({
+				role: "assistant",
+				content: [{ type: "text", text: "assistant response to compact" }],
+				api: model.api,
+				provider: model.provider,
+				model: model.id,
+				usage: {
+					input: 100,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					totalTokens: 100,
+					cost: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						total: 0,
+					},
+				},
+				stopReason: "stop",
+				timestamp: now - 500,
+			});
+			session.agent.state.messages =
+				sessionManager.buildSessionContext().messages;
+			session.agent.streamFunction = (summaryModel) => {
+				const stream = createReplyStream();
+				void Promise.resolve().then(() => {
+					stream.push({
+						type: "done",
+						reason: "stop",
+						message: {
+							...fauxAssistantMessage("compacted"),
+							api: summaryModel.api,
+							provider: summaryModel.provider,
+							model: summaryModel.id,
+							usage: {
+								input: 10,
+								output: 0,
+								cacheRead: 0,
+								cacheWrite: 0,
+								totalTokens: 10,
+								cost: {
+									input: 0,
+									output: 0,
+									cacheRead: 0,
+									cacheWrite: 0,
+									total: 0,
+								},
+							},
+						},
+					});
+				});
+				return stream;
+			};
 
-		session.agent.followUp({
-			role: "custom",
-			customType: "test",
-			content: [{ type: "text", text: "Queued custom" }],
-			display: false,
-			timestamp: Date.now(),
-		});
+			session.agent.followUp({
+				role: "custom",
+				customType: "test",
+				content: [{ type: "text", text: "Queued custom" }],
+				display: false,
+				timestamp: Date.now(),
+			});
 
-		expect(session.pendingMessageCount).toBe(0);
-		expect(session.agent.hasQueuedMessages()).toBe(true);
+			expect(session.pendingMessageCount).toBe(0);
+			expect(session.agent.hasQueuedMessages()).toBe(true);
 
-		const continueSpy = vi.spyOn(session.agent, "continue").mockResolvedValue();
+			const continueSpy = vi
+				.spyOn(session.agent, "continue")
+				.mockResolvedValue();
 
-		const runAutoCompaction = (
-			session as unknown as {
-				_runAutoCompaction: (
-					reason: "overflow" | "threshold",
-					willRetry: boolean,
-				) => Promise<boolean>;
-			}
-		)._runAutoCompaction.bind(session);
-
-		await expect(runAutoCompaction("threshold", false)).resolves.toBe(true);
-
-		expect(continueSpy).not.toHaveBeenCalled();
-	});
-
-	it("not compact repeatedly after overflow recovery already attempted", async () => {
-		const model = session.model!;
-		const overflowMessage: AssistantMessage = {
-			role: "assistant",
-			content: [{ type: "text", text: "" }],
-			api: model.api,
-			provider: model.provider,
-			model: model.id,
-			usage: {
-				input: 0,
-				output: 0,
-				cacheRead: 0,
-				cacheWrite: 0,
-				totalTokens: 0,
-				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-			},
-			stopReason: "error",
-			errorMessage: "prompt is too long",
-			timestamp: Date.now(),
-		};
-
-		const runAutoCompactionSpy = vi
-			.spyOn(
+			const runAutoCompaction = (
 				session as unknown as {
 					_runAutoCompaction: (
 						reason: "overflow" | "threshold",
 						willRetry: boolean,
-					) => Promise<void>;
-				},
-				"_runAutoCompaction",
-			)
-			.mockResolvedValue();
+					) => Promise<boolean>;
+				}
+			)._runAutoCompaction.bind(session);
 
-		const events: Array<{ type: string; reason: string; errorMessage?: string }> = [];
-		session.subscribe((event) => {
-			if (event.type === "compaction_end") {
-				events.push({
-					type: event.type,
-					reason: event.reason,
-					errorMessage: event.errorMessage,
-				});
-			}
-		});
+			await expect(runAutoCompaction("threshold", false)).resolves.toBe(
+				true,
+			);
 
-		const checkCompaction = (
-			session as unknown as {
-				_checkCompaction: (
-					assistantMessage: AssistantMessage,
-					skipAbortedCheck?: boolean,
-				) => Promise<void>;
-			}
-		)._checkCompaction.bind(session);
-
-		await checkCompaction(overflowMessage);
-		await checkCompaction({ ...overflowMessage, timestamp: Date.now() + 1 });
-
-		expect(runAutoCompactionSpy).toHaveBeenCalledTimes(1);
-		expect(events).toContainEqual({
-			type: "compaction_end",
-			reason: "overflow",
-			errorMessage:
-				"Context overflow recovery failed after one compact-and-retry " +
-				"attempt. Try reducing context or switching to a larger-context model.",
-		});
-	});
+			expect(continueSpy).not.toHaveBeenCalled();
+		},
+	);
 
 	it(
-		"ignorenore stale pre-compaction assistant usage on pre-prompt " + "compaction checks",
+		"not compact repeatedly after " + "overflow recovery already attempted",
+		async () => {
+			const model = session.model!;
+			const overflowMessage: AssistantMessage = {
+				role: "assistant",
+				content: [{ type: "text", text: "" }],
+				api: model.api,
+				provider: model.provider,
+				model: model.id,
+				usage: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					totalTokens: 0,
+					cost: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						total: 0,
+					},
+				},
+				stopReason: "error",
+				errorMessage: "prompt is too long",
+				timestamp: Date.now(),
+			};
+
+			const runAutoCompactionSpy = vi
+				.spyOn(
+					session as unknown as {
+						_runAutoCompaction: (
+							reason: "overflow" | "threshold",
+							willRetry: boolean,
+						) => Promise<void>;
+					},
+					"_runAutoCompaction",
+				)
+				.mockResolvedValue();
+
+			const events: Array<{
+				type: string;
+				reason: string;
+				errorMessage?: string;
+			}> = [];
+			session.subscribe((event) => {
+				if (event.type === "compaction_end") {
+					events.push({
+						type: event.type,
+						reason: event.reason,
+						errorMessage: event.errorMessage,
+					});
+				}
+			});
+
+			const checkCompaction = (
+				session as unknown as {
+					_checkCompaction: (
+						assistantMessage: AssistantMessage,
+						skipAbortedCheck?: boolean,
+					) => Promise<void>;
+				}
+			)._checkCompaction.bind(session);
+
+			await checkCompaction(overflowMessage);
+			await checkCompaction({
+				...overflowMessage,
+				timestamp: Date.now() + 1,
+			});
+
+			expect(runAutoCompactionSpy).toHaveBeenCalledTimes(1);
+			expect(events).toContainEqual({
+				type: "compaction_end",
+				reason: "overflow",
+				errorMessage:
+					"Context overflow recovery failed after one compact-and-retry " +
+					"attempt. Try reducing context or switching to a larger-context " +
+					"model",
+			});
+		},
+	);
+
+	it(
+		"ignorenore stale pre-compaction assistant usage on pre-prompt " +
+			"compaction checks",
 		async () => {
 			const model = session.model!;
 			const staleAssistantTimestamp = Date.now() - 10_000;
 			const staleAssistant: AssistantMessage = {
 				role: "assistant",
-				content: [{ type: "text", text: "large response before compaction" }],
+				content: [
+					{ type: "text", text: "large response before compaction" },
+				],
 				api: model.api,
 				provider: model.provider,
 				model: model.id,
@@ -224,7 +277,13 @@ describe("RunSession auto-compaction queue resume", () => {
 					cacheRead: 0,
 					cacheWrite: 0,
 					totalTokens: 610_000,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					cost: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						total: 0,
+					},
 				},
 				stopReason: "stop",
 				timestamp: staleAssistantTimestamp,
@@ -280,13 +339,16 @@ describe("RunSession auto-compaction queue resume", () => {
 	);
 
 	it(
-		"triggerigger threshold compaction for error messages using last " + "successful usage",
+		"triggers threshold compaction for error messages using last " +
+			"successful usage",
 		async () => {
 			const model = session.model!;
 
-			const compactionSettings = settingsManager.getCompactionSettings();
 			const thresholdTokens =
-				(model.contextWindow ?? 200_000) - compactionSettings.reserveTokens + 1;
+				getCompactionTriggerTokens(
+					model.contextWindow,
+					settingsManager.getCompactionSettings(),
+				) + 1;
 			const successfulAssistant: AssistantMessage = {
 				role: "assistant",
 				content: [{ type: "text", text: "large successful response" }],
@@ -299,7 +361,13 @@ describe("RunSession auto-compaction queue resume", () => {
 					cacheRead: 0,
 					cacheWrite: 0,
 					totalTokens: thresholdTokens,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					cost: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						total: 0,
+					},
 				},
 				stopReason: "stop",
 				timestamp: Date.now(),
@@ -317,7 +385,13 @@ describe("RunSession auto-compaction queue resume", () => {
 					cacheRead: 0,
 					cacheWrite: 0,
 					totalTokens: 0,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					cost: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						total: 0,
+					},
 				},
 				stopReason: "error",
 				errorMessage: "529 overloaded",
@@ -367,7 +441,8 @@ describe("RunSession auto-compaction queue resume", () => {
 	);
 
 	it(
-		"nott trigger threshold compaction for error messages when no " + "prior usage exists",
+		"nott trigger threshold compaction for error messages when no " +
+			"prior usage exists",
 		async () => {
 			const model = session.model!;
 
@@ -383,7 +458,13 @@ describe("RunSession auto-compaction queue resume", () => {
 					cacheRead: 0,
 					cacheWrite: 0,
 					totalTokens: 0,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					cost: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						total: 0,
+					},
 				},
 				stopReason: "error",
 				errorMessage: "529 overloaded",
@@ -435,7 +516,9 @@ describe("RunSession auto-compaction queue resume", () => {
 
 			const keptAssistant: AssistantMessage = {
 				role: "assistant",
-				content: [{ type: "text", text: "kept response from before compaction" }],
+				content: [
+					{ type: "text", text: "kept response from before compaction" },
+				],
 				api: model.api,
 				provider: model.provider,
 				model: model.id,
@@ -445,7 +528,13 @@ describe("RunSession auto-compaction queue resume", () => {
 					cacheRead: 0,
 					cacheWrite: 0,
 					totalTokens: 190_000,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					cost: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						total: 0,
+					},
 				},
 				stopReason: "stop",
 				timestamp: preCompactionTimestamp,
@@ -478,7 +567,13 @@ describe("RunSession auto-compaction queue resume", () => {
 					cacheRead: 0,
 					cacheWrite: 0,
 					totalTokens: 0,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					cost: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						total: 0,
+					},
 				},
 				stopReason: "error",
 				errorMessage: "529 overloaded",
