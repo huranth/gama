@@ -1,8 +1,12 @@
+// WORKING INDICATOR -----------------------------------------------------------
+
 import type {
 	ExtensionAPI,
 	ExtensionContext,
 	WorkingIndicatorOptions,
 } from "@huranth/gama-harness";
+
+// indicator mode
 
 type WorkingIndicatorMode = "dot" | "none" | "pulse" | "spinner" | "default";
 
@@ -10,6 +14,8 @@ const SPINNER_FRAMES = ["-", "\\", "|", "/"];
 const HIDDEN_INDICATOR: WorkingIndicatorOptions = {
 	frames: [],
 };
+
+// get indicator
 
 function getIndicator(
 	mode: WorkingIndicatorMode,
@@ -35,6 +41,8 @@ function getIndicator(
 	}
 }
 
+// describe mode
+
 function describeMode(mode: WorkingIndicatorMode): string {
 	switch (mode) {
 		case "dot":
@@ -54,7 +62,9 @@ export default function (gama: ExtensionAPI) {
 	let mode: WorkingIndicatorMode = "spinner";
 
 	const applyIndicator = (ctx: ExtensionContext) => {
-		ctx.ui.setWorkingIndicator(getIndicator(mode, (text) => ctx.ui.theme.fg("accent", text)));
+		ctx.ui.setWorkingIndicator(
+			getIndicator(mode, (text) => ctx.ui.theme.fg("accent", text)),
+		);
 		ctx.ui.setStatus(
 			"working-indicator",
 			ctx.ui.theme.fg("dim", `Indicator: ${describeMode(mode)}`),
@@ -66,7 +76,9 @@ export default function (gama: ExtensionAPI) {
 	});
 
 	gama.registerCommand("working-indicator", {
-		description: "Set the streaming working indicator: dot, pulse, none, spinner, or reset.",
+		description:
+			"Set the streaming working indicator: dot, pulse, none, spinner, or " +
+			"reset.",
 		handler: async (args, ctx) => {
 			const nextMode = args.trim().toLowerCase();
 			if (!nextMode) {
@@ -81,13 +93,19 @@ export default function (gama: ExtensionAPI) {
 				nextMode !== "spinner" &&
 				nextMode !== "reset"
 			) {
-				ctx.ui.notify("Usage: /working-indicator [dot|pulse|none|spinner|reset]", "error");
+				ctx.ui.notify(
+					"Usage: /working-indicator [dot|pulse|none|spinner|reset]",
+					"error",
+				);
 				return;
 			}
 
 			mode = nextMode === "reset" ? "default" : nextMode;
 			applyIndicator(ctx);
-			ctx.ui.notify(`Working indicator set to: ${describeMode(mode)}`, "info");
+			ctx.ui.notify(
+				`Working indicator set to: ${describeMode(mode)}`,
+				"info",
+			);
 		},
 	});
 }

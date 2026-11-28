@@ -1,3 +1,5 @@
+// TRIGGER COMPACT -------------------------------------------------------------
+
 import type { ExtensionAPI, ExtensionContext } from "@huranth/gama-harness";
 
 const COMPACT_THRESHOLD_TOKENS = 100_000;
@@ -5,7 +7,10 @@ const COMPACT_THRESHOLD_TOKENS = 100_000;
 export default function (gama: ExtensionAPI) {
 	let previousTokens: number | null | undefined;
 
-	const triggerCompaction = (ctx: ExtensionContext, customInstructions?: string) => {
+	const triggerCompaction = (
+		ctx: ExtensionContext,
+		customInstructions?: string,
+	) => {
 		if (ctx.hasUI) {
 			ctx.ui.notify("Compaction started", "info");
 		}

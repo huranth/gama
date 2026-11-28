@@ -1,3 +1,5 @@
+// TRUNCATED TOOL --------------------------------------------------------------
+
 import { execFileSync } from "node:child_process";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -14,13 +16,21 @@ import {
 import { Text } from "@huranth/gama-tui";
 import { Type } from "typebox";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const RgParams = Type.Object({
 	pattern: Type.String({ description: "Search pattern (regex)" }),
 	path: Type.Optional(
-		Type.String({ description: "Directory to search (default: current directory)" }),
+		Type.String({
+			description: "Directory to search (default: current directory)",
+		}),
 	),
-	glob: Type.Optional(Type.String({ description: "File glob pattern, e.g. '*.ts'" })),
+	glob: Type.Optional(
+		Type.String({ description: "File glob pattern, e.g. '*.ts'" }),
+	),
 });
+
+// TYPES -----------------------------------------------------------------------
 
 interface RgDetails {
 	pattern: string;
@@ -38,7 +48,8 @@ export default function (gama: ExtensionAPI) {
 		description:
 			`Search file contents using ripgrep. Output is truncated to ` +
 			`${DEFAULT_MAX_LINES} lines or ${formatSize(DEFAULT_MAX_BYTES)} ` +
-			"(whichever is hit first). If truncated, full output is saved to a temp file.",
+			"(whichever is hit first). If truncated, full output is saved to a " +
+			"temp file.",
 		parameters: RgParams,
 
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -60,7 +71,12 @@ export default function (gama: ExtensionAPI) {
 				if (err.status === 1) {
 					return {
 						content: [{ type: "text", text: "No matches found" }],
-						details: { pattern, path: searchPath, glob, matchCount: 0 } as RgDetails,
+						details: {
+							pattern,
+							path: searchPath,
+							glob,
+							matchCount: 0,
+						} as RgDetails,
 					};
 				}
 				throw new Error(`ripgrep failed: ${err.message}`);
@@ -69,7 +85,12 @@ export default function (gama: ExtensionAPI) {
 			if (!output.trim()) {
 				return {
 					content: [{ type: "text", text: "No matches found" }],
-					details: { pattern, path: searchPath, glob, matchCount: 0 } as RgDetails,
+					details: {
+						pattern,
+						path: searchPath,
+						glob,
+						matchCount: 0,
+					} as RgDetails,
 				};
 			}
 
@@ -78,7 +99,9 @@ export default function (gama: ExtensionAPI) {
 				maxBytes: DEFAULT_MAX_BYTES,
 			});
 
-			const matchCount = output.split("\n").filter((line) => line.trim()).length;
+			const matchCount = output
+				.split("\n")
+				.filter((line) => line.trim()).length;
 
 			const details: RgDetails = {
 				pattern,
@@ -99,8 +122,10 @@ export default function (gama: ExtensionAPI) {
 				details.truncation = truncation;
 				details.fullOutputPath = tempFile;
 
-				const truncatedLines = truncation.totalLines - truncation.outputLines;
-				const truncatedBytes = truncation.totalBytes - truncation.outputBytes;
+				const truncatedLines =
+					truncation.totalLines - truncation.outputLines;
+				const truncatedBytes =
+					truncation.totalBytes - truncation.outputBytes;
 
 				resultText +=
 					`\n\n[Output truncated: showing ${truncation.outputLines} ` +
@@ -108,7 +133,9 @@ export default function (gama: ExtensionAPI) {
 				resultText +=
 					` (${formatSize(truncation.outputBytes)} of ` +
 					`${formatSize(truncation.totalBytes)}).`;
-				resultText += ` ${truncatedLines} lines (${formatSize(truncatedBytes)}) omitted.`;
+				resultText +=
+					` ${truncatedLines} lines ` +
+					`(${formatSize(truncatedBytes)}) omitted.`;
 				resultText += ` Full output saved to: ${tempFile}]`;
 			}
 

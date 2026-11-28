@@ -1,3 +1,5 @@
+// WITH DEPS -------------------------------------------------------------------
+
 import type { ExtensionAPI } from "@huranth/gama-harness";
 import ms from "ms";
 import { Type } from "typebox";
@@ -7,9 +9,12 @@ export default function (gama: ExtensionAPI) {
 		name: "parse_duration",
 		label: "Parse Duration",
 		description:
-			"Parse a human-readable duration string (e.g., '2 days', '1h', '5m') to milliseconds",
+			"Parse a human-readable duration string (e.g., '2 days', '1h', '5m') " +
+			"to milliseconds",
 		parameters: Type.Object({
-			duration: Type.String({ description: "Duration string like '2 days', '1h', '5m'" }),
+			duration: Type.String({
+				description: "Duration string like '2 days', '1h', '5m'",
+			}),
 		}),
 		execute: async (_toolCallId, params) => {
 			const result = ms(params.duration as ms.StringValue);
@@ -17,7 +22,12 @@ export default function (gama: ExtensionAPI) {
 				throw new Error(`Invalid duration: "${params.duration}"`);
 			}
 			return {
-				content: [{ type: "text", text: `${params.duration} = ${result} milliseconds` }],
+				content: [
+					{
+						type: "text",
+						text: `${params.duration} = ${result} milliseconds`,
+					},
+				],
 				details: {},
 			};
 		},
