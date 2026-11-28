@@ -1,3 +1,5 @@
+// DOCS ------------------------------------------------------------------------
+
 import { copyJson, type JsonValue } from "@huranth/gama-bus";
 import type { Op } from "@huranth/gama-bus/delta";
 import { idFromNumber } from "./ids.ts";
@@ -30,6 +32,8 @@ import type {
 	TaskId,
 } from "./types.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 type FamilyInput<T extends JsonObject, I extends JsonValue> = Omit<
 	CommonDocDefinition<T>,
 	"initial"
@@ -38,16 +42,26 @@ type FamilyInput<T extends JsonObject, I extends JsonValue> = Omit<
 	initial(seed: I): T;
 };
 
+// doc definition
+
 export type AnyDocDefinition = DocumentSemantics & {
 	readonly kind: string;
 	readonly version: number;
 	readonly family?: true;
 	initial(seed?: JsonValue): JsonObject;
 	migrate?(value: JsonObject, fromVersion: number): JsonObject;
-	checkpointWhen?(value: Readonly<JsonObject>, ops: readonly Op[], info: CheckpointInfo): boolean;
+	checkpointWhen?(
+		value: Readonly<JsonObject>,
+		ops: readonly Op[],
+		info: CheckpointInfo,
+	): boolean;
 };
 
+// doc token
+
 export type AnyDocToken = { readonly definition: AnyDocDefinition };
+
+// resolved address
 
 export type ResolvedAddress = {
 	readonly address: DocumentAddress;
@@ -55,11 +69,17 @@ export type ResolvedAddress = {
 	readonly nextArgument: number;
 };
 
+// HELPERS ---------------------------------------------------------------------
+
 function validateDefinition(definition: AnyDocDefinition): void {
 	if (!Number.isSafeInteger(definition.version) || definition.version < 1) {
-		throw new TypeError(`Document ${definition.kind} version must be a positive integer`);
+		throw new TypeError(
+			`Document ${definition.kind} version must be a positive integer`,
+		);
 	}
 }
+
+// DEFINITIONS -----------------------------------------------------------------
 
 export function defineDoc<T extends JsonObject>(
 	definition: CommonDocDefinition<T> & { readonly scope: "session" },
@@ -84,6 +104,8 @@ export function defineDoc<T extends JsonObject>(
 	return { definition };
 }
 
+// FAMILIES --------------------------------------------------------------------
+
 export function defineDocFamily<T extends JsonObject, I extends JsonValue>(
 	definition: FamilyInput<T, I> & { readonly scope: "session" },
 ): SessionDocFamilyToken<T, I>;
@@ -107,12 +129,32 @@ export function defineDocFamily<T extends JsonObject, I extends JsonValue>(
 	return { definition };
 }
 
-function ownerId<I extends Id<string>>(value: unknown, definition: AnyDocDefinition): I {
+// owner id
+
+function ownerOf(address: DocumentAddress): number | null {
+	switch (address.scope.kind) {
+		case "session":
+			return null;
+		case "conversation":
+			return address.scope.conversationId;
+		case "task":
+			return address.scope.taskId;
+	}
+}
+
+function ownerId<I extends Id<string>>(
+	value: unknown,
+	definition: AnyDocDefinition,
+): I {
 	if (typeof value !== "number" || !Number.isSafeInteger(value)) {
-		throw new TypeError(`Document ${definition.kind} requires a ${definition.scope} ID`);
+		throw new TypeError(
+			`Document ${definition.kind} requires a ${definition.scope} ID`,
+		);
 	}
 	return idFromNumber<I>(value);
 }
+
+// ADDRESSES AND VALUES --------------------------------------------------------
 
 export function resolveAddress(
 	definition: AnyDocDefinition,
@@ -131,25 +173,42 @@ export function resolveAddress(
 			};
 			break;
 		case "task":
-			scope = { kind: "task", taskId: ownerId<TaskId>(args[index++], definition) };
+			scope = {
+				kind: "task",
+				taskId: ownerId<TaskId>(args[index++], definition),
+			};
 			break;
 	}
-	const key = definition.family === true ? (args[index++] as string) : undefined;
+	let key: string | undefined;
+	if (definition.family === true) {
+		const value = args[index++];
+		if (typeof value !== "string") {
+			throw new TypeError(
+				`Document ${definition.kind} requires a string family key`,
+			);
+		}
+		key = value;
+	}
 	const address: DocumentAddress =
-		key === undefined ? { kind: definition.kind, scope } : { kind: definition.kind, scope, key };
+		key === undefined
+			? { kind: definition.kind, scope }
+			: { kind: definition.kind, scope, key };
 
 	return { address, id: addressId(address), nextArgument: index };
 }
 
+// address id
+
 export function addressId(address: DocumentAddress): string {
-	const owner =
-		address.scope.kind === "session"
-			? null
-			: address.scope.kind === "conversation"
-				? address.scope.conversationId
-				: address.scope.taskId;
-	return JSON.stringify([address.kind, address.scope.kind, owner, address.key ?? null]);
+	return JSON.stringify([
+		address.kind,
+		address.scope.kind,
+		ownerOf(address),
+		address.key ?? null,
+	]);
 }
+
+// document create
 
 export function documentCreate(
 	definition: AnyDocDefinition,
@@ -174,6 +233,8 @@ export function documentCreate(
 	}
 }
 
+// record scope
+
 export function checkRecordScope(
 	definition: AnyDocDefinition,
 	record: DocumentCreate | DocumentRecord,
@@ -181,14 +242,18 @@ export function checkRecordScope(
 	const scopeMismatch = record.scope.kind !== definition.scope;
 	const semanticsMismatch =
 		record.scope.kind === "conversation" &&
-		(record.history !== definition.history || record.fork !== definition.fork);
+		(record.history !== definition.history ||
+			record.fork !== definition.fork);
 
 	if (scopeMismatch || semanticsMismatch) {
 		throw new TypeError(
-			`Document ${record.id} (${record.kind}) does not match the supplied definition semantics`,
+			`Document ${record.id} (${record.kind}) does not match the supplied ` +
+				`definition semantics`,
 		);
 	}
 }
+
+// record version
 
 export function checkRecordVersion(
 	definition: AnyDocDefinition,
@@ -203,12 +268,21 @@ export function checkRecordVersion(
 	}
 }
 
+// materialize document
+
 export function materializeDocument(
 	definition: AnyDocDefinition,
 	stored: StoredDocument,
 ): JsonObject {
-	return materializeDocumentValue(definition, stored.record, stored.version, stored.value);
+	return materializeDocumentValue(
+		definition,
+		stored.record,
+		stored.version,
+		stored.value,
+	);
 }
+
+// document value
 
 export function materializeDocumentValue(
 	definition: AnyDocDefinition,

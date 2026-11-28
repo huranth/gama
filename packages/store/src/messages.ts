@@ -1,8 +1,14 @@
+// MESSAGES --------------------------------------------------------------------
+
 import type { JsonValue } from "@huranth/gama-bus";
 import type { CompactionReason, ToolDiagnostic } from "./engine/types.ts";
 import type { Entry, EntryRecord, TypedEntry } from "./types.ts";
 
-export function defineEntry<D extends JsonValue = never>(kind: string): Entry<D> {
+// define entry
+
+export function defineEntry<D extends JsonValue = never>(
+	kind: string,
+): Entry<D> {
 	if (typeof kind !== "string" || kind.length === 0) {
 		throw new TypeError("Entry kind must be a non-empty string");
 	}
@@ -19,8 +25,12 @@ export const AssistantEntry = defineEntry("gama.assistant");
 
 export const SystemEntry = defineEntry("gama.system");
 
-export const ToolResultEntry = defineEntry<{ diagnostics: ToolDiagnostic[] }>("gama.tool-result");
+export const ToolResultEntry = defineEntry<{ diagnostics: ToolDiagnostic[] }>(
+	"gama.tool-result",
+);
 
 export const ResetEntry = defineEntry("gama.reset");
 
-export const CompactionEntry = defineEntry<{ reason: CompactionReason }>("gama.compaction");
+export const CompactionEntry = defineEntry<{ reason: CompactionReason }>(
+	"gama.compaction",
+);

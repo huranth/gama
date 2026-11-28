@@ -1,3 +1,5 @@
+// STORE -----------------------------------------------------------------------
+
 export { MemoryStorage } from "./backends/memory.ts";
 export { defineDoc, defineDocFamily } from "./docs.ts";
 export {
@@ -35,7 +37,12 @@ export {
 } from "./engine/generation.ts";
 export { Harness } from "./engine/harness.ts";
 export { InboxDoc, type InboxItem, type InboxState } from "./engine/inbox.ts";
-export { type CompactionStatus, LiveDoc, type LiveState, type ToolSlot } from "./engine/live.ts";
+export {
+	type CompactionStatus,
+	LiveDoc,
+	type LiveState,
+	type ToolSlot,
+} from "./engine/live.ts";
 export { createRegistry } from "./engine/registry.ts";
 export type {
 	TaskGraph,
@@ -116,6 +123,8 @@ export {
 export { createSession } from "./records/session.ts";
 
 export { defineTask } from "./tasks.ts";
+
+// INDEX -----------------------------------------------------------------------
 
 export type {
 	CheckpointInfo,

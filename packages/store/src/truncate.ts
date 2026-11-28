@@ -1,3 +1,14 @@
+// TRUNCATE --------------------------------------------------------------------
+
+import {
+	formatSize,
+	splitLinesForCounting,
+} from "@huranth/gama-ai/utils/bytes";
+
+export { formatSize };
+
+// TYPES -----------------------------------------------------------------------
+
 export interface TruncationResult {
 	content: string;
 	truncated: boolean;
@@ -12,14 +23,20 @@ export interface TruncationResult {
 	maxBytes: number;
 }
 
+// truncation options
+
 export interface TruncationOptions {
 	maxLines?: number;
 	maxBytes?: number;
 }
 
+// runtime buffer
+
 interface RuntimeBuffer {
 	byteLength(content: string, encoding: "utf8"): number;
 }
+
+// CONSTANTS -------------------------------------------------------------------
 
 export const DEFAULT_MAX_LINES = 2000;
 
@@ -29,18 +46,7 @@ const runtimeBuffer = (globalThis as { Buffer?: RuntimeBuffer }).Buffer;
 
 const nonAsciiPattern = /[^\x00-\x7f]/;
 
-function splitLinesForCounting(content: string): string[] {
-	if (content.length === 0) return [];
-	const lines = content.split("\n");
-	if (content.endsWith("\n")) lines.pop();
-	return lines;
-}
-
-export function formatSize(bytes: number): string {
-	if (bytes < 1024) return `${bytes}B`;
-	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}KB`;
-	return `${(bytes / (1024 * 1024)).toFixed(1)}MB`;
-}
+// API -------------------------------------------------------------------------
 
 export function utf8ByteLength(content: string): number {
 	if (runtimeBuffer) return runtimeBuffer.byteLength(content, "utf8");
@@ -70,7 +76,12 @@ export function utf8ByteLength(content: string): number {
 	return bytes;
 }
 
-export function truncateHead(content: string, options: TruncationOptions = {}): TruncationResult {
+// truncate head
+
+export function truncateHead(
+	content: string,
+	options: TruncationOptions = {},
+): TruncationResult {
 	const maxLines = options.maxLines ?? DEFAULT_MAX_LINES;
 	const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
 

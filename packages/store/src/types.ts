@@ -1,5 +1,12 @@
+// STORE TYPES -----------------------------------------------------------------
+
 import type { Message, Models } from "@huranth/gama-ai";
-import type { AttachedReplicatedState, Context, Draft, JsonValue } from "@huranth/gama-bus";
+import type {
+	AttachedReplicatedState,
+	Context,
+	Draft,
+	JsonValue,
+} from "@huranth/gama-bus";
 import type { Op } from "@huranth/gama-bus/delta";
 import type {
 	Agent,
@@ -11,15 +18,23 @@ import type {
 } from "./engine/types.ts";
 import type { ExecutionEnv } from "./system/index.ts";
 
+// WRITER ----------------------------------------------------------------------
+
 declare const idBrand: unique symbol;
 
 declare const seqBrand: unique symbol;
 
 declare const docType: unique symbol;
 
+// CONSTANTS -------------------------------------------------------------------
+
 export const ROOT_CONVERSATION_ID = 1 as ConversationId;
 
+// TYPES -----------------------------------------------------------------------
+
 export type JsonObject = { [key: string]: JsonValue };
+
+// IDS AND DOCUMENTS -----------------------------------------------------------
 
 export type Id<Kind extends string, Type = unknown> = number & {
 	readonly [idBrand]: {
@@ -28,17 +43,31 @@ export type Id<Kind extends string, Type = unknown> = number & {
 	};
 };
 
+// conversation id
+
 export type ConversationId = Id<"conversation">;
+
+// entry id
 
 export type EntryId = Id<"entry">;
 
+// task id
+
 export type TaskId<Result = unknown> = Id<"task", Result>;
+
+// submission id
 
 export type SubmissionId = Id<"submission">;
 
+// document id
+
 export type DocumentId = Id<"document">;
 
+// seq
+
 export type Seq = number & { readonly [seqBrand]: "sequence" };
+
+// latest semantics
 
 export type LatestConversationSemantics = {
 	readonly scope: "conversation";
@@ -46,45 +75,74 @@ export type LatestConversationSemantics = {
 	readonly fork: "current" | "initial";
 };
 
+// rewindable semantics
+
 export type RewindableConversationSemantics = {
 	readonly scope: "conversation";
 	readonly history: "rewindable";
 	readonly fork: "asOf" | "current" | "initial";
 };
 
+// document semantics
+
 export type DocumentSemantics =
-	| { readonly scope: "session"; readonly history?: never; readonly fork?: never }
+	| {
+			readonly scope: "session";
+			readonly history?: never;
+			readonly fork?: never;
+	  }
 	| LatestConversationSemantics
 	| RewindableConversationSemantics
-	| { readonly scope: "task"; readonly history?: never; readonly fork?: never };
+	| {
+			readonly scope: "task";
+			readonly history?: never;
+			readonly fork?: never;
+	  };
+
+// checkpoint info
 
 export type CheckpointInfo = {
 	readonly deltasSinceBase: number;
 };
+
+// doc definition
 
 export type CommonDocDefinition<T extends JsonObject> = {
 	readonly kind: string;
 	readonly version: number;
 	initial(): T;
 	migrate?(value: JsonObject, fromVersion: number): T;
-	checkpointWhen?(value: Readonly<T>, ops: readonly Op[], info: CheckpointInfo): boolean;
+	checkpointWhen?(
+		value: Readonly<T>,
+		ops: readonly Op[],
+		info: CheckpointInfo,
+	): boolean;
 };
 
-export type DocDefinition<T extends JsonObject> = CommonDocDefinition<T> & DocumentSemantics;
+// doc definition
 
-export type DocFamilyDefinition<T extends JsonObject, I extends JsonValue> = Omit<
-	CommonDocDefinition<T>,
-	"initial"
-> &
+export type DocDefinition<T extends JsonObject> = CommonDocDefinition<T> &
+	DocumentSemantics;
+
+// family definition
+
+export type DocFamilyDefinition<
+	T extends JsonObject,
+	I extends JsonValue,
+> = Omit<CommonDocDefinition<T>, "initial"> &
 	DocumentSemantics & {
 		readonly family: true;
 		initial(seed: I): T;
 	};
 
+// doc token
+
 export interface DocToken<T extends JsonObject, D extends DocDefinition<T>> {
 	readonly definition: D;
 	readonly [docType]?: T;
 }
+
+// family token
 
 export interface DocFamilyToken<
 	T extends JsonObject,
@@ -95,63 +153,102 @@ export interface DocFamilyToken<
 	readonly [docType]?: T;
 }
 
+// session token
+
 export type SessionDocToken<T extends JsonObject> = DocToken<
 	T,
 	CommonDocDefinition<T> & { readonly scope: "session" }
 >;
 
+// conversation token
+
 export type ConversationDocToken<T extends JsonObject> = DocToken<
 	T,
-	CommonDocDefinition<T> & (LatestConversationSemantics | RewindableConversationSemantics)
+	CommonDocDefinition<T> &
+		(LatestConversationSemantics | RewindableConversationSemantics)
 >;
+
+// rewindable token
 
 export type RewindableConversationDocToken<T extends JsonObject> = DocToken<
 	T,
 	CommonDocDefinition<T> & RewindableConversationSemantics
 >;
 
+// task token
+
 export type TaskDocToken<T extends JsonObject> = DocToken<
 	T,
 	CommonDocDefinition<T> & { readonly scope: "task" }
 >;
 
-export type SessionDocFamilyToken<T extends JsonObject, I extends JsonValue> = DocFamilyToken<
+// session family
+
+export type SessionDocFamilyToken<
+	T extends JsonObject,
+	I extends JsonValue,
+> = DocFamilyToken<
 	T,
 	I,
 	DocFamilyDefinition<T, I> & { readonly scope: "session" }
 >;
 
-export type ConversationDocFamilyToken<T extends JsonObject, I extends JsonValue> = DocFamilyToken<
+// conversation family
+
+export type ConversationDocFamilyToken<
+	T extends JsonObject,
+	I extends JsonValue,
+> = DocFamilyToken<
 	T,
 	I,
-	DocFamilyDefinition<T, I> & (LatestConversationSemantics | RewindableConversationSemantics)
+	DocFamilyDefinition<T, I> &
+		(LatestConversationSemantics | RewindableConversationSemantics)
 >;
+
+// rewindable family
 
 export type RewindableConversationDocFamilyToken<
 	T extends JsonObject,
 	I extends JsonValue,
-> = DocFamilyToken<T, I, DocFamilyDefinition<T, I> & RewindableConversationSemantics>;
+> = DocFamilyToken<
+	T,
+	I,
+	DocFamilyDefinition<T, I> & RewindableConversationSemantics
+>;
 
-export type TaskDocFamilyToken<T extends JsonObject, I extends JsonValue> = DocFamilyToken<
+// task family
+
+export type TaskDocFamilyToken<
+	T extends JsonObject,
+	I extends JsonValue,
+> = DocFamilyToken<
 	T,
 	I,
 	DocFamilyDefinition<T, I> & { readonly scope: "task" }
 >;
 
+// running task
+
 export type RunningTask<I, S, R> = TaskRecord<I, S, R> & {
 	readonly state: Extract<TaskState<S, R>, { readonly status: "running" }>;
 };
+
+// task state
 
 export type NextTaskState<S, R> = Extract<
 	TaskState<S, R>,
 	{ readonly status: "running" | "waiting" | "terminal" }
 >;
 
+// TYPES -----------------------------------------------------------------------
+
 export type PhaseHandler<I, P, S, R, H extends object> = (
 	task: RunningTask<I, P, R>,
 	runtime: TaskRuntime<I, S, R, H>,
 	context: Context,
 ) => Promise<void>;
+
+// hook runner
 
 export interface HookRunner<H extends object> {
 	each<K extends keyof H>(
@@ -160,7 +257,11 @@ export interface HookRunner<H extends object> {
 	): Promise<void>;
 }
 
-export interface TaskRuntime<I, S, R, H extends object> extends DocumentObserver, DocumentReader {
+// task runtime
+
+export interface TaskRuntime<I, S, R, H extends object>
+	extends DocumentObserver,
+		DocumentReader {
 	readonly taskId: TaskId<R>;
 	readonly conversationId: ConversationId;
 	readonly signal: AbortSignal;
@@ -175,36 +276,69 @@ export interface TaskRuntime<I, S, R, H extends object> extends DocumentObserver
 		change: (
 			tx: Tx,
 			current: RunningTask<I, S, R>,
-		) => NextTaskState<S, R> | undefined | Promise<NextTaskState<S, R> | undefined>,
+		) =>
+			| NextTaskState<S, R>
+			| undefined
+			| Promise<NextTaskState<S, R> | undefined>,
 		context: Context,
 	): Promise<void>;
-	memo<T extends JsonValue>(name: string, context: Context): Promise<T | undefined>;
-	memo<T extends JsonValue>(name: string, candidate: T, context: Context): Promise<T>;
+	memo<T extends JsonValue>(
+		name: string,
+		context: Context,
+	): Promise<T | undefined>;
+	memo<T extends JsonValue>(
+		name: string,
+		candidate: T,
+		context: Context,
+	): Promise<T>;
 	getTask<T>(
 		id: TaskId<T>,
 		context: Context,
 	): Promise<TaskRecord<JsonValue, JsonValue, T> | undefined>;
 	waitForTask<T>(id: TaskId<T>, context: Context): Promise<SettledTask<T>>;
-	outcomes<T>(ids: readonly TaskId<T>[], context: Context): Promise<TaskOutcome<T>[]>;
-	conversation(id: ConversationId, context: Context): Promise<ConversationHandle | undefined>;
+	outcomes<T>(
+		ids: readonly TaskId<T>[],
+		context: Context,
+	): Promise<TaskOutcome<T>[]>;
+	conversation(
+		id: ConversationId,
+		context: Context,
+	): Promise<ConversationHandle | undefined>;
 	entry(id: EntryId, context: Context): Promise<EntryRecord | undefined>;
 	entry<D extends JsonValue>(
 		token: Entry<D>,
 		id: EntryId,
 		context: Context,
 	): Promise<TypedEntry<D> | undefined>;
-	context(conversationId: ConversationId, context: Context, at?: EntryId): Promise<ContextView>;
+	context(
+		conversationId: ConversationId,
+		context: Context,
+		at?: EntryId,
+	): Promise<ContextView>;
 	now(): number;
 	report(error: unknown): void;
 	sleep(until: number, context: Context): Promise<void>;
 }
 
-export type TaskDefinition<I, S extends { phase: string }, R, H extends object> = {
+// task definition
+
+export type TaskDefinition<
+	I,
+	S extends { phase: string },
+	R,
+	H extends object,
+> = {
 	readonly name: string;
 	readonly version: number;
 	initial(input: I): S;
 	readonly phases: {
-		readonly [P in S["phase"]]: PhaseHandler<I, Extract<S, { phase: P }>, S, R, H>;
+		readonly [P in S["phase"]]: PhaseHandler<
+			I,
+			Extract<S, { phase: P }>,
+			S,
+			R,
+			H
+		>;
 	};
 	abort(
 		task: RunningTask<I, S, R>,
@@ -222,15 +356,23 @@ export type TaskDefinition<I, S extends { phase: string }, R, H extends object> 
 	readonly hooks?: H;
 };
 
+// task
+
 export interface Task<I, S extends { phase: string }, R, H extends object> {
 	readonly definition: TaskDefinition<I, S, R, H>;
 }
+
+// task ownership
 
 export type TaskOwnership =
 	| { readonly kind: "conversation" }
 	| { readonly kind: "task"; readonly taskId: TaskId };
 
+// join policy
+
 export type JoinPolicy = "failFast" | "allSettled";
+
+// task options
 
 export type TaskOptions = {
 	readonly ownership: TaskOwnership;
@@ -238,9 +380,13 @@ export type TaskOptions = {
 	readonly background?: boolean;
 };
 
+// conversation ownership
+
 export type ConversationOwnership =
 	| { readonly kind: "ownerless" }
 	| { readonly kind: "task"; readonly taskId: TaskId };
+
+// RECORDS AND QUERIES ---------------------------------------------------------
 
 export type ConversationRecord = {
 	readonly id: ConversationId;
@@ -253,6 +399,8 @@ export type ConversationRecord = {
 		readonly taskId: TaskId;
 	};
 };
+
+// context edit
 
 export type ContextEdit = {
 	readonly target: EntryId;
@@ -267,6 +415,8 @@ export type ContextEdit = {
 	  }
 );
 
+// entry record
+
 export type EntryRecord = {
 	readonly id: EntryId;
 	readonly conversationId: ConversationId;
@@ -278,26 +428,44 @@ export type EntryRecord = {
 	readonly byTaskId?: TaskId;
 };
 
-export type EntryDraft = Omit<EntryRecord, "id" | "conversationId" | "byTaskId" | "head"> & {
+// entry draft
+
+export type EntryDraft = Omit<
+	EntryRecord,
+	"id" | "conversationId" | "byTaskId" | "head"
+> & {
 	readonly head?: EntryId | "self";
 };
+
+// typed entry
 
 export type TypedEntry<D extends JsonValue> = Omit<EntryRecord, "data"> &
 	([D] extends [never] ? { readonly data?: never } : { readonly data: D });
 
-export type TypedEntryDraft<D extends JsonValue> = Omit<EntryDraft, "kind" | "data"> &
+// typed draft
+
+export type TypedEntryDraft<D extends JsonValue> = Omit<
+	EntryDraft,
+	"kind" | "data"
+> &
 	([D] extends [never] ? { readonly data?: never } : { readonly data: D });
+
+// entry
 
 export interface Entry<D extends JsonValue = never> {
 	readonly kind: string;
 	is(entry: EntryRecord | undefined): entry is TypedEntry<D>;
 }
 
+// record base
+
 type SubmissionRecordBase = {
 	readonly id: SubmissionId;
 	readonly conversationId: ConversationId;
 	readonly requestId?: string;
 };
+
+// submission record
 
 export type SubmissionRecord =
 	| (SubmissionRecordBase & {
@@ -358,9 +526,17 @@ export type SubmissionRecord =
 				  }
 			));
 
+// submission settlement
+
 export type SubmissionSettlement =
 	| { readonly status: "done"; readonly answer: EntryId }
-	| { readonly status: "unanswered"; readonly reason: string; readonly detail?: JsonValue };
+	| {
+			readonly status: "unanswered";
+			readonly reason: string;
+			readonly detail?: JsonValue;
+	  };
+
+// submission create
 
 export type SubmissionCreate = SubmissionRecord extends infer Record
 	? Record extends SubmissionRecord
@@ -368,10 +544,14 @@ export type SubmissionCreate = SubmissionRecord extends infer Record
 		: never
 	: never;
 
+// outcome error
+
 export type TaskOutcomeError = {
 	readonly message: string;
 	readonly detail?: JsonValue;
 };
+
+// INTERNALS -------------------------------------------------------------------
 
 export type TaskOutcome<R> =
 	| {
@@ -405,6 +585,8 @@ export type TaskOutcome<R> =
 			readonly reason?: never;
 	  };
 
+// task state
+
 export type TaskState<S, R> =
 	| {
 			readonly status: "pending";
@@ -434,6 +616,8 @@ export type TaskState<S, R> =
 			readonly outcome: TaskOutcome<R>;
 	  };
 
+// task base
+
 type TaskRecordBase<I, R> = {
 	readonly id: TaskId<R>;
 	readonly conversationId: ConversationId;
@@ -444,6 +628,8 @@ type TaskRecordBase<I, R> = {
 	readonly background: boolean;
 	readonly abortRequested: boolean;
 };
+
+// task record
 
 export type TaskRecord<I, S, R> = TaskRecordBase<I, R> &
 	(
@@ -463,6 +649,8 @@ export type TaskRecord<I, S, R> = TaskRecordBase<I, R> &
 		  }
 	);
 
+// document record
+
 export type DocumentRecord = {
 	readonly id: DocumentId;
 	readonly kind: string;
@@ -476,7 +664,10 @@ export type DocumentRecord = {
 			readonly fork?: never;
 	  }
 	| ({
-			readonly scope: { readonly kind: "conversation"; readonly conversationId: ConversationId };
+			readonly scope: {
+				readonly kind: "conversation";
+				readonly conversationId: ConversationId;
+			};
 	  } & (
 			| {
 					readonly history: "latest";
@@ -494,29 +685,41 @@ export type DocumentRecord = {
 	  }
 );
 
+// document create
+
 export type DocumentCreate = DocumentRecord extends infer Record
 	? Record extends DocumentRecord
 		? Omit<Record, "createdAt" | "retiredAt">
 		: never
 	: never;
 
+// page
+
 export type Page<T, C> = {
 	readonly items: readonly T[];
 	readonly next?: C;
 };
 
+// cursor
+
 export type Cursor = Readonly<Record<string, JsonValue>>;
+
+// conversation query
 
 export type ConversationQuery = {
 	readonly ownerConversationId?: ConversationId;
 	readonly ownerTaskId?: TaskId;
 };
 
+// entry query
+
 export type EntryQuery = {
 	readonly conversationId: ConversationId;
 	readonly minEntryId?: EntryId;
 	readonly maxEntryId?: EntryId;
 };
+
+// task query
 
 export type TaskQuery = {
 	readonly conversationId?: ConversationId;
@@ -526,12 +729,18 @@ export type TaskQuery = {
 	readonly background?: boolean;
 };
 
+// submission query
+
 export type SubmissionQuery = {
 	readonly conversationId?: ConversationId;
 	readonly status?: SubmissionRecord["status"];
 };
 
+// document point
+
 export type DocumentPoint = Seq | "current";
+
+// document address
 
 export type DocumentAddress = {
 	readonly kind: string;
@@ -539,11 +748,15 @@ export type DocumentAddress = {
 	readonly key?: string;
 };
 
+// document query
+
 export type DocumentQuery = {
 	readonly scope: DocumentRecord["scope"];
 	readonly at: DocumentPoint;
 	readonly kind?: string;
 };
+
+// document content
 
 export type DocumentContent =
 	| {
@@ -557,10 +770,14 @@ export type DocumentContent =
 			readonly ops: readonly Op[];
 	  };
 
+// copy source
+
 export type DocumentCopySource = {
 	readonly id: DocumentId;
 	readonly at: DocumentPoint;
 };
+
+// stored document
 
 export type StoredDocument = {
 	readonly record: DocumentRecord;
@@ -569,10 +786,15 @@ export type StoredDocument = {
 	readonly deltasSinceBase: number;
 };
 
+// storage write
+
 export type StorageWrite =
 	| { readonly type: "conversation"; readonly value: ConversationRecord }
 	| { readonly type: "entry"; readonly value: EntryRecord }
-	| { readonly type: "task"; readonly value: TaskRecord<JsonValue, JsonValue, JsonValue> }
+	| {
+			readonly type: "task";
+			readonly value: TaskRecord<JsonValue, JsonValue, JsonValue>;
+	  }
 	| { readonly type: "submission"; readonly value: SubmissionRecord }
 	| {
 			readonly type: "document.create";
@@ -591,6 +813,8 @@ export type StorageWrite =
 	  }
 	| { readonly type: "document.retire"; readonly id: DocumentId };
 
+// commit change
+
 export type DocumentCommitChange =
 	| {
 			readonly type: "document";
@@ -607,23 +831,36 @@ export type DocumentCommitChange =
 			readonly source: DocumentCopySource;
 	  };
 
+// table change
+
 export type TableCommitChange = Extract<
 	StorageWrite,
 	{ readonly type: "conversation" | "entry" | "task" | "submission" }
 >;
 
+// commit change
+
 export type CommitChange = TableCommitChange | DocumentCommitChange;
+
+// commit publication
 
 export type CommitPublication = {
 	readonly seq: Seq;
 	readonly changes: readonly CommitChange[];
 };
 
+// tx
+
 export interface Tx {
 	conversation(id: ConversationId): Promise<ConversationRecord | undefined>;
 	entry(id: EntryId): Promise<EntryRecord | undefined>;
-	entry<D extends JsonValue>(token: Entry<D>, id: EntryId): Promise<TypedEntry<D> | undefined>;
-	task(id: TaskId): Promise<TaskRecord<JsonValue, JsonValue, JsonValue> | undefined>;
+	entry<D extends JsonValue>(
+		token: Entry<D>,
+		id: EntryId,
+	): Promise<TypedEntry<D> | undefined>;
+	task(
+		id: TaskId,
+	): Promise<TaskRecord<JsonValue, JsonValue, JsonValue> | undefined>;
 	scanConversations(
 		query: ConversationQuery,
 		limit: number,
@@ -655,7 +892,10 @@ export interface Tx {
 		at: EntryId,
 		options: { readonly ownership: ConversationOwnership },
 	): Promise<ConversationRecord>;
-	appendEntry(conversationId: ConversationId, value: EntryDraft): Promise<EntryRecord>;
+	appendEntry(
+		conversationId: ConversationId,
+		value: EntryDraft,
+	): Promise<EntryRecord>;
 	appendEntry<D extends JsonValue>(
 		token: Entry<D>,
 		conversationId: ConversationId,
@@ -675,7 +915,10 @@ export interface Tx {
 		token: ConversationDocToken<T>,
 		conversationId: ConversationId,
 	): Promise<Draft<T>>;
-	doc<T extends JsonObject>(token: TaskDocToken<T>, taskId: TaskId): Promise<Draft<T>>;
+	doc<T extends JsonObject>(
+		token: TaskDocToken<T>,
+		taskId: TaskId,
+	): Promise<Draft<T>>;
 	doc<T extends JsonObject, I extends JsonValue>(
 		token: SessionDocFamilyToken<T, I>,
 		key: string,
@@ -699,7 +942,10 @@ export interface Tx {
 		token: ConversationDocToken<T>,
 		conversationId: ConversationId,
 	): Promise<void>;
-	retireDoc<T extends JsonObject>(token: TaskDocToken<T>, taskId: TaskId): Promise<void>;
+	retireDoc<T extends JsonObject>(
+		token: TaskDocToken<T>,
+		taskId: TaskId,
+	): Promise<void>;
 	retireDoc<T extends JsonObject, I extends JsonValue>(
 		token: SessionDocFamilyToken<T, I>,
 		key: string,
@@ -716,22 +962,42 @@ export interface Tx {
 	): Promise<void>;
 }
 
-export type DocumentState<T extends JsonObject> = AttachedReplicatedState<Readonly<T> | null>;
+// document state
+
+export type DocumentState<T extends JsonObject> =
+	AttachedReplicatedState<Readonly<T> | null>;
+
+// watch end
 
 export type WatchEnd =
 	| { readonly reason: "stopped" | "cancelled" | "session_closed" | "retired" }
 	| { readonly reason: "listener_error"; readonly error: Error };
 
+// watch handle
+
 export interface WatchHandle<T> {
 	readonly value: T;
-	start(listener: (value: T, ops: readonly Op[], context: Context) => Promise<void>): void;
+	start(
+		listener: (
+			value: T,
+			ops: readonly Op[],
+			context: Context,
+		) => Promise<void>,
+	): void;
 	stop(): Promise<WatchEnd>;
 	readonly closed: Promise<WatchEnd>;
 }
 
-export type DocumentWatch<T extends JsonObject> = WatchHandle<Readonly<T> | null>;
+// document watch
+
+export type DocumentWatch<T extends JsonObject> =
+	WatchHandle<Readonly<T> | null>;
+
+// document reader
 
 export type DocumentReader = Pick<Session, "snapshot" | "snapshotAsOf">;
+
+// document observer
 
 export interface DocumentObserver {
 	watchDoc<T extends JsonObject>(
@@ -766,6 +1032,8 @@ export interface DocumentObserver {
 		context: Context,
 	): Promise<DocumentWatch<T> | undefined>;
 }
+
+// session
 
 export interface Session extends DocumentObserver {
 	commit<T>(change: (tx: Tx) => T | Promise<T>, context: Context): Promise<T>;
@@ -854,12 +1122,17 @@ export interface Session extends DocumentObserver {
 	): Promise<Readonly<T> | undefined>;
 }
 
+// STORAGE ---------------------------------------------------------------------
+
 export interface Storage {
 	commit(writes: readonly StorageWrite[], context: Context): Promise<Seq>;
 
 	mintId<I extends Id<string>>(): Promise<I>;
 
-	conversation(id: ConversationId, context: Context): Promise<ConversationRecord | undefined>;
+	conversation(
+		id: ConversationId,
+		context: Context,
+	): Promise<ConversationRecord | undefined>;
 
 	scanConversations(
 		query: ConversationQuery,
@@ -871,12 +1144,16 @@ export interface Storage {
 	entry(
 		id: EntryId,
 		context: Context,
-	): Promise<{ readonly entry: EntryRecord; readonly commitSeq: Seq } | undefined>;
+	): Promise<
+		{ readonly entry: EntryRecord; readonly commitSeq: Seq } | undefined
+	>;
 	entry(
 		conversationId: ConversationId,
 		id: EntryId,
 		context: Context,
-	): Promise<{ readonly entry: EntryRecord; readonly commitSeq: Seq } | undefined>;
+	): Promise<
+		{ readonly entry: EntryRecord; readonly commitSeq: Seq } | undefined
+	>;
 
 	findLatestHeadMarker(
 		conversationId: ConversationId,
@@ -903,7 +1180,10 @@ export interface Storage {
 		context: Context,
 	): Promise<Page<TaskRecord<JsonValue, JsonValue, JsonValue>, Cursor>>;
 
-	submission(id: SubmissionId, context: Context): Promise<SubmissionRecord | undefined>;
+	submission(
+		id: SubmissionId,
+		context: Context,
+	): Promise<SubmissionRecord | undefined>;
 
 	scanSubmissions(
 		query: SubmissionQuery,
