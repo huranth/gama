@@ -1,3 +1,5 @@
+// ENV NODE --------------------------------------------------------------------
+
 import type * as Fs from "node:fs";
 import { mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,16 +22,24 @@ vi.mock("node:fs", async (importOriginal) => {
 		) => {
 			const stream = actual.createWriteStream(
 				path,
-				typeof options === "object" ? { ...options, highWaterMark: 1 } : { highWaterMark: 1 },
+				typeof options === "object"
+					? { ...options, highWaterMark: 1 }
+					: { highWaterMark: 1 },
 			);
 			const writeChunk = stream._write.bind(stream);
 			stream._write = (chunk, encoding, callback) => {
-				setTimeout(() => writeChunk(chunk, encoding, callback), SPILL_WRITE_DELAY_MS);
+				setTimeout(
+					() => writeChunk(chunk, encoding, callback),
+					SPILL_WRITE_DELAY_MS,
+				);
 			};
 			const writeChunks = stream._writev?.bind(stream);
 			if (writeChunks !== undefined) {
 				stream._writev = (chunks, callback) => {
-					setTimeout(() => writeChunks(chunks, callback), SPILL_WRITE_DELAY_MS);
+					setTimeout(
+						() => writeChunks(chunks, callback),
+						SPILL_WRITE_DELAY_MS,
+					);
 				};
 			}
 			const write = stream.write.bind(stream);
@@ -53,7 +63,8 @@ afterEach(() => {
 });
 
 describe("NodeExecutionEnv spill backpressure", () => {
-	it("keeps the spill stream open past the exit grace period while a write is pending", async () => {
+	it("keeps the spill stream open past the exit grace period while a write " +
+		"is pending", async () => {
 		const root = join(
 			tmpdir(),
 			`gama-durable-env-spill-${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -84,8 +95,10 @@ describe("NodeExecutionEnv spill backpressure", () => {
 		expect(output).toHaveLength(1020);
 		expect(result.spillPath).toBeDefined();
 		tempDirs.push(join(result.spillPath!, ".."));
-		expect(getOrThrow(await env.readTextFile(result.spillPath!, BACKGROUND_CONTEXT))).toBe(
-			`${"a".repeat(20)}${"b".repeat(1000)}`,
-		);
+		expect(
+			getOrThrow(
+				await env.readTextFile(result.spillPath!, BACKGROUND_CONTEXT),
+			),
+		).toBe(`${"a".repeat(20)}${"b".repeat(1000)}`);
 	}, 10_000);
 });

@@ -1,3 +1,5 @@
+// CHAT SUPPORT ----------------------------------------------------------------
+
 import {
 	createModels,
 	type FauxProviderHandle,
@@ -22,16 +24,24 @@ import {
 import type { ExecutionEnv } from "../src/system/index.ts";
 import { context } from "./session-support.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 export type ChatSetup = {
 	readonly faux: FauxProviderHandle;
 	readonly models: Models;
 	readonly registry: Registry;
 	readonly reports: unknown[];
-	readonly settings: { -readonly [K in keyof HarnessSettings]: HarnessSettings[K] };
+	readonly settings: {
+		-readonly [K in keyof HarnessSettings]: HarnessSettings[K];
+	};
 	now: () => number;
 };
 
-export function chatSetup(options: RegisterFauxProviderOptions = {}): ChatSetup {
+// chat setup
+
+export function chatSetup(
+	options: RegisterFauxProviderOptions = {},
+): ChatSetup {
 	const faux = fauxProvider(options);
 	const models = createModels();
 	models.setProvider(faux.provider);
@@ -45,10 +55,14 @@ export function chatSetup(options: RegisterFauxProviderOptions = {}): ChatSetup 
 	};
 }
 
+// open chat
+
 export async function openChat(
 	storage: Storage,
 	setup: ChatSetup,
-	options: { readonly env?: ExecutionEnv | NonNullable<HarnessOptions["env"]> } = {},
+	options: {
+		readonly env?: ExecutionEnv | NonNullable<HarnessOptions["env"]>;
+	} = {},
 ): Promise<{ readonly harness: Harness; readonly root: Conversation }> {
 	const harness = await Harness.open(
 		storage,
@@ -75,6 +89,8 @@ export async function openChat(
 	return { harness, root };
 }
 
+// all entries
+
 export async function allEntries(
 	conversation: Conversation,
 	callContext: Context = context,
@@ -83,6 +99,8 @@ export async function allEntries(
 	return [...page.items].reverse();
 }
 
+// text of
+
 export function textOf(message: Message | undefined): string | undefined {
 	if (message === undefined) return undefined;
 	if (message.role === "system") return undefined;
@@ -90,6 +108,8 @@ export function textOf(message: Message | undefined): string | undefined {
 	const text = message.content.find((content) => content.type === "text");
 	return text?.type === "text" ? text.text : undefined;
 }
+
+// wait for
 
 export async function waitFor(
 	check: () => boolean | Promise<boolean>,
@@ -102,7 +122,12 @@ export async function waitFor(
 	}
 }
 
-export function unanswered(): { readonly step: FauxResponseStep; readonly reached: Promise<void> } {
+// unanswered
+
+export function unanswered(): {
+	readonly step: FauxResponseStep;
+	readonly reached: Promise<void>;
+} {
 	let reach!: () => void;
 	const reached = new Promise<void>((resolve) => {
 		reach = resolve;
@@ -111,12 +136,19 @@ export function unanswered(): { readonly step: FauxResponseStep; readonly reache
 		new Promise((_, reject) => {
 			reach();
 			const signal = options!.signal!;
-			signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+			signal.addEventListener("abort", () => reject(signal.reason), {
+				once: true,
+			});
 		});
 	return { step, reached };
 }
 
-export function toolsNamed(setup: ChatSetup, ...names: string[]): ToolRegistration[] {
+// tools named
+
+export function toolsNamed(
+	setup: ChatSetup,
+	...names: string[]
+): ToolRegistration[] {
 	const installed = setup.registry.snapshot().tools();
 	return names.map((name) => {
 		const found = installed.find(({ tool }) => tool.name === name);

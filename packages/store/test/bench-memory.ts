@@ -1,3 +1,5 @@
+// BENCH MEMORY ----------------------------------------------------------------
+
 import { execFile } from "node:child_process";
 import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -18,14 +20,23 @@ import { MemoryStorage } from "../src/backends/memory.ts";
 import { openNodeSqliteStorage } from "../src/backends/sqlite/node.ts";
 import type { Storage } from "../src/types.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const STORAGE_BENCHMARK_BACKENDS = ["memory", "sqlite", "jsonl"] as const;
+
+// TYPES -----------------------------------------------------------------------
+
 type StorageBenchmarkBackend = (typeof STORAGE_BENCHMARK_BACKENDS)[number];
+
+// memory snapshot
 
 type MemorySnapshot = {
 	readonly heapUsed: number;
 	readonly rss: number;
 	readonly external: number;
 };
+
+// disk footprint
 
 type DiskFootprint =
 	| {
@@ -45,6 +56,8 @@ type DiskFootprint =
 			readonly taskFiles: number;
 	  };
 
+// memory result
+
 type StorageMemoryResult = {
 	readonly backend: StorageBenchmarkBackend;
 	readonly scale: string;
@@ -57,9 +70,13 @@ type StorageMemoryResult = {
 
 const execFileAsync = promisify(execFile);
 
+// collect garbage
+
 function collectGarbage(): void {
 	if (globalThis.gc === undefined) {
-		throw new Error("Storage memory measurement requires Node.js --expose-gc");
+		throw new Error(
+			"Storage memory measurement requires Node.js --expose-gc",
+		);
 	}
 
 	for (let index = 0; index < 3; index++) {
@@ -67,10 +84,18 @@ function collectGarbage(): void {
 	}
 }
 
+// snapshot
+
 function snapshot(): MemorySnapshot {
 	const usage = process.memoryUsage();
-	return { heapUsed: usage.heapUsed, rss: usage.rss, external: usage.external };
+	return {
+		heapUsed: usage.heapUsed,
+		rss: usage.rss,
+		external: usage.external,
+	};
 }
+
+// file size
 
 async function fileSize(path: string): Promise<number> {
 	try {
@@ -81,7 +106,11 @@ async function fileSize(path: string): Promise<number> {
 	}
 }
 
-function sqliteMetrics(path: string): Extract<DiskFootprint, { readonly kind: "sqlite" }> {
+// sqlite metrics
+
+function sqliteMetrics(
+	path: string,
+): Extract<DiskFootprint, { readonly kind: "sqlite" }> {
 	const database = new DatabaseSync(path, { readOnly: true });
 	try {
 		const pageCount = database
@@ -107,6 +136,8 @@ function sqliteMetrics(path: string): Extract<DiskFootprint, { readonly kind: "s
 	}
 }
 
+// jsonl metrics
+
 async function jsonlMetrics(
 	directory: string,
 ): Promise<Extract<DiskFootprint, { readonly kind: "jsonl" }>> {
@@ -122,11 +153,22 @@ async function jsonlMetrics(
 		fileCount++;
 		if (entry.name === "main.jsonl") mainBytes += bytes;
 		else auxiliaryBytes += bytes;
-		if (entry.name.startsWith("doc-") && entry.name.endsWith(".jsonl")) documentFiles++;
-		if (entry.name.startsWith("task-") && entry.name.endsWith(".jsonl")) taskFiles++;
+		if (entry.name.startsWith("doc-") && entry.name.endsWith(".jsonl"))
+			documentFiles++;
+		if (entry.name.startsWith("task-") && entry.name.endsWith(".jsonl"))
+			taskFiles++;
 	}
-	return { kind: "jsonl", mainBytes, auxiliaryBytes, fileCount, documentFiles, taskFiles };
+	return {
+		kind: "jsonl",
+		mainBytes,
+		auxiliaryBytes,
+		fileCount,
+		documentFiles,
+		taskFiles,
+	};
 }
+
+// run worker
 
 async function runWorker(
 	backend: StorageBenchmarkBackend,
@@ -138,8 +180,13 @@ async function runWorker(
 	if (backend === "memory") {
 		storage = new MemoryStorage();
 	} else {
-		directory = await mkdtemp(join(tmpdir(), `gama-durable-${backend}-memory-`));
-		path = join(directory, backend === "sqlite" ? "storage.sqlite" : "storage");
+		directory = await mkdtemp(
+			join(tmpdir(), `gama-durable-${backend}-memory-`),
+		);
+		path = join(
+			directory,
+			backend === "sqlite" ? "storage.sqlite" : "storage",
+		);
 		storage =
 			backend === "sqlite"
 				? await openNodeSqliteStorage(path)
@@ -164,7 +211,8 @@ async function runWorker(
 			for (const scenario of STORAGE_READ_BENCHMARKS)
 				checksum += await scenario.run(storage, dataset);
 		}
-		if (!Number.isFinite(checksum)) throw new Error("Storage memory read checksum is invalid");
+		if (!Number.isFinite(checksum))
+			throw new Error("Storage memory read checksum is invalid");
 		collectGarbage();
 		const postRead = snapshot();
 		let disk: DiskFootprint | undefined;
@@ -172,7 +220,9 @@ async function runWorker(
 			disk = {
 				...sqliteMetrics(path),
 				mainBytes: await fileSize(path),
-				auxiliaryBytes: (await fileSize(`${path}-wal`)) + (await fileSize(`${path}-shm`)),
+				auxiliaryBytes:
+					(await fileSize(`${path}-wal`)) +
+					(await fileSize(`${path}-shm`)),
 				fileCount: 3,
 			};
 		} else if (path !== undefined) {
@@ -192,17 +242,28 @@ async function runWorker(
 		);
 	} finally {
 		await storage.close(BACKGROUND_CONTEXT);
-		if (directory !== undefined) await rm(directory, { recursive: true, force: true });
+		if (directory !== undefined)
+			await rm(directory, { recursive: true, force: true });
 	}
 }
 
-function delta(after: MemorySnapshot, before: MemorySnapshot, field: keyof MemorySnapshot): number {
+// delta
+
+function delta(
+	after: MemorySnapshot,
+	before: MemorySnapshot,
+	field: keyof MemorySnapshot,
+): number {
 	return after[field] - before[field];
 }
+
+// mebibytes
 
 function mebibytes(bytes: number): string {
 	return (bytes / 1024 / 1024).toFixed(2);
 }
+
+// run driver
 
 async function runDriver(): Promise<void> {
 	const workerPath = fileURLToPath(import.meta.url);
@@ -220,7 +281,10 @@ async function runDriver(): Promise<void> {
 					backend,
 					scale.name,
 				],
-				{ cwd: fileURLToPath(new URL("..", import.meta.url)), maxBuffer: 1024 * 1024 },
+				{
+					cwd: fileURLToPath(new URL("..", import.meta.url)),
+					maxBuffer: 1024 * 1024,
+				},
 			);
 			results.push(JSON.parse(stdout) as StorageMemoryResult);
 		}
@@ -233,7 +297,10 @@ async function runDriver(): Promise<void> {
 	console.table(
 		results.map((result) => {
 			const disk = result.disk;
-			const totalBytes = disk === undefined ? undefined : disk.mainBytes + disk.auxiliaryBytes;
+			const totalBytes =
+				disk === undefined
+					? undefined
+					: disk.mainBytes + disk.auxiliaryBytes;
 			const detail =
 				disk === undefined
 					? "-"
@@ -243,18 +310,28 @@ async function runDriver(): Promise<void> {
 			return {
 				backend: result.backend,
 				scale: result.scale,
-				"heap after seed MiB": mebibytes(delta(result.postSeed, result.baseline, "heapUsed")),
-				"RSS after seed MiB": mebibytes(delta(result.postSeed, result.baseline, "rss")),
+				"heap after seed MiB": mebibytes(
+					delta(result.postSeed, result.baseline, "heapUsed"),
+				),
+				"RSS after seed MiB": mebibytes(
+					delta(result.postSeed, result.baseline, "rss"),
+				),
 				"external after seed MiB": mebibytes(
 					delta(result.postSeed, result.baseline, "external"),
 				),
-				"heap after reads MiB": mebibytes(delta(result.postRead, result.postSeed, "heapUsed")),
-				"JS heap bytes/primary record": Math.round(
-					delta(result.postSeed, result.baseline, "heapUsed") / result.recordCount,
+				"heap after reads MiB": mebibytes(
+					delta(result.postRead, result.postSeed, "heapUsed"),
 				),
-				"disk main MiB": disk === undefined ? "-" : mebibytes(disk.mainBytes),
-				"disk auxiliary MiB": disk === undefined ? "-" : mebibytes(disk.auxiliaryBytes),
-				"disk total MiB": totalBytes === undefined ? "-" : mebibytes(totalBytes),
+				"JS heap bytes/primary record": Math.round(
+					delta(result.postSeed, result.baseline, "heapUsed") /
+						result.recordCount,
+				),
+				"disk main MiB":
+					disk === undefined ? "-" : mebibytes(disk.mainBytes),
+				"disk auxiliary MiB":
+					disk === undefined ? "-" : mebibytes(disk.auxiliaryBytes),
+				"disk total MiB":
+					totalBytes === undefined ? "-" : mebibytes(totalBytes),
 				"disk files": disk?.fileCount ?? "-",
 				"disk detail": detail,
 			};
@@ -264,10 +341,16 @@ async function runDriver(): Promise<void> {
 
 const [mode, backendName, scaleName] = process.argv.slice(2);
 if (mode === "--worker") {
-	const backend = STORAGE_BENCHMARK_BACKENDS.find((candidate) => candidate === backendName);
-	if (backend === undefined) throw new Error(`Unknown storage benchmark backend: ${backendName}`);
-	const scale = STORAGE_MEMORY_SCALES.find((candidate) => candidate.name === scaleName);
-	if (scale === undefined) throw new Error(`Unknown storage benchmark scale: ${scaleName}`);
+	const backend = STORAGE_BENCHMARK_BACKENDS.find(
+		(candidate) => candidate === backendName,
+	);
+	if (backend === undefined)
+		throw new Error(`Unknown storage benchmark backend: ${backendName}`);
+	const scale = STORAGE_MEMORY_SCALES.find(
+		(candidate) => candidate.name === scaleName,
+	);
+	if (scale === undefined)
+		throw new Error(`Unknown storage benchmark scale: ${scaleName}`);
 	await runWorker(backend, scale);
 } else {
 	await runDriver();
