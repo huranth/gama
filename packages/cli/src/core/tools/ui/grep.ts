@@ -1,19 +1,41 @@
-import { Text } from "@huranth/gama-tui";
+// GREP ------------------------------------------------------------------------
+
 import type { Theme } from "../../../term/theme/theme.ts";
 import { formatPathRelativeToCwdOrAbsolute } from "../../../utils/paths.ts";
-import type { ToolDefinition, ToolRenderResultOptions } from "../../ext/types.ts";
+import type {
+	CallRenderers,
+	ToolRenderResultOptions,
+} from "../../ext/types.ts";
 import type { GrepToolDetails } from "../grep.ts";
-import { getTextOutput, invalidArgText, str } from "../render-utils.ts";
-import { byteLimitLabel, formatResultBlock, warningText } from "./format.ts";
+import { invalidArgText, str } from "../render-utils.ts";
+import {
+	byteLimitLabel,
+	formatToolResult,
+	textComponent,
+	warningText,
+} from "./format.ts";
 
 const GREP_PREVIEW_LINES = 15;
 
-type GrepArgs = { pattern: string; path?: string; glob?: string; limit?: number } | undefined;
+// grep args
+
+type GrepArgs =
+	| { pattern: string; path?: string; glob?: string; limit?: number }
+	| undefined;
+
+// grep result
 
 type GrepResult = {
-	content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
+	content: Array<{
+		type: string;
+		text?: string;
+		data?: string;
+		mimeType?: string;
+	}>;
 	details?: GrepToolDetails;
 };
+
+// HELPERS ---------------------------------------------------------------------
 
 function formatGrepCall(args: GrepArgs, theme: Theme, cwd: string): string {
 	const pattern = str(args?.pattern);
@@ -35,20 +57,21 @@ function formatGrepCall(args: GrepArgs, theme: Theme, cwd: string): string {
 	return parts.join(" ");
 }
 
+// format warning
+
 function formatWarning(result: GrepResult, theme: Theme): string | undefined {
 	const matchLimit = result.details?.matchLimitReached;
 	const sizeLimit = byteLimitLabel(result.details?.truncation);
-	const linesTruncated = result.details?.linesTruncated;
 	const warnings: string[] = [];
 
 	if (matchLimit) warnings.push(`${matchLimit} matches limit`);
 
 	if (sizeLimit) warnings.push(sizeLimit);
 
-	if (linesTruncated) warnings.push("some lines truncated");
-
 	return warningText(theme, warnings);
 }
+
+// grep result
 
 function formatGrepResult(
 	result: GrepResult,
@@ -57,22 +80,27 @@ function formatGrepResult(
 	showImages: boolean,
 	isError: boolean,
 ): string {
-	const output = getTextOutput(result, showImages).trim();
-	const warning = formatWarning(result, theme);
-
-	return formatResultBlock(output, warning, options, theme, isError, GREP_PREVIEW_LINES);
+	return formatToolResult(
+		result,
+		formatWarning(result, theme),
+		options,
+		theme,
+		showImages,
+		isError,
+		GREP_PREVIEW_LINES,
+	);
 }
 
-export const grepRenderers: Pick<ToolDefinition<any, any>, "renderCall" | "renderResult"> = {
+export const grepRenderers: CallRenderers = {
 	renderCall(args, theme, context) {
-		const text = (context.lastComponent as Text | undefined) ?? new Text("", 0, 0);
+		const text = textComponent(context);
 		text.setText(formatGrepCall(args as GrepArgs, theme, context.cwd));
 
 		return text;
 	},
 
 	renderResult(result, options, theme, context) {
-		const text = (context.lastComponent as Text | undefined) ?? new Text("", 0, 0);
+		const text = textComponent(context);
 		text.setText(
 			formatGrepResult(
 				result as GrepResult,

@@ -1,7 +1,11 @@
+// EDIT ------------------------------------------------------------------------
+
 import { Box, Container, Spacer, Text } from "@huranth/gama-tui";
 import { renderDiff } from "../../../term/parts/diff.ts";
 import type { Theme } from "../../../term/theme/theme.ts";
-import type { ToolDefinition } from "../../ext/types.ts";
+import { stripAnsi } from "../../../utils/ansi.ts";
+import { sanitizeBinaryOutput } from "../../../utils/shell.ts";
+import type { CallRenderers } from "../../ext/types.ts";
 import type { EditToolDetails } from "../edit.ts";
 import {
 	computeEditsDiff,
@@ -10,6 +14,9 @@ import {
 	type EditDiffResult,
 } from "../edit-diff.ts";
 import { renderToolPath, str } from "../render-utils.ts";
+import { textOf } from "./format.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const NO_PAD = 0;
 
@@ -17,11 +24,17 @@ const TEXT_PAD_Y = 1;
 
 const BOX_PAD = 1;
 
+// TYPES -----------------------------------------------------------------------
+
 type EditPreview = EditDiffResult | EditDiffError;
+
+// edit state
 
 export type EditRenderState = {
 	callComponent?: EditCallRenderComponent;
 };
+
+// edit args
 
 type RenderableEditArgs = {
 	path?: string;
@@ -31,10 +44,19 @@ type RenderableEditArgs = {
 	newText?: string;
 };
 
+// result like
+
 type EditToolResultLike = {
-	content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
+	content: Array<{
+		type: string;
+		text?: string;
+		data?: string;
+		mimeType?: string;
+	}>;
 	details?: EditToolDetails;
 };
+
+// call component
 
 type EditCallRenderComponent = Box & {
 	preview?: EditPreview;
@@ -43,30 +65,45 @@ type EditCallRenderComponent = Box & {
 	settledError?: boolean;
 };
 
+// GUARDS ----------------------------------------------------------------------
+
 function isRenderableEdit(edit: Edit): boolean {
-	return typeof edit?.oldText === "string" && typeof edit?.newText === "string";
+	return (
+		typeof edit?.oldText === "string" && typeof edit?.newText === "string"
+	);
 }
 
-function getResultText(result: EditToolResultLike): string {
-	return result.content
-		.filter((block) => block.type === "text")
-		.map((block) => block.text || "")
-		.join("\n");
+// HELPERS ---------------------------------------------------------------------
+
+function cleanText(value: string): string {
+	return sanitizeBinaryOutput(stripAnsi(value));
 }
 
-function previewArgsKey(input: { path: string; edits: Edit[] } | null): string | undefined {
+// args key
+
+function previewArgsKey(
+	input: { path: string; edits: Edit[] } | null,
+): string | undefined {
 	if (!input) return undefined;
 
 	return JSON.stringify({ path: input.path, edits: input.edits });
 }
 
+// COMPONENTS ------------------------------------------------------------------
+
 function createEditCallRenderComponent(): EditCallRenderComponent {
-	const component = new Box(BOX_PAD, BOX_PAD, (text: string) => text) as EditCallRenderComponent;
+	const component = new Box(
+		BOX_PAD,
+		BOX_PAD,
+		(text: string) => text,
+	) as EditCallRenderComponent;
 	component.previewPending = false;
 	component.settledError = false;
 
 	return component;
 }
+
+// call component
 
 function getEditCallRenderComponent(
 	state: EditRenderState,
@@ -81,6 +118,8 @@ function getEditCallRenderComponent(
 	return state.callComponent;
 }
 
+// PREVIEW ---------------------------------------------------------------------
+
 function getRenderablePreviewInput(
 	args: RenderableEditArgs | undefined,
 ): { path: string; edits: Edit[] } | null {
@@ -91,22 +130,41 @@ function getRenderablePreviewInput(
 	if (!path) return null;
 
 	const edits = args.edits;
-	if (Array.isArray(edits) && edits.length > 0 && edits.every(isRenderableEdit)) {
+	if (
+		Array.isArray(edits) &&
+		edits.length > 0 &&
+		edits.every(isRenderableEdit)
+	) {
 		return { path, edits };
 	}
 
 	if (typeof args.oldText === "string" && typeof args.newText === "string") {
-		return { path, edits: [{ oldText: args.oldText, newText: args.newText }] };
+		return {
+			path,
+			edits: [{ oldText: args.oldText, newText: args.newText }],
+		};
 	}
 
 	return null;
 }
 
-function formatEditCall(args: RenderableEditArgs | undefined, theme: Theme, cwd: string): string {
-	const pathDisplay = renderToolPath(str(args?.file_path ?? args?.path), theme, cwd);
+// FORMAT ----------------------------------------------------------------------
+
+function formatEditCall(
+	args: RenderableEditArgs | undefined,
+	theme: Theme,
+	cwd: string,
+): string {
+	const pathDisplay = renderToolPath(
+		str(args?.file_path ?? args?.path),
+		theme,
+		cwd,
+	);
 
 	return `${theme.fg("toolTitle", theme.bold("edit"))} ${pathDisplay}`;
 }
+
+// edit result
 
 function formatEditResult(
 	args: RenderableEditArgs | undefined,
@@ -116,11 +174,13 @@ function formatEditResult(
 	isError: boolean,
 ): string | undefined {
 	const rawPath = str(args?.file_path ?? args?.path);
-	const previewDiff = preview && !("error" in preview) ? preview.diff : undefined;
-	const previewError = preview && "error" in preview ? preview.error : undefined;
+	const previewDiff =
+		preview && !("error" in preview) ? preview.diff : undefined;
+	const previewError =
+		preview && "error" in preview ? cleanText(preview.error) : undefined;
 
 	if (isError) {
-		const errorText = getResultText(result);
+		const errorText = cleanText(textOf(result));
 		if (!errorText || errorText === previewError) return undefined;
 
 		return theme.fg("error", errorText);
@@ -134,6 +194,8 @@ function formatEditResult(
 	return undefined;
 }
 
+// header bg
+
 function getEditHeaderBg(
 	preview: EditPreview | undefined,
 	settledError: boolean | undefined,
@@ -141,18 +203,30 @@ function getEditHeaderBg(
 ): (text: string) => string {
 	if (settledError) return (text: string) => theme.bg("toolErrorBg", text);
 	if (!preview) return (text: string) => theme.bg("toolPendingBg", text);
-	if ("error" in preview) return (text: string) => theme.bg("toolErrorBg", text);
+	if ("error" in preview)
+		return (text: string) => theme.bg("toolErrorBg", text);
 
 	return (text: string) => theme.bg("toolSuccessBg", text);
 }
 
-function previewChanged(current: EditPreview | undefined, next: EditPreview): boolean {
+// CACHE -----------------------------------------------------------------------
+
+function previewChanged(
+	current: EditPreview | undefined,
+	next: EditPreview,
+): boolean {
 	if (current === undefined) return true;
-	if ("error" in current && "error" in next) return current.error !== next.error;
+	if ("error" in current && "error" in next)
+		return current.error !== next.error;
 	if ("error" in current || "error" in next) return true;
 
-	return current.diff !== next.diff || current.firstChangedLine !== next.firstChangedLine;
+	return (
+		current.diff !== next.diff ||
+		current.firstChangedLine !== next.firstChangedLine
+	);
 }
+
+// edit preview
 
 function setEditPreview(
 	component: EditCallRenderComponent,
@@ -168,22 +242,31 @@ function setEditPreview(
 	return changed;
 }
 
+// call component
+
 function buildEditCallComponent(
 	component: EditCallRenderComponent,
 	args: RenderableEditArgs | undefined,
 	theme: Theme,
 	cwd: string,
 ): EditCallRenderComponent {
-	component.setBgFn(getEditHeaderBg(component.preview, component.settledError, theme));
+	component.setBgFn(
+		getEditHeaderBg(component.preview, component.settledError, theme),
+	);
 	component.clear();
-	component.addChild(new Text(formatEditCall(args, theme, cwd), NO_PAD, NO_PAD));
+	component.addChild(
+		new Text(formatEditCall(args, theme, cwd), NO_PAD, NO_PAD),
+	);
 
 	if (!component.preview) {
 		return component;
 	}
 
 	const preview = component.preview;
-	const body = "error" in preview ? theme.fg("error", preview.error) : renderDiff(preview.diff);
+	const body =
+		"error" in preview
+			? theme.fg("error", cleanText(preview.error))
+			: renderDiff(preview.diff);
 
 	component.addChild(new Spacer(BOX_PAD));
 	component.addChild(new Text(body, NO_PAD, NO_PAD));
@@ -191,10 +274,17 @@ function buildEditCallComponent(
 	return component;
 }
 
-export const editRenderers: Pick<ToolDefinition<any, any>, "renderCall" | "renderResult"> = {
+// RENDERING -------------------------------------------------------------------
+
+export const editRenderers: CallRenderers = {
 	renderCall(args, theme, context) {
-		const component = getEditCallRenderComponent(context.state, context.lastComponent);
-		const previewInput = getRenderablePreviewInput(args as RenderableEditArgs | undefined);
+		const component = getEditCallRenderComponent(
+			context.state,
+			context.lastComponent,
+		);
+		const previewInput = getRenderablePreviewInput(
+			args as RenderableEditArgs | undefined,
+		);
 		const argsKey = previewArgsKey(previewInput);
 
 		if (component.previewArgsKey !== argsKey) {
@@ -204,11 +294,20 @@ export const editRenderers: Pick<ToolDefinition<any, any>, "renderCall" | "rende
 			component.settledError = false;
 		}
 
-		if (context.argsComplete && previewInput && !component.preview && !component.previewPending) {
+		if (
+			context.argsComplete &&
+			previewInput &&
+			!component.preview &&
+			!component.previewPending
+		) {
 			component.previewPending = true;
 
 			const requestKey = argsKey;
-			void computeEditsDiff(previewInput.path, previewInput.edits, context.cwd)
+			void computeEditsDiff(
+				previewInput.path,
+				previewInput.edits,
+				context.cwd,
+			)
 				.then((preview) => {
 					if (component.previewArgsKey !== requestKey) return;
 
@@ -216,6 +315,7 @@ export const editRenderers: Pick<ToolDefinition<any, any>, "renderCall" | "rende
 					context.invalidate();
 				})
 				.catch(() => {
+					// best effort
 					component.previewPending = false;
 				});
 		}
@@ -234,7 +334,9 @@ export const editRenderers: Pick<ToolDefinition<any, any>, "renderCall" | "rende
 		);
 		const argsKey = previewArgsKey(previewInput);
 		const typedResult = result as EditToolResultLike;
-		const resultDiff = !context.isError ? typedResult.details?.diff : undefined;
+		const resultDiff = !context.isError
+			? typedResult.details?.diff
+			: undefined;
 		let changed = false;
 
 		if (callComponent) {
@@ -244,7 +346,8 @@ export const editRenderers: Pick<ToolDefinition<any, any>, "renderCall" | "rende
 					firstChangedLine: typedResult.details?.firstChangedLine,
 				};
 
-				changed = setEditPreview(callComponent, nextPreview, argsKey) || changed;
+				changed =
+					setEditPreview(callComponent, nextPreview, argsKey) || changed;
 			}
 
 			if (callComponent.settledError !== context.isError) {
@@ -269,7 +372,8 @@ export const editRenderers: Pick<ToolDefinition<any, any>, "renderCall" | "rende
 			theme,
 			context.isError,
 		);
-		const component = (context.lastComponent as Container | undefined) ?? new Container();
+		const component =
+			(context.lastComponent as Container | undefined) ?? new Container();
 
 		component.clear();
 

@@ -1,26 +1,43 @@
-import { Text } from "@huranth/gama-tui";
+// FIND ------------------------------------------------------------------------
+
 import type { Theme } from "../../../term/theme/theme.ts";
 import { formatPathRelativeToCwdOrAbsolute } from "../../../utils/paths.ts";
-import type { ToolDefinition, ToolRenderResultOptions } from "../../ext/types.ts";
+import type { CallRenderers } from "../../ext/types.ts";
 import type { FindToolDetails } from "../find.ts";
-import { getTextOutput, invalidArgText, str } from "../render-utils.ts";
-import { byteLimitLabel, formatResultBlock, warningText } from "./format.ts";
+import { invalidArgText, str } from "../render-utils.ts";
+import { limitedRenderer, textComponent } from "./format.ts";
 
 const FIND_PREVIEW_LINES = 20;
 
+// find args
+
 type FindArgs = { pattern: string; path?: string; limit?: number } | undefined;
 
+// find result
+
 type FindResult = {
-	content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
+	content: Array<{
+		type: string;
+		text?: string;
+		data?: string;
+		mimeType?: string;
+	}>;
 	details?: FindToolDetails;
 };
 
-function resolveDisplayPath(rawPath: string | null, cwd: string): string | null {
+// HELPERS ---------------------------------------------------------------------
+
+function resolveDisplayPath(
+	rawPath: string | null,
+	cwd: string,
+): string | null {
 	if (rawPath === null) return null;
 	if (!rawPath) return ".";
 
 	return formatPathRelativeToCwdOrAbsolute(rawPath, cwd);
 }
+
+// find call
 
 function formatFindCall(args: FindArgs, theme: Theme, cwd: string): string {
 	const pattern = str(args?.pattern);
@@ -38,51 +55,17 @@ function formatFindCall(args: FindArgs, theme: Theme, cwd: string): string {
 	return parts.join(" ");
 }
 
-function formatWarning(result: FindResult, theme: Theme): string | undefined {
-	const resultLimit = result.details?.resultLimitReached;
-	const sizeLimit = byteLimitLabel(result.details?.truncation);
-	const warnings: string[] = [];
-
-	if (resultLimit) warnings.push(`${resultLimit} results limit`);
-
-	if (sizeLimit) warnings.push(sizeLimit);
-
-	return warningText(theme, warnings);
-}
-
-function formatFindResult(
-	result: FindResult,
-	options: ToolRenderResultOptions,
-	theme: Theme,
-	showImages: boolean,
-	isError: boolean,
-): string {
-	const output = getTextOutput(result, showImages).trim();
-	const warning = formatWarning(result, theme);
-
-	return formatResultBlock(output, warning, options, theme, isError, FIND_PREVIEW_LINES);
-}
-
-export const findRenderers: Pick<ToolDefinition<any, any>, "renderCall" | "renderResult"> = {
+export const findRenderers: CallRenderers = {
 	renderCall(args, theme, context) {
-		const text = (context.lastComponent as Text | undefined) ?? new Text("", 0, 0);
+		const text = textComponent(context);
 		text.setText(formatFindCall(args as FindArgs, theme, context.cwd));
 
 		return text;
 	},
 
-	renderResult(result, options, theme, context) {
-		const text = (context.lastComponent as Text | undefined) ?? new Text("", 0, 0);
-		text.setText(
-			formatFindResult(
-				result as FindResult,
-				options,
-				theme,
-				context.showImages,
-				context.isError,
-			),
-		);
-
-		return text;
-	},
+	renderResult: limitedRenderer<FindResult>(
+		(result) => result.details?.resultLimitReached,
+		"results",
+		FIND_PREVIEW_LINES,
+	),
 };

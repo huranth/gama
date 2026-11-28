@@ -1,12 +1,30 @@
+// WRITE -----------------------------------------------------------------------
+
 import { Container, Text } from "@huranth/gama-tui";
-import { getLanguageFromPath, highlightCode, type Theme } from "../../../term/theme/theme.ts";
-import type { ToolDefinition, ToolRenderResultOptions } from "../../ext/types.ts";
-import { normalizeDisplayText, renderToolPath, replaceTabs, str } from "../render-utils.ts";
-import { trimTrailingEmptyLines } from "./format.ts";
+import {
+	getLanguageFromPath,
+	highlightCode,
+	type Theme,
+} from "../../../term/theme/theme.ts";
+import type {
+	CallRenderers,
+	ToolRenderResultOptions,
+} from "../../ext/types.ts";
+import {
+	normalizeDisplayText,
+	renderToolPath,
+	replaceTabs,
+	str,
+} from "../render-utils.ts";
+import { textOf, trimTrailingEmptyLines } from "./format.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const FULL_HIGHLIGHT_LINES = 50;
 
 const WRITE_PREVIEW_MAX_LINES = 10;
+
+// TYPES -----------------------------------------------------------------------
 
 type WriteHighlightCache = {
 	rawPath: string | null;
@@ -16,6 +34,8 @@ type WriteHighlightCache = {
 	highlightedLines: string[];
 };
 
+// call component
+
 class WriteCallRenderComponent extends Text {
 	cache?: WriteHighlightCache;
 
@@ -24,10 +44,14 @@ class WriteCallRenderComponent extends Text {
 	}
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function highlightSingleLine(line: string, lang: string): string {
 	const highlighted = highlightCode(line, lang);
 	return highlighted[0] ?? "";
 }
+
+// rendered lines
 
 function getRenderedLines(
 	fileContent: string,
@@ -40,6 +64,8 @@ function getRenderedLines(
 
 	return highlightCode(replaceTabs(text), lang);
 }
+
+// CACHE -----------------------------------------------------------------------
 
 function rebuildWriteHighlightCacheFull(
 	rawPath: string | null,
@@ -59,9 +85,13 @@ function rebuildWriteHighlightCacheFull(
 	};
 }
 
-// Highlight window
+// highlight prefix
+
 function refreshWriteHighlightPrefix(cache: WriteHighlightCache): void {
-	const prefixCount = Math.min(FULL_HIGHLIGHT_LINES, cache.normalizedLines.length);
+	const prefixCount = Math.min(
+		FULL_HIGHLIGHT_LINES,
+		cache.normalizedLines.length,
+	);
 	if (prefixCount === 0) return;
 
 	const prefixSource = cache.normalizedLines.slice(0, prefixCount).join("\n");
@@ -69,9 +99,12 @@ function refreshWriteHighlightPrefix(cache: WriteHighlightCache): void {
 
 	for (let i = 0; i < prefixCount; i++) {
 		const line = cache.normalizedLines[i] ?? "";
-		cache.highlightedLines[i] = prefixHighlighted[i] ?? highlightSingleLine(line, cache.lang);
+		cache.highlightedLines[i] =
+			prefixHighlighted[i] ?? highlightSingleLine(line, cache.lang);
 	}
 }
+
+// cache incremental
 
 function updateWriteHighlightCacheIncremental(
 	cache: WriteHighlightCache | undefined,
@@ -118,6 +151,8 @@ function updateWriteHighlightCacheIncremental(
 	return cache;
 }
 
+// FORMAT ----------------------------------------------------------------------
+
 function formatPreviewBody(
 	fileContent: string,
 	lang: string | undefined,
@@ -138,6 +173,8 @@ function formatPreviewBody(
 	return { body, remaining, totalLines };
 }
 
+// OUTPUT ----------------------------------------------------------------------
+
 function formatWriteCall(
 	args: { path?: string; file_path?: string; content?: string } | undefined,
 	options: ToolRenderResultOptions,
@@ -154,13 +191,20 @@ function formatWriteCall(
 		text += `\n\n${theme.fg("error", "[invalid content arg - expected string]")}`;
 	} else if (fileContent) {
 		const lang = rawPath ? getLanguageFromPath(rawPath) : undefined;
-		const preview = formatPreviewBody(fileContent, lang, cache, options, theme);
+		const preview = formatPreviewBody(
+			fileContent,
+			lang,
+			cache,
+			options,
+			theme,
+		);
 		text += `\n\n${preview.body}`;
 
 		if (preview.remaining > 0) {
 			text += theme.fg(
 				"muted",
-				`\n... (${preview.remaining} more lines, ${preview.totalLines} total)`,
+				`\n... (${preview.remaining} more lines, ${preview.totalLines} ` +
+					`total)`,
 			);
 		}
 	}
@@ -168,25 +212,31 @@ function formatWriteCall(
 	return text;
 }
 
+// result
+
 function formatWriteResult(
 	result: {
-		content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
+		content: Array<{
+			type: string;
+			text?: string;
+			data?: string;
+			mimeType?: string;
+		}>;
 		isError?: boolean;
 	},
 	theme: Theme,
 ): string | undefined {
 	if (!result.isError) return undefined;
 
-	const output = result.content
-		.filter((block) => block.type === "text")
-		.map((block) => block.text || "")
-		.join("\n");
+	const output = textOf(result);
 	if (!output) return undefined;
 
 	return `\n${theme.fg("error", output)}`;
 }
 
-export const writeRenderers: Pick<ToolDefinition<any, any>, "renderCall" | "renderResult"> = {
+// RENDERING -------------------------------------------------------------------
+
+export const writeRenderers: CallRenderers = {
 	renderCall(args, theme, context) {
 		const renderArgs = args as
 			| { path?: string; file_path?: string; content?: string }
@@ -220,13 +270,18 @@ export const writeRenderers: Pick<ToolDefinition<any, any>, "renderCall" | "rend
 		return component;
 	},
 	renderResult(result, _options, theme, context) {
-		const output = formatWriteResult({ ...result, isError: context.isError }, theme);
+		const output = formatWriteResult(
+			{ ...result, isError: context.isError },
+			theme,
+		);
 		if (!output) {
-			const component = (context.lastComponent as Container | undefined) ?? new Container();
+			const component =
+				(context.lastComponent as Container | undefined) ?? new Container();
 			component.clear();
 			return component;
 		}
-		const text = (context.lastComponent as Text | undefined) ?? new Text("", 0, 0);
+		const text =
+			(context.lastComponent as Text | undefined) ?? new Text("", 0, 0);
 		text.setText(output);
 		return text;
 	},

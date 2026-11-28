@@ -1,16 +1,31 @@
+// WEB -------------------------------------------------------------------------
+
 import { Text } from "@huranth/gama-tui";
 import type { Theme } from "../../../term/theme/theme.ts";
-import type { ToolDefinition, ToolRenderResultOptions } from "../../ext/types.ts";
+import { stripAnsi } from "../../../utils/ansi.ts";
+import { sanitizeBinaryOutput } from "../../../utils/shell.ts";
+import type {
+	CallRenderers,
+	ToolRenderResultOptions,
+} from "../../ext/types.ts";
 import { getTextOutput, invalidArgText, str } from "../render-utils.ts";
 import { formatResultBlock, warningText } from "./format.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const WEB_PREVIEW_LINES = 12;
 
 const SUMMARY_TITLE_CHARS = 72;
 
+// TYPES -----------------------------------------------------------------------
+
 type WebContent = { type: string; text?: string };
 
-type WebRenderers = Pick<ToolDefinition<any, any>, "renderCall" | "renderResult">;
+// web renderers
+
+type WebRenderers = CallRenderers;
+
+// web details
 
 type WebDetails = {
 	truncated?: boolean;
@@ -24,30 +39,49 @@ type WebDetails = {
 	pattern?: string;
 };
 
+// web result
+
 type WebResult = {
 	content?: WebContent[];
 	details?: WebDetails;
 };
 
+// HELPERS ---------------------------------------------------------------------
+
 function detailText(value: unknown): string | undefined {
-	return typeof value === "string" && value ? value : undefined;
+	if (typeof value !== "string" || !value) return undefined;
+	const clean = sanitizeBinaryOutput(stripAnsi(value));
+	return clean || undefined;
 }
+
+// content of
 
 function contentOf(result: WebResult | undefined): WebContent[] {
 	return Array.isArray(result?.content) ? result.content : [];
 }
 
+// short text
+
 function shortText(value: string, maxChars: number): string {
-	return value.length > maxChars ? `${value.slice(0, maxChars - 3)}...` : value;
+	return value.length > maxChars
+		? `${value.slice(0, maxChars - 3)}...`
+		: value;
 }
 
-function metaLine(value: WebResult | undefined, theme: Theme): string | undefined {
+// meta line
+
+function metaLine(
+	value: WebResult | undefined,
+	theme: Theme,
+): string | undefined {
 	const details = value?.details;
 	if (!details) return undefined;
 
 	const parts: string[] = [];
 	if (typeof details.matches === "number") {
-		parts.push(`${details.matches} ${details.matches === 1 ? "match" : "matches"}`);
+		parts.push(
+			`${details.matches} ${details.matches === 1 ? "match" : "matches"}`,
+		);
 	}
 	const note = detailText(details.note);
 	if (note) parts.push(note);
@@ -55,6 +89,8 @@ function metaLine(value: WebResult | undefined, theme: Theme): string | undefine
 
 	return theme.fg("muted", parts.join(", "));
 }
+
+// FORMAT ----------------------------------------------------------------------
 
 function resultText(
 	result: WebResult | undefined,
@@ -77,9 +113,12 @@ function resultText(
 	return meta ? `${block}\n${meta}` : block;
 }
 
+// RENDERING -------------------------------------------------------------------
+
 export const webfetchRenderers: WebRenderers = {
 	renderCall(args, theme, context) {
-		const text = (context.lastComponent as Text | undefined) ?? new Text("", 0, 0);
+		const text =
+			(context.lastComponent as Text | undefined) ?? new Text("", 0, 0);
 		const fromArgs = (args ?? {}) as { url?: string; find?: string };
 		const fromContext = (context.args ?? {}) as { url?: string };
 		const target = str(fromArgs.url) || str(fromContext.url);
@@ -97,20 +136,24 @@ export const webfetchRenderers: WebRenderers = {
 	},
 
 	renderResult(result, options, theme, context) {
-		const text = (context.lastComponent as Text | undefined) ?? new Text("", 0, 0);
+		const text =
+			(context.lastComponent as Text | undefined) ?? new Text("", 0, 0);
 		const value = result as WebResult | undefined;
 
-		// Collapsed line
 		if (!options.expanded) {
 			const details = value?.details;
 			const chars =
-				details?.totalChars ?? getTextOutput({ content: contentOf(value) }, false).length;
+				details?.totalChars ??
+				getTextOutput({ content: contentOf(value) }, false).length;
 			const title = detailText(details?.title);
-			const suffix = title ? ` - ${shortText(title, SUMMARY_TITLE_CHARS)}` : "";
+			const suffix = title
+				? ` - ${shortText(title, SUMMARY_TITLE_CHARS)}`
+				: "";
 
 			const label =
 				typeof details?.matches === "number"
-					? `${details.matches} ${details.matches === 1 ? "match" : "matches"}${suffix}`
+					? `${details.matches} ` +
+						`${details.matches === 1 ? "match" : "matches"}${suffix}`
 					: `Read ${chars.toLocaleString()} chars${suffix}`;
 
 			text.setText(theme.fg("muted", label));

@@ -1,22 +1,36 @@
-import { Text } from "@huranth/gama-tui";
+// LS --------------------------------------------------------------------------
+
 import type { Theme } from "../../../term/theme/theme.ts";
-import type { ToolDefinition, ToolRenderResultOptions } from "../../ext/types.ts";
+import type { CallRenderers } from "../../ext/types.ts";
 import type { LsToolDetails } from "../ls.ts";
-import { getTextOutput, renderToolPath, str } from "../render-utils.ts";
-import { byteLimitLabel, formatResultBlock, warningText } from "./format.ts";
+import { renderToolPath, str } from "../render-utils.ts";
+import { limitedRenderer, textComponent } from "./format.ts";
 
 const LS_PREVIEW_LINES = 20;
 
+// ls args
+
 type LsArgs = { path?: string; limit?: number } | undefined;
 
+// ls result
+
 type LsResult = {
-	content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
+	content: Array<{
+		type: string;
+		text?: string;
+		data?: string;
+		mimeType?: string;
+	}>;
 	details?: LsToolDetails;
 };
 
+// ls call
+
 function formatLsCall(args: LsArgs, theme: Theme, cwd: string): string {
 	const limit = args?.limit;
-	const pathDisplay = renderToolPath(str(args?.path), theme, cwd, { emptyFallback: "." });
+	const pathDisplay = renderToolPath(str(args?.path), theme, cwd, {
+		emptyFallback: ".",
+	});
 	let text = `${theme.fg("toolTitle", "ls")} ${pathDisplay}`;
 
 	if (limit !== undefined) text += ` ${theme.fg("dim", `limit ${limit}`)}`;
@@ -24,45 +38,17 @@ function formatLsCall(args: LsArgs, theme: Theme, cwd: string): string {
 	return text;
 }
 
-function formatWarning(result: LsResult, theme: Theme): string | undefined {
-	const entryLimit = result.details?.entryLimitReached;
-	const sizeLimit = byteLimitLabel(result.details?.truncation);
-	const warnings: string[] = [];
-
-	if (entryLimit) warnings.push(`${entryLimit} entries limit`);
-
-	if (sizeLimit) warnings.push(sizeLimit);
-
-	return warningText(theme, warnings);
-}
-
-function formatLsResult(
-	result: LsResult,
-	options: ToolRenderResultOptions,
-	theme: Theme,
-	showImages: boolean,
-	isError: boolean,
-): string {
-	const output = getTextOutput(result, showImages).trim();
-	const warning = formatWarning(result, theme);
-
-	return formatResultBlock(output, warning, options, theme, isError, LS_PREVIEW_LINES);
-}
-
-export const lsRenderers: Pick<ToolDefinition<any, any>, "renderCall" | "renderResult"> = {
+export const lsRenderers: CallRenderers = {
 	renderCall(args, theme, context) {
-		const text = (context.lastComponent as Text | undefined) ?? new Text("", 0, 0);
+		const text = textComponent(context);
 		text.setText(formatLsCall(args as LsArgs, theme, context.cwd));
 
 		return text;
 	},
 
-	renderResult(result, options, theme, context) {
-		const text = (context.lastComponent as Text | undefined) ?? new Text("", 0, 0);
-		text.setText(
-			formatLsResult(result as LsResult, options, theme, context.showImages, context.isError),
-		);
-
-		return text;
-	},
+	renderResult: limitedRenderer<LsResult>(
+		(result) => result.details?.entryLimitReached,
+		"entries",
+		LS_PREVIEW_LINES,
+	),
 };
