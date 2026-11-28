@@ -1,3 +1,5 @@
+// OPENAI RESPONSES ------------------------------------------------------------
+
 import type {
 	Tool as OpenAITool,
 	ResponseCreateParamsStreaming,
@@ -31,11 +33,22 @@ import type {
 	Usage,
 	UserMessage,
 } from "../types.ts";
+import { UNKNOWN_ERROR } from "../utils/error-body.ts";
 import type { ReplyStream } from "../utils/event-stream.ts";
 import { shortHash } from "../utils/hash.ts";
 import { parseStreamingJson } from "../utils/json-parse.ts";
 import { sanitizeSurrogates } from "../utils/sanitize-unicode.ts";
-import { getSystemMessageText, renderSystemMessageUpdate } from "../utils/text.ts";
+import {
+	ATTACHED_IMAGE_TEXT,
+	getSystemMessageText,
+	NO_TOOL_OUTPUT_TEXT,
+	renderSystemMessageUpdate,
+	toDataUrl,
+} from "../utils/text.ts";
+import {
+	MAX_TOOL_CALL_ID_LENGTH,
+	sanitizeIdCharacters,
+} from "../utils/tool-call-id.ts";
 import {
 	resolveTranscript,
 	resolveTranscriptTools,
@@ -51,25 +64,57 @@ import {
 } from "./constrained-sampling.ts";
 import { transformMessages } from "./transform-messages.ts";
 
+// TYPES -----------------------------------------------------------------------
+
+export const OPENAI_RESPONSES_MIN_OUTPUT_TOKENS = 16;
+
+// strip blocks
+
+export function stripResponsesBlockState(output: AssistantMessage): void {
+	for (const block of output.content) {
+		delete (block as { index?: number }).index;
+		delete (block as { partialJson?: string }).partialJson;
+		delete (block as { customInput?: unknown }).customInput;
+	}
+}
+
 type ToolResultOutputContent = Array<ResponseInputText | ResponseInputImage>;
 
-type CompletedResponse = Extract<ResponseStreamEvent, { type: "response.completed" }>["response"];
+// completed response
 
-type IncompleteResponse = Extract<ResponseStreamEvent, { type: "response.incomplete" }>["response"];
+type CompletedResponse = Extract<
+	ResponseStreamEvent,
+	{ type: "response.completed" }
+>["response"];
+
+// incomplete response
+
+type IncompleteResponse = Extract<
+	ResponseStreamEvent,
+	{ type: "response.incomplete" }
+>["response"];
+
+// stream options
 
 export interface OpenAIResponsesStreamOptions {
 	onProviderStreamEvent?: StreamOptions["onProviderStreamEvent"];
 	serviceTier?: ResponseCreateParamsStreaming["service_tier"];
 	grammarToolInputProperties?: ReadonlyMap<string, string>;
 	resolveServiceTier?: (
-		responseServiceTier: ResponseCreateParamsStreaming["service_tier"] | undefined,
-		requestServiceTier: ResponseCreateParamsStreaming["service_tier"] | undefined,
+		responseServiceTier:
+			| ResponseCreateParamsStreaming["service_tier"]
+			| undefined,
+		requestServiceTier:
+			| ResponseCreateParamsStreaming["service_tier"]
+			| undefined,
 	) => ResponseCreateParamsStreaming["service_tier"] | undefined;
 	applyServiceTierPricing?: (
 		usage: Usage,
 		serviceTier: ResponseCreateParamsStreaming["service_tier"] | undefined,
 	) => void;
 }
+
+// messages options
 
 export interface ConvertResponsesMessagesOptions {
 	includeSystemPrompt?: boolean;
@@ -80,12 +125,16 @@ export interface ConvertResponsesMessagesOptions {
 	toolOptions?: ConvertResponsesToolsOptions;
 }
 
+// tools options
+
 export interface ConvertResponsesToolsOptions {
 	strict?: boolean | null;
 	supportsStrictMode?: boolean;
 	supportsOpenAIGrammarTools?: boolean;
 	toolSearchResult?: boolean;
 }
+
+// tool call
 
 type StreamingToolCall = ToolCall & {
 	partialJson?: string;
@@ -95,12 +144,51 @@ type StreamingToolCall = ToolCall & {
 	};
 };
 
+// output slot
+
 type ResponsesOutputSlot =
 	| { type: "thinking"; block: ThinkingContent; contentIndex: number }
 	| { type: "text"; block: TextContent; contentIndex: number }
 	| { type: "toolCall"; block: StreamingToolCall; contentIndex: number };
 
+// tool slot
+
 type ToolCallOutputSlot = Extract<ResponsesOutputSlot, { type: "toolCall" }>;
+
+// text phase
+
+type ProviderTextPhase = "commentary" | "final_answer";
+
+// INTERNALS -------------------------------------------------------------------
+
+function fromProviderPhase(
+	phase: string | null | undefined,
+): TextSignatureV1["phase"] | undefined {
+	if (phase === "commentary") return "commentary";
+	if (phase === "final_answer") return "done";
+	return undefined;
+}
+
+// provider phase
+
+function toProviderPhase(
+	phase: TextSignatureV1["phase"],
+): ProviderTextPhase | undefined {
+	if (phase === "done") return "final_answer";
+	return phase;
+}
+
+// stored phase
+
+function parseStoredPhase(
+	phase: unknown,
+): TextSignatureV1["phase"] | undefined {
+	if (phase === "commentary") return "commentary";
+	if (phase === "done" || phase === "final_answer") return "done";
+	return undefined;
+}
+
+// CONVERSION ------------------------------------------------------------------
 
 export function convertResponsesTools(
 	tools: readonly Tool[],
@@ -108,10 +196,14 @@ export function convertResponsesTools(
 ): OpenAITool[] {
 	const defaultStrict = options?.strict === undefined ? false : options.strict;
 	const supportsStrictMode = options?.supportsStrictMode ?? true;
-	const supportsOpenAIGrammarTools = options?.supportsOpenAIGrammarTools ?? false;
+	const supportsOpenAIGrammarTools =
+		options?.supportsOpenAIGrammarTools ?? false;
 
 	return tools.map((tool) => {
-		const grammar = resolveGrammarConstrainedSampling(tool, supportsOpenAIGrammarTools);
+		const grammar = resolveGrammarConstrainedSampling(
+			tool,
+			supportsOpenAIGrammarTools,
+		);
 		if (grammar) {
 			return {
 				type: "custom",
@@ -126,15 +218,24 @@ export function convertResponsesTools(
 			} satisfies OpenAITool;
 		}
 
-		const constrainedStrict = resolveJsonSchemaStrictSampling(tool, supportsStrictMode);
+		const constrainedStrict = resolveJsonSchemaStrictSampling(
+			tool,
+			supportsStrictMode,
+		);
 		const strict = constrainedStrict ?? defaultStrict;
-		const definition: Omit<Extract<OpenAITool, { type: "function" }>, "strict"> & {
+		const definition: Omit<
+			Extract<OpenAITool, { type: "function" }>,
+			"strict"
+		> & {
 			strict?: Extract<OpenAITool, { type: "function" }>["strict"];
 		} = {
 			type: "function",
 			name: tool.name,
 			description: tool.description,
-			parameters: getJsonSchemaToolParameters(tool, strict === true) as Record<string, unknown>,
+			parameters: getJsonSchemaToolParameters(
+				tool,
+				strict === true,
+			) as Record<string, unknown>,
 			...(options?.toolSearchResult ? { defer_loading: true } : {}),
 		};
 
@@ -144,23 +245,40 @@ export function convertResponsesTools(
 	});
 }
 
+// RENDER ----------------------------------------------------------------------
+
 export function convertResponsesMessages<TApi extends Api>(
 	model: Model<TApi>,
 	context: TranscriptContext,
 	allowedToolCallProviders: ReadonlySet<string>,
 	options?: ConvertResponsesMessagesOptions,
 ): ResponseInput {
-	const normalized = resolveTranscript(context, options?.supportsMidConvoSystemMessages);
-	const normalizeToolCallId = createToolCallIdNormalizer(model, allowedToolCallProviders);
-	const messages = transformMessages(normalized.messages, model, normalizeToolCallId);
+	const normalized = resolveTranscript(
+		context,
+		options?.supportsMidConvoSystemMessages,
+	);
+	const normalizeToolCallId = createToolCallIdNormalizer(
+		model,
+		allowedToolCallProviders,
+	);
+	const messages = transformMessages(
+		normalized.messages,
+		model,
+		normalizeToolCallId,
+	);
 	const transcriptTools = resolveTranscriptTools(
 		normalized.messages,
-		(options?.supportsAdditionalTools ?? false) || (options?.supportsToolSearch ?? false),
+		(options?.supportsAdditionalTools ?? false) ||
+			(options?.supportsToolSearch ?? false),
 	);
 	const includeSystemPrompt = options?.includeSystemPrompt ?? true;
-	const compat = model.compat as { supportsDeveloperRole?: boolean } | undefined;
+	const compat = model.compat as
+		| { supportsDeveloperRole?: boolean }
+		| undefined;
 	const instructionRole =
-		model.reasoning && compat?.supportsDeveloperRole !== false ? "developer" : "system";
+		model.reasoning && compat?.supportsDeveloperRole !== false
+			? "developer"
+			: "system";
 
 	const input: ResponseInput = [];
 	let turn = 0;
@@ -184,7 +302,10 @@ export function convertResponsesMessages<TApi extends Api>(
 				? getSystemMessageText(message)
 				: renderSystemMessageUpdate(message);
 			if (!skipText && text.length > 0) {
-				input.push({ role: instructionRole, content: sanitizeSurrogates(text) });
+				input.push({
+					role: instructionRole,
+					content: sanitizeSurrogates(text),
+				});
 			}
 		} else if (message.role === "user") {
 			const content = convertUserContent(message);
@@ -201,6 +322,8 @@ export function convertResponsesMessages<TApi extends Api>(
 	return input;
 }
 
+// STREAM PROCESSING -----------------------------------------------------------
+
 export async function processResponsesStream<TApi extends Api>(
 	openaiStream: AsyncIterable<ResponseStreamEvent>,
 	output: AssistantMessage,
@@ -211,9 +334,10 @@ export async function processResponsesStream<TApi extends Api>(
 	const slots = new Map<number, ResponsesOutputSlot>();
 	const reasoningBlocksById = new Map<string, ThinkingContent>();
 	let sawTerminalEvent = false;
+	output.textPhaseAware = true;
 
 	const applyPhaseStopReason = (item: ResponseOutputItem): void => {
-		if (item.type === "message" && item.phase === "final_answer") {
+		if (item.type === "message" && fromProviderPhase(item.phase) === "done") {
 			output.stopReason = "stop";
 		}
 	};
@@ -243,7 +367,11 @@ export async function processResponsesStream<TApi extends Api>(
 	): ResponsesOutputSlot | undefined => {
 		if (item.type === "reasoning") {
 			const slot = addSlot(outputIndex, { type: "thinking", thinking: "" });
-			stream.push({ type: "thinking_start", contentIndex: slot.contentIndex, partial: output });
+			stream.push({
+				type: "thinking_start",
+				contentIndex: slot.contentIndex,
+				partial: output,
+			});
 
 			return slot;
 		}
@@ -251,8 +379,19 @@ export async function processResponsesStream<TApi extends Api>(
 		if (item.type === "message") {
 			applyPhaseStopReason(item);
 
-			const slot = addSlot(outputIndex, { type: "text", text: "" });
-			stream.push({ type: "text_start", contentIndex: slot.contentIndex, partial: output });
+			const slot = addSlot(outputIndex, {
+				type: "text",
+				text: "",
+				textSignature: encodeTextSignatureV1(
+					item.id,
+					fromProviderPhase(item.phase),
+				),
+			});
+			stream.push({
+				type: "text_start",
+				contentIndex: slot.contentIndex,
+				partial: output,
+			});
 
 			return slot;
 		}
@@ -263,28 +402,41 @@ export async function processResponsesStream<TApi extends Api>(
 				id: `${item.call_id}|${item.id}`,
 				name: item.name,
 				arguments: {},
-				...(item.namespace !== undefined ? { namespace: item.namespace } : {}),
+				...(item.namespace !== undefined
+					? { namespace: item.namespace }
+					: {}),
 				partialJson: item.arguments || "",
 			});
-			stream.push({ type: "toolcall_start", contentIndex: slot.contentIndex, partial: output });
+			stream.push({
+				type: "toolcall_start",
+				contentIndex: slot.contentIndex,
+				partial: output,
+			});
 
 			return slot;
 		}
 
 		if (item.type === "custom_tool_call") {
-			const property = options?.grammarToolInputProperties?.get(item.name) ?? "input";
+			const property =
+				options?.grammarToolInputProperties?.get(item.name) ?? "input";
 			const slot = addSlot(outputIndex, {
 				type: "toolCall",
 				id: `${item.call_id}|${item.id}`,
 				name: item.name,
 				arguments: { [property]: item.input || "" },
-				...(item.namespace !== undefined ? { namespace: item.namespace } : {}),
+				...(item.namespace !== undefined
+					? { namespace: item.namespace }
+					: {}),
 				customInput: {
 					property,
 					jsonBuffer: { input: "", started: false, closed: false },
 				},
 			});
-			stream.push({ type: "toolcall_start", contentIndex: slot.contentIndex, partial: output });
+			stream.push({
+				type: "toolcall_start",
+				contentIndex: slot.contentIndex,
+				partial: output,
+			});
 
 			return slot;
 		}
@@ -302,7 +454,10 @@ export async function processResponsesStream<TApi extends Api>(
 		return slot as Extract<ResponsesOutputSlot, { type: TType }>;
 	};
 
-	const pushToolCallDelta = (slot: ToolCallOutputSlot, delta: string | undefined): void => {
+	const pushToolCallDelta = (
+		slot: ToolCallOutputSlot,
+		delta: string | undefined,
+	): void => {
 		if (delta === undefined) return;
 
 		stream.push({
@@ -319,10 +474,13 @@ export async function processResponsesStream<TApi extends Api>(
 		const slot = slots.get(outputIndex) ?? createSlot(outputIndex, item);
 
 		if (item.type === "reasoning" && slot?.type === "thinking") {
-			const summaryText = item.summary?.map((part) => part.text).join("\n\n") || "";
-			const contentText = item.content?.map((part) => part.text).join("\n\n") || "";
+			const summaryText =
+				item.summary?.map((part) => part.text).join("\n\n") || "";
+			const contentText =
+				item.content?.map((part) => part.text).join("\n\n") || "";
 
-			slot.block.thinking = summaryText || contentText || slot.block.thinking;
+			slot.block.thinking =
+				summaryText || contentText || slot.block.thinking;
 			slot.block.thinkingSignature = JSON.stringify(item);
 			reasoningBlocksById.set(item.id, slot.block);
 			stream.push({
@@ -339,12 +497,17 @@ export async function processResponsesStream<TApi extends Api>(
 		if (item.type === "message" && slot?.type === "text") {
 			const parts = item.content ?? [];
 			const finalText = parts
-				.map((part) => (part.type === "output_text" ? part.text : part.refusal))
+				.map((part) =>
+					part.type === "output_text" ? part.text : part.refusal,
+				)
 				.join("");
 
 			if (finalText.length > 0) slot.block.text = finalText;
 
-			slot.block.textSignature = encodeTextSignatureV1(item.id, item.phase ?? undefined);
+			slot.block.textSignature = encodeTextSignatureV1(
+				item.id,
+				fromProviderPhase(item.phase),
+			);
 			stream.push({
 				type: "text_end",
 				contentIndex: slot.contentIndex,
@@ -364,7 +527,8 @@ export async function processResponsesStream<TApi extends Api>(
 			const json = item.arguments || slot.block.partialJson || "{}";
 
 			slot.block.arguments = parseStreamingJson(json);
-			if (item.namespace !== undefined) slot.block.namespace = item.namespace;
+			if (item.namespace !== undefined)
+				slot.block.namespace = item.namespace;
 
 			delete slot.block.partialJson;
 			stream.push({
@@ -378,11 +542,19 @@ export async function processResponsesStream<TApi extends Api>(
 			return;
 		}
 
-		if (item.type === "custom_tool_call" && slot?.type === "toolCall" && slot.block.customInput) {
+		if (
+			item.type === "custom_tool_call" &&
+			slot?.type === "toolCall" &&
+			slot.block.customInput
+		) {
 			const nextInput = item.input || getCustomToolCallInput(slot.block);
 
-			pushToolCallDelta(slot, appendCustomToolCallInput(slot.block, nextInput, true));
-			if (item.namespace !== undefined) slot.block.namespace = item.namespace;
+			pushToolCallDelta(
+				slot,
+				appendCustomToolCallInput(slot.block, nextInput, true),
+			);
+			if (item.namespace !== undefined)
+				slot.block.namespace = item.namespace;
 
 			delete slot.block.customInput;
 			stream.push({
@@ -412,7 +584,9 @@ export async function processResponsesStream<TApi extends Api>(
 		}
 	};
 
-	const finalizeResponse = (response: CompletedResponse | IncompleteResponse): void => {
+	const finalizeResponse = (
+		response: CompletedResponse | IncompleteResponse,
+	): void => {
 		sawTerminalEvent = true;
 		backfillSignatures(response.output ?? []);
 
@@ -427,7 +601,10 @@ export async function processResponsesStream<TApi extends Api>(
 
 		if (options?.applyServiceTierPricing) {
 			const serviceTier = options.resolveServiceTier
-				? options.resolveServiceTier(response?.service_tier, options.serviceTier)
+				? options.resolveServiceTier(
+						response?.service_tier,
+						options.serviceTier,
+					)
 				: (response?.service_tier ?? options.serviceTier);
 
 			options.applyServiceTierPricing(output.usage, serviceTier);
@@ -442,7 +619,10 @@ export async function processResponsesStream<TApi extends Api>(
 		switch (event.type) {
 			case "response.created": {
 				output.responseId = event.response.id;
-				if (typeof event.response.model === "string" && event.response.model !== model.id) {
+				if (
+					typeof event.response.model === "string" &&
+					event.response.model !== model.id
+				) {
 					output.responseModel ??= event.response.model;
 				}
 				break;
@@ -529,7 +709,10 @@ export async function processResponsesStream<TApi extends Api>(
 				if (!slot?.block.customInput) break;
 
 				const nextInput = getCustomToolCallInput(slot.block) + event.delta;
-				pushToolCallDelta(slot, appendCustomToolCallInput(slot.block, nextInput, false));
+				pushToolCallDelta(
+					slot,
+					appendCustomToolCallInput(slot.block, nextInput, false),
+				);
 				break;
 			}
 
@@ -537,8 +720,12 @@ export async function processResponsesStream<TApi extends Api>(
 				const slot = findSlot(event.output_index, "toolCall");
 				if (!slot?.block.customInput) break;
 
-				const finalInput = event.input || getCustomToolCallInput(slot.block);
-				pushToolCallDelta(slot, appendCustomToolCallInput(slot.block, finalInput, true));
+				const finalInput =
+					event.input || getCustomToolCallInput(slot.block);
+				pushToolCallDelta(
+					slot,
+					appendCustomToolCallInput(slot.block, finalInput, true),
+				);
 				break;
 			}
 
@@ -575,21 +762,33 @@ export async function processResponsesStream<TApi extends Api>(
 		if (block.type !== "toolCall") continue;
 
 		const toolCall = block as StreamingToolCall;
-		const isUnfinished = toolCall.partialJson !== undefined || toolCall.customInput !== undefined;
+		const isUnfinished =
+			toolCall.partialJson !== undefined ||
+			toolCall.customInput !== undefined;
 		if (!isUnfinished) continue;
 
 		throw new Error(`Unfinished tool call: ${toolCall.name}`);
 	}
 }
 
-function encodeTextSignatureV1(id: string, phase?: TextSignatureV1["phase"]): string {
+// signature v1
+
+function encodeTextSignatureV1(
+	id: string,
+	phase?: TextSignatureV1["phase"],
+): string {
 	const payload: TextSignatureV1 = { v: 1, id };
 	if (phase) payload.phase = phase;
 
 	return JSON.stringify(payload);
 }
 
-function getCustomToolCallInput(block: StreamingToolCall): string {
+// call input
+
+export function getCustomToolCallInput(block: {
+	customInput?: StreamingToolCall["customInput"];
+	arguments: Record<string, unknown>;
+}): string {
 	const property = block.customInput?.property;
 	if (property === undefined) return "";
 
@@ -598,8 +797,13 @@ function getCustomToolCallInput(block: StreamingToolCall): string {
 	return typeof value === "string" ? value : "";
 }
 
-function appendCustomToolCallInput(
-	block: StreamingToolCall,
+// PARSE -----------------------------------------------------------------------
+
+export function appendCustomToolCallInput(
+	block: {
+		customInput?: StreamingToolCall["customInput"];
+		arguments: Record<string, unknown>;
+	},
 	nextInput: string,
 	close: boolean,
 ): string | undefined {
@@ -618,6 +822,8 @@ function appendCustomToolCallInput(
 	return delta;
 }
 
+// map reason
+
 function mapStopReason(
 	status: string | undefined,
 	incompleteReason: string | undefined,
@@ -628,7 +834,8 @@ function mapStopReason(
 		case "completed":
 			return { stopReason: "stop" };
 		case "incomplete":
-			if (incompleteReason === "max_output_tokens") return { stopReason: "length" };
+			if (incompleteReason === "max_output_tokens")
+				return { stopReason: "length" };
 
 			return {
 				stopReason: "error",
@@ -647,9 +854,11 @@ function mapStopReason(
 				errorMessage: `Response ended while ${status}`,
 			};
 		default:
-			return { stopReason: "stop" }; // unknown status
+			return { stopReason: "stop" };
 	}
 }
+
+// result output
 
 function convertToolResultOutput<TApi extends Api>(
 	model: Model<TApi>,
@@ -659,37 +868,48 @@ function convertToolResultOutput<TApi extends Api>(
 		.filter((item): item is TextContent => item.type === "text")
 		.map((item) => item.text)
 		.join("\n");
-	const images = content.filter((item): item is ImageContent => item.type === "image");
+	const images = content.filter(
+		(item): item is ImageContent => item.type === "image",
+	);
 	const hasText = textResult.length > 0;
 
 	if (images.length === 0 || !model.input.includes("image")) {
 		let text = textResult;
-		if (!hasText) text = images.length > 0 ? "(see attached image)" : "(no tool output)";
+		if (!hasText)
+			text = images.length > 0 ? ATTACHED_IMAGE_TEXT : NO_TOOL_OUTPUT_TEXT;
 
 		return sanitizeSurrogates(text);
 	}
 
 	const output: ToolResultOutputContent = [];
-	if (hasText) output.push({ type: "input_text", text: sanitizeSurrogates(textResult) });
+	if (hasText)
+		output.push({ type: "input_text", text: sanitizeSurrogates(textResult) });
 
 	for (const image of images) {
 		output.push({
 			type: "input_image",
 			detail: "auto",
-			image_url: `data:${image.mimeType};base64,${image.data}`,
+			image_url: toDataUrl(image.mimeType, image.data),
 		});
 	}
 
 	return output;
 }
 
-export function parseReasoningSignature(signature: string): ResponseReasoningItem | undefined {
+// reasoning signature
+
+export function parseReasoningSignature(
+	signature: string,
+): ResponseReasoningItem | undefined {
 	try {
 		return JSON.parse(signature) as ResponseReasoningItem;
 	} catch {
-		return undefined; // malformed
+		// bad data
+		return undefined;
 	}
 }
+
+// text signature
 
 function parseTextSignature(
 	signature: string | undefined,
@@ -700,17 +920,20 @@ function parseTextSignature(
 		try {
 			const parsed = JSON.parse(signature) as Partial<TextSignatureV1>;
 			if (parsed.v === 1 && typeof parsed.id === "string") {
-				if (parsed.phase === "commentary" || parsed.phase === "final_answer") {
-					return { id: parsed.id, phase: parsed.phase };
-				}
-
-				return { id: parsed.id };
+				const phase = parseStoredPhase(
+					(parsed as { phase?: unknown }).phase,
+				);
+				return phase ? { id: parsed.id, phase } : { id: parsed.id };
 			}
-		} catch {}
+		} catch {
+			// bad data
+		}
 	}
 
 	return { id: signature };
 }
+
+// read usage
 
 function readUsage(response: CompletedResponse | IncompleteResponse): Usage {
 	const inputDetails = response.usage?.input_tokens_details;
@@ -730,15 +953,20 @@ function readUsage(response: CompletedResponse | IncompleteResponse): Usage {
 	};
 }
 
+// reason
+
 function applyStopReason(
 	output: AssistantMessage,
 	response: CompletedResponse | IncompleteResponse,
 ): void {
 	const status = response?.status;
 	const details = response?.incomplete_details;
-	const incompleteReason = typeof details?.reason === "string" ? details.reason : undefined;
+	const incompleteReason =
+		typeof details?.reason === "string" ? details.reason : undefined;
 
-	output.rawStopReason = incompleteReason ? `${status}.${incompleteReason}` : status;
+	output.rawStopReason = incompleteReason
+		? `${status}.${incompleteReason}`
+		: status;
 
 	const mapped = mapStopReason(status, incompleteReason);
 	output.stopReason = mapped.stopReason;
@@ -746,51 +974,76 @@ function applyStopReason(
 	if (mapped.errorMessage === undefined) delete output.errorMessage;
 	else output.errorMessage = mapped.errorMessage;
 
-	const hasToolCall = output.content.some((block) => block.type === "toolCall");
-	if (hasToolCall && output.stopReason === "stop") output.stopReason = "toolUse";
+	const hasToolCall = output.content.some(
+		(block) => block.type === "toolCall",
+	);
+	if (hasToolCall && output.stopReason === "stop")
+		output.stopReason = "toolUse";
 }
 
+// failure message
+
 function readFailureMessage(
-	response: Extract<ResponseStreamEvent, { type: "response.failed" }>["response"],
+	response: Extract<
+		ResponseStreamEvent,
+		{ type: "response.failed" }
+	>["response"],
 ): string {
 	const error = response?.error;
-	if (error) return `${error.code || "unknown"}: ${error.message || "no message"}`;
+	if (error)
+		return `${error.code || "unknown"}: ${error.message || "no message"}`;
 
 	const reason = response?.incomplete_details?.reason;
 	if (reason) return `incomplete: ${reason}`;
 
-	return "Unknown error";
+	return UNKNOWN_ERROR;
 }
+
+// id normalizer
 
 function createToolCallIdNormalizer<TApi extends Api>(
 	model: Model<TApi>,
 	allowedToolCallProviders: ReadonlySet<string>,
 ): (id: string, targetModel: Model<TApi>, source: AssistantMessage) => string {
 	return (id, _targetModel, source) => {
-		if (!allowedToolCallProviders.has(model.provider)) return normalizeIdPart(id);
+		if (!allowedToolCallProviders.has(model.provider))
+			return normalizeIdPart(id);
 		if (!id.includes("|")) return normalizeIdPart(id);
 
 		const [callId, itemId] = id.split("|") as [string, string];
 		const normalizedCallId = normalizeIdPart(callId);
-		const isForeign = source.provider !== model.provider || source.api !== model.api;
+		const isForeign =
+			source.provider !== model.provider || source.api !== model.api;
 
-		let itemPart = isForeign ? `fc_${shortHash(itemId)}` : normalizeIdPart(itemId);
-		if (!itemPart.startsWith("fc_")) itemPart = normalizeIdPart(`fc_${itemPart}`);
+		let itemPart = isForeign
+			? `fc_${shortHash(itemId)}`
+			: normalizeIdPart(itemId);
+		if (!itemPart.startsWith("fc_"))
+			itemPart = normalizeIdPart(`fc_${itemPart}`);
 
 		return `${normalizedCallId}|${normalizeIdPart(itemPart)}`;
 	};
 }
 
+// id part
+
 function normalizeIdPart(part: string): string {
-	const sanitized = part.replace(/[^a-zA-Z0-9_-]/g, "_");
-	const truncated = sanitized.length > 64 ? sanitized.slice(0, 64) : sanitized;
+	const sanitized = sanitizeIdCharacters(part);
+	const truncated =
+		sanitized.length > MAX_TOOL_CALL_ID_LENGTH
+			? sanitized.slice(0, MAX_TOOL_CALL_ID_LENGTH)
+			: sanitized;
 
 	return truncated.replace(/_+$/, "");
 }
 
+// user content
+
 function convertUserContent(message: UserMessage): ResponseInputContent[] {
 	if (typeof message.content === "string") {
-		return [{ type: "input_text", text: sanitizeSurrogates(message.content) }];
+		return [
+			{ type: "input_text", text: sanitizeSurrogates(message.content) },
+		];
 	}
 
 	return message.content.map((item): ResponseInputContent => {
@@ -804,10 +1057,12 @@ function convertUserContent(message: UserMessage): ResponseInputContent[] {
 		return {
 			type: "input_image",
 			detail: "auto",
-			image_url: `data:${item.mimeType};base64,${item.data}`,
+			image_url: toDataUrl(item.mimeType, item.data),
 		} satisfies ResponseInputImage;
 	});
 }
+
+// assistant message
 
 function convertAssistantMessage<TApi extends Api>(
 	message: AssistantMessage,
@@ -816,7 +1071,8 @@ function convertAssistantMessage<TApi extends Api>(
 	turn: number,
 ): ResponseInput {
 	const output: (ResponseInputItem | ResponseOutputItem)[] = [];
-	const isSameProviderAndApi = message.provider === model.provider && message.api === model.api;
+	const isSameProviderAndApi =
+		message.provider === model.provider && message.api === model.api;
 	const isSameModel = isSameProviderAndApi && message.model === model.id;
 	const isDifferentModel = isSameProviderAndApi && message.model !== model.id;
 
@@ -824,7 +1080,8 @@ function convertAssistantMessage<TApi extends Api>(
 
 	for (const block of message.content) {
 		if (block.type === "thinking") {
-			if (pushReasoning(output, block, turn, textBlockIndex)) textBlockIndex++;
+			if (pushReasoning(output, block, turn, textBlockIndex))
+				textBlockIndex++;
 			continue;
 		}
 
@@ -835,13 +1092,20 @@ function convertAssistantMessage<TApi extends Api>(
 		}
 
 		if (block.type === "toolCall") {
-			const item = convertAssistantToolCall(block, isSameModel, isDifferentModel, options);
+			const item = convertAssistantToolCall(
+				block,
+				isSameModel,
+				isDifferentModel,
+				options,
+			);
 			output.push(item);
 		}
 	}
 
 	return output as ResponseInput;
 }
+
+// push reasoning
 
 function pushReasoning(
 	output: (ResponseInputItem | ResponseOutputItem)[],
@@ -859,9 +1123,17 @@ function pushReasoning(
 
 	if (!block.thinking.trim()) return false;
 
-	output.push(convertAssistantText({ type: "text", text: block.thinking }, turn, textBlockIndex));
+	output.push(
+		convertAssistantText(
+			{ type: "text", text: block.thinking },
+			turn,
+			textBlockIndex,
+		),
+	);
 	return true;
 }
+
+// assistant text
 
 function convertAssistantText(
 	block: TextContent,
@@ -869,10 +1141,14 @@ function convertAssistantText(
 	textBlockIndex: number,
 ): ResponseOutputMessage {
 	const signature = parseTextSignature(block.textSignature);
-	const fallbackId = textBlockIndex === 0 ? `msg_pi_${turn}` : `msg_pi_${turn}_${textBlockIndex}`;
+	const fallbackId =
+		textBlockIndex === 0
+			? `msg_pi_${turn}`
+			: `msg_pi_${turn}_${textBlockIndex}`;
 
 	let messageId = signature?.id ? signature.id : fallbackId;
-	if (messageId.length > 64) messageId = `msg_${shortHash(messageId)}`;
+	if (messageId.length > MAX_TOOL_CALL_ID_LENGTH)
+		messageId = `msg_${shortHash(messageId)}`;
 
 	return {
 		type: "message",
@@ -886,9 +1162,11 @@ function convertAssistantText(
 		],
 		status: "completed",
 		id: messageId,
-		phase: signature?.phase,
+		phase: toProviderPhase(signature?.phase),
 	};
 }
+
+// PUBLIC API ------------------------------------------------------------------
 
 function convertAssistantToolCall(
 	toolCall: ToolCall,
@@ -896,16 +1174,28 @@ function convertAssistantToolCall(
 	isDifferentModel: boolean,
 	options: ConvertResponsesMessagesOptions | undefined,
 ): ResponseOutputItem {
-	const [callId, rawItemId] = toolCall.id.split("|") as [string, string | undefined];
-	const customProperty = options?.grammarToolInputProperties?.get(toolCall.name);
+	const [callId, rawItemId] = toolCall.id.split("|") as [
+		string,
+		string | undefined,
+	];
+	const customProperty = options?.grammarToolInputProperties?.get(
+		toolCall.name,
+	);
 	const expectedPrefix = customProperty === undefined ? "fc_" : "ctc_";
-	const hasValidItemId = !!rawItemId?.startsWith(expectedPrefix) && !isDifferentModel;
+	const hasValidItemId =
+		!!rawItemId?.startsWith(expectedPrefix) && !isDifferentModel;
 	const itemId = hasValidItemId ? rawItemId : undefined;
 	const namespace =
-		isSameModel && toolCall.namespace !== undefined ? { namespace: toolCall.namespace } : {};
+		isSameModel && toolCall.namespace !== undefined
+			? { namespace: toolCall.namespace }
+			: {};
 
 	if (customProperty !== undefined) {
-		const input = getGrammarToolInput(toolCall.name, toolCall.arguments, customProperty);
+		const input = getGrammarToolInput(
+			toolCall.name,
+			toolCall.arguments,
+			customProperty,
+		);
 
 		return {
 			type: "custom_tool_call",
@@ -927,6 +1217,8 @@ function convertAssistantToolCall(
 	};
 }
 
+// tool result
+
 function convertToolResult<TApi extends Api>(
 	message: ToolResultMessage,
 	model: Model<TApi>,
@@ -936,10 +1228,13 @@ function convertToolResult<TApi extends Api>(
 	const output = convertToolResultOutput(model, message.content);
 	const isCustom = options?.grammarToolInputProperties?.has(message.toolName);
 
-	if (isCustom) return { type: "custom_tool_call_output", call_id: callId, output };
+	if (isCustom)
+		return { type: "custom_tool_call_output", call_id: callId, output };
 
 	return { type: "function_call_output", call_id: callId, output };
 }
+
+// system additions
 
 function readSystemAdditions(
 	message: SystemMessage,
@@ -950,7 +1245,9 @@ function readSystemAdditions(
 ): ResponseInput {
 	if (isLeadingSystem) return [];
 
-	const tools = transcriptTools.anchorsAdditions ? (message.toolsAdded ?? []) : [];
+	const tools = transcriptTools.anchorsAdditions
+		? (message.toolsAdded ?? [])
+		: [];
 	if (tools.length === 0) return [];
 
 	if (options?.supportsAdditionalTools) {
@@ -981,7 +1278,10 @@ function readSystemAdditions(
 			call_id: callId,
 			execution: "client",
 			status: "completed",
-			tools: convertResponsesTools(tools, { ...options.toolOptions, toolSearchResult: true }),
+			tools: convertResponsesTools(tools, {
+				...options.toolOptions,
+				toolSearchResult: true,
+			}),
 		} satisfies ResponseToolSearchOutputItemParam,
 	];
 }

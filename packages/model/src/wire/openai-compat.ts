@@ -1,3 +1,5 @@
+// OPENAI COMPAT ---------------------------------------------------------------
+
 interface CompatHostRule {
 	providers: readonly string[];
 	hosts: readonly string[];
@@ -5,12 +7,18 @@ interface CompatHostRule {
 }
 
 const compatHosts = {
-	zai: { providers: ["zai", "zai-coding-cn"], hosts: ["api.z.ai", "open.bigmodel.cn"] },
+	zai: {
+		providers: ["zai", "zai-coding-cn"],
+		hosts: ["api.z.ai", "open.bigmodel.cn"],
+	},
 	together: {
 		providers: ["together"],
 		hosts: ["api.together.ai", "api.together.xyz"],
 	},
-	moonshot: { providers: ["moonshotai", "moonshotai-cn"], hosts: ["api.moonshot."] },
+	moonshot: {
+		providers: ["moonshotai", "moonshotai-cn"],
+		hosts: ["api.moonshot."],
+	},
 	openrouter: { providers: ["openrouter"], hosts: ["openrouter.ai"] },
 	cloudflareWorkersAI: {
 		providers: ["cloudflare-workers-ai"],
@@ -23,15 +31,27 @@ const compatHosts = {
 	nvidia: { providers: ["nvidia"], hosts: ["integrate.api.nvidia.com"] },
 	antLing: { providers: ["ant-ling"], hosts: ["api.ant-ling.com"] },
 	cerebras: { providers: ["cerebras"], hosts: ["cerebras.ai"] },
-	deepseek: { providers: ["deepseek"], hosts: ["deepseek.com"], foldCase: true },
+	deepseek: {
+		providers: ["deepseek"],
+		hosts: ["deepseek.com"],
+		foldCase: true,
+	},
 	xai: { providers: ["xai"], hosts: ["api.x.ai"] },
 	opencode: { providers: ["opencode"], hosts: ["opencode.ai"] },
 	chutes: { providers: [], hosts: ["chutes.ai"] },
 } satisfies Record<string, CompatHostRule>;
 
+// compat host
+
 export type CompatHost = keyof typeof compatHosts;
 
-export function matchesHost(host: CompatHost, provider: string, baseUrl: string): boolean {
+// matches host
+
+export function matchesHost(
+	host: CompatHost,
+	provider: string,
+	baseUrl: string,
+): boolean {
 	const rule: CompatHostRule = compatHosts[host];
 	if (rule.providers.includes(provider)) return true;
 

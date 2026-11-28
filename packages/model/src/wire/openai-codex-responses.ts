@@ -1,10 +1,12 @@
+// OPENAI CODEX ----------------------------------------------------------------
+
 import type * as NodeZlib from "node:zlib";
 import type {
 	Tool as OpenAITool,
 	ResponseCreateParamsStreaming,
 	ResponseInput,
 } from "openai/resources/responses/responses.js";
-import { clampThinkingLevel } from "../registry.ts";
+import { resolveReasoningEffort } from "../registry.ts";
 import { onSessionClose } from "../resources.ts";
 import type {
 	AssistantMessage,
@@ -14,20 +16,29 @@ import type {
 	SimpleStreamOptions,
 	StreamFunction,
 	StreamOptions,
+	ThinkingLevel,
 	TranscriptContext,
-	Usage,
 } from "../types.ts";
+import { createEmptyAssistantMessage } from "../types.ts";
+import { ABORTED_MESSAGE } from "../utils/abort.ts";
 import { combineAbortSignals } from "../utils/abort-signals.ts";
 import {
 	appendAssistantMessageDiagnostic,
 	createAssistantMessageDiagnostic,
 	formatThrownValue,
 } from "../utils/diagnostics.ts";
-import { formatProviderError, normalizeProviderError } from "../utils/error-body.ts";
+import {
+	formatProviderError,
+	normalizeProviderError,
+	requireApiKey,
+} from "../utils/error-body.ts";
 import { ReplyStream } from "../utils/event-stream.ts";
 import { getGamaUserAgent } from "../utils/gama-user-agent.ts";
 import { headersToRecord, providerHeadersToRecord } from "../utils/headers.ts";
 import { resolveHttpProxyUrlForTarget } from "../utils/node-http-proxy.ts";
+import { DEFAULT_MAX_RETRY_DELAY_MS } from "../utils/provider-retry.ts";
+import { sleep } from "../utils/retry.ts";
+import { assertStreamEventSize } from "../utils/stream-buffer.ts";
 import { getSystemMessageText } from "../utils/text.ts";
 import {
 	getDeclaredTools,
@@ -38,21 +49,27 @@ import {
 } from "../utils/transcript.ts";
 import { uuidv7 } from "../utils/uuid.ts";
 import { createGrammarToolInputProperties } from "./constrained-sampling.ts";
+import { applyServiceTierPricing } from "./openai-pricing.ts";
 import { clampOpenAIPromptCacheKey } from "./openai-prompt-cache.ts";
 import {
 	convertResponsesMessages,
 	convertResponsesTools,
 	processResponsesStream,
 } from "./openai-responses-shared.ts";
+import { assertStreamFinished, failStream } from "./shared-stream.ts";
 import { buildBaseOptions } from "./simple-options.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 export interface OpenAICodexResponsesOptions extends StreamOptions {
-	reasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+	reasoningEffort?: "none" | ThinkingLevel;
 	reasoningSummary?: "auto" | "concise" | "detailed" | "off" | "on" | null;
 	serviceTier?: ResponseCreateParamsStreaming["service_tier"];
 	textVerbosity?: "low" | "medium" | "high";
 	toolChoice?: "auto" | "none" | "required";
 }
+
+// debug stats
 
 export interface OpenAICodexWebSocketDebugStats {
 	requests: number;
@@ -71,6 +88,8 @@ export interface OpenAICodexWebSocketDebugStats {
 	lastWebSocketError?: string;
 }
 
+// response status
+
 type CodexResponseStatus =
 	| "completed"
 	| "incomplete"
@@ -78,6 +97,8 @@ type CodexResponseStatus =
 	| "cancelled"
 	| "queued"
 	| "in_progress";
+
+// request body
 
 interface CodexRequestBody {
 	model: string;
@@ -97,6 +118,8 @@ interface CodexRequestBody {
 	previous_response_id?: string;
 }
 
+// socket like
+
 interface WebSocketLike {
 	readyState?: number;
 	send(data: string): void;
@@ -105,13 +128,22 @@ interface WebSocketLike {
 	removeEventListener(type: string, listener: (event: unknown) => void): void;
 }
 
-type WebSocketConstructor = new (url: string, options?: unknown) => WebSocketLike;
+// socket constructor
+
+type WebSocketConstructor = new (
+	url: string,
+	options?: unknown,
+) => WebSocketLike;
+
+// continuation state
 
 interface CachedWebSocketContinuationState {
 	lastRequestBody: CodexRequestBody;
 	lastResponseId: string;
 	lastResponseItems: ResponseInput;
 }
+
+// socket connection
 
 interface CachedWebSocketConnection {
 	socket: WebSocketLike;
@@ -121,21 +153,32 @@ interface CachedWebSocketConnection {
 	continuation?: CachedWebSocketContinuationState;
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 const DEFAULT_CODEX_BASE_URL = "https://chatgpt.com/backend-api";
 
 const JWT_CLAIM_PATH = "https://api.openai.com/auth" as const;
 
-const DEFAULT_MAX_RETRY_DELAY_MS = 60_000;
+const DEFAULT_CODEX_INSTRUCTIONS = "You are a helpful assistant.";
 
 const DEFAULT_WEBSOCKET_CONNECT_TIMEOUT_MS = 15_000;
 
+const MS_PER_SECOND = 1000;
+
+const MS_PER_MINUTE = 60 * MS_PER_SECOND;
+
 const REQUEST_COMPRESSION_ZSTD_LEVEL = 3;
 
-const CODEX_TOOL_CALL_PROVIDERS = new Set(["openai", "openai-codex", "opencode"]);
+const CODEX_TOOL_CALL_PROVIDERS = new Set([
+	"openai",
+	"openai-codex",
+	"opencode",
+]);
 
 const WEBSOCKET_MESSAGE_TOO_BIG_CLOSE_CODE = 1009;
 
-const WEBSOCKET_CONNECTION_LIMIT_REACHED_CODE = "websocket_connection_limit_reached";
+const WEBSOCKET_CONNECTION_LIMIT_REACHED_CODE =
+	"websocket_connection_limit_reached";
 
 const PREVIOUS_RESPONSE_NOT_FOUND_CODE = "previous_response_not_found";
 
@@ -164,11 +207,14 @@ const TERMINAL_RATE_LIMIT = new RegExp(
 
 const OPENAI_BETA_RESPONSES_WEBSOCKETS = "responses_websockets=2026-02-06";
 
-const SESSION_WEBSOCKET_CACHE_TTL_MS = 5 * 60 * 1000;
+const SESSION_WEBSOCKET_CACHE_TTL_MS = 5 * MS_PER_MINUTE;
 
-const SESSION_WEBSOCKET_MAX_AGE_MS = 55 * 60 * 1000;
+const SESSION_WEBSOCKET_MAX_AGE_MS = 55 * MS_PER_MINUTE;
 
-const websocketSessionCache = new Map<string, Map<string, CachedWebSocketConnection>>();
+const websocketSessionCache = new Map<
+	string,
+	Map<string, CachedWebSocketConnection>
+>();
 
 const websocketDebugStats = new Map<string, OpenAICodexWebSocketDebugStats>();
 
@@ -185,36 +231,61 @@ const RETRYABLE_ERROR_TEXT =
 
 let cachedWebsocket: WebSocketConstructor | null = null;
 
+// CLASSES ---------------------------------------------------------------------
+
 class RetryDelayExceededError extends Error {}
+
+// retryable error
 
 class NonRetryableError extends Error {}
 
-class CodexApiError extends Error {
+// codex error
+
+class CodexError extends Error {
+	readonly payload?: unknown;
+
+	constructor(
+		name: string,
+		message: string,
+		options?: { payload?: unknown; cause?: unknown },
+	) {
+		super(message);
+		this.name = name;
+		this.payload = options?.payload;
+		this.cause = options?.cause;
+	}
+}
+
+// api error
+
+class CodexApiError extends CodexError {
 	readonly code?: string;
-	readonly payload?: Record<string, unknown>;
 
 	constructor(
 		message: string,
-		options?: { code?: string; payload?: Record<string, unknown>; cause?: unknown },
+		options?: {
+			code?: string;
+			payload?: Record<string, unknown>;
+			cause?: unknown;
+		},
 	) {
-		super(message);
-		this.name = "CodexApiError";
+		super("CodexApiError", message, options);
 		this.code = options?.code;
-		this.payload = options?.payload;
-		this.cause = options?.cause;
 	}
 }
 
-class CodexProtocolError extends Error {
-	readonly payload?: unknown;
+// protocol error
 
-	constructor(message: string, options?: { payload?: unknown; cause?: unknown }) {
-		super(message);
-		this.name = "CodexProtocolError";
-		this.payload = options?.payload;
-		this.cause = options?.cause;
+class CodexProtocolError extends CodexError {
+	constructor(
+		message: string,
+		options?: { payload?: unknown; cause?: unknown },
+	) {
+		super("CodexProtocolError", message, options);
 	}
 }
+
+// callback error
 
 class ProviderStreamEventCallbackError extends Error {
 	constructor(cause: unknown) {
@@ -224,12 +295,17 @@ class ProviderStreamEventCallbackError extends Error {
 	}
 }
 
+// socket error
+
 class WebSocketCloseError extends Error {
 	readonly code?: number;
 	readonly reason?: string;
 	readonly wasClean?: boolean;
 
-	constructor(message: string, options?: { code?: number; reason?: string; wasClean?: boolean }) {
+	constructor(
+		message: string,
+		options?: { code?: number; reason?: string; wasClean?: boolean },
+	) {
 		super(message);
 		this.name = "WebSocketCloseError";
 		this.code = options?.code;
@@ -238,9 +314,13 @@ class WebSocketCloseError extends Error {
 	}
 }
 
+// INTERNALS -------------------------------------------------------------------
+
 function isTerminalRateLimitError(errorText: string): boolean {
 	return TERMINAL_RATE_LIMIT.test(errorText);
 }
+
+// debug stats
 
 export function getOpenAICodexWebSocketDebugStats(
 	sessionId: string,
@@ -249,24 +329,40 @@ export function getOpenAICodexWebSocketDebugStats(
 	return stats ? { ...stats } : undefined;
 }
 
+// fallback active
+
 function isWebSocketSseFallbackActive(sessionId: string | undefined): boolean {
 	return sessionId ? websocketSseFallbackSessions.has(sessionId) : false;
 }
+
+// ready state
 
 function getWebSocketReadyState(socket: WebSocketLike): number | undefined {
 	const readyState = socket.readyState;
 	return typeof readyState === "number" ? readyState : undefined;
 }
 
+// session expired
+
 function isWebSocketSessionExpired(entry: CachedWebSocketConnection): boolean {
 	return Date.now() - entry.createdAt >= SESSION_WEBSOCKET_MAX_AGE_MS;
 }
 
-function closeWebSocketSilently(socket: WebSocketLike, code = 1000, reason = "done"): void {
+// socket silently
+
+function closeWebSocketSilently(
+	socket: WebSocketLike,
+	code = 1000,
+	reason = "done",
+): void {
 	try {
 		socket.close(code, reason);
-	} catch {}
+	} catch {
+		// cleanup
+	}
 }
+
+// web socket
 
 function dropCachedWebSocket(
 	sessionId: string,
@@ -278,16 +374,32 @@ function dropCachedWebSocket(
 	if (entries?.size === 0) websocketSessionCache.delete(sessionId);
 }
 
+// without input
+
 function requestBodyWithoutInput(
 	body: CodexRequestBody,
 ): Omit<CodexRequestBody, "input" | "previous_response_id"> {
-	const { input: _input, previous_response_id: _previousResponseId, ...rest } = body;
+	const {
+		input: _input,
+		previous_response_id: _previousResponseId,
+		...rest
+	} = body;
 	return rest;
 }
 
-function requestBodiesMatchExceptInput(a: CodexRequestBody, b: CodexRequestBody): boolean {
-	return JSON.stringify(requestBodyWithoutInput(a)) === JSON.stringify(requestBodyWithoutInput(b));
+// except input
+
+function requestBodiesMatchExceptInput(
+	a: CodexRequestBody,
+	b: CodexRequestBody,
+): boolean {
+	return (
+		JSON.stringify(requestBodyWithoutInput(a)) ===
+		JSON.stringify(requestBodyWithoutInput(b))
+	);
 }
+
+// socket headers
 
 function buildWebSocketHeaders(
 	initHeaders: ProviderHeaders | undefined,
@@ -296,7 +408,12 @@ function buildWebSocketHeaders(
 	token: string,
 	requestId: string,
 ): Headers {
-	const headers = buildBaseCodexHeaders(initHeaders, additionalHeaders, accountId, token);
+	const headers = buildBaseCodexHeaders(
+		initHeaders,
+		additionalHeaders,
+		accountId,
+		token,
+	);
 	headers.delete("accept");
 	headers.delete("content-type");
 	headers.delete("OpenAI-Beta");
@@ -306,6 +423,8 @@ function buildWebSocketHeaders(
 	headers.set("session-id", requestId);
 	return headers;
 }
+
+// event error
 
 function extractCodexEventError(event: Record<string, unknown>): {
 	code?: string;
@@ -331,56 +450,47 @@ function extractCodexEventError(event: Record<string, unknown>): {
 	};
 }
 
+// socket reusable
+
 function isWebSocketReusable(socket: WebSocketLike): boolean {
 	const readyState = getWebSocketReadyState(socket);
 	return readyState === undefined || readyState === 1;
 }
 
+// reached error
+
 function isWebSocketConnectionLimitReachedError(error: unknown): boolean {
-	return error instanceof CodexApiError && error.code === WEBSOCKET_CONNECTION_LIMIT_REACHED_CODE;
+	return (
+		error instanceof CodexApiError &&
+		error.code === WEBSOCKET_CONNECTION_LIMIT_REACHED_CODE
+	);
 }
+
+// found error
 
 function isPreviousResponseNotFoundError(error: unknown): boolean {
-	return error instanceof CodexApiError && error.code === PREVIOUS_RESPONSE_NOT_FOUND_CODE;
+	return (
+		error instanceof CodexApiError &&
+		error.code === PREVIOUS_RESPONSE_NOT_FOUND_CODE
+	);
 }
 
-function getServiceTierCostMultiplier(
-	model: Model<"openai-codex-responses">,
-	serviceTier: ResponseCreateParamsStreaming["service_tier"] | undefined,
-): number {
-	switch (serviceTier) {
-		case "flex":
-			return 0.5;
-		case "priority":
-			return model.compat?.priorityServiceTierMultiplier ?? 2;
-		default:
-			return 1;
-	}
-}
+// codex status
 
-function applyServiceTierPricing(
-	usage: Usage,
-	serviceTier: ResponseCreateParamsStreaming["service_tier"] | undefined,
-	model: Model<"openai-codex-responses">,
-): void {
-	const multiplier = getServiceTierCostMultiplier(model, serviceTier);
-	if (multiplier === 1) return;
-	usage.cost.input *= multiplier;
-	usage.cost.output *= multiplier;
-	usage.cost.cacheRead *= multiplier;
-	usage.cost.cacheWrite *= multiplier;
-	usage.cost.total =
-		usage.cost.input + usage.cost.output + usage.cost.cacheRead + usage.cost.cacheWrite;
-}
-
-function normalizeCodexStatus(status: unknown): CodexResponseStatus | undefined {
+function normalizeCodexStatus(
+	status: unknown,
+): CodexResponseStatus | undefined {
 	if (typeof status !== "string") return undefined;
 	return CODEX_RESPONSE_STATUSES.has(status as CodexResponseStatus)
 		? (status as CodexResponseStatus)
 		: undefined;
 }
 
-function getOrCreateWebSocketDebugStats(sessionId: string): OpenAICodexWebSocketDebugStats {
+// debug stats
+
+function getOrCreateWebSocketDebugStats(
+	sessionId: string,
+): OpenAICodexWebSocketDebugStats {
 	let stats = websocketDebugStats.get(sessionId);
 	if (!stats) {
 		stats = {
@@ -401,6 +511,8 @@ function getOrCreateWebSocketDebugStats(sessionId: string): OpenAICodexWebSocket
 	return stats;
 }
 
+// debug stats
+
 export function resetOpenAICodexWebSocketDebugStats(sessionId?: string): void {
 	if (sessionId) {
 		websocketDebugStats.delete(sessionId);
@@ -411,24 +523,7 @@ export function resetOpenAICodexWebSocketDebugStats(sessionId?: string): void {
 	websocketSseFallbackSessions.clear();
 }
 
-function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
-	return new Promise((resolve, reject) => {
-		if (signal?.aborted) {
-			reject(new Error("Request was aborted"));
-			return;
-		}
-		let timeout: ReturnType<typeof setTimeout>;
-		const onAbort = () => {
-			clearTimeout(timeout);
-			reject(new Error("Request was aborted"));
-		};
-		timeout = setTimeout(() => {
-			signal?.removeEventListener("abort", onAbort);
-			resolve();
-		}, ms);
-		signal?.addEventListener("abort", onAbort, { once: true });
-	});
-}
+// sse fallback
 
 function recordWebSocketSseFallback(sessionId: string | undefined): void {
 	if (!sessionId) return;
@@ -437,7 +532,12 @@ function recordWebSocketSseFallback(sessionId: string | undefined): void {
 	stats.websocketFallbackActive = isWebSocketSseFallbackActive(sessionId);
 }
 
-function recordWebSocketFailure(sessionId: string | undefined, error: unknown): void {
+// socket failure
+
+function recordWebSocketFailure(
+	sessionId: string | undefined,
+	error: unknown,
+): void {
 	if (!sessionId) return;
 	websocketSseFallbackSessions.add(sessionId);
 	const stats = getOrCreateWebSocketDebugStats(sessionId);
@@ -446,9 +546,16 @@ function recordWebSocketFailure(sessionId: string | undefined, error: unknown): 
 	stats.websocketFallbackActive = true;
 }
 
-function responseInputsEqual(a: ResponseInput | undefined, b: ResponseInput | undefined): boolean {
+// inputs equal
+
+function responseInputsEqual(
+	a: ResponseInput | undefined,
+	b: ResponseInput | undefined,
+): boolean {
 	return JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
 }
+
+// transport error
 
 function isCodexNonTransportError(error: unknown): boolean {
 	return (
@@ -472,6 +579,8 @@ async function* startWebSocketOutputOnFirstEvent<T>(
 	}
 }
 
+// body zstd
+
 function compressRequestBodyZstd(bodyJson: string): Uint8Array | null {
 	const zlib = loadNodeZlib();
 	if (!zlib || typeof zlib.zstdCompressSync !== "function") {
@@ -479,13 +588,23 @@ function compressRequestBodyZstd(bodyJson: string): Uint8Array | null {
 	}
 	try {
 		const compressed = zlib.zstdCompressSync(bodyJson, {
-			params: { [zlib.constants.ZSTD_c_compressionLevel]: REQUEST_COMPRESSION_ZSTD_LEVEL },
+			params: {
+				[zlib.constants.ZSTD_c_compressionLevel]:
+					REQUEST_COMPRESSION_ZSTD_LEVEL,
+			},
 		});
-		return new Uint8Array(compressed.buffer, compressed.byteOffset, compressed.byteLength);
+		return new Uint8Array(
+			compressed.buffer,
+			compressed.byteOffset,
+			compressed.byteLength,
+		);
 	} catch {
+		// unsupported
 		return null;
 	}
 }
+
+// socket url
 
 function resolveCodexWebSocketUrl(baseUrl: string | undefined): string {
 	const url = new URL(resolveCodexUrl(baseUrl));
@@ -494,7 +613,7 @@ function resolveCodexWebSocketUrl(baseUrl: string | undefined): string {
 	return url.toString();
 }
 
-onSessionClose(closeOpenAICodexWebSocketSessions);
+// PUBLIC API ------------------------------------------------------------------
 
 function extractAccountId(token: string): string {
 	try {
@@ -509,38 +628,55 @@ function extractAccountId(token: string): string {
 		const accountId = payload?.[JWT_CLAIM_PATH]?.chatgpt_account_id;
 		if (!accountId) throw new Error("Missing account ID");
 		return accountId as string;
-	} catch {
-		throw new Error("Invalid account token");
+	} catch (cause) {
+		throw new Error("Invalid account token", { cause });
 	}
 }
+
+// delay ms
 
 function validateRetryDelayMs(
 	delayMs: number,
 	options: { maxRetryDelayMs?: number } | undefined,
 ): number {
-	const maxRetryDelayMs = options?.maxRetryDelayMs ?? DEFAULT_MAX_RETRY_DELAY_MS;
+	const maxRetryDelayMs =
+		options?.maxRetryDelayMs ?? DEFAULT_MAX_RETRY_DELAY_MS;
 	if (maxRetryDelayMs > 0 && delayMs > maxRetryDelayMs) {
 		throw new RetryDelayExceededError(
-			`Delay too long: ${Math.ceil(delayMs / 1000)}s (max: ${Math.ceil(maxRetryDelayMs / 1000)}s)`,
+			`Delay too long: ${Math.ceil(delayMs / 1000)}s (max: ` +
+				`${Math.ceil(maxRetryDelayMs / 1000)}s)`,
 		);
 	}
 	return delayMs;
 }
 
+// node zlib
+
 function loadNodeZlib(): typeof NodeZlib | null {
-	if (typeof process === "undefined" || !(process.versions?.node || process.versions?.bun)) {
+	if (
+		typeof process === "undefined" ||
+		!(process.versions?.node || process.versions?.bun)
+	) {
 		return null;
 	}
 	return (
 		(
-			process as unknown as { getBuiltinModule?: (name: string) => typeof NodeZlib }
+			process as unknown as {
+				getBuiltinModule?: (name: string) => typeof NodeZlib;
+			}
 		).getBuiltinModule?.("node:zlib") ?? null
 	);
 }
 
+// service tier
+
 function resolveCodexServiceTier(
-	responseServiceTier: ResponseCreateParamsStreaming["service_tier"] | undefined,
-	requestServiceTier: ResponseCreateParamsStreaming["service_tier"] | undefined,
+	responseServiceTier:
+		| ResponseCreateParamsStreaming["service_tier"]
+		| undefined,
+	requestServiceTier:
+		| ResponseCreateParamsStreaming["service_tier"]
+		| undefined,
 ): ResponseCreateParamsStreaming["service_tier"] | undefined {
 	if (
 		responseServiceTier === "default" &&
@@ -551,6 +687,8 @@ function resolveCodexServiceTier(
 	return responseServiceTier ?? requestServiceTier;
 }
 
+// timeout ms
+
 function normalizeTimeoutMs(value: number | undefined): number | undefined {
 	if (value === undefined) return undefined;
 	if (!Number.isFinite(value) || value < 0) {
@@ -559,13 +697,18 @@ function normalizeTimeoutMs(value: number | undefined): number | undefined {
 	return Math.floor(value);
 }
 
+// codex url
+
 function resolveCodexUrl(baseUrl: string | undefined): string {
-	const raw = baseUrl && baseUrl.trim().length > 0 ? baseUrl : DEFAULT_CODEX_BASE_URL;
+	const raw =
+		baseUrl && baseUrl.trim().length > 0 ? baseUrl : DEFAULT_CODEX_BASE_URL;
 	const normalized = raw.replace(/\/+$/, "");
 	if (normalized.endsWith("/codex/responses")) return normalized;
 	if (normalized.endsWith("/codex")) return `${normalized}/responses`;
 	return `${normalized}/codex/responses`;
 }
+
+// codex headers
 
 function buildBaseCodexHeaders(
 	initHeaders: ProviderHeaders | undefined,
@@ -573,13 +716,17 @@ function buildBaseCodexHeaders(
 	accountId: string,
 	token: string,
 ): Headers {
-	const headers = new Headers(providerHeadersToRecord(initHeaders, additionalHeaders));
+	const headers = new Headers(
+		providerHeadersToRecord(initHeaders, additionalHeaders),
+	);
 	headers.set("Authorization", `Bearer ${token}`);
 	headers.set("chatgpt-account-id", accountId);
 	headers.set("originator", "gama");
 	headers.set("User-Agent", getGamaUserAgent());
 	return headers;
 }
+
+// sse headers
 
 function buildSSEHeaders(
 	initHeaders: ProviderHeaders | undefined,
@@ -588,7 +735,12 @@ function buildSSEHeaders(
 	token: string,
 	sessionId: string | undefined,
 ): Headers {
-	const headers = buildBaseCodexHeaders(initHeaders, additionalHeaders, accountId, token);
+	const headers = buildBaseCodexHeaders(
+		initHeaders,
+		additionalHeaders,
+		accountId,
+		token,
+	);
 	headers.set("OpenAI-Beta", "responses=experimental");
 	headers.set("accept", "text/event-stream");
 	headers.set("content-type", "application/json");
@@ -598,6 +750,8 @@ function buildSSEHeaders(
 	}
 	return headers;
 }
+
+// request body
 
 function buildCachedWebSocketRequestBody(
 	entry: CachedWebSocketConnection,
@@ -619,6 +773,8 @@ function buildCachedWebSocketRequestBody(
 	};
 }
 
+// socket expiry
+
 function scheduleSessionWebSocketExpiry(
 	sessionId: string,
 	accountId: string,
@@ -634,6 +790,8 @@ function scheduleSessionWebSocketExpiry(
 		dropCachedWebSocket(sessionId, accountId, entry);
 	}, SESSION_WEBSOCKET_CACHE_TTL_MS);
 }
+
+// input delta
 
 function getCachedWebSocketInputDelta(
 	body: CodexRequestBody,
@@ -657,24 +815,35 @@ function getCachedWebSocketInputDelta(
 	return currentInput.slice(baseline.length);
 }
 
+// socket error
+
 function extractWebSocketCloseError(event: unknown): Error {
 	if (event && typeof event === "object") {
 		const code = "code" in event ? event.code : undefined;
 		const reason = "reason" in event ? event.reason : undefined;
 		const wasClean = "wasClean" in event ? event.wasClean : undefined;
 		const codeText = typeof code === "number" ? ` ${code}` : "";
-		let reasonText = typeof reason === "string" && reason.length > 0 ? ` ${reason}` : "";
+		let reasonText =
+			typeof reason === "string" && reason.length > 0 ? ` ${reason}` : "";
 		if (!reasonText && code === WEBSOCKET_MESSAGE_TOO_BIG_CLOSE_CODE) {
 			reasonText = " message too big";
 		}
-		return new WebSocketCloseError(`WebSocket closed${codeText}${reasonText}`.trim(), {
-			code: typeof code === "number" ? code : undefined,
-			reason: typeof reason === "string" && reason.length > 0 ? reason : undefined,
-			wasClean: typeof wasClean === "boolean" ? wasClean : undefined,
-		});
+		return new WebSocketCloseError(
+			`WebSocket closed${codeText}${reasonText}`.trim(),
+			{
+				code: typeof code === "number" ? code : undefined,
+				reason:
+					typeof reason === "string" && reason.length > 0
+						? reason
+						: undefined,
+				wasClean: typeof wasClean === "boolean" ? wasClean : undefined,
+			},
+		);
 	}
 	return new Error("WebSocket closed");
 }
+
+// retryable error
 
 function isRetryableError(status: number, errorText: string): boolean {
 	if (status === 429 && isTerminalRateLimitError(errorText)) return false;
@@ -682,6 +851,8 @@ function isRetryableError(status: number, errorText: string): boolean {
 
 	return RETRYABLE_ERROR_TEXT.test(errorText);
 }
+
+// delay ms
 
 function getRetryAfterDelayMs(headers: Headers): number | undefined {
 	const retryAfterMs = headers.get("retry-after-ms");
@@ -697,7 +868,7 @@ function getRetryAfterDelayMs(headers: Headers): number | undefined {
 	}
 	const seconds = Number(retryAfter);
 	if (Number.isFinite(seconds)) {
-		return Math.max(0, seconds * 1000);
+		return Math.max(0, seconds * MS_PER_SECOND);
 	}
 	const date = Date.parse(retryAfter);
 	if (!Number.isNaN(date)) {
@@ -705,6 +876,8 @@ function getRetryAfterDelayMs(headers: Headers): number | undefined {
 	}
 	return undefined;
 }
+
+// socket data
 
 async function decodeWebSocketData(data: unknown): Promise<string | null> {
 	if (typeof data === "string") return data;
@@ -725,13 +898,16 @@ async function decodeWebSocketData(data: unknown): Promise<string | null> {
 	return null;
 }
 
+// socket sessions
+
 export function closeOpenAICodexWebSocketSessions(sessionId?: string): void {
 	const closeEntry = (entry: CachedWebSocketConnection): void => {
 		if (entry.idleTimer) clearTimeout(entry.idleTimer);
 		closeWebSocketSilently(entry.socket, 1000, "debug_close");
 	};
 	if (sessionId) {
-		for (const entry of websocketSessionCache.get(sessionId)?.values() ?? []) {
+		for (const entry of websocketSessionCache.get(sessionId)?.values() ??
+			[]) {
 			closeEntry(entry);
 		}
 		websocketSessionCache.delete(sessionId);
@@ -745,6 +921,8 @@ export function closeOpenAICodexWebSocketSessions(sessionId?: string): void {
 	websocketSessionCache.clear();
 }
 
+// error response
+
 async function parseErrorResponse(
 	response: Response,
 ): Promise<{ message: string; friendlyMessage?: string }> {
@@ -752,7 +930,9 @@ async function parseErrorResponse(
 	let message = raw || response.statusText || "Request failed";
 	let friendlyMessage: string | undefined;
 	try {
-		const parsed = JSON.parse(raw) as { error?: Record<string, unknown> } | undefined;
+		const parsed = JSON.parse(raw) as
+			| { error?: Record<string, unknown> }
+			| undefined;
 		const err = parsed?.error as
 			| {
 					code?: unknown;
@@ -764,29 +944,42 @@ async function parseErrorResponse(
 			| undefined;
 		if (err) {
 			const code = (err.code as string) || (err.type as string) || "";
-			const rateLimited = /usage_limit_reached|usage_not_included|rate_limit_exceeded/i.test(
-				code,
-			);
+			const rateLimited =
+				/usage_limit_reached|usage_not_included|rate_limit_exceeded/i.test(
+					code,
+				);
 
 			if (rateLimited || response.status === 429) {
-				const plan = err.plan_type ? ` (${err.plan_type.toLowerCase()} plan)` : "";
+				const plan = err.plan_type
+					? ` (${err.plan_type.toLowerCase()} plan)`
+					: "";
 				const resetsAt = err.resets_at;
 				let when = "";
 
 				if (resetsAt) {
-					const minutes = Math.max(0, Math.round((resetsAt * 1000 - Date.now()) / 60000));
+					const minutes = Math.max(
+						0,
+						Math.round(
+							(resetsAt * MS_PER_SECOND - Date.now()) / MS_PER_MINUTE,
+						),
+					);
 
 					when = ` Try again in ~${minutes} min.`;
 				}
 
-				friendlyMessage = `You have hit your ChatGPT usage limit${plan}.${when}`.trim();
+				friendlyMessage =
+					`You have hit your ChatGPT usage limit${plan}.${when}`.trim();
 			}
 
 			message = (err.message as string) || friendlyMessage || message;
 		}
-	} catch {}
+	} catch {
+		// best effort
+	}
 	return { message, friendlyMessage };
 }
+
+// socket constructor
 
 async function getWebSocketConstructor(
 	env: ProviderEnv | undefined,
@@ -795,12 +988,16 @@ async function getWebSocketConstructor(
 	if (typeof process !== "undefined" && process.versions?.bun) {
 		const WebSocketWithProxy = class extends WebSocket {
 			constructor(url: string | URL, options?: unknown) {
-				const hasProtocols = Array.isArray(options) || typeof options === "string";
+				const hasProtocols =
+					Array.isArray(options) || typeof options === "string";
 				const wsOptions = hasProtocols
 					? { protocols: options }
 					: { ...(options as Record<string, unknown>) };
 
-				const httpUrl = url.toString().replace(/^wss:/, "https:").replace(/^ws:/, "http:");
+				const httpUrl = url
+					.toString()
+					.replace(/^wss:/, "https:")
+					.replace(/^ws:/, "http:");
 				const proxyUrl = resolveHttpProxyUrlForTarget(httpUrl, env);
 				const proxy = proxyUrl ? { proxy: proxyUrl.toString() } : {};
 
@@ -812,10 +1009,14 @@ async function getWebSocketConstructor(
 		}
 		return WebSocketWithProxy;
 	}
-	const ctor = globalThis.WebSocket as unknown as WebSocketConstructor | undefined;
+	const ctor = globalThis.WebSocket as unknown as
+		| WebSocketConstructor
+		| undefined;
 	if (typeof ctor !== "function") return null;
 	return ctor;
 }
+
+// socket error
 
 function extractWebSocketError(event: unknown): Error {
 	if (event && typeof event === "object") {
@@ -827,7 +1028,11 @@ function extractWebSocketError(event: unknown): Error {
 		if (nestedError instanceof Error && nestedError.message.length > 0) {
 			return nestedError;
 		}
-		if (nestedError && typeof nestedError === "object" && "message" in nestedError) {
+		if (
+			nestedError &&
+			typeof nestedError === "object" &&
+			"message" in nestedError
+		) {
 			const nestedMessage = (nestedError as { message: unknown }).message;
 			if (typeof nestedMessage === "string" && nestedMessage.length > 0) {
 				return new Error(nestedMessage);
@@ -836,6 +1041,8 @@ function extractWebSocketError(event: unknown): Error {
 	}
 	return new Error("WebSocket error");
 }
+
+// web socket
 
 async function connectWebSocket(
 	url: string,
@@ -848,7 +1055,10 @@ async function connectWebSocket(
 	if (!WebSocketCtor) {
 		throw new Error("WebSocket unavailable");
 	}
-	const wsHeaders = headersToRecord(headers) as Record<string, string | undefined>;
+	const wsHeaders = headersToRecord(headers) as Record<
+		string,
+		string | undefined
+	>;
 	delete wsHeaders["OpenAI-Beta"];
 	return new Promise((resolve, reject) => {
 		let settled = false;
@@ -892,7 +1102,7 @@ async function connectWebSocket(
 			fail(extractWebSocketCloseError(event));
 		};
 		const onAbort = (): void => {
-			fail(new Error("Request was aborted"), "aborted");
+			fail(new Error(ABORTED_MESSAGE), "aborted");
 		};
 		socket.addEventListener("open", onOpen);
 		socket.addEventListener("error", onError);
@@ -900,7 +1110,10 @@ async function connectWebSocket(
 		signal?.addEventListener("abort", onAbort);
 		if (connectTimeoutMs > 0) {
 			timeout = setTimeout(() => {
-				fail(new Error(`Connect timeout: ${connectTimeoutMs}ms`), "connect_timeout");
+				fail(
+					new Error(`Connect timeout: ${connectTimeoutMs}ms`),
+					"connect_timeout",
+				);
 			}, connectTimeoutMs);
 		}
 		if (signal?.aborted) {
@@ -925,10 +1138,13 @@ async function* mapCodexEvents(
 		if (!type) continue;
 		if (type === "error") {
 			const { code, message } = extractCodexEventError(event);
-			throw new CodexApiError(`Codex error: ${message || code || JSON.stringify(event)}`, {
-				code,
-				payload: event,
-			});
+			throw new CodexApiError(
+				`Codex error: ${message || code || JSON.stringify(event)}`,
+				{
+					code,
+					payload: event,
+				},
+			);
 		}
 		if (type === "response.failed") {
 			const response = event.response as
@@ -936,16 +1152,22 @@ async function* mapCodexEvents(
 				| undefined;
 			const code = response?.error?.code;
 			const message = response?.error?.message;
-			throw new CodexApiError(message || "Codex response failed", { code, payload: event });
+			throw new CodexApiError(message || "Codex response failed", {
+				code,
+				payload: event,
+			});
 		}
 		if (
 			type === "response.done" ||
 			type === "response.completed" ||
 			type === "response.incomplete"
 		) {
-			const response = event.response as { end_turn?: unknown; status?: unknown } | undefined;
+			const response = event.response as
+				| { end_turn?: unknown; status?: unknown }
+				| undefined;
 			if (typeof response?.end_turn === "boolean") {
-				(output as AssistantMessage & { endTurn?: boolean }).endTurn = response.end_turn;
+				(output as AssistantMessage & { endTurn?: boolean }).endTurn =
+					response.end_turn;
 			}
 			const normalizedResponse = response
 				? { ...response, status: normalizeCodexStatus(response.status) }
@@ -961,9 +1183,13 @@ async function* mapCodexEvents(
 	}
 }
 
+// socket release
+
 interface WebSocketRelease {
 	keep?: boolean;
 }
+
+// WEBSOCKET CACHE -------------------------------------------------------------
 
 async function acquireWebSocket(
 	url: string,
@@ -980,7 +1206,13 @@ async function acquireWebSocket(
 	release: (options?: WebSocketRelease) => void;
 }> {
 	if (!sessionId) {
-		const socket = await connectWebSocket(url, headers, signal, connectTimeoutMs, env);
+		const socket = await connectWebSocket(
+			url,
+			headers,
+			signal,
+			connectTimeoutMs,
+			env,
+		);
 		return {
 			socket,
 			reused: false,
@@ -1017,7 +1249,13 @@ async function acquireWebSocket(
 			};
 		}
 		if (cached.busy) {
-			const socket = await connectWebSocket(url, headers, signal, connectTimeoutMs, env);
+			const socket = await connectWebSocket(
+				url,
+				headers,
+				signal,
+				connectTimeoutMs,
+				env,
+			);
 			return {
 				socket,
 				reused: false,
@@ -1031,8 +1269,18 @@ async function acquireWebSocket(
 			dropCachedWebSocket(sessionId, accountId, cached);
 		}
 	}
-	const socket = await connectWebSocket(url, headers, signal, connectTimeoutMs, env);
-	const entry: CachedWebSocketConnection = { socket, busy: true, createdAt: Date.now() };
+	const socket = await connectWebSocket(
+		url,
+		headers,
+		signal,
+		connectTimeoutMs,
+		env,
+	);
+	const entry: CachedWebSocketConnection = {
+		socket,
+		busy: true,
+		createdAt: Date.now(),
+	};
 	accountEntries = websocketSessionCache.get(sessionId);
 	if (!accountEntries) {
 		accountEntries = new Map();
@@ -1058,11 +1306,12 @@ async function acquireWebSocket(
 	};
 }
 
-export const stream: StreamFunction<"openai-codex-responses", OpenAICodexResponsesOptions> = (
-	model,
-	context,
-	options,
-) => {
+// ENTRY POINTS ----------------------------------------------------------------
+
+export const stream: StreamFunction<
+	"openai-codex-responses",
+	OpenAICodexResponsesOptions
+> = (model, context, options) => {
 	const stream = new ReplyStream();
 	const normalizedContext = resolveTranscript(
 		context,
@@ -1070,36 +1319,18 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 	);
 
 	(async () => {
-		const output: AssistantMessage = {
-			role: "assistant",
-			content: [],
-			api: "openai-codex-responses",
-			provider: model.provider,
-			model: model.id,
-			usage: {
-				input: 0,
-				output: 0,
-				cacheRead: 0,
-				cacheWrite: 0,
-				totalTokens: 0,
-				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-			},
-			stopReason: "pending",
-			timestamp: Date.now(),
-		};
+		const output = createEmptyAssistantMessage(model);
 
 		try {
-			const apiKey = options?.apiKey;
-			if (!apiKey) {
-				throw new Error(`No API key: ${model.provider}`);
-			}
+			const apiKey = requireApiKey(model.provider, options?.apiKey);
 
 			const accountId = extractAccountId(apiKey);
 			const grammarToolInputProperties = createGrammarToolInputProperties(
 				getDeclaredTools(normalizedContext.messages),
 				model.compat?.supportsOpenAIGrammarTools ?? false,
 			);
-			const cacheSessionId = options?.cacheRetention === "none" ? undefined : options?.sessionId;
+			const cacheSessionId =
+				options?.cacheRetention === "none" ? undefined : options?.sessionId;
 			const codexSessionId = clampOpenAIPromptCacheKey(cacheSessionId);
 
 			let body = buildRequestBody(
@@ -1131,7 +1362,9 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 			);
 			const bodyJson = JSON.stringify(body);
 			const httpTimeoutMs = normalizeTimeoutMs(options?.timeoutMs);
-			const websocketConnectTimeoutMs = normalizeTimeoutMs(options?.websocketConnectTimeoutMs);
+			const websocketConnectTimeoutMs = normalizeTimeoutMs(
+				options?.websocketConnectTimeoutMs,
+			);
 			const transport = options?.transport || "auto";
 			let startEmitted = false;
 			const websocketDisabledForSession =
@@ -1170,12 +1403,16 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 							options,
 						);
 						if (options?.signal?.aborted) {
-							throw new Error("Request was aborted");
+							throw new Error(ABORTED_MESSAGE);
 						}
-						assertSuccessfulOutput(output);
+						assertStreamFinished(output, options);
 						stream.push({
 							type: "done",
-							reason: output.stopReason as "deferred" | "length" | "stop" | "toolUse",
+							reason: output.stopReason as
+								| "deferred"
+								| "length"
+								| "stop"
+								| "toolUse",
 							message: output,
 						});
 						stream.end();
@@ -1183,8 +1420,10 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 					} catch (error) {
 						const aborted = options?.signal?.aborted;
 						const connectionLimitBeforeStart =
-							!websocketStarted && isWebSocketConnectionLimitReachedError(error);
-						const previousResponseNotFound = isPreviousResponseNotFoundError(error);
+							!websocketStarted &&
+							isWebSocketConnectionLimitReachedError(error);
+						const previousResponseNotFound =
+							isPreviousResponseNotFoundError(error);
 						if (
 							!aborted &&
 							previousResponseNotFound &&
@@ -1193,24 +1432,39 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 							retriedMissingWebSocketContinuation = true;
 							continue;
 						}
-						if (!aborted && connectionLimitBeforeStart && !retriedWebSocketConnectionLimit) {
+						if (
+							!aborted &&
+							connectionLimitBeforeStart &&
+							!retriedWebSocketConnectionLimit
+						) {
 							retriedWebSocketConnectionLimit = true;
 							continue;
 						}
-						if (aborted || (isCodexNonTransportError(error) && !connectionLimitBeforeStart)) {
+						if (
+							aborted ||
+							(isCodexNonTransportError(error) &&
+								!connectionLimitBeforeStart)
+						) {
 							throw error;
 						}
 						appendAssistantMessageDiagnostic(
 							output,
-							createAssistantMessageDiagnostic("provider_transport_failure", error, {
-								configuredTransport: transport,
-								...(websocketStarted ? {} : { fallbackTransport: "sse" }),
-								eventsEmitted: websocketStarted,
-								phase: websocketStarted
-									? "after_message_stream_start"
-									: "before_message_stream_start",
-								requestBytes: new TextEncoder().encode(bodyJson).byteLength,
-							}),
+							createAssistantMessageDiagnostic(
+								"provider_transport_failure",
+								error,
+								{
+									configuredTransport: transport,
+									...(websocketStarted
+										? {}
+										: { fallbackTransport: "sse" }),
+									eventsEmitted: websocketStarted,
+									phase: websocketStarted
+										? "after_message_stream_start"
+										: "before_message_stream_start",
+									requestBytes: new TextEncoder().encode(bodyJson)
+										.byteLength,
+								},
+							),
 						);
 						recordWebSocketFailure(cacheSessionId, error);
 						if (websocketStarted) {
@@ -1233,14 +1487,17 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 
 			for (let attempt = 0; attempt <= maxRetries; attempt++) {
 				if (options?.signal?.aborted) {
-					throw new Error("Request was aborted");
+					throw new Error(ABORTED_MESSAGE);
 				}
 				try {
 					const headerTimeoutSignal =
 						httpTimeoutMs !== undefined && httpTimeoutMs > 0
 							? AbortSignal.timeout(httpTimeoutMs)
 							: undefined;
-					const combinedSignal = combineAbortSignals([options?.signal, headerTimeoutSignal]);
+					const combinedSignal = combineAbortSignals([
+						options?.signal,
+						headerTimeoutSignal,
+					]);
 					try {
 						response = await (options?.fetch ?? globalThis.fetch)(
 							resolveCodexUrl(model.baseUrl),
@@ -1252,7 +1509,10 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 							},
 						);
 					} catch (error) {
-						if (headerTimeoutSignal?.aborted && !options?.signal?.aborted) {
+						if (
+							headerTimeoutSignal?.aborted &&
+							!options?.signal?.aborted
+						) {
 							throw new Error(`Headers timeout: ${httpTimeoutMs}ms`);
 						}
 						throw error;
@@ -1262,11 +1522,13 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 
 					try {
 						await options?.onResponse?.(
-							{ status: response.status, headers: headersToRecord(response.headers) },
+							{
+								status: response.status,
+								headers: headersToRecord(response.headers),
+							},
 							model,
 						);
 					} catch (error) {
-						// Callback error
 						throw new NonRetryableError(
 							error instanceof Error ? error.message : String(error),
 						);
@@ -1277,13 +1539,18 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 					}
 
 					const errorText = await response.text();
-					if (attempt < maxRetries && isRetryableError(response.status, errorText)) {
-						const retryAfterDelayMs = getRetryAfterDelayMs(response.headers);
+					if (
+						attempt < maxRetries &&
+						isRetryableError(response.status, errorText)
+					) {
+						const retryAfterDelayMs = getRetryAfterDelayMs(
+							response.headers,
+						);
 						const delayMs =
 							retryAfterDelayMs === undefined
 								? BASE_DELAY_MS * 2 ** attempt
 								: validateRetryDelayMs(retryAfterDelayMs, options);
-						await sleep(delayMs, options?.signal);
+						await sleep(delayMs, options?.signal, ABORTED_MESSAGE);
 						continue;
 					}
 
@@ -1292,18 +1559,24 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 						statusText: response.statusText,
 					});
 					const info = await parseErrorResponse(fakeResponse);
-					throw new NonRetryableError(info.friendlyMessage || info.message);
+					throw new NonRetryableError(
+						info.friendlyMessage || info.message,
+					);
 				} catch (error) {
 					if (options?.signal?.aborted) {
-						throw new Error("Request was aborted");
+						throw new Error(ABORTED_MESSAGE);
 					}
 					if (error instanceof Error) {
-						if (error.name === "AbortError" || error.message === "Request was aborted") {
-							throw new Error("Request was aborted");
+						if (
+							error.name === "AbortError" ||
+							error.message === ABORTED_MESSAGE
+						) {
+							throw new Error(ABORTED_MESSAGE);
 						}
 					}
 
-					lastError = error instanceof Error ? error : new Error(String(error));
+					lastError =
+						error instanceof Error ? error : new Error(String(error));
 					if (
 						attempt < maxRetries &&
 						!(lastError instanceof RetryDelayExceededError) &&
@@ -1311,7 +1584,7 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 						!lastError.message.includes("usage limit")
 					) {
 						const delayMs = BASE_DELAY_MS * 2 ** attempt;
-						await sleep(delayMs, options?.signal);
+						await sleep(delayMs, options?.signal, ABORTED_MESSAGE);
 						continue;
 					}
 					throw lastError;
@@ -1330,16 +1603,27 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 				stream.push({ type: "start", partial: output });
 			}
 
-			await processStream(response, output, stream, model, grammarToolInputProperties, options);
+			await processStream(
+				response,
+				output,
+				stream,
+				model,
+				grammarToolInputProperties,
+				options,
+			);
 
 			if (options?.signal?.aborted) {
-				throw new Error("Request was aborted");
+				throw new Error(ABORTED_MESSAGE);
 			}
 
-			assertSuccessfulOutput(output);
+			assertStreamFinished(output, options);
 			stream.push({
 				type: "done",
-				reason: output.stopReason as "deferred" | "length" | "stop" | "toolUse",
+				reason: output.stopReason as
+					| "deferred"
+					| "length"
+					| "stop"
+					| "toolUse",
 				message: output,
 			});
 			stream.end();
@@ -1348,19 +1632,19 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 				delete (block as { partialJson?: unknown }).partialJson;
 				delete (block as { customInput?: unknown }).customInput;
 			}
-			output.stopReason = options?.signal?.aborted ? "aborted" : "error";
-			output.errorMessage = formatProviderError(normalizeProviderError(error));
-			stream.push({
-				type: "error",
-				reason: output.stopReason as "aborted" | "error",
-				error: output,
-			});
-			stream.end();
+			failStream(
+				stream,
+				output,
+				formatProviderError(normalizeProviderError(error)),
+				options?.signal,
+			);
 		}
 	})();
 
 	return stream;
 };
+
+// process stream
 
 async function processStream(
 	response: Response,
@@ -1385,42 +1669,31 @@ async function processStream(
 			grammarToolInputProperties,
 			resolveServiceTier: resolveCodexServiceTier,
 			applyServiceTierPricing: (usage, serviceTier) =>
-				applyServiceTierPricing(usage, serviceTier, model),
+				applyServiceTierPricing(usage, serviceTier, model, {
+					fastIsPriority: false,
+				}),
 		},
 	);
 }
 
-export const streamSimple: StreamFunction<"openai-codex-responses", SimpleStreamOptions> = (
-	model,
-	context,
-	options,
-) => {
-	const apiKey = options?.apiKey;
-	if (!apiKey) {
-		throw new Error(`No API key: ${model.provider}`);
-	}
+// API -------------------------------------------------------------------------
+
+export const streamSimple: StreamFunction<
+	"openai-codex-responses",
+	SimpleStreamOptions
+> = (model, context, options) => {
+	const apiKey = requireApiKey(model.provider, options?.apiKey);
 	const base = {
 		...buildBaseOptions(model, context, options, apiKey),
-		toolChoice: (options as OpenAICodexResponsesOptions | undefined)?.toolChoice,
+		toolChoice: (options as OpenAICodexResponsesOptions | undefined)
+			?.toolChoice,
 	};
-	const clampedReasoning = options?.reasoning
-		? clampThinkingLevel(model, options.reasoning)
-		: undefined;
-	const reasoningEffort = clampedReasoning === "off" ? undefined : clampedReasoning;
+	const reasoningEffort = resolveReasoningEffort(model, options?.reasoning);
 	return stream(model, context, {
 		...base,
 		reasoningEffort,
 	});
 };
-
-function assertSuccessfulOutput(output: AssistantMessage): void {
-	if (output.stopReason === "pending") {
-		throw new Error("No stop reason");
-	}
-	if (output.stopReason === "error" || output.stopReason === "aborted") {
-		throw new Error(output.errorMessage || "Unknown error");
-	}
-}
 
 async function* parseSSE(
 	response: Response,
@@ -1439,18 +1712,20 @@ async function* parseSSE(
 	try {
 		while (true) {
 			if (signal?.aborted) {
-				throw new Error("Request was aborted");
+				throw new Error(ABORTED_MESSAGE);
 			}
 			const { done, value } = await reader.read();
 			if (signal?.aborted) {
-				throw new Error("Request was aborted");
+				throw new Error(ABORTED_MESSAGE);
 			}
 
-			buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+			buffer += done
+				? decoder.decode()
+				: decoder.decode(value, { stream: true });
 			if (done && buffer.trim()) buffer += "\n\n";
 
-			// Normalize CRLF
 			buffer = buffer.replace(/\r\n/g, "\n");
+			assertStreamEventSize(buffer.length);
 
 			let boundary = buffer.indexOf("\n\n");
 			while (boundary !== -1) {
@@ -1488,12 +1763,18 @@ async function* parseSSE(
 		signal?.removeEventListener("abort", onAbort);
 		try {
 			await reader.cancel();
-		} catch {}
+		} catch {
+			// cleanup
+		}
 		try {
 			reader.releaseLock();
-		} catch {}
+		} catch {
+			// cleanup
+		}
 	}
 }
+
+// socket stream
 
 async function processWebSocketStream(
 	url: string,
@@ -1521,11 +1802,16 @@ async function processWebSocketStream(
 	);
 	let keepConnection = true;
 	const useCachedContext =
-		options?.transport === "websocket-cached" || options?.transport === "auto";
+		options?.transport === "websocket-cached" ||
+		options?.transport === "auto";
 	const fullBody = body;
 	const requestBody =
-		useCachedContext && entry ? buildCachedWebSocketRequestBody(entry, fullBody) : fullBody;
-	const stats = cacheSessionId ? getOrCreateWebSocketDebugStats(cacheSessionId) : undefined;
+		useCachedContext && entry
+			? buildCachedWebSocketRequestBody(entry, fullBody)
+			: fullBody;
+	const stats = cacheSessionId
+		? getOrCreateWebSocketDebugStats(cacheSessionId)
+		: undefined;
 
 	if (stats) {
 		stats.requests++;
@@ -1566,7 +1852,9 @@ async function processWebSocketStream(
 				grammarToolInputProperties,
 				resolveServiceTier: resolveCodexServiceTier,
 				applyServiceTierPricing: (usage, serviceTier) =>
-					applyServiceTierPricing(usage, serviceTier, model),
+					applyServiceTierPricing(usage, serviceTier, model, {
+						fastIsPriority: false,
+					}),
 			},
 		);
 
@@ -1588,12 +1876,14 @@ async function processWebSocketStream(
 				},
 			).filter(
 				(item) =>
-					item.type !== "function_call_output" && item.type !== "custom_tool_call_output",
+					item.type !== "function_call_output" &&
+					item.type !== "custom_tool_call_output",
 			);
 			entry.continuation = {
 				lastRequestBody: fullBody,
-				lastResponseId: (output as AssistantMessage & { responseId?: string })
-					.responseId as string,
+				lastResponseId: (
+					output as AssistantMessage & { responseId?: string }
+				).responseId as string,
 				lastResponseItems: responseItems as ResponseInput,
 			};
 		}
@@ -1608,6 +1898,8 @@ async function processWebSocketStream(
 	}
 }
 
+// REQUESTS --------------------------------------------------------------------
+
 function buildRequestBody(
 	model: Model<"openai-codex-responses">,
 	context: TranscriptContext,
@@ -1619,31 +1911,45 @@ function buildRequestBody(
 	),
 ): CodexRequestBody {
 	const supportsStrictMode = model.compat?.supportsStrictMode ?? true;
-	const supportsOpenAIGrammarTools = model.compat?.supportsOpenAIGrammarTools ?? false;
-	const supportsAdditionalTools = model.compat?.supportsAdditionalTools ?? false;
+	const supportsOpenAIGrammarTools =
+		model.compat?.supportsOpenAIGrammarTools ?? false;
+	const supportsAdditionalTools =
+		model.compat?.supportsAdditionalTools ?? false;
 	const supportsToolSearch = model.compat?.supportsToolSearch ?? false;
 	const transcriptTools = resolveTranscriptTools(
 		context.messages,
 		supportsAdditionalTools || supportsToolSearch,
 	);
 
-	const messages = convertResponsesMessages(model, context, CODEX_TOOL_CALL_PROVIDERS, {
-		includeSystemPrompt: false,
-		grammarToolInputProperties,
-		supportsMidConvoSystemMessages: model.compat?.supportsMidConvoSystemMessages ?? false,
-		supportsAdditionalTools,
-		supportsToolSearch,
-		toolOptions: { strict: null, supportsStrictMode, supportsOpenAIGrammarTools },
-	});
+	const messages = convertResponsesMessages(
+		model,
+		context,
+		CODEX_TOOL_CALL_PROVIDERS,
+		{
+			includeSystemPrompt: false,
+			grammarToolInputProperties,
+			supportsMidConvoSystemMessages:
+				model.compat?.supportsMidConvoSystemMessages ?? false,
+			supportsAdditionalTools,
+			supportsToolSearch,
+			toolOptions: {
+				strict: null,
+				supportsStrictMode,
+				supportsOpenAIGrammarTools,
+			},
+		},
+	);
 
 	const initialSystemMessage = getInitialSystemMessage(context.messages);
-	const instructions = initialSystemMessage ? getSystemMessageText(initialSystemMessage) : "";
+	const instructions = initialSystemMessage
+		? getSystemMessageText(initialSystemMessage)
+		: "";
 
 	const body: CodexRequestBody = {
 		model: model.id,
 		store: false,
 		stream: true,
-		instructions: instructions || "You are a helpful assistant.",
+		instructions: instructions || DEFAULT_CODEX_INSTRUCTIONS,
 		input: messages as ResponseInput,
 		text: { verbosity: options?.textVerbosity || "low" },
 		include: ["reasoning.encrypted_content"],
@@ -1710,14 +2016,14 @@ async function* parseWebSocket(
 		resolve();
 	};
 
-	// Order intact
 	let decodeChain: Promise<void> = Promise.resolve();
 
 	const onMessage = (event: unknown): void => {
 		decodeChain = decodeChain.then(async () => {
 			let text: string | null = null;
 			try {
-				if (!event || typeof event !== "object" || !("data" in event)) return;
+				if (!event || typeof event !== "object" || !("data" in event))
+					return;
 				text = await decodeWebSocketData((event as { data: unknown }).data);
 				if (!text) return;
 				const parsed = JSON.parse(text) as Record<string, unknown>;
@@ -1753,7 +2059,6 @@ async function* parseWebSocket(
 	};
 
 	const onClose = (event: unknown): void => {
-		// Await decodes
 		void decodeChain.then(() => {
 			if (sawCompletion) {
 				done = true;
@@ -1769,7 +2074,7 @@ async function* parseWebSocket(
 	};
 
 	const onAbort = (): void => {
-		failed = new Error("Request was aborted");
+		failed = new Error(ABORTED_MESSAGE);
 		done = true;
 		wake();
 	};
@@ -1782,7 +2087,7 @@ async function* parseWebSocket(
 	try {
 		while (true) {
 			if (signal?.aborted) {
-				throw new Error("Request was aborted");
+				throw new Error(ABORTED_MESSAGE);
 			}
 			if (queue.length > 0) {
 				yield queue.shift() as Record<string, unknown>;
@@ -1822,3 +2127,5 @@ async function* parseWebSocket(
 		signal?.removeEventListener("abort", onAbort);
 	}
 }
+
+onSessionClose(closeOpenAICodexWebSocketSessions);
