@@ -65,6 +65,7 @@ test_env=(
 	"XDG_CACHE_HOME=$cache_dir"
 	"LANG=C"
 	"LC_ALL=C"
+	"GAMA_GLYPHS=unicode"
 	"TZ=UTC"
 	"GIT_CONFIG_NOSYSTEM=1"
 	"GIT_CONFIG_GLOBAL=/dev/null"
