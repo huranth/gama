@@ -1,3 +1,5 @@
+// STATUS LINE -----------------------------------------------------------------
+
 import type { ExtensionAPI } from "@huranth/gama-harness";
 
 export default function (gama: ExtensionAPI) {

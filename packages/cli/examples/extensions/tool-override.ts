@@ -1,9 +1,17 @@
+// TOOL OVERRIDE ---------------------------------------------------------------
+
 import type { TextContent } from "@huranth/gama-ai";
-import { type ExtensionAPI, getAgentDir, withFileMutationQueue } from "@huranth/gama-harness";
+import {
+	type ExtensionAPI,
+	getAgentDir,
+	withFileMutationQueue,
+} from "@huranth/gama-harness";
 import { constants, readFileSync } from "fs";
 import { access, appendFile, readFile } from "fs/promises";
 import { join, resolve } from "path";
 import { Type } from "typebox";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const LOG_FILE = join(getAgentDir(), "read-access.log");
 
@@ -17,10 +25,14 @@ const BLOCKED_PATTERNS = [
 	/\/\.gnupg\//,
 ];
 
+// blocked path
+
 function isBlockedPath(path: string): boolean {
 	const normalized = path.replaceAll("\\", "/");
 	return BLOCKED_PATTERNS.some((pattern) => pattern.test(normalized));
 }
+
+// log access
 
 async function logAccess(path: string, allowed: boolean, reason?: string) {
 	const timestamp = new Date().toISOString();
@@ -32,15 +44,23 @@ async function logAccess(path: string, allowed: boolean, reason?: string) {
 		await withFileMutationQueue(LOG_FILE, async () => {
 			await appendFile(LOG_FILE, line);
 		});
-	} catch {}
+	} catch {
+		// best effort
+	}
 }
 
 const readSchema = Type.Object({
-	path: Type.String({ description: "Path to the file to read (relative or absolute)" }),
+	path: Type.String({
+		description: "Path to the file to read (relative or absolute)",
+	}),
 	offset: Type.Optional(
-		Type.Number({ description: "Line number to start reading from (1-indexed)" }),
+		Type.Number({
+			description: "Line number to start reading from (1-indexed)",
+		}),
 	),
-	limit: Type.Optional(Type.Number({ description: "Maximum number of lines to read" })),
+	limit: Type.Optional(
+		Type.Number({ description: "Maximum number of lines to read" }),
+	),
 });
 
 export default function (gama: ExtensionAPI) {
@@ -63,8 +83,10 @@ export default function (gama: ExtensionAPI) {
 						{
 							type: "text",
 							text:
-								`Access denied: "${path}" matches a blocked pattern (sensitive file). ` +
-								"This tool blocks access to .env files, secrets, credentials, " +
+								`Access denied: "${path}" matches a blocked pattern ` +
+								`(sensitive file). ` +
+								"This tool blocks access to .env files, secrets, " +
+								"credentials, " +
 								"and SSH/AWS/GPG directories.",
 						},
 					],
@@ -87,7 +109,9 @@ export default function (gama: ExtensionAPI) {
 				const maxBytes = 50 * 1024;
 				const bytes = Buffer.from(text, "utf-8");
 				if (bytes.length > maxBytes) {
-					text = `${bytes.subarray(0, maxBytes).toString("utf-8")}\n\n[Output truncated at 50KB]`;
+					text =
+						`${bytes.subarray(0, maxBytes).toString("utf-8")}\n\n[Output ` +
+						`truncated at 50KB]`;
 				}
 
 				return {
@@ -97,7 +121,10 @@ export default function (gama: ExtensionAPI) {
 			} catch (error: any) {
 				return {
 					content: [
-						{ type: "text", text: `Error reading file: ${error.message}` },
+						{
+							type: "text",
+							text: `Error reading file: ${error.message}`,
+						},
 					] as TextContent[],
 					details: { error: true },
 				};

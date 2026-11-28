@@ -1,7 +1,12 @@
+// SANDBOX ---------------------------------------------------------------------
+
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { SandboxManager, type SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
+import {
+	SandboxManager,
+	type SandboxRuntimeConfig,
+} from "@anthropic-ai/sandbox-runtime";
 import type { ExtensionAPI } from "@huranth/gama-harness";
 import {
 	type BashOperations,
@@ -10,9 +15,13 @@ import {
 	getAgentDir,
 } from "@huranth/gama-harness";
 
+// TYPES -----------------------------------------------------------------------
+
 interface SandboxConfig extends SandboxRuntimeConfig {
 	enabled?: boolean;
 }
+
+// CONSTANTS -------------------------------------------------------------------
 
 const DEFAULT_CONFIG: SandboxConfig = {
 	enabled: true,
@@ -37,6 +46,8 @@ const DEFAULT_CONFIG: SandboxConfig = {
 		denyWrite: [".env", ".env.*", "*.pem", "*.key"],
 	},
 };
+
+// load config
 
 function loadConfig(cwd: string): SandboxConfig {
 	const projectConfigPath = join(cwd, CONFIG_DIR_NAME, "sandbox.json");
@@ -64,7 +75,12 @@ function loadConfig(cwd: string): SandboxConfig {
 	return deepMerge(deepMerge(DEFAULT_CONFIG, globalConfig), projectConfig);
 }
 
-function deepMerge(base: SandboxConfig, overrides: Partial<SandboxConfig>): SandboxConfig {
+// deep merge
+
+function deepMerge(
+	base: SandboxConfig,
+	overrides: Partial<SandboxConfig>,
+): SandboxConfig {
 	const result: SandboxConfig = { ...base };
 
 	if (overrides.enabled !== undefined) result.enabled = overrides.enabled;
@@ -88,11 +104,14 @@ function deepMerge(base: SandboxConfig, overrides: Partial<SandboxConfig>): Sand
 		extResult.ignoreViolations = extOverrides.ignoreViolations;
 	}
 	if (extOverrides.enableWeakerNestedSandbox !== undefined) {
-		extResult.enableWeakerNestedSandbox = extOverrides.enableWeakerNestedSandbox;
+		extResult.enableWeakerNestedSandbox =
+			extOverrides.enableWeakerNestedSandbox;
 	}
 
 	return result;
 }
+
+// bash ops
 
 function createSandboxedBashOps(): BashOperations {
 	return {
@@ -249,7 +268,8 @@ export default function (gama: ExtensionAPI) {
 		} catch (err) {
 			sandboxEnabled = false;
 			ctx.ui.notify(
-				`Sandbox initialization failed: ${err instanceof Error ? err.message : err}`,
+				`Sandbox initialization failed: ` +
+					`${err instanceof Error ? err.message : err}`,
 				"error",
 			);
 		}
@@ -259,7 +279,9 @@ export default function (gama: ExtensionAPI) {
 		if (sandboxInitialized) {
 			try {
 				await SandboxManager.reset();
-			} catch {}
+			} catch {
+				// best effort
+			}
 		}
 	});
 
@@ -276,13 +298,18 @@ export default function (gama: ExtensionAPI) {
 				"Sandbox Configuration:",
 				"",
 				"Network:",
-				`  Allowed: ${config.network?.allowedDomains?.join(", ") || "(none)"}`,
-				`  Denied: ${config.network?.deniedDomains?.join(", ") || "(none)"}`,
+				`  Allowed: ` +
+					`${config.network?.allowedDomains?.join(", ") || "(none)"}`,
+				`  Denied: ` +
+					`${config.network?.deniedDomains?.join(", ") || "(none)"}`,
 				"",
 				"Filesystem:",
-				`  Deny Read: ${config.filesystem?.denyRead?.join(", ") || "(none)"}`,
-				`  Allow Write: ${config.filesystem?.allowWrite?.join(", ") || "(none)"}`,
-				`  Deny Write: ${config.filesystem?.denyWrite?.join(", ") || "(none)"}`,
+				`  Deny Read: ` +
+					`${config.filesystem?.denyRead?.join(", ") || "(none)"}`,
+				`  Allow Write: ` +
+					`${config.filesystem?.allowWrite?.join(", ") || "(none)"}`,
+				`  Deny Write: ` +
+					`${config.filesystem?.denyWrite?.join(", ") || "(none)"}`,
 			];
 			ctx.ui.notify(lines.join("\n"), "info");
 		},

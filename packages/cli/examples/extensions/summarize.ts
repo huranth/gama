@@ -1,7 +1,14 @@
+// SUMMARIZE -------------------------------------------------------------------
+
 import { uuidv7 } from "@huranth/gama-ai";
-import type { ExtensionAPI, ExtensionCommandContext } from "@huranth/gama-harness";
+import type {
+	ExtensionAPI,
+	ExtensionCommandContext,
+} from "@huranth/gama-harness";
 import { DynamicBorder, getMarkdownTheme } from "@huranth/gama-harness";
 import { Container, Markdown, matchesKey, Text } from "@huranth/gama-tui";
+
+// TYPES -----------------------------------------------------------------------
 
 type ContentBlock = {
 	type?: string;
@@ -10,6 +17,8 @@ type ContentBlock = {
 	arguments?: Record<string, unknown>;
 };
 
+// session entry
+
 type SessionEntry = {
 	type: string;
 	message?: {
@@ -17,6 +26,8 @@ type SessionEntry = {
 		content?: unknown;
 	};
 };
+
+// CONSTANTS -------------------------------------------------------------------
 
 const extractTextParts = (content: unknown): string[] => {
 	if (typeof content === "string") {
@@ -59,7 +70,9 @@ const extractToolCallLines = (content: unknown): string[] => {
 		}
 
 		const args = block.arguments ?? {};
-		toolCalls.push(`Tool ${block.name} was called with args ${JSON.stringify(args)}`);
+		toolCalls.push(
+			`Tool ${block.name} was called with args ${JSON.stringify(args)}`,
+		);
 	}
 
 	return toolCalls;
@@ -114,6 +127,8 @@ const buildSummaryPrompt = (conversationText: string): string =>
 		"</conversation>",
 	].join("\n");
 
+// summary ui
+
 const showSummaryUi = async (summary: string, ctx: ExtensionCommandContext) => {
 	if (ctx.mode !== "tui") {
 		return;
@@ -125,9 +140,13 @@ const showSummaryUi = async (summary: string, ctx: ExtensionCommandContext) => {
 		const mdTheme = getMarkdownTheme();
 
 		container.addChild(border);
-		container.addChild(new Text(theme.fg("accent", theme.bold("Conversation Summary")), 1, 0));
+		container.addChild(
+			new Text(theme.fg("accent", theme.bold("Conversation Summary")), 1, 0),
+		);
 		container.addChild(new Markdown(summary, 1, 1, mdTheme));
-		container.addChild(new Text(theme.fg("dim", "Press Enter or Esc to close"), 1, 0));
+		container.addChild(
+			new Text(theme.fg("dim", "Press Enter or Esc to close"), 1, 0),
+		);
 		container.addChild(border);
 
 		return {
@@ -168,7 +187,8 @@ export default function (gama: ExtensionAPI) {
 			if (!ctx.modelRegistry.hasConfiguredAuth(model)) {
 				if (ctx.hasUI)
 					ctx.ui.notify(
-						`No authentication configured for ${model.provider}/${model.id}`,
+						`No authentication configured for ` +
+							`${model.provider}/${model.id}`,
 						"warning",
 					);
 				return;
@@ -177,7 +197,12 @@ export default function (gama: ExtensionAPI) {
 			const summaryMessages = [
 				{
 					role: "user" as const,
-					content: [{ type: "text" as const, text: buildSummaryPrompt(conversationText) }],
+					content: [
+						{
+							type: "text" as const,
+							text: buildSummaryPrompt(conversationText),
+						},
+					],
 					timestamp: Date.now(),
 				},
 			];
@@ -193,7 +218,9 @@ export default function (gama: ExtensionAPI) {
 			);
 
 			const summary = response.content
-				.filter((c): c is { type: "text"; text: string } => c.type === "text")
+				.filter(
+					(c): c is { type: "text"; text: string } => c.type === "text",
+				)
 				.map((c) => c.text)
 				.join("\n");
 

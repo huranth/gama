@@ -1,3 +1,5 @@
+// SEND USER -------------------------------------------------------------------
+
 import type { ExtensionAPI } from "@huranth/gama-harness";
 
 export default function (gama: ExtensionAPI) {
@@ -10,7 +12,10 @@ export default function (gama: ExtensionAPI) {
 			}
 
 			if (!ctx.isIdle()) {
-				ctx.ui.notify("Agent is busy. Use /steer or /followup instead.", "warning");
+				ctx.ui.notify(
+					"Agent is busy. Use /steer or /followup instead.",
+					"warning",
+				);
 				return;
 			}
 

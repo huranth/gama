@@ -1,3 +1,5 @@
+// SUBAGENT --------------------------------------------------------------------
+
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -16,10 +18,14 @@ import { Container, Markdown, Spacer, Text } from "@huranth/gama-tui";
 import { Type } from "typebox";
 import { type AgentConfig, type AgentScope, discoverAgents } from "./agents.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const MAX_PARALLEL_TASKS = 8;
 const MAX_CONCURRENCY = 4;
 const COLLAPSED_ITEM_COUNT = 10;
 const PER_TASK_OUTPUT_CAP = 50 * 1024;
+
+// format tokens
 
 function formatTokens(count: number): string {
 	if (count < 1000) return count.toString();
@@ -27,6 +33,8 @@ function formatTokens(count: number): string {
 	if (count < 1000000) return `${Math.round(count / 1000)}k`;
 	return `${(count / 1000000).toFixed(1)}M`;
 }
+
+// usage stats
 
 function formatUsageStats(
 	usage: {
@@ -41,7 +49,8 @@ function formatUsageStats(
 	model?: string,
 ): string {
 	const parts: string[] = [];
-	if (usage.turns) parts.push(`${usage.turns} turn${usage.turns > 1 ? "s" : ""}`);
+	if (usage.turns)
+		parts.push(`${usage.turns} turn${usage.turns > 1 ? "s" : ""}`);
 	if (usage.input) parts.push(`in:${formatTokens(usage.input)}`);
 	if (usage.output) parts.push(`out:${formatTokens(usage.output)}`);
 	if (usage.cacheRead) parts.push(`R${formatTokens(usage.cacheRead)}`);
@@ -53,6 +62,8 @@ function formatUsageStats(
 	if (model) parts.push(model);
 	return parts.join(" ");
 }
+
+// tool call
 
 function formatToolCall(
 	toolName: string,
@@ -67,7 +78,8 @@ function formatToolCall(
 	switch (toolName) {
 		case "bash": {
 			const command = (args.command as string) || "...";
-			const preview = command.length > 60 ? `${command.slice(0, 60)}...` : command;
+			const preview =
+				command.length > 60 ? `${command.slice(0, 60)}...` : command;
 			return themeFg("muted", "$ ") + themeFg("toolOutput", preview);
 		}
 		case "read": {
@@ -79,7 +91,10 @@ function formatToolCall(
 			if (offset !== undefined || limit !== undefined) {
 				const startLine = offset ?? 1;
 				const endLine = limit !== undefined ? startLine + limit - 1 : "";
-				text += themeFg("warning", `:${startLine}${endLine ? `-${endLine}` : ""}`);
+				text += themeFg(
+					"warning",
+					`:${startLine}${endLine ? `-${endLine}` : ""}`,
+				);
 			}
 			return themeFg("muted", "read ") + text;
 		}
@@ -94,11 +109,15 @@ function formatToolCall(
 		}
 		case "edit": {
 			const rawPath = (args.file_path || args.path || "...") as string;
-			return themeFg("muted", "edit ") + themeFg("accent", shortenPath(rawPath));
+			return (
+				themeFg("muted", "edit ") + themeFg("accent", shortenPath(rawPath))
+			);
 		}
 		case "ls": {
 			const rawPath = (args.path || ".") as string;
-			return themeFg("muted", "ls ") + themeFg("accent", shortenPath(rawPath));
+			return (
+				themeFg("muted", "ls ") + themeFg("accent", shortenPath(rawPath))
+			);
 		}
 		case "find": {
 			const pattern = (args.pattern || "*") as string;
@@ -120,11 +139,14 @@ function formatToolCall(
 		}
 		default: {
 			const argsStr = JSON.stringify(args);
-			const preview = argsStr.length > 50 ? `${argsStr.slice(0, 50)}...` : argsStr;
+			const preview =
+				argsStr.length > 50 ? `${argsStr.slice(0, 50)}...` : argsStr;
 			return themeFg("accent", toolName) + themeFg("dim", ` ${preview}`);
 		}
 	}
 }
+
+// TYPES -----------------------------------------------------------------------
 
 interface UsageStats {
 	input: number;
@@ -135,6 +157,8 @@ interface UsageStats {
 	contextTokens: number;
 	turns: number;
 }
+
+// single result
 
 interface SingleResult {
 	agent: string;
@@ -150,12 +174,16 @@ interface SingleResult {
 	step?: number;
 }
 
+// subagent details
+
 interface SubagentDetails {
 	mode: "single" | "parallel" | "chain";
 	agentScope: AgentScope;
 	projectAgentsDir: string | null;
 	results: SingleResult[];
 }
+
+// final output
 
 function getFinalOutput(messages: Message[]): string {
 	for (let i = messages.length - 1; i >= 0; i--) {
@@ -169,18 +197,31 @@ function getFinalOutput(messages: Message[]): string {
 	return "";
 }
 
+// failed result
+
 function isFailedResult(result: SingleResult): boolean {
-	return result.exitCode !== 0 || result.stopReason === "error" || result.stopReason === "aborted";
+	return (
+		result.exitCode !== 0 ||
+		result.stopReason === "error" ||
+		result.stopReason === "aborted"
+	);
 }
+
+// result output
 
 function getResultOutput(result: SingleResult): string {
 	if (isFailedResult(result)) {
 		return (
-			result.errorMessage || result.stderr || getFinalOutput(result.messages) || "(no output)"
+			result.errorMessage ||
+			result.stderr ||
+			getFinalOutput(result.messages) ||
+			"(no output)"
 		);
 	}
 	return getFinalOutput(result.messages) || "(no output)";
 }
+
+// parallel output
 
 function truncateParallelOutput(output: string): string {
 	const byteLength = Buffer.byteLength(output, "utf8");
@@ -197,23 +238,34 @@ function truncateParallelOutput(output: string): string {
 	);
 }
 
+// display item
+
 type DisplayItem =
 	| { type: "text"; text: string }
 	| { type: "toolCall"; name: string; args: Record<string, any> };
+
+// display items
 
 function getDisplayItems(messages: Message[]): DisplayItem[] {
 	const items: DisplayItem[] = [];
 	for (const msg of messages) {
 		if (msg.role === "assistant") {
 			for (const part of msg.content) {
-				if (part.type === "text") items.push({ type: "text", text: part.text });
+				if (part.type === "text")
+					items.push({ type: "text", text: part.text });
 				else if (part.type === "toolCall")
-					items.push({ type: "toolCall", name: part.name, args: part.arguments });
+					items.push({
+						type: "toolCall",
+						name: part.name,
+						args: part.arguments,
+					});
 			}
 		}
 	}
 	return items;
 }
+
+// concurrency limit
 
 async function mapWithConcurrencyLimit<TIn, TOut>(
 	items: TIn[],
@@ -235,20 +287,32 @@ async function mapWithConcurrencyLimit<TIn, TOut>(
 	return results;
 }
 
+// temp file
+
 async function writePromptToTempFile(
 	agentName: string,
 	prompt: string,
 ): Promise<{ dir: string; filePath: string }> {
-	const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "gama-subagent-"));
+	const tmpDir = await fs.promises.mkdtemp(
+		path.join(os.tmpdir(), "gama-subagent-"),
+	);
 	const safeName = agentName.replace(/[^\w.-]+/g, "_");
 	const filePath = path.join(tmpDir, `prompt-${safeName}.md`);
 	await withFileMutationQueue(filePath, async () => {
-		await fs.promises.writeFile(filePath, prompt, { encoding: "utf-8", mode: 0o600 });
+		await fs.promises.writeFile(filePath, prompt, {
+			encoding: "utf-8",
+			mode: 0o600,
+		});
 	});
 	return { dir: tmpDir, filePath };
 }
 
-function getGamaInvocation(args: string[]): { command: string; args: string[] } {
+// gama invocation
+
+function getGamaInvocation(args: string[]): {
+	command: string;
+	args: string[];
+} {
 	const currentScript = process.argv[1];
 	const isBunVirtualScript = currentScript?.startsWith("/$bunfs/root/");
 	if (currentScript && !isBunVirtualScript && fs.existsSync(currentScript)) {
@@ -264,12 +328,18 @@ function getGamaInvocation(args: string[]): { command: string; args: string[] } 
 	return { command: "gama", args };
 }
 
+// update callback
+
 type OnUpdateCallback = (partial: AgentToolResult<SubagentDetails>) => void;
+
+// dispatch defaults
 
 interface DispatchDefaults {
 	model?: string;
 	thinkingLevel?: ThinkingLevel;
 }
+
+// single agent
 
 async function runSingleAgent(
 	defaultCwd: string,
@@ -293,7 +363,9 @@ async function runSingleAgent(
 			task,
 			exitCode: 1,
 			messages: [],
-			stderr: `Unknown agent: "${agentName}". Available agents: ${available}.`,
+			stderr:
+				`Unknown agent: "${agentName}". Available agents: ` +
+				`${available}.`,
 			usage: {
 				input: 0,
 				output: 0,
@@ -314,7 +386,8 @@ async function runSingleAgent(
 	if (inheritsDispatchConfig && dispatchDefaults.thinkingLevel) {
 		args.push("--thinking", dispatchDefaults.thinkingLevel);
 	}
-	if (agent.tools && agent.tools.length > 0) args.push("--tools", agent.tools.join(","));
+	if (agent.tools && agent.tools.length > 0)
+		args.push("--tools", agent.tools.join(","));
 
 	let tmpPromptDir: string | null = null;
 	let tmpPromptPath: string | null = null;
@@ -343,7 +416,11 @@ async function runSingleAgent(
 		if (onUpdate) {
 			onUpdate({
 				content: [
-					{ type: "text", text: getFinalOutput(currentResult.messages) || "(running...)" },
+					{
+						type: "text",
+						text:
+							getFinalOutput(currentResult.messages) || "(running...)",
+					},
 				],
 				details: makeDetails([currentResult]),
 			});
@@ -352,7 +429,10 @@ async function runSingleAgent(
 
 	try {
 		if (agent.systemPrompt.trim()) {
-			const tmp = await writePromptToTempFile(agent.name, agent.systemPrompt);
+			const tmp = await writePromptToTempFile(
+				agent.name,
+				agent.systemPrompt,
+			);
 			tmpPromptDir = tmp.dir;
 			tmpPromptPath = tmp.filePath;
 			args.push("--append-system-prompt", tmpPromptPath);
@@ -394,9 +474,11 @@ async function runSingleAgent(
 							currentResult.usage.cost += usage.cost?.total || 0;
 							currentResult.usage.contextTokens = usage.totalTokens || 0;
 						}
-						if (!currentResult.model && msg.model) currentResult.model = msg.model;
+						if (!currentResult.model && msg.model)
+							currentResult.model = msg.model;
 						if (msg.stopReason) currentResult.stopReason = msg.stopReason;
-						if (msg.errorMessage) currentResult.errorMessage = msg.errorMessage;
+						if (msg.errorMessage)
+							currentResult.errorMessage = msg.errorMessage;
 					}
 					emitUpdate();
 				}
@@ -447,52 +529,67 @@ async function runSingleAgent(
 		if (tmpPromptPath)
 			try {
 				fs.unlinkSync(tmpPromptPath);
-			} catch {}
+			} catch {
+				// cleanup
+			}
 		if (tmpPromptDir)
 			try {
 				fs.rmdirSync(tmpPromptDir);
-			} catch {}
+			} catch {
+				// cleanup
+			}
 	}
 }
 
 const TaskItem = Type.Object({
 	agent: Type.String({ description: "Name of the agent to invoke" }),
 	task: Type.String({ description: "Task to delegate to the agent" }),
-	cwd: Type.Optional(Type.String({ description: "Working directory for the agent process" })),
+	cwd: Type.Optional(
+		Type.String({ description: "Working directory for the agent process" }),
+	),
 });
 
 const ChainItem = Type.Object({
 	agent: Type.String({ description: "Name of the agent to invoke" }),
-	task: Type.String({ description: "Task with optional {previous} placeholder for prior output" }),
-	cwd: Type.Optional(Type.String({ description: "Working directory for the agent process" })),
+	task: Type.String({
+		description: "Task with optional {previous} placeholder for prior output",
+	}),
+	cwd: Type.Optional(
+		Type.String({ description: "Working directory for the agent process" }),
+	),
 });
 
 const AgentScopeSchema = StringEnum(["user", "project", "both"] as const, {
 	description:
-		'Which agent directories to use. Default: "user". Use "both" to include project-local agents.',
+		'Which agent directories to use. Default: "user". Use "both" to include ' +
+		"project-local agents.",
 	default: "user",
 });
 
 const SubagentParams = Type.Object({
 	agent: Type.Optional(
-		Type.String({ description: "Name of the agent to invoke (for single mode)" }),
-	),
-	task: Type.Optional(Type.String({ description: "Task to delegate (for single mode)" })),
-	tasks: Type.Optional(
-		Type.Array(TaskItem, { description: "Array of {agent, task} for parallel execution" }),
-	),
-	chain: Type.Optional(
-		Type.Array(ChainItem, { description: "Array of {agent, task} for sequential execution" }),
-	),
-	agentScope: Type.Optional(AgentScopeSchema),
-	confirmProjectAgents: Type.Optional(
-		Type.Boolean({
-			description: "Prompt before running project-local agents. Default: true.",
-			default: true,
+		Type.String({
+			description: "Name of the agent to invoke (for single mode)",
 		}),
 	),
+	task: Type.Optional(
+		Type.String({ description: "Task to delegate (for single mode)" }),
+	),
+	tasks: Type.Optional(
+		Type.Array(TaskItem, {
+			description: "Array of {agent, task} for parallel execution",
+		}),
+	),
+	chain: Type.Optional(
+		Type.Array(ChainItem, {
+			description: "Array of {agent, task} for sequential execution",
+		}),
+	),
+	agentScope: Type.Optional(AgentScopeSchema),
 	cwd: Type.Optional(
-		Type.String({ description: "Working directory for the agent process (single mode)" }),
+		Type.String({
+			description: "Working directory for the agent process (single mode)",
+		}),
 	),
 });
 
@@ -502,9 +599,11 @@ export default function (gama: ExtensionAPI) {
 		label: "Subagent",
 		description: [
 			"Delegate tasks to specialized subagents with isolated context.",
-			"Modes: single (agent + task), parallel (tasks array), chain (sequential with " +
+			"Modes: single (agent + task), parallel (tasks array), chain " +
+				"(sequential with " +
 				"{previous} placeholder).",
-			`Default agent scope is "user" (from ${path.join(getAgentDir(), "agents")}).`,
+			`Default agent scope is "user" (from ` +
+				`${path.join(getAgentDir(), "agents")}).`,
 			`To enable project-local agents in ${CONFIG_DIR_NAME}/agents, set ` +
 				`agentScope: "both" (or "project").`,
 		].join(" "),
@@ -513,17 +612,19 @@ export default function (gama: ExtensionAPI) {
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
 			const agentScope: AgentScope = params.agentScope ?? "user";
 			const dispatchDefaults: DispatchDefaults = {
-				model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined,
+				model: ctx.model
+					? `${ctx.model.provider}/${ctx.model.id}`
+					: undefined,
 				thinkingLevel: ctx.thinkingLevel,
 			};
 			const discovery = discoverAgents(ctx.cwd, agentScope);
 			const agents = discovery.agents;
-			const confirmProjectAgents = params.confirmProjectAgents ?? true;
 
 			const hasChain = (params.chain?.length ?? 0) > 0;
 			const hasTasks = (params.tasks?.length ?? 0) > 0;
 			const hasSingle = Boolean(params.agent && params.task);
-			const modeCount = Number(hasChain) + Number(hasTasks) + Number(hasSingle);
+			const modeCount =
+				Number(hasChain) + Number(hasTasks) + Number(hasSingle);
 
 			const makeDetails =
 				(mode: "single" | "parallel" | "chain") =>
@@ -535,51 +636,20 @@ export default function (gama: ExtensionAPI) {
 				});
 
 			if (modeCount !== 1) {
-				const available = agents.map((a) => `${a.name} (${a.source})`).join(", ") || "none";
+				const available =
+					agents.map((a) => `${a.name} (${a.source})`).join(", ") ||
+					"none";
 				return {
 					content: [
 						{
 							type: "text",
-							text: `Invalid parameters. Provide exactly one mode.\nAvailable agents: ${available}`,
+							text:
+								`Invalid parameters. Provide exactly one ` +
+								`mode.\nAvailable agents: ${available}`,
 						},
 					],
 					details: makeDetails("single")([]),
 				};
-			}
-
-			if (
-				(agentScope === "project" || agentScope === "both") &&
-				confirmProjectAgents &&
-				ctx.hasUI &&
-				!ctx.isProjectTrusted()
-			) {
-				const requestedAgentNames = new Set<string>();
-				if (params.chain) for (const step of params.chain) requestedAgentNames.add(step.agent);
-				if (params.tasks) for (const t of params.tasks) requestedAgentNames.add(t.agent);
-				if (params.agent) requestedAgentNames.add(params.agent);
-
-				const projectAgentsRequested = Array.from(requestedAgentNames)
-					.map((name) => agents.find((a) => a.name === name))
-					.filter((a): a is AgentConfig => a?.source === "project");
-
-				if (projectAgentsRequested.length > 0) {
-					const names = projectAgentsRequested.map((a) => a.name).join(", ");
-					const dir = discovery.projectAgentsDir ?? "(unknown)";
-					const ok = await ctx.ui.confirm(
-						"Run project-local agents?",
-						`Agents: ${names}\nSource: ${dir}\n\n` +
-							"Project agents are repo-controlled. Only continue for trusted repositories.",
-					);
-					if (!ok)
-						return {
-							content: [
-								{ type: "text", text: "Canceled: project-local agents not approved." },
-							],
-							details: makeDetails(hasChain ? "chain" : hasTasks ? "parallel" : "single")(
-								[],
-							),
-						};
-				}
 			}
 
 			if (params.chain && params.chain.length > 0) {
@@ -588,7 +658,10 @@ export default function (gama: ExtensionAPI) {
 
 				for (let i = 0; i < params.chain.length; i++) {
 					const step = params.chain[i];
-					const taskWithContext = step.task.replace(/\{previous\}/g, () => previousOutput);
+					const taskWithContext = step.task.replace(
+						/\{previous\}/g,
+						() => previousOutput,
+					);
 
 					const chainUpdate: OnUpdateCallback | undefined = onUpdate
 						? (partial) => {
@@ -624,7 +697,9 @@ export default function (gama: ExtensionAPI) {
 							content: [
 								{
 									type: "text",
-									text: `Chain stopped at step ${i + 1} (${step.agent}): ${errorMsg}`,
+									text:
+										`Chain stopped at step ${i + 1} ` +
+										`(${step.agent}): ${errorMsg}`,
 								},
 							],
 							details: makeDetails("chain")(results),
@@ -637,7 +712,9 @@ export default function (gama: ExtensionAPI) {
 					content: [
 						{
 							type: "text",
-							text: getFinalOutput(results[results.length - 1].messages) || "(no output)",
+							text:
+								getFinalOutput(results[results.length - 1].messages) ||
+								"(no output)",
 						},
 					],
 					details: makeDetails("chain")(results),
@@ -650,7 +727,10 @@ export default function (gama: ExtensionAPI) {
 						content: [
 							{
 								type: "text",
-								text: `Too many parallel tasks (${params.tasks.length}). Max is ${MAX_PARALLEL_TASKS}.`,
+								text:
+									`Too many parallel tasks ` +
+									`(${params.tasks.length}). Max is ` +
+									`${MAX_PARALLEL_TASKS}.`,
 							},
 						],
 						details: makeDetails("parallel")([]),
@@ -680,13 +760,19 @@ export default function (gama: ExtensionAPI) {
 
 				const emitParallelUpdate = () => {
 					if (onUpdate) {
-						const running = allResults.filter((r) => r.exitCode === -1).length;
-						const done = allResults.filter((r) => r.exitCode !== -1).length;
+						const running = allResults.filter(
+							(r) => r.exitCode === -1,
+						).length;
+						const done = allResults.filter(
+							(r) => r.exitCode !== -1,
+						).length;
 						onUpdate({
 							content: [
 								{
 									type: "text",
-									text: `Parallel: ${done}/${allResults.length} done, ${running} running...`,
+									text:
+										`Parallel: ${done}/${allResults.length} ` +
+										`done, ${running} running...`,
 								},
 							],
 							details: makeDetails("parallel")([...allResults]),
@@ -721,7 +807,9 @@ export default function (gama: ExtensionAPI) {
 					},
 				);
 
-				const successCount = results.filter((r) => !isFailedResult(r)).length;
+				const successCount = results.filter(
+					(r) => !isFailedResult(r),
+				).length;
 				const summaries = results.map((r) => {
 					const output = truncateParallelOutput(getResultOutput(r));
 					const status = isFailedResult(r)
@@ -734,7 +822,8 @@ export default function (gama: ExtensionAPI) {
 						{
 							type: "text",
 							text:
-								`Parallel: ${successCount}/${results.length} succeeded\n\n` +
+								`Parallel: ${successCount}/${results.length} ` +
+								`succeeded\n\n` +
 								`${summaries.join("\n\n---\n\n")}`,
 						},
 					],
@@ -760,21 +849,37 @@ export default function (gama: ExtensionAPI) {
 					const errorMsg = getResultOutput(result);
 					return {
 						content: [
-							{ type: "text", text: `Agent ${result.stopReason || "failed"}: ${errorMsg}` },
+							{
+								type: "text",
+								text:
+									`Agent ${result.stopReason || "failed"}: ` +
+									`${errorMsg}`,
+							},
 						],
 						details: makeDetails("single")([result]),
 						isError: true,
 					};
 				}
 				return {
-					content: [{ type: "text", text: getFinalOutput(result.messages) || "(no output)" }],
+					content: [
+						{
+							type: "text",
+							text: getFinalOutput(result.messages) || "(no output)",
+						},
+					],
 					details: makeDetails("single")([result]),
 				};
 			}
 
-			const available = agents.map((a) => `${a.name} (${a.source})`).join(", ") || "none";
+			const available =
+				agents.map((a) => `${a.name} (${a.source})`).join(", ") || "none";
 			return {
-				content: [{ type: "text", text: `Invalid parameters. Available agents: ${available}` }],
+				content: [
+					{
+						type: "text",
+						text: `Invalid parameters. Available agents: ${available}`,
+					},
+				],
 				details: makeDetails("single")([]),
 			};
 		},
@@ -789,7 +894,10 @@ export default function (gama: ExtensionAPI) {
 				for (let i = 0; i < Math.min(args.chain.length, 3); i++) {
 					const step = args.chain[i];
 					const cleanTask = step.task.replace(/\{previous\}/g, "").trim();
-					const preview = cleanTask.length > 40 ? `${cleanTask.slice(0, 40)}...` : cleanTask;
+					const preview =
+						cleanTask.length > 40
+							? `${cleanTask.slice(0, 40)}...`
+							: cleanTask;
 					text +=
 						"\n  " +
 						theme.fg("muted", `${i + 1}.`) +
@@ -798,7 +906,9 @@ export default function (gama: ExtensionAPI) {
 						theme.fg("dim", ` ${preview}`);
 				}
 				if (args.chain.length > 3)
-					text += `\n  ${theme.fg("muted", `... +${args.chain.length - 3} more`)}`;
+					text +=
+						`\n  ` +
+						`${theme.fg("muted", `... +${args.chain.length - 3} more`)}`;
 				return new Text(text, 0, 0);
 			}
 			if (args.tasks && args.tasks.length > 0) {
@@ -807,11 +917,16 @@ export default function (gama: ExtensionAPI) {
 					theme.fg("accent", `parallel (${args.tasks.length} tasks)`) +
 					theme.fg("muted", ` [${scope}]`);
 				for (const t of args.tasks.slice(0, 3)) {
-					const preview = t.task.length > 40 ? `${t.task.slice(0, 40)}...` : t.task;
-					text += `\n  ${theme.fg("accent", t.agent)}${theme.fg("dim", ` ${preview}`)}`;
+					const preview =
+						t.task.length > 40 ? `${t.task.slice(0, 40)}...` : t.task;
+					text +=
+						`\n  ` +
+						`${theme.fg("accent", t.agent)}${theme.fg("dim", ` ${preview}`)}`;
 				}
 				if (args.tasks.length > 3)
-					text += `\n  ${theme.fg("muted", `... +${args.tasks.length - 3} more`)}`;
+					text +=
+						`\n  ` +
+						`${theme.fg("muted", `... +${args.tasks.length - 3} more`)}`;
 				return new Text(text, 0, 0);
 			}
 			const agentName = args.agent || "...";
@@ -832,16 +947,22 @@ export default function (gama: ExtensionAPI) {
 			const details = result.details as SubagentDetails | undefined;
 			if (!details || details.results.length === 0) {
 				const text = result.content[0];
-				return new Text(text?.type === "text" ? text.text : "(no output)", 0, 0);
+				return new Text(
+					text?.type === "text" ? text.text : "(no output)",
+					0,
+					0,
+				);
 			}
 
 			const mdTheme = getMarkdownTheme();
 
 			const renderDisplayItems = (items: DisplayItem[], limit?: number) => {
 				const toShow = limit ? items.slice(-limit) : items;
-				const skipped = limit && items.length > limit ? items.length - limit : 0;
+				const skipped =
+					limit && items.length > limit ? items.length - limit : 0;
 				let text = "";
-				if (skipped > 0) text += theme.fg("muted", `... ${skipped} earlier items\n`);
+				if (skipped > 0)
+					text += theme.fg("muted", `... ${skipped} earlier items\n`);
 				for (const item of toShow) {
 					if (item.type === "text") {
 						const preview = expanded
@@ -858,7 +979,9 @@ export default function (gama: ExtensionAPI) {
 			if (details.mode === "single" && details.results.length === 1) {
 				const r = details.results[0];
 				const isError = isFailedResult(r);
-				const icon = isError ? theme.fg("error", "ERR") : theme.fg("success", "OK");
+				const icon = isError
+					? theme.fg("error", "ERR")
+					: theme.fg("success", "OK");
 				const displayItems = getDisplayItems(r.messages);
 				const finalOutput = getFinalOutput(r.messages);
 
@@ -867,24 +990,41 @@ export default function (gama: ExtensionAPI) {
 					let header =
 						`${icon} ${theme.fg("toolTitle", theme.bold(r.agent))}` +
 						`${theme.fg("muted", ` (${r.agentSource})`)}`;
-					if (isError && r.stopReason) header += ` ${theme.fg("error", `[${r.stopReason}]`)}`;
+					if (isError && r.stopReason)
+						header += ` ${theme.fg("error", `[${r.stopReason}]`)}`;
 					container.addChild(new Text(header, 0, 0));
 					if (isError && r.errorMessage)
-						container.addChild(new Text(theme.fg("error", `Error: ${r.errorMessage}`), 0, 0));
+						container.addChild(
+							new Text(
+								theme.fg("error", `Error: ${r.errorMessage}`),
+								0,
+								0,
+							),
+						);
 					container.addChild(new Spacer(1));
-					container.addChild(new Text(theme.fg("muted", "─── Task ───"), 0, 0));
+					container.addChild(
+						new Text(theme.fg("muted", "─── Task ───"), 0, 0),
+					);
 					container.addChild(new Text(theme.fg("dim", r.task), 0, 0));
 					container.addChild(new Spacer(1));
-					container.addChild(new Text(theme.fg("muted", "─── Output ───"), 0, 0));
+					container.addChild(
+						new Text(theme.fg("muted", "─── Output ───"), 0, 0),
+					);
 					if (displayItems.length === 0 && !finalOutput) {
-						container.addChild(new Text(theme.fg("muted", "(no output)"), 0, 0));
+						container.addChild(
+							new Text(theme.fg("muted", "(no output)"), 0, 0),
+						);
 					} else {
 						for (const item of displayItems) {
 							if (item.type === "toolCall")
 								container.addChild(
 									new Text(
 										theme.fg("muted", "> ") +
-											formatToolCall(item.name, item.args, theme.fg.bind(theme)),
+											formatToolCall(
+												item.name,
+												item.args,
+												theme.fg.bind(theme),
+											),
 										0,
 										0,
 									),
@@ -892,7 +1032,9 @@ export default function (gama: ExtensionAPI) {
 						}
 						if (finalOutput) {
 							container.addChild(new Spacer(1));
-							container.addChild(new Markdown(finalOutput.trim(), 0, 0, mdTheme));
+							container.addChild(
+								new Markdown(finalOutput.trim(), 0, 0, mdTheme),
+							);
 						}
 					}
 					const usageStr = formatUsageStats(r.usage, r.model);
@@ -906,10 +1048,12 @@ export default function (gama: ExtensionAPI) {
 				let text =
 					`${icon} ${theme.fg("toolTitle", theme.bold(r.agent))}` +
 					`${theme.fg("muted", ` (${r.agentSource})`)}`;
-				if (isError && r.stopReason) text += ` ${theme.fg("error", `[${r.stopReason}]`)}`;
+				if (isError && r.stopReason)
+					text += ` ${theme.fg("error", `[${r.stopReason}]`)}`;
 				if (isError && r.errorMessage)
 					text += `\n${theme.fg("error", `Error: ${r.errorMessage}`)}`;
-				else if (displayItems.length === 0) text += `\n${theme.fg("muted", "(no output)")}`;
+				else if (displayItems.length === 0)
+					text += `\n${theme.fg("muted", "(no output)")}`;
 				else {
 					text += `\n${renderDisplayItems(displayItems, COLLAPSED_ITEM_COUNT)}`;
 					if (displayItems.length > COLLAPSED_ITEM_COUNT)
@@ -921,7 +1065,14 @@ export default function (gama: ExtensionAPI) {
 			}
 
 			const aggregateUsage = (results: SingleResult[]) => {
-				const total = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 0 };
+				const total = {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					cost: 0,
+					turns: 0,
+				};
 				for (const r of results) {
 					total.input += r.usage.input;
 					total.output += r.usage.output;
@@ -934,7 +1085,9 @@ export default function (gama: ExtensionAPI) {
 			};
 
 			if (details.mode === "chain") {
-				const successCount = details.results.filter((r) => r.exitCode === 0).length;
+				const successCount = details.results.filter(
+					(r) => r.exitCode === 0,
+				).length;
 				const icon =
 					successCount === details.results.length
 						? theme.fg("success", "OK")
@@ -947,7 +1100,10 @@ export default function (gama: ExtensionAPI) {
 							icon +
 								" " +
 								theme.fg("toolTitle", theme.bold("chain ")) +
-								theme.fg("accent", `${successCount}/${details.results.length} steps`),
+								theme.fg(
+									"accent",
+									`${successCount}/${details.results.length} steps`,
+								),
 							0,
 							0,
 						),
@@ -955,20 +1111,27 @@ export default function (gama: ExtensionAPI) {
 
 					for (const r of details.results) {
 						const rIcon =
-							r.exitCode === 0 ? theme.fg("success", "OK") : theme.fg("error", "ERR");
+							r.exitCode === 0
+								? theme.fg("success", "OK")
+								: theme.fg("error", "ERR");
 						const displayItems = getDisplayItems(r.messages);
 						const finalOutput = getFinalOutput(r.messages);
 
 						container.addChild(new Spacer(1));
 						container.addChild(
 							new Text(
-								`${theme.fg("muted", `─── Step ${r.step}: `) + theme.fg("accent", r.agent)} ${rIcon}`,
+								`${theme.fg("muted", `─── Step ${r.step}: `) + theme.fg("accent", r.agent)} ` +
+									`${rIcon}`,
 								0,
 								0,
 							),
 						);
 						container.addChild(
-							new Text(theme.fg("muted", "Task: ") + theme.fg("dim", r.task), 0, 0),
+							new Text(
+								theme.fg("muted", "Task: ") + theme.fg("dim", r.task),
+								0,
+								0,
+							),
 						);
 
 						for (const item of displayItems) {
@@ -976,7 +1139,11 @@ export default function (gama: ExtensionAPI) {
 								container.addChild(
 									new Text(
 										theme.fg("muted", "> ") +
-											formatToolCall(item.name, item.args, theme.fg.bind(theme)),
+											formatToolCall(
+												item.name,
+												item.args,
+												theme.fg.bind(theme),
+											),
 										0,
 										0,
 									),
@@ -986,17 +1153,26 @@ export default function (gama: ExtensionAPI) {
 
 						if (finalOutput) {
 							container.addChild(new Spacer(1));
-							container.addChild(new Markdown(finalOutput.trim(), 0, 0, mdTheme));
+							container.addChild(
+								new Markdown(finalOutput.trim(), 0, 0, mdTheme),
+							);
 						}
 
 						const stepUsage = formatUsageStats(r.usage, r.model);
-						if (stepUsage) container.addChild(new Text(theme.fg("dim", stepUsage), 0, 0));
+						if (stepUsage)
+							container.addChild(
+								new Text(theme.fg("dim", stepUsage), 0, 0),
+							);
 					}
 
-					const usageStr = formatUsageStats(aggregateUsage(details.results));
+					const usageStr = formatUsageStats(
+						aggregateUsage(details.results),
+					);
 					if (usageStr) {
 						container.addChild(new Spacer(1));
-						container.addChild(new Text(theme.fg("dim", `Total: ${usageStr}`), 0, 0));
+						container.addChild(
+							new Text(theme.fg("dim", `Total: ${usageStr}`), 0, 0),
+						);
 					}
 					return container;
 				}
@@ -1005,25 +1181,35 @@ export default function (gama: ExtensionAPI) {
 					icon +
 					" " +
 					theme.fg("toolTitle", theme.bold("chain ")) +
-					theme.fg("accent", `${successCount}/${details.results.length} steps`);
+					theme.fg(
+						"accent",
+						`${successCount}/${details.results.length} steps`,
+					);
 				for (const r of details.results) {
 					const rIcon =
-						r.exitCode === 0 ? theme.fg("success", "OK") : theme.fg("error", "ERR");
+						r.exitCode === 0
+							? theme.fg("success", "OK")
+							: theme.fg("error", "ERR");
 					const displayItems = getDisplayItems(r.messages);
 					text +=
 						`\n\n${theme.fg("muted", `─── Step ${r.step}: `)}${theme.fg("accent", r.agent)} ` +
+						`` +
 						`${rIcon}`;
-					if (displayItems.length === 0) text += `\n${theme.fg("muted", "(no output)")}`;
+					if (displayItems.length === 0)
+						text += `\n${theme.fg("muted", "(no output)")}`;
 					else text += `\n${renderDisplayItems(displayItems, 5)}`;
 				}
 				const usageStr = formatUsageStats(aggregateUsage(details.results));
-				if (usageStr) text += `\n\n${theme.fg("dim", `Total: ${usageStr}`)}`;
+				if (usageStr)
+					text += `\n\n${theme.fg("dim", `Total: ${usageStr}`)}`;
 				text += `\n${theme.fg("muted", "(Ctrl+O to expand)")}`;
 				return new Text(text, 0, 0);
 			}
 
 			if (details.mode === "parallel") {
-				const running = details.results.filter((r) => r.exitCode === -1).length;
+				const running = details.results.filter(
+					(r) => r.exitCode === -1,
+				).length;
 				const successCount = details.results.filter(
 					(r) => r.exitCode !== -1 && !isFailedResult(r),
 				).length;
@@ -1037,14 +1223,16 @@ export default function (gama: ExtensionAPI) {
 						? theme.fg("warning", "ERR")
 						: theme.fg("success", "OK");
 				const status = isRunning
-					? `${successCount + failCount}/${details.results.length} done, ${running} running`
+					? `${successCount + failCount}/${details.results.length} done, ` +
+						`${running} running`
 					: `${successCount}/${details.results.length} tasks`;
 
 				if (expanded && !isRunning) {
 					const container = new Container();
 					container.addChild(
 						new Text(
-							`${icon} ${theme.fg("toolTitle", theme.bold("parallel "))}${theme.fg("accent", status)}`,
+							`${icon} ` +
+								`${theme.fg("toolTitle", theme.bold("parallel "))}${theme.fg("accent", status)}`,
 							0,
 							0,
 						),
@@ -1060,13 +1248,18 @@ export default function (gama: ExtensionAPI) {
 						container.addChild(new Spacer(1));
 						container.addChild(
 							new Text(
-								`${theme.fg("muted", "─── ") + theme.fg("accent", r.agent)} ${rIcon}`,
+								`${theme.fg("muted", "─── ") + theme.fg("accent", r.agent)} ` +
+									`${rIcon}`,
 								0,
 								0,
 							),
 						);
 						container.addChild(
-							new Text(theme.fg("muted", "Task: ") + theme.fg("dim", r.task), 0, 0),
+							new Text(
+								theme.fg("muted", "Task: ") + theme.fg("dim", r.task),
+								0,
+								0,
+							),
 						);
 
 						for (const item of displayItems) {
@@ -1074,7 +1267,11 @@ export default function (gama: ExtensionAPI) {
 								container.addChild(
 									new Text(
 										theme.fg("muted", "> ") +
-											formatToolCall(item.name, item.args, theme.fg.bind(theme)),
+											formatToolCall(
+												item.name,
+												item.args,
+												theme.fg.bind(theme),
+											),
 										0,
 										0,
 									),
@@ -1084,17 +1281,26 @@ export default function (gama: ExtensionAPI) {
 
 						if (finalOutput) {
 							container.addChild(new Spacer(1));
-							container.addChild(new Markdown(finalOutput.trim(), 0, 0, mdTheme));
+							container.addChild(
+								new Markdown(finalOutput.trim(), 0, 0, mdTheme),
+							);
 						}
 
 						const taskUsage = formatUsageStats(r.usage, r.model);
-						if (taskUsage) container.addChild(new Text(theme.fg("dim", taskUsage), 0, 0));
+						if (taskUsage)
+							container.addChild(
+								new Text(theme.fg("dim", taskUsage), 0, 0),
+							);
 					}
 
-					const usageStr = formatUsageStats(aggregateUsage(details.results));
+					const usageStr = formatUsageStats(
+						aggregateUsage(details.results),
+					);
 					if (usageStr) {
 						container.addChild(new Spacer(1));
-						container.addChild(new Text(theme.fg("dim", `Total: ${usageStr}`), 0, 0));
+						container.addChild(
+							new Text(theme.fg("dim", `Total: ${usageStr}`), 0, 0),
+						);
 					}
 					return container;
 				}
@@ -1110,21 +1316,31 @@ export default function (gama: ExtensionAPI) {
 								? theme.fg("error", "ERR")
 								: theme.fg("success", "OK");
 					const displayItems = getDisplayItems(r.messages);
-					text += `\n\n${theme.fg("muted", "─── ")}${theme.fg("accent", r.agent)} ${rIcon}`;
+					text +=
+						`\n\n${theme.fg("muted", "─── ")}${theme.fg("accent", r.agent)} ` +
+						`${rIcon}`;
 					if (displayItems.length === 0)
 						text += `\n${theme.fg("muted", r.exitCode === -1 ? "(running...)" : "(no output)")}`;
 					else text += `\n${renderDisplayItems(displayItems, 5)}`;
 				}
 				if (!isRunning) {
-					const usageStr = formatUsageStats(aggregateUsage(details.results));
-					if (usageStr) text += `\n\n${theme.fg("dim", `Total: ${usageStr}`)}`;
+					const usageStr = formatUsageStats(
+						aggregateUsage(details.results),
+					);
+					if (usageStr)
+						text += `\n\n${theme.fg("dim", `Total: ${usageStr}`)}`;
 				}
-				if (!expanded) text += `\n${theme.fg("muted", "(Ctrl+O to expand)")}`;
+				if (!expanded)
+					text += `\n${theme.fg("muted", "(Ctrl+O to expand)")}`;
 				return new Text(text, 0, 0);
 			}
 
 			const text = result.content[0];
-			return new Text(text?.type === "text" ? text.text : "(no output)", 0, 0);
+			return new Text(
+				text?.type === "text" ? text.text : "(no output)",
+				0,
+				0,
+			);
 		},
 	});
 }

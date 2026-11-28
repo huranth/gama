@@ -1,8 +1,11 @@
+// TIMED CONFIRM ---------------------------------------------------------------
+
 import type { ExtensionAPI } from "@huranth/gama-harness";
 
 export default function (gama: ExtensionAPI) {
 	gama.registerCommand("timed", {
-		description: "Show a timed confirmation dialog (auto-cancels in 5s with countdown)",
+		description:
+			"Show a timed confirmation dialog (auto-cancels in 5s with countdown)",
 		handler: async (_args, ctx) => {
 			const confirmed = await ctx.ui.confirm(
 				"Timed Confirmation",
@@ -19,7 +22,8 @@ export default function (gama: ExtensionAPI) {
 	});
 
 	gama.registerCommand("timed-select", {
-		description: "Show a timed select dialog (auto-cancels in 10s with countdown)",
+		description:
+			"Show a timed select dialog (auto-cancels in 10s with countdown)",
 		handler: async (_args, ctx) => {
 			const choice = await ctx.ui.select(
 				"Pick an option",

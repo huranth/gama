@@ -1,5 +1,7 @@
+// SSH -------------------------------------------------------------------------
+
 import { spawn } from "node:child_process";
-import type { ExtensionAPI } from "@huranth/gama-harness";
+import type { ExtensionAPI, ToolDefinition } from "@huranth/gama-harness";
 import {
 	type BashOperations,
 	createBashTool,
@@ -11,13 +13,23 @@ import {
 	type WriteOperations,
 } from "@huranth/gama-harness";
 
+// ssh target
+
+type SshTarget = { remote: string; remoteCwd: string };
+
+// shell quote
+
 function shellQuote(value: string): string {
 	return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
+// ssh exec
+
 function sshExec(remote: string, command: string): Promise<Buffer> {
 	return new Promise((resolve, reject) => {
-		const child = spawn("ssh", [remote, command], { stdio: ["ignore", "pipe", "pipe"] });
+		const child = spawn("ssh", [remote, command], {
+			stdio: ["ignore", "pipe", "pipe"],
+		});
 		const chunks: Buffer[] = [];
 		const errChunks: Buffer[] = [];
 		child.stdout.on("data", (data) => chunks.push(data));
@@ -25,7 +37,12 @@ function sshExec(remote: string, command: string): Promise<Buffer> {
 		child.on("error", reject);
 		child.on("close", (code) => {
 			if (code !== 0) {
-				reject(new Error(`SSH failed (${code}): ${Buffer.concat(errChunks).toString()}`));
+				reject(
+					new Error(
+						`SSH failed (${code}): ` +
+							`${Buffer.concat(errChunks).toString()}`,
+					),
+				);
 			} else {
 				resolve(Buffer.concat(chunks));
 			}
@@ -33,22 +50,41 @@ function sshExec(remote: string, command: string): Promise<Buffer> {
 	});
 }
 
-function createRemoteReadOps(remote: string, remoteCwd: string, localCwd: string): ReadOperations {
+// remote ops
+
+function createRemoteReadOps(
+	remote: string,
+	remoteCwd: string,
+	localCwd: string,
+): ReadOperations {
 	const toRemote = (p: string) => p.replace(localCwd, remoteCwd);
 	return {
 		readFile: (p) => sshExec(remote, `cat ${shellQuote(toRemote(p))}`),
-		access: (p) => sshExec(remote, `test -r ${shellQuote(toRemote(p))}`).then(() => {}),
+		access: (p) =>
+			sshExec(remote, `test -r ${shellQuote(toRemote(p))}`).then(() => {}),
 		detectImageMimeType: async (p) => {
 			try {
-				const r = await sshExec(remote, `file --mime-type -b ${shellQuote(toRemote(p))}`);
+				const r = await sshExec(
+					remote,
+					`file --mime-type -b ${shellQuote(toRemote(p))}`,
+				);
 				const m = r.toString().trim();
-				return ["image/jpeg", "image/png", "image/gif", "image/webp"].includes(m) ? m : null;
+				return [
+					"image/jpeg",
+					"image/png",
+					"image/gif",
+					"image/webp",
+				].includes(m)
+					? m
+					: null;
 			} catch {
 				return null;
 			}
 		},
 	};
 }
+
+// remote ops
 
 function createRemoteWriteOps(
 	remote: string,
@@ -61,26 +97,44 @@ function createRemoteWriteOps(
 			const b64 = Buffer.from(content).toString("base64");
 			await sshExec(
 				remote,
-				`echo ${JSON.stringify(b64)} | base64 -d > ${shellQuote(toRemote(p))}`,
+				`echo ${JSON.stringify(b64)} | base64 -d > ` +
+					`${shellQuote(toRemote(p))}`,
 			);
 		},
-		mkdir: (dir) => sshExec(remote, `mkdir -p ${shellQuote(toRemote(dir))}`).then(() => {}),
+		mkdir: (dir) =>
+			sshExec(remote, `mkdir -p ${shellQuote(toRemote(dir))}`).then(
+				() => {},
+			),
 	};
 }
 
-function createRemoteEditOps(remote: string, remoteCwd: string, localCwd: string): EditOperations {
+// edit ops
+
+function createRemoteEditOps(
+	remote: string,
+	remoteCwd: string,
+	localCwd: string,
+): EditOperations {
 	const r = createRemoteReadOps(remote, remoteCwd, localCwd);
 	const w = createRemoteWriteOps(remote, remoteCwd, localCwd);
 	return { readFile: r.readFile, access: r.access, writeFile: w.writeFile };
 }
 
-function createRemoteBashOps(remote: string, remoteCwd: string, localCwd: string): BashOperations {
+// bash ops
+
+function createRemoteBashOps(
+	remote: string,
+	remoteCwd: string,
+	localCwd: string,
+): BashOperations {
 	const toRemote = (p: string) => p.replace(localCwd, remoteCwd);
 	return {
 		exec: (command, cwd, { onData, signal, timeout }) =>
 			new Promise((resolve, reject) => {
 				const cmd = `cd ${shellQuote(toRemote(cwd))} && ${command}`;
-				const child = spawn("ssh", [remote, cmd], { stdio: ["ignore", "pipe", "pipe"] });
+				const child = spawn("ssh", [remote, cmd], {
+					stdio: ["ignore", "pipe", "pipe"],
+				});
 				let timedOut = false;
 				const timer = timeout
 					? setTimeout(() => {
@@ -123,86 +177,82 @@ export default function (gama: ExtensionAPI) {
 
 	const getSsh = () => resolvedSsh;
 
-	gama.registerTool({
-		...localRead,
-		async execute(id, params, signal, onUpdate, _ctx) {
-			const ssh = getSsh();
-			if (ssh) {
-				const tool = createReadTool(localCwd, {
-					operations: createRemoteReadOps(ssh.remote, ssh.remoteCwd, localCwd),
-				});
-				return tool.execute(id, params, signal, onUpdate);
-			}
-			return localRead.execute(id, params, signal, onUpdate);
-		},
-	});
+	const registerSshTool = (
+		local: ToolDefinition,
+		remote: (ssh: SshTarget) => ToolDefinition,
+	): void => {
+		gama.registerTool({
+			...local,
+			async execute(...args: Parameters<ToolDefinition["execute"]>) {
+				const ssh = getSsh();
+				const tool = ssh ? remote(ssh) : local;
+				return tool.execute(...args);
+			},
+		});
+	};
 
-	gama.registerTool({
-		...localWrite,
-		async execute(id, params, signal, onUpdate, _ctx) {
-			const ssh = getSsh();
-			if (ssh) {
-				const tool = createWriteTool(localCwd, {
-					operations: createRemoteWriteOps(ssh.remote, ssh.remoteCwd, localCwd),
-				});
-				return tool.execute(id, params, signal, onUpdate);
-			}
-			return localWrite.execute(id, params, signal, onUpdate);
-		},
-	});
+	registerSshTool(localRead, (ssh) =>
+		createReadTool(localCwd, {
+			operations: createRemoteReadOps(ssh.remote, ssh.remoteCwd, localCwd),
+		}),
+	);
 
-	gama.registerTool({
-		...localEdit,
-		async execute(id, params, signal, onUpdate, _ctx) {
-			const ssh = getSsh();
-			if (ssh) {
-				const tool = createEditTool(localCwd, {
-					operations: createRemoteEditOps(ssh.remote, ssh.remoteCwd, localCwd),
-				});
-				return tool.execute(id, params, signal, onUpdate);
-			}
-			return localEdit.execute(id, params, signal, onUpdate);
-		},
-	});
+	registerSshTool(localWrite, (ssh) =>
+		createWriteTool(localCwd, {
+			operations: createRemoteWriteOps(ssh.remote, ssh.remoteCwd, localCwd),
+		}),
+	);
 
-	gama.registerTool({
-		...localBash,
-		async execute(id, params, signal, onUpdate, _ctx) {
-			const ssh = getSsh();
-			if (ssh) {
-				const tool = createBashTool(localCwd, {
-					operations: createRemoteBashOps(ssh.remote, ssh.remoteCwd, localCwd),
-				});
-				return tool.execute(id, params, signal, onUpdate);
-			}
-			return localBash.execute(id, params, signal, onUpdate);
-		},
-	});
+	registerSshTool(localEdit, (ssh) =>
+		createEditTool(localCwd, {
+			operations: createRemoteEditOps(ssh.remote, ssh.remoteCwd, localCwd),
+		}),
+	);
+
+	registerSshTool(localBash, (ssh) =>
+		createBashTool(localCwd, {
+			operations: createRemoteBashOps(ssh.remote, ssh.remoteCwd, localCwd),
+		}),
+	);
 
 	gama.on("session_start", async (_event, ctx) => {
 		const arg = gama.getFlag("ssh") as string | undefined;
 		if (arg) {
 			const hostStart = arg.indexOf("@") + 1;
 			const bracketEnd = arg.lastIndexOf("]");
-			const separator = arg.indexOf(":", bracketEnd < hostStart ? hostStart : bracketEnd);
+			const separator = arg.indexOf(
+				":",
+				bracketEnd < hostStart ? hostStart : bracketEnd,
+			);
 			if (separator < 0) {
 				const pwd = (await sshExec(arg, "pwd")).toString().trim();
 				resolvedSsh = { remote: arg, remoteCwd: pwd };
 			} else {
-				resolvedSsh = { remote: arg.slice(0, separator), remoteCwd: arg.slice(separator + 1) };
+				resolvedSsh = {
+					remote: arg.slice(0, separator),
+					remoteCwd: arg.slice(separator + 1),
+				};
 			}
 			ctx.ui.setStatus(
 				"ssh",
-				ctx.ui.theme.fg("accent", `SSH: ${resolvedSsh.remote}:${resolvedSsh.remoteCwd}`),
+				ctx.ui.theme.fg(
+					"accent",
+					`SSH: ${resolvedSsh.remote}:${resolvedSsh.remoteCwd}`,
+				),
 			);
-			ctx.ui.notify(`SSH mode: ${resolvedSsh.remote}:${resolvedSsh.remoteCwd}`, "info");
+			ctx.ui.notify(
+				`SSH mode: ${resolvedSsh.remote}:${resolvedSsh.remoteCwd}`,
+				"info",
+			);
 		}
 	});
 
 	gama.on("user_bash", (_event) => {
 		const ssh = getSsh();
 		if (!ssh) return;
-		return { operations: createRemoteBashOps(ssh.remote, ssh.remoteCwd, localCwd) };
+		return {
+			operations: createRemoteBashOps(ssh.remote, ssh.remoteCwd, localCwd),
+		};
 	});
 
 	gama.on("before_agent_start", async (event) => {
@@ -210,7 +260,8 @@ export default function (gama: ExtensionAPI) {
 		if (ssh) {
 			const modified = event.systemPrompt.replace(
 				`Current working directory: ${localCwd}`,
-				`Current working directory: ${ssh.remoteCwd} (via SSH: ${ssh.remote})`,
+				`Current working directory: ${ssh.remoteCwd} (via SSH: ` +
+					`${ssh.remote})`,
 			);
 			return { systemPrompt: modified };
 		}

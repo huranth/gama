@@ -1,13 +1,23 @@
+// TODO ------------------------------------------------------------------------
+
 import { StringEnum } from "@huranth/gama-ai";
-import type { ExtensionAPI, ExtensionContext, Theme } from "@huranth/gama-harness";
+import type {
+	ExtensionAPI,
+	ExtensionContext,
+	Theme,
+} from "@huranth/gama-harness";
 import { matchesKey, Text, truncateToWidth } from "@huranth/gama-tui";
 import { Type } from "typebox";
+
+// TYPES -----------------------------------------------------------------------
 
 interface Todo {
 	id: number;
 	text: string;
 	done: boolean;
 }
+
+// todo details
 
 interface TodoDetails {
 	action: "list" | "add" | "toggle" | "clear";
@@ -16,11 +26,15 @@ interface TodoDetails {
 	error?: string;
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 const TodoParams = Type.Object({
 	action: StringEnum(["list", "add", "toggle", "clear"] as const),
 	text: Type.Optional(Type.String({ description: "Todo text (for add)" })),
 	id: Type.Optional(Type.Number({ description: "Todo ID (for toggle)" })),
 });
+
+// list component
 
 class TodoListComponent {
 	private todos: Todo[];
@@ -60,24 +74,38 @@ class TodoListComponent {
 
 		if (this.todos.length === 0) {
 			lines.push(
-				truncateToWidth(`  ${th.fg("dim", "No todos yet. Ask the agent to add some!")}`, width),
+				truncateToWidth(
+					`  ${th.fg("dim", "No todos yet. Ask the agent to add some!")}`,
+					width,
+				),
 			);
 		} else {
 			const done = this.todos.filter((t) => t.done).length;
 			const total = this.todos.length;
-			lines.push(truncateToWidth(`  ${th.fg("muted", `${done}/${total} completed`)}`, width));
+			lines.push(
+				truncateToWidth(
+					`  ${th.fg("muted", `${done}/${total} completed`)}`,
+					width,
+				),
+			);
 			lines.push("");
 
 			for (const todo of this.todos) {
-				const check = todo.done ? th.fg("success", "[x]") : th.fg("dim", "[ ]");
+				const check = todo.done
+					? th.fg("success", "[x]")
+					: th.fg("dim", "[ ]");
 				const id = th.fg("accent", `#${todo.id}`);
-				const text = todo.done ? th.fg("dim", todo.text) : th.fg("text", todo.text);
+				const text = todo.done
+					? th.fg("dim", todo.text)
+					: th.fg("text", todo.text);
 				lines.push(truncateToWidth(`  ${check} ${id} ${text}`, width));
 			}
 		}
 
 		lines.push("");
-		lines.push(truncateToWidth(`  ${th.fg("dim", "Press Escape to close")}`, width));
+		lines.push(
+			truncateToWidth(`  ${th.fg("dim", "Press Escape to close")}`, width),
+		);
 		lines.push("");
 
 		this.cachedWidth = width;
@@ -118,7 +146,8 @@ export default function (gama: ExtensionAPI) {
 	gama.registerTool({
 		name: "todo",
 		label: "Todo",
-		description: "Manage a todo list. Actions: list, add (text), toggle (id), clear",
+		description:
+			"Manage a todo list. Actions: list, add (text), toggle (id), clear",
 		parameters: TodoParams,
 
 		async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
@@ -130,18 +159,28 @@ export default function (gama: ExtensionAPI) {
 								type: "text",
 								text: todos.length
 									? todos
-											.map((t) => `[${t.done ? "x" : " "}] #${t.id}: ${t.text}`)
+											.map(
+												(t) =>
+													`[${t.done ? "x" : " "}] #${t.id}: ` +
+													`${t.text}`,
+											)
 											.join("\n")
 									: "No todos",
 							},
 						],
-						details: { action: "list", todos: [...todos], nextId } as TodoDetails,
+						details: {
+							action: "list",
+							todos: [...todos],
+							nextId,
+						} as TodoDetails,
 					};
 
 				case "add": {
 					if (!params.text) {
 						return {
-							content: [{ type: "text", text: "Error: text required for add" }],
+							content: [
+								{ type: "text", text: "Error: text required for add" },
+							],
 							details: {
 								action: "add",
 								todos: [...todos],
@@ -150,18 +189,33 @@ export default function (gama: ExtensionAPI) {
 							} as TodoDetails,
 						};
 					}
-					const newTodo: Todo = { id: nextId++, text: params.text, done: false };
+					const newTodo: Todo = {
+						id: nextId++,
+						text: params.text,
+						done: false,
+					};
 					todos.push(newTodo);
 					return {
-						content: [{ type: "text", text: `Added todo #${newTodo.id}: ${newTodo.text}` }],
-						details: { action: "add", todos: [...todos], nextId } as TodoDetails,
+						content: [
+							{
+								type: "text",
+								text: `Added todo #${newTodo.id}: ${newTodo.text}`,
+							},
+						],
+						details: {
+							action: "add",
+							todos: [...todos],
+							nextId,
+						} as TodoDetails,
 					};
 				}
 
 				case "toggle": {
 					if (params.id === undefined) {
 						return {
-							content: [{ type: "text", text: "Error: id required for toggle" }],
+							content: [
+								{ type: "text", text: "Error: id required for toggle" },
+							],
 							details: {
 								action: "toggle",
 								todos: [...todos],
@@ -173,7 +227,9 @@ export default function (gama: ExtensionAPI) {
 					const todo = todos.find((t) => t.id === params.id);
 					if (!todo) {
 						return {
-							content: [{ type: "text", text: `Todo #${params.id} not found` }],
+							content: [
+								{ type: "text", text: `Todo #${params.id} not found` },
+							],
 							details: {
 								action: "toggle",
 								todos: [...todos],
@@ -187,10 +243,16 @@ export default function (gama: ExtensionAPI) {
 						content: [
 							{
 								type: "text",
-								text: `Todo #${todo.id} ${todo.done ? "completed" : "uncompleted"}`,
+								text:
+									`Todo #${todo.id} ` +
+									`${todo.done ? "completed" : "uncompleted"}`,
 							},
 						],
-						details: { action: "toggle", todos: [...todos], nextId } as TodoDetails,
+						details: {
+							action: "toggle",
+							todos: [...todos],
+							nextId,
+						} as TodoDetails,
 					};
 				}
 
@@ -200,13 +262,19 @@ export default function (gama: ExtensionAPI) {
 					nextId = 1;
 					return {
 						content: [{ type: "text", text: `Cleared ${count} todos` }],
-						details: { action: "clear", todos: [], nextId: 1 } as TodoDetails,
+						details: {
+							action: "clear",
+							todos: [],
+							nextId: 1,
+						} as TodoDetails,
 					};
 				}
 
 				default:
 					return {
-						content: [{ type: "text", text: `Unknown action: ${params.action}` }],
+						content: [
+							{ type: "text", text: `Unknown action: ${params.action}` },
+						],
 						details: {
 							action: "list",
 							todos: [...todos],
@@ -218,9 +286,12 @@ export default function (gama: ExtensionAPI) {
 		},
 
 		renderCall(args, theme, _context) {
-			let text = theme.fg("toolTitle", theme.bold("todo ")) + theme.fg("muted", args.action);
+			let text =
+				theme.fg("toolTitle", theme.bold("todo ")) +
+				theme.fg("muted", args.action);
 			if (args.text) text += ` ${theme.fg("dim", `"${args.text}"`)}`;
-			if (args.id !== undefined) text += ` ${theme.fg("accent", `#${args.id}`)}`;
+			if (args.id !== undefined)
+				text += ` ${theme.fg("accent", `#${args.id}`)}`;
 			return new Text(text, 0, 0);
 		},
 
@@ -245,9 +316,15 @@ export default function (gama: ExtensionAPI) {
 					let listText = theme.fg("muted", `${todoList.length} todo(s):`);
 					const display = expanded ? todoList : todoList.slice(0, 5);
 					for (const t of display) {
-						const check = t.done ? theme.fg("success", "[x]") : theme.fg("dim", "[ ]");
-						const itemText = t.done ? theme.fg("dim", t.text) : theme.fg("muted", t.text);
-						listText += `\n${check} ${theme.fg("accent", `#${t.id}`)} ${itemText}`;
+						const check = t.done
+							? theme.fg("success", "[x]")
+							: theme.fg("dim", "[ ]");
+						const itemText = t.done
+							? theme.fg("dim", t.text)
+							: theme.fg("muted", t.text);
+						listText +=
+							`\n${check} ${theme.fg("accent", `#${t.id}`)} ` +
+							`${itemText}`;
 					}
 					if (!expanded && todoList.length > 5) {
 						listText += `\n${theme.fg("dim", `... ${todoList.length - 5} more`)}`;
@@ -270,12 +347,17 @@ export default function (gama: ExtensionAPI) {
 				case "toggle": {
 					const text = result.content[0];
 					const msg = text?.type === "text" ? text.text : "";
-					return new Text(theme.fg("success", "OK ") + theme.fg("muted", msg), 0, 0);
+					return new Text(
+						theme.fg("success", "OK ") + theme.fg("muted", msg),
+						0,
+						0,
+					);
 				}
 
 				case "clear":
 					return new Text(
-						theme.fg("success", "OK ") + theme.fg("muted", "Cleared all todos"),
+						theme.fg("success", "OK ") +
+							theme.fg("muted", "Cleared all todos"),
 						0,
 						0,
 					);

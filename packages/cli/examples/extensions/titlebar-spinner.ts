@@ -1,7 +1,11 @@
+// TITLEBAR SPINNER ------------------------------------------------------------
+
 import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@huranth/gama-harness";
 
 const BRAILLE_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+// base title
 
 function getBaseTitle(gama: ExtensionAPI): string {
 	const cwd = path.basename(process.cwd());
@@ -28,7 +32,9 @@ export default function (gama: ExtensionAPI) {
 			const frame = BRAILLE_FRAMES[frameIndex % BRAILLE_FRAMES.length];
 			const cwd = path.basename(process.cwd());
 			const session = gama.getSessionName();
-			const title = session ? `${frame} γ - ${session} - ${cwd}` : `${frame} γ - ${cwd}`;
+			const title = session
+				? `${frame} γ - ${session} - ${cwd}`
+				: `${frame} γ - ${cwd}`;
 			ctx.ui.setTitle(title);
 			frameIndex++;
 		}, 80);

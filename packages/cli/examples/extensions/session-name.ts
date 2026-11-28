@@ -1,3 +1,5 @@
+// SESSION NAME ----------------------------------------------------------------
+
 import type { ExtensionAPI } from "@huranth/gama-harness";
 
 export default function (gama: ExtensionAPI) {
@@ -11,7 +13,10 @@ export default function (gama: ExtensionAPI) {
 				ctx.ui.notify(`Session named: ${name}`, "info");
 			} else {
 				const current = gama.getSessionName();
-				ctx.ui.notify(current ? `Session: ${current}` : "No session name set", "info");
+				ctx.ui.notify(
+					current ? `Session: ${current}` : "No session name set",
+					"info",
+				);
 			}
 		},
 	});

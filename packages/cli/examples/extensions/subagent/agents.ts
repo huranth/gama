@@ -1,8 +1,18 @@
+// AGENTS ----------------------------------------------------------------------
+
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { CONFIG_DIR_NAME, getAgentDir, parseFrontmatter } from "@huranth/gama-harness";
+import {
+	CONFIG_DIR_NAME,
+	getAgentDir,
+	parseFrontmatter,
+} from "@huranth/gama-harness";
+
+// TYPES -----------------------------------------------------------------------
 
 export type AgentScope = "user" | "project" | "both";
+
+// agent config
 
 export interface AgentConfig {
 	name: string;
@@ -14,10 +24,14 @@ export interface AgentConfig {
 	filePath: string;
 }
 
+// discovery result
+
 export interface AgentDiscoveryResult {
 	agents: AgentConfig[];
 	projectAgentsDir: string | null;
 }
+
+// agent frontmatter
 
 type AgentFrontmatter = {
 	name?: unknown;
@@ -26,8 +40,14 @@ type AgentFrontmatter = {
 	model?: unknown;
 };
 
+// tool list
+
 function parseToolList(value: unknown): string[] | undefined {
-	const raw = Array.isArray(value) ? value : typeof value === "string" ? value.split(",") : [];
+	const raw = Array.isArray(value)
+		? value
+		: typeof value === "string"
+			? value.split(",")
+			: [];
 	const tools = raw
 		.filter((t): t is string => typeof t === "string")
 		.map((t) => t.trim())
@@ -35,7 +55,12 @@ function parseToolList(value: unknown): string[] | undefined {
 	return tools.length > 0 ? tools : undefined;
 }
 
-function loadAgentsFromDir(dir: string, source: "user" | "project"): AgentConfig[] {
+// agents dir
+
+function loadAgentsFromDir(
+	dir: string,
+	source: "user" | "project",
+): AgentConfig[] {
 	const agents: AgentConfig[] = [];
 
 	if (!fs.existsSync(dir)) {
@@ -63,7 +88,10 @@ function loadAgentsFromDir(dir: string, source: "user" | "project"): AgentConfig
 
 		const { frontmatter, body } = parseFrontmatter<AgentFrontmatter>(content);
 
-		if (typeof frontmatter.name !== "string" || typeof frontmatter.description !== "string") {
+		if (
+			typeof frontmatter.name !== "string" ||
+			typeof frontmatter.description !== "string"
+		) {
 			continue;
 		}
 
@@ -71,7 +99,10 @@ function loadAgentsFromDir(dir: string, source: "user" | "project"): AgentConfig
 			name: frontmatter.name,
 			description: frontmatter.description,
 			tools: parseToolList(frontmatter.tools),
-			model: typeof frontmatter.model === "string" ? frontmatter.model : undefined,
+			model:
+				typeof frontmatter.model === "string"
+					? frontmatter.model
+					: undefined,
 			systemPrompt: body,
 			source,
 			filePath,
@@ -81,6 +112,8 @@ function loadAgentsFromDir(dir: string, source: "user" | "project"): AgentConfig
 	return agents;
 }
 
+// is directory
+
 function isDirectory(p: string): boolean {
 	try {
 		return fs.statSync(p).isDirectory();
@@ -88,6 +121,8 @@ function isDirectory(p: string): boolean {
 		return false;
 	}
 }
+
+// agents dir
 
 function findNearestProjectAgentsDir(cwd: string): string | null {
 	let currentDir = cwd;
@@ -101,13 +136,21 @@ function findNearestProjectAgentsDir(cwd: string): string | null {
 	}
 }
 
-export function discoverAgents(cwd: string, scope: AgentScope): AgentDiscoveryResult {
+// discover agents
+
+export function discoverAgents(
+	cwd: string,
+	scope: AgentScope,
+): AgentDiscoveryResult {
 	const userDir = path.join(getAgentDir(), "agents");
 	const projectAgentsDir = findNearestProjectAgentsDir(cwd);
 
-	const userAgents = scope === "project" ? [] : loadAgentsFromDir(userDir, "user");
+	const userAgents =
+		scope === "project" ? [] : loadAgentsFromDir(userDir, "user");
 	const projectAgents =
-		scope === "user" || !projectAgentsDir ? [] : loadAgentsFromDir(projectAgentsDir, "project");
+		scope === "user" || !projectAgentsDir
+			? []
+			: loadAgentsFromDir(projectAgentsDir, "project");
 
 	const agentMap = new Map<string, AgentConfig>();
 
@@ -121,17 +164,4 @@ export function discoverAgents(cwd: string, scope: AgentScope): AgentDiscoveryRe
 	}
 
 	return { agents: Array.from(agentMap.values()), projectAgentsDir };
-}
-
-export function formatAgentList(
-	agents: AgentConfig[],
-	maxItems: number,
-): { text: string; remaining: number } {
-	if (agents.length === 0) return { text: "none", remaining: 0 };
-	const listed = agents.slice(0, maxItems);
-	const remaining = agents.length - listed.length;
-	return {
-		text: listed.map((a) => `${a.name} (${a.source}): ${a.description}`).join("; "),
-		remaining,
-	};
 }

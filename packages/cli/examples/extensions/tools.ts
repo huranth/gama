@@ -1,10 +1,20 @@
-import type { ExtensionAPI, ExtensionContext, ToolInfo } from "@huranth/gama-harness";
+// TOOLS -----------------------------------------------------------------------
+
+import type {
+	ExtensionAPI,
+	ExtensionContext,
+	ToolInfo,
+} from "@huranth/gama-harness";
 import { getSettingsListTheme } from "@huranth/gama-harness";
 import { Container, type SettingItem, SettingsList } from "@huranth/gama-tui";
+
+// TYPES -----------------------------------------------------------------------
 
 interface ToolsState {
 	enabledTools: string[];
 }
+
+// tools extension
 
 export default function toolsExtension(gama: ExtensionAPI) {
 	let enabledTools: Set<string> = new Set();
@@ -37,7 +47,9 @@ export default function toolsExtension(gama: ExtensionAPI) {
 
 		if (savedTools) {
 			const allToolNames = allTools.map((t) => t.name);
-			enabledTools = new Set(savedTools.filter((t: string) => allToolNames.includes(t)));
+			enabledTools = new Set(
+				savedTools.filter((t: string) => allToolNames.includes(t)),
+			);
 			applyTools();
 		} else {
 			enabledTools = new Set(gama.getActiveTools());
@@ -58,7 +70,9 @@ export default function toolsExtension(gama: ExtensionAPI) {
 				const items: SettingItem[] = allTools.map((tool) => ({
 					id: tool.name,
 					label: tool.name,
-					currentValue: enabledTools.has(tool.name) ? "enabled" : "disabled",
+					currentValue: enabledTools.has(tool.name)
+						? "enabled"
+						: "disabled",
 					values: ["enabled", "disabled"],
 				}));
 
@@ -66,7 +80,10 @@ export default function toolsExtension(gama: ExtensionAPI) {
 				container.addChild(
 					new (class {
 						render(_width: number) {
-							return [theme.fg("accent", theme.bold("Tool Configuration")), ""];
+							return [
+								theme.fg("accent", theme.bold("Tool Configuration")),
+								"",
+							];
 						}
 						invalidate() {}
 					})(),
