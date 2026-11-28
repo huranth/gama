@@ -1,7 +1,11 @@
+// TOOL SYSTEM -----------------------------------------------------------------
+
 import { describe, expect, test } from "vitest";
 import {
 	bashToolSystemPromptContribution,
 	createBashToolDefinition,
+	sessionEnvGuideline,
+	shellTimeoutGuideline,
 } from "../src/core/tools/bash.ts";
 import {
 	createEditToolDefinition,
@@ -15,7 +19,10 @@ import {
 	createGrepToolDefinition,
 	grepToolSystemPromptContribution,
 } from "../src/core/tools/grep.ts";
-import { createLsToolDefinition, lsToolSystemPromptContribution } from "../src/core/tools/ls.ts";
+import {
+	createLsToolDefinition,
+	lsToolSystemPromptContribution,
+} from "../src/core/tools/ls.ts";
 import {
 	createPowerShellToolDefinition,
 	powershellToolSystemPromptContribution,
@@ -32,7 +39,11 @@ import {
 const cases = [
 	["read", readToolSystemPromptContribution, createReadToolDefinition],
 	["bash", bashToolSystemPromptContribution, createBashToolDefinition],
-	["powershell", powershellToolSystemPromptContribution, createPowerShellToolDefinition],
+	[
+		"powershell",
+		powershellToolSystemPromptContribution,
+		createPowerShellToolDefinition,
+	],
 	["edit", editToolSystemPromptContribution, createEditToolDefinition],
 	["write", writeToolSystemPromptContribution, createWriteToolDefinition],
 	["grep", grepToolSystemPromptContribution, createGrepToolDefinition],
@@ -47,16 +58,24 @@ describe("built-in tool system prompt contributions", () => {
 			const definition = createDefinition("/workspace");
 
 			expect(definition.promptSnippet).toBe(contribution.snippet);
-			expect(definition.promptGuidelines ?? []).toEqual(contribution.guidelines);
+			expect(definition.promptGuidelines ?? []).toEqual(
+				contribution.guidelines,
+			);
 		},
 	);
 
 	test.each([
 		["bash", createBashToolDefinition],
 		["powershell", createPowerShellToolDefinition],
-	] as const)("keeps %s session-environment guidance conditional", (_name, createDefinition) => {
-		const definition = createDefinition("/workspace", { exposeSessionEnvironment: false });
+	] as const)(
+		"keeps %s session-environment guidance conditional",
+		(_name, createDefinition) => {
+			const definition = createDefinition("/workspace", {
+				exposeSessionEnvironment: false,
+			});
 
-		expect(definition.promptGuidelines).toBeUndefined();
-	});
+			expect(definition.promptGuidelines).not.toContain(sessionEnvGuideline);
+			expect(definition.promptGuidelines).toContain(shellTimeoutGuideline);
+		},
+	);
 });

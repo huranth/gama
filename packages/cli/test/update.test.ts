@@ -1,6 +1,10 @@
+// UPDATE ----------------------------------------------------------------------
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SelfUpdateCommand } from "../src/config.ts";
 import { runUpdateCommand } from "../src/start/update.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const npmCommand: SelfUpdateCommand = {
 	command: "npm",
@@ -43,24 +47,29 @@ describe("update command", () => {
 		expect(run).toHaveBeenCalledWith("npm", npmCommand.args);
 	});
 
-	it("reports an available update without installing when checking only", async () => {
-		const run = vi.fn(async () => 0);
-		const getCommand = vi.fn(() => npmCommand);
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+	it(
+		"reports an available update without " + "installing when checking only",
+		async () => {
+			const run = vi.fn(async () => 0);
+			const getCommand = vi.fn(() => npmCommand);
+			const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 
-		const exitCode = await runUpdateCommand({
-			currentVersion: "1.0.1",
-			checkOnly: true,
-			fetchLatest: async () => ({ version: "1.0.2" }),
-			getCommand,
-			run,
-		});
+			const exitCode = await runUpdateCommand({
+				currentVersion: "1.0.1",
+				checkOnly: true,
+				fetchLatest: async () => ({ version: "1.0.2" }),
+				getCommand,
+				run,
+			});
 
-		expect(exitCode).toBe(0);
-		expect(logSpy).toHaveBeenCalledWith("Update available: 1.0.1 -> 1.0.2");
-		expect(getCommand).not.toHaveBeenCalled();
-		expect(run).not.toHaveBeenCalled();
-	});
+			expect(exitCode).toBe(0);
+			expect(logSpy).toHaveBeenCalledWith(
+				"Update available: 1.0.1 -> 1.0.2",
+			);
+			expect(getCommand).not.toHaveBeenCalled();
+			expect(run).not.toHaveBeenCalled();
+		},
+	);
 
 	it("ignores a package name from the endpoint", async () => {
 		const run = vi.fn(async () => 0);
@@ -69,7 +78,10 @@ describe("update command", () => {
 
 		await runUpdateCommand({
 			currentVersion: "1.0.1",
-			fetchLatest: async () => ({ version: "1.0.2", packageName: "@other/gama" }),
+			fetchLatest: async () => ({
+				version: "1.0.2",
+				packageName: "@other/gama",
+			}),
 			getCommand,
 			run,
 		});

@@ -1,3 +1,5 @@
+// USER MESSAGE ----------------------------------------------------------------
+
 import { Runner } from "@huranth/gama-agent-core";
 import { fauxAssistantMessage } from "@huranth/gama-ai";
 import { registerFauxProvider, streamSimple } from "@huranth/gama-ai/compat";
@@ -6,25 +8,43 @@ import { RunSession } from "../src/core/session/session.ts";
 import { SessionStore } from "../src/core/sessions.ts";
 import { SettingsStore } from "../src/core/settings.ts";
 import { AuthStorage } from "../src/core/vault.ts";
-import { PROMPT_SUMMARY_MIN_WORDS, UserMessageComponent } from "../src/term/parts/user-message.ts";
+import {
+	PROMPT_SUMMARY_MIN_WORDS,
+	UserMessageComponent,
+} from "../src/term/parts/user-message.ts";
 import { initTheme } from "../src/term/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
-import { createModelRegistry, getModelRuntime } from "./model-run-test-utils.ts";
+import {
+	createModelRegistry,
+	getModelRuntime,
+} from "./model-run-test-utils.ts";
 import { createTestResourceLoader } from "./test-helpers.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const SUMMARY = "Refactor the auth resolver and check the token refresh path.";
+
+// make prompt
 
 function makePrompt(words: number): string {
 	return Array.from({ length: words }, (_, index) => `word${index}`).join(" ");
 }
 
+// create session
+
 async function createSession() {
 	const faux = registerFauxProvider();
-	faux.setResponses([fauxAssistantMessage(SUMMARY), fauxAssistantMessage(SUMMARY)]);
+	faux.setResponses([
+		fauxAssistantMessage(SUMMARY),
+		fauxAssistantMessage(SUMMARY),
+	]);
 	const model = faux.getModel();
 
 	const authStorage = AuthStorage.inMemory();
-	await authStorage.modify(model.provider, async () => ({ type: "api_key", key: "faux-key" }));
+	await authStorage.modify(model.provider, async () => ({
+		type: "api_key",
+		key: "faux-key",
+	}));
 	const modelRegistry = await createModelRegistry(authStorage);
 	modelRegistry.registerProvider(model.provider, {
 		baseUrl: model.baseUrl,
@@ -63,7 +83,8 @@ async function createSession() {
 }
 
 describe("prompt summary live flow", () => {
-	it("summarizes a long prompt with the session model and renders it in the left pane", async () => {
+	it("summarizes a long prompt with the session model and renders it in the " +
+		"left pane", async () => {
 		initTheme("dark");
 		const session = await createSession();
 		try {
@@ -72,7 +93,10 @@ describe("prompt summary live flow", () => {
 			expect(summary).toBe(SUMMARY);
 			const usage = session.sessionManager
 				.getBranch()
-				.some((entry) => entry.type === "usage" && entry.kind === "prompt_summary");
+				.some(
+					(entry) =>
+						entry.type === "usage" && entry.kind === "prompt_summary",
+				);
 			expect(usage).toBe(true);
 
 			let calls = 0;
@@ -88,7 +112,9 @@ describe("prompt summary live flow", () => {
 			const before = component.render(80).map(stripAnsi);
 			expect(calls).toBe(0);
 			expect(before.some((line) => line.includes("word0"))).toBe(true);
-			const generateRow = before.findIndex((line) => line.includes("Generate"));
+			const generateRow = before.findIndex((line) =>
+				line.includes("Generate"),
+			);
 			expect(generateRow).toBeGreaterThanOrEqual(0);
 
 			component.handleMouse({
@@ -112,10 +138,13 @@ describe("prompt summary live flow", () => {
 				after = component.render(80).map(stripAnsi);
 				if (after.some((line) => line.includes(SUMMARY))) break;
 			}
-			expect(after.some((line) => line.includes("Refactor the auth"))).toBe(true);
+			expect(after.some((line) => line.includes("Refactor the auth"))).toBe(
+				true,
+			);
 			expect(calls).toBe(1);
-			// Canvas below
-			const summaryRow = after.findIndex((line) => line.includes("Refactor the auth"));
+			const summaryRow = after.findIndex((line) =>
+				line.includes("Refactor the auth"),
+			);
 			const promptRow = after.findIndex((line) => line.includes("word0"));
 			expect(summaryRow).toBeGreaterThan(promptRow);
 			expect(after.some((line) => line.includes("Hide"))).toBe(true);
@@ -136,7 +165,9 @@ describe("prompt summary live flow", () => {
 				clickCount: 1,
 			});
 			const afterHide = component.render(80).map(stripAnsi);
-			expect(afterHide.some((line) => line.includes("Refactor the auth"))).toBe(false);
+			expect(
+				afterHide.some((line) => line.includes("Refactor the auth")),
+			).toBe(false);
 			expect(afterHide.some((line) => line.includes("Show"))).toBe(true);
 		} finally {
 			session.dispose();

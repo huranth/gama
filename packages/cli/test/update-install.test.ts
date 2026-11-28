@@ -1,3 +1,5 @@
+// UPDATE INSTALL --------------------------------------------------------------
+
 import { Container } from "@huranth/gama-tui";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -27,13 +29,11 @@ vi.mock("cross-spawn", () => ({
 	}),
 }));
 
-import { TermApp } from "../src/term/app.ts";
+import { installRelease } from "../src/term/handlers/update.ts";
 import { getMarkdownTheme, initTheme } from "../src/term/theme/theme.ts";
+import { renderContainer } from "./test-helpers.ts";
 
-function render(container: Container): string {
-	const text = container.children.flatMap((child) => child.render(120)).join("\n");
-	return text.replace(/\x1b\[[0-9;]*m/g, "");
-}
+// render
 
 describe("update install", () => {
 	beforeAll(() => initTheme("dark"));
@@ -51,11 +51,11 @@ describe("update install", () => {
 			showWarning: vi.fn(),
 		};
 
-		await (TermApp.prototype as any).installRelease.call(context, {
+		await installRelease(context as any, {
 			version: "9.9.9",
 		});
 
-		const text = render(chatContainer);
+		const text = renderContainer(chatContainer);
 
 		expect(text).toContain("Updating gama");
 		expect(text).toContain("-> 9.9.9");
@@ -64,6 +64,74 @@ describe("update install", () => {
 		expect(context.availableRelease).toBeUndefined();
 		expect(context.updateNoticeVersion).toBe("9.9.9");
 		expect(context.updateInProgress).toBe(false);
+	});
+
+	it("strips 8-bit control sequences from install output", async () => {
+		const { spawn } = await import("cross-spawn");
+		vi.mocked(spawn).mockImplementationOnce(() => {
+			const { EventEmitter } = require("node:events");
+			const child = new EventEmitter() as any;
+			child.stdout = new EventEmitter();
+			child.stderr = new EventEmitter();
+			setImmediate(() => {
+				child.stdout.emit(
+					"data",
+					"added \u009d52;c;cHduZWQ=\u009c package\n",
+				);
+				child.emit("close", 0);
+			});
+			return child;
+		});
+
+		const chatContainer = new Container();
+		const context = {
+			availableRelease: { version: "9.9.9" },
+			updateInProgress: false,
+			updateNoticeVersion: undefined,
+			updateNoticeCard: undefined,
+			chatContainer,
+			ui: { requestRender: vi.fn() },
+			getMarkdownThemeWithSettings: () => getMarkdownTheme(),
+			showWarning: vi.fn(),
+		};
+
+		await installRelease(context as any, { version: "9.9.9" });
+
+		const text = renderContainer(chatContainer);
+
+		expect(text).not.toMatch(/[\u007f-\u009f]/);
+		expect(text).toContain("added  package");
+	});
+
+	it("shows a final line without a trailing newline", async () => {
+		const { spawn } = await import("cross-spawn");
+		vi.mocked(spawn).mockImplementationOnce(() => {
+			const { EventEmitter } = require("node:events");
+			const child = new EventEmitter() as any;
+			child.stdout = new EventEmitter();
+			child.stderr = new EventEmitter();
+			setImmediate(() => {
+				child.stdout.emit("data", "done");
+				child.emit("close", 0);
+			});
+			return child;
+		});
+
+		const chatContainer = new Container();
+		const context = {
+			availableRelease: { version: "9.9.9" },
+			updateInProgress: false,
+			updateNoticeVersion: undefined,
+			updateNoticeCard: undefined,
+			chatContainer,
+			ui: { requestRender: vi.fn() },
+			getMarkdownThemeWithSettings: () => getMarkdownTheme(),
+			showWarning: vi.fn(),
+		};
+
+		await installRelease(context as any, { version: "9.9.9" });
+
+		expect(renderContainer(chatContainer)).toContain("done");
 	});
 
 	it("reports a failed install and keeps the update available", async () => {
@@ -89,12 +157,12 @@ describe("update install", () => {
 			showWarning: vi.fn(),
 		};
 
-		const ok = await (TermApp.prototype as any).installRelease.call(context, {
+		const ok = await installRelease(context as any, {
 			version: "9.9.9",
 		});
 
 		expect(ok).toBe(false);
-		expect(render(chatContainer)).toContain("Update failed: 2");
+		expect(renderContainer(chatContainer)).toContain("Update failed: 2");
 		expect(context.updateInProgress).toBe(false);
 		expect(context.availableRelease).toEqual({ version: "9.9.9" });
 		expect(context.updateNoticeVersion).toBeUndefined();
@@ -113,7 +181,7 @@ describe("update install", () => {
 			ui: { requestRender: vi.fn() },
 		};
 
-		const ok = await (TermApp.prototype as any).installRelease.call(context, {
+		const ok = await installRelease(context as any, {
 			version: "9.9.9",
 		});
 

@@ -1,12 +1,13 @@
+// UPDATE NOTICE ---------------------------------------------------------------
+
 import { Container } from "@huranth/gama-tui";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { TermApp } from "../src/term/app.ts";
+import { runChangelogCommand } from "../src/term/handlers/changelog.ts";
 import { getMarkdownTheme, initTheme } from "../src/term/theme/theme.ts";
+import { renderContainer } from "./test-helpers.ts";
 
-function render(container: Container): string {
-	const text = container.children.flatMap((child) => child.render(120)).join("\n");
-	return text.replace(/\x1b\[[0-9;]*m/g, "");
-}
+// render
 
 describe("update notice", () => {
 	beforeAll(() => initTheme("dark"));
@@ -23,12 +24,12 @@ describe("update notice", () => {
 			version: "1.1.4",
 		});
 
-		const text = render(chatContainer);
+		const text = renderContainer(chatContainer);
 
 		expect(text).toContain("Update Available");
-		expect(text).toContain("New version 1.1.4 is available. Run gama update");
+		expect(text).toContain("New version 1.1.4, run gama update");
 		expect(text).toContain("/changelog");
-		expect(text).toContain("to see what changed");
+		expect(text).toContain("for details");
 		expect(text).not.toContain("gama.dev");
 	});
 
@@ -45,7 +46,7 @@ describe("update notice", () => {
 			note: "Fixed the updater.",
 		});
 
-		expect(render(chatContainer)).toContain("Fixed the updater.");
+		expect(renderContainer(chatContainer)).toContain("Fixed the updater.");
 	});
 
 	it("marks the card installed once the version matches", () => {
@@ -62,7 +63,7 @@ describe("update notice", () => {
 
 		prototype.showNewVersionNotification.call(context, { version: "9.9.9" });
 
-		const text = render(chatContainer);
+		const text = renderContainer(chatContainer);
 		expect(text).toContain("Update Installed");
 		expect(text).toContain("Updated to 9.9.9. Restart gama");
 		expect(text).not.toContain("gama update");
@@ -100,14 +101,17 @@ describe("update notice", () => {
 
 		prototype.showStartupNoticesIfNeeded.call(context);
 
-		expect(render(chatContainer)).toContain("What's New");
+		expect(renderContainer(chatContainer)).toContain("What's New");
 	});
 
 	it("shows release notes for the available update", async () => {
 		const chatContainer = new Container();
 		const prototype = TermApp.prototype as any;
 		const context = {
-			availableRelease: { version: "1.1.1", note: "Update notice is a single dim line." },
+			availableRelease: {
+				version: "1.1.1",
+				note: "Update notice is a single dim line.",
+			},
 			chatContainer,
 			ui: { requestRender: vi.fn() },
 			getMarkdownThemeWithSettings: () => getMarkdownTheme(),
@@ -115,9 +119,9 @@ describe("update notice", () => {
 			showChangelogPanel: prototype.showChangelogPanel,
 		};
 
-		await prototype.handleChangelogCommand.call(context);
+		await runChangelogCommand(context as any);
 
-		const text = render(chatContainer);
+		const text = renderContainer(chatContainer);
 		expect(text).toContain("Changelog");
 		expect(text).toContain("Update notice is a single dim");
 		expect(text.match(/1\.1\.1/g)).toHaveLength(1);

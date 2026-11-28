@@ -1,9 +1,21 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// VAULT -----------------------------------------------------------------------
+
+import {
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import lockfile from "proper-lockfile";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { AuthStorage, FileAuthStorageBackend, readStoredCredential } from "../src/core/vault.ts";
+import {
+	AuthStorage,
+	FileAuthStorageBackend,
+	readStoredCredential,
+} from "../src/core/vault.ts";
 
 describe("AuthStorage", () => {
 	const tempDir = join(
@@ -35,7 +47,9 @@ describe("AuthStorage", () => {
 		const original = process.env.TEST_AUTH_STORAGE_KEY;
 		process.env.TEST_AUTH_STORAGE_KEY = "environment-key";
 		try {
-			writeAuthJson({ anthropic: { type: "api_key", key: "$TEST_AUTH_STORAGE_KEY" } });
+			writeAuthJson({
+				anthropic: { type: "api_key", key: "$TEST_AUTH_STORAGE_KEY" },
+			});
 			const storage = AuthStorage.create(authJsonPath);
 			expect(await storage.read("anthropic")).toEqual({
 				type: "api_key",
@@ -48,75 +62,94 @@ describe("AuthStorage", () => {
 	});
 
 	test("resolves command-backed API-key credentials", async () => {
-		writeAuthJson({ anthropic: { type: "api_key", key: "!printf 'command-key'" } });
-		const storage = AuthStorage.create(authJsonPath);
-		expect(await storage.read("anthropic")).toEqual({ type: "api_key", key: "command-key" });
-	});
-
-	test("credential-scoped env takes precedence and remains inspectable", async () => {
 		writeAuthJson({
-			anthropic: {
-				type: "api_key",
-				key: "$SCOPED_KEY",
-				env: { SCOPED_KEY: "scoped-value", REGION: "test-region" },
-			},
+			anthropic: { type: "api_key", key: "!printf 'command-key'" },
 		});
 		const storage = AuthStorage.create(authJsonPath);
-		expect(await storage.read("anthropic")).toMatchObject({
-			key: "scoped-value",
-			env: { SCOPED_KEY: "scoped-value", REGION: "test-region" },
+		expect(await storage.read("anthropic")).toEqual({
+			type: "api_key",
+			key: "command-key",
 		});
-	});
-
-	test("coalesces file reloads across concurrent readers and storage instances", async () => {
-		writeAuthJson({ anthropic: { type: "api_key", key: "old" } });
-		const first = AuthStorage.create(authJsonPath);
-		const second = AuthStorage.create(authJsonPath);
-		const lockSpy = vi.spyOn(lockfile, "lock");
-
-		writeAuthJson({
-			anthropic: { type: "api_key", key: "new" },
-			openai: { type: "api_key", key: "openai-key" },
-		});
-
-		const [anthropic, openai, credentials] = await Promise.all([
-			first.read("anthropic", { signal: new AbortController().signal }),
-			second.read("openai", { signal: new AbortController().signal }),
-			first.list({ signal: new AbortController().signal }),
-		]);
-		expect(anthropic).toEqual({ type: "api_key", key: "new" });
-		expect(openai).toEqual({ type: "api_key", key: "openai-key" });
-		expect(credentials).toEqual([
-			{ providerId: "anthropic", type: "api_key" },
-			{ providerId: "openai", type: "api_key" },
-		]);
-		expect(lockSpy).toHaveBeenCalledTimes(1);
-
-		await expect(second.read("anthropic")).resolves.toEqual({ type: "api_key", key: "new" });
-		expect(lockSpy).toHaveBeenCalledTimes(1);
-
-		const otherPath = join(tempDir, "other-auth.json");
-		writeFileSync(otherPath, JSON.stringify({ other: { type: "api_key", key: "other-key" } }));
-		const otherFirst = AuthStorage.create(otherPath);
-		const otherSecond = AuthStorage.create(otherPath);
-		await otherFirst.read("other");
-		await otherSecond.read("other");
-		await otherFirst.list();
-		expect(lockSpy).toHaveBeenCalledTimes(1);
-
-		const third = AuthStorage.create(authJsonPath);
-		writeAuthJson({ anthropic: { type: "api_key", key: "newest" } });
-		const [firstReload, thirdReload] = await Promise.all([
-			first.read("anthropic"),
-			third.read("anthropic"),
-		]);
-		expect(firstReload).toEqual({ type: "api_key", key: "newest" });
-		expect(thirdReload).toEqual({ type: "api_key", key: "newest" });
-		expect(lockSpy).toHaveBeenCalledTimes(2);
 	});
 
 	test(
-		"keeps a coalesced reload alive while another credential " + "reader is waiting",
+		"credential-scoped env takes " + "precedence and remains inspectable",
+		async () => {
+			writeAuthJson({
+				anthropic: {
+					type: "api_key",
+					key: "$SCOPED_KEY",
+					env: { SCOPED_KEY: "scoped-value", REGION: "test-region" },
+				},
+			});
+			const storage = AuthStorage.create(authJsonPath);
+			expect(await storage.read("anthropic")).toMatchObject({
+				key: "scoped-value",
+				env: { SCOPED_KEY: "scoped-value", REGION: "test-region" },
+			});
+		},
+	);
+
+	test(
+		"coalesces file reloads across concurrent readers and storage " +
+			"instances",
+		async () => {
+			writeAuthJson({ anthropic: { type: "api_key", key: "old" } });
+			const first = AuthStorage.create(authJsonPath);
+			const second = AuthStorage.create(authJsonPath);
+			const lockSpy = vi.spyOn(lockfile, "lock");
+
+			writeAuthJson({
+				anthropic: { type: "api_key", key: "new" },
+				openai: { type: "api_key", key: "openai-key" },
+			});
+
+			const [anthropic, openai, credentials] = await Promise.all([
+				first.read("anthropic", { signal: new AbortController().signal }),
+				second.read("openai", { signal: new AbortController().signal }),
+				first.list({ signal: new AbortController().signal }),
+			]);
+			expect(anthropic).toEqual({ type: "api_key", key: "new" });
+			expect(openai).toEqual({ type: "api_key", key: "openai-key" });
+			expect(credentials).toEqual([
+				{ providerId: "anthropic", type: "api_key" },
+				{ providerId: "openai", type: "api_key" },
+			]);
+			expect(lockSpy).toHaveBeenCalledTimes(1);
+
+			await expect(second.read("anthropic")).resolves.toEqual({
+				type: "api_key",
+				key: "new",
+			});
+			expect(lockSpy).toHaveBeenCalledTimes(1);
+
+			const otherPath = join(tempDir, "other-auth.json");
+			writeFileSync(
+				otherPath,
+				JSON.stringify({ other: { type: "api_key", key: "other-key" } }),
+			);
+			const otherFirst = AuthStorage.create(otherPath);
+			const otherSecond = AuthStorage.create(otherPath);
+			await otherFirst.read("other");
+			await otherSecond.read("other");
+			await otherFirst.list();
+			expect(lockSpy).toHaveBeenCalledTimes(1);
+
+			const third = AuthStorage.create(authJsonPath);
+			writeAuthJson({ anthropic: { type: "api_key", key: "newest" } });
+			const [firstReload, thirdReload] = await Promise.all([
+				first.read("anthropic"),
+				third.read("anthropic"),
+			]);
+			expect(firstReload).toEqual({ type: "api_key", key: "newest" });
+			expect(thirdReload).toEqual({ type: "api_key", key: "newest" });
+			expect(lockSpy).toHaveBeenCalledTimes(2);
+		},
+	);
+
+	test(
+		"keeps a coalesced reload alive while another credential " +
+			"reader is waiting",
 		async () => {
 			writeAuthJson({ anthropic: { type: "api_key", key: "old" } });
 			const storage = AuthStorage.create(authJsonPath);
@@ -126,14 +159,20 @@ describe("AuthStorage", () => {
 				grantLock = resolve;
 			});
 			const release = vi.fn(async () => {});
-			const lockSpy = vi.spyOn(lockfile, "lock").mockImplementation(async () => {
-				await lockGranted;
-				return release;
-			});
+			const lockSpy = vi
+				.spyOn(lockfile, "lock")
+				.mockImplementation(async () => {
+					await lockGranted;
+					return release;
+				});
 			const firstController = new AbortController();
 			const secondController = new AbortController();
-			const first = storage.read("anthropic", { signal: firstController.signal });
-			const second = storage.read("anthropic", { signal: secondController.signal });
+			const first = storage.read("anthropic", {
+				signal: firstController.signal,
+			});
+			const second = storage.read("anthropic", {
+				signal: secondController.signal,
+			});
 
 			firstController.abort();
 			await expect(first).rejects.toMatchObject({ name: "AbortError" });
@@ -144,39 +183,60 @@ describe("AuthStorage", () => {
 		},
 	);
 
-	test("modify persists a credential while preserving unrelated external edits", async () => {
-		writeAuthJson({ anthropic: { type: "api_key", key: "old" } });
-		const storage = AuthStorage.create(authJsonPath);
-		writeAuthJson({
-			anthropic: { type: "api_key", key: "old" },
-			openai: { type: "api_key", key: "external" },
-		});
+	test(
+		"modify persists a credential while preserving unrelated external " +
+			"edits",
+		async () => {
+			writeAuthJson({ anthropic: { type: "api_key", key: "old" } });
+			const storage = AuthStorage.create(authJsonPath);
+			writeAuthJson({
+				anthropic: { type: "api_key", key: "old" },
+				openai: { type: "api_key", key: "external" },
+			});
 
-		await storage.modify("anthropic", async () => ({ type: "api_key", key: "new" }));
+			await storage.modify("anthropic", async () => ({
+				type: "api_key",
+				key: "new",
+			}));
 
-		expect(JSON.parse(readFileSync(authJsonPath, "utf8"))).toEqual({
-			anthropic: { type: "api_key", key: "new" },
-			openai: { type: "api_key", key: "external" },
-		});
-	});
+			expect(JSON.parse(readFileSync(authJsonPath, "utf8"))).toEqual({
+				anthropic: { type: "api_key", key: "new" },
+				openai: { type: "api_key", key: "external" },
+			});
+		},
+	);
 
-	test("modify with undefined leaves the current credential unchanged", async () => {
-		writeAuthJson({ anthropic: { type: "api_key", key: "stored" } });
-		const storage = AuthStorage.create(authJsonPath);
-		expect(await storage.modify("anthropic", async () => undefined)).toEqual({
-			type: "api_key",
-			key: "stored",
-		});
-		expect(await storage.read("anthropic")).toEqual({ type: "api_key", key: "stored" });
-	});
+	test(
+		"modify with undefined leaves " + "the current credential unchanged",
+		async () => {
+			writeAuthJson({ anthropic: { type: "api_key", key: "stored" } });
+			const storage = AuthStorage.create(authJsonPath);
+			expect(
+				await storage.modify("anthropic", async () => undefined),
+			).toEqual({
+				type: "api_key",
+				key: "stored",
+			});
+			expect(await storage.read("anthropic")).toEqual({
+				type: "api_key",
+				key: "stored",
+			});
+		},
+	);
 
 	test("serializes concurrent modifications", async () => {
 		writeAuthJson({});
 		const first = AuthStorage.create(authJsonPath);
 		const second = AuthStorage.create(authJsonPath);
 		await Promise.all([
-			first.modify("anthropic", async () => ({ type: "api_key", key: "anthropic-key" })),
-			second.modify("openai", async () => ({ type: "api_key", key: "openai-key" })),
+			first.modify("anthropic", async () => ({
+				type: "api_key",
+				key: "anthropic-key",
+			})),
+			second.modify("openai", async () => ({
+				type: "api_key",
+				key: "openai-key",
+			})),
 		]);
 		expect(JSON.parse(readFileSync(authJsonPath, "utf8"))).toEqual({
 			anthropic: { type: "api_key", key: "anthropic-key" },
@@ -201,40 +261,70 @@ describe("AuthStorage", () => {
 			{ providerId: "google", type: "api_key" },
 		]);
 		expect(await storage.read("anthropic")).toBeUndefined();
-		expect(await storage.read("openai")).toEqual({ type: "api_key", key: "openai-key" });
-		expect(await storage.read("google")).toEqual({ type: "api_key", key: "external-key" });
-	});
-
-	test("in-memory storage implements the same credential-store behavior", async () => {
-		const storage = AuthStorage.inMemory({ anthropic: { type: "api_key", key: "initial" } });
-		expect(await storage.read("anthropic")).toEqual({ type: "api_key", key: "initial" });
-		await storage.modify("anthropic", async () => ({ type: "api_key", key: "updated" }));
-		expect(await storage.read("anthropic")).toEqual({ type: "api_key", key: "updated" });
-		await storage.delete("anthropic");
-		await expect(storage.list()).resolves.toEqual([]);
-	});
-
-	test("does not write after lock acquisition failure and recovers on retry", async () => {
-		writeAuthJson({ anthropic: { type: "api_key", key: "stored" } });
-		const storage = AuthStorage.create(authJsonPath);
-		const lockSpy = vi
-			.spyOn(lockfile, "lock")
-			.mockRejectedValueOnce(new Error("lock unavailable"));
-
-		await expect(
-			storage.modify("openai", async () => ({ type: "api_key", key: "new" })),
-		).rejects.toThrow("lock unavailable");
-		expect(JSON.parse(readFileSync(authJsonPath, "utf8"))).toEqual({
-			anthropic: { type: "api_key", key: "stored" },
+		expect(await storage.read("openai")).toEqual({
+			type: "api_key",
+			key: "openai-key",
 		});
-
-		lockSpy.mockRestore();
-		await storage.modify("openai", async () => ({ type: "api_key", key: "new" }));
-		expect(JSON.parse(readFileSync(authJsonPath, "utf8"))).toEqual({
-			anthropic: { type: "api_key", key: "stored" },
-			openai: { type: "api_key", key: "new" },
+		expect(await storage.read("google")).toEqual({
+			type: "api_key",
+			key: "external-key",
 		});
 	});
+
+	test(
+		"in-memory storage implements the " + "same credential-store behavior",
+		async () => {
+			const storage = AuthStorage.inMemory({
+				anthropic: { type: "api_key", key: "initial" },
+			});
+			expect(await storage.read("anthropic")).toEqual({
+				type: "api_key",
+				key: "initial",
+			});
+			await storage.modify("anthropic", async () => ({
+				type: "api_key",
+				key: "updated",
+			}));
+			expect(await storage.read("anthropic")).toEqual({
+				type: "api_key",
+				key: "updated",
+			});
+			await storage.delete("anthropic");
+			await expect(storage.list()).resolves.toEqual([]);
+		},
+	);
+
+	test(
+		"does not write after lock acquisition " +
+			"failure and recovers on retry",
+		async () => {
+			writeAuthJson({ anthropic: { type: "api_key", key: "stored" } });
+			const storage = AuthStorage.create(authJsonPath);
+			const lockSpy = vi
+				.spyOn(lockfile, "lock")
+				.mockRejectedValueOnce(new Error("lock unavailable"));
+
+			await expect(
+				storage.modify("openai", async () => ({
+					type: "api_key",
+					key: "new",
+				})),
+			).rejects.toThrow("lock unavailable");
+			expect(JSON.parse(readFileSync(authJsonPath, "utf8"))).toEqual({
+				anthropic: { type: "api_key", key: "stored" },
+			});
+
+			lockSpy.mockRestore();
+			await storage.modify("openai", async () => ({
+				type: "api_key",
+				key: "new",
+			}));
+			expect(JSON.parse(readFileSync(authJsonPath, "utf8"))).toEqual({
+				anthropic: { type: "api_key", key: "stored" },
+				openai: { type: "api_key", key: "new" },
+			});
+		},
+	);
 
 	test("retries a briefly contended file lock", async () => {
 		writeAuthJson({ anthropic: { type: "api_key", key: "stored" } });
@@ -242,7 +332,9 @@ describe("AuthStorage", () => {
 		const release = vi.fn(async () => {});
 		const lockSpy = vi
 			.spyOn(lockfile, "lock")
-			.mockRejectedValueOnce(Object.assign(new Error("locked"), { code: "ELOCKED" }))
+			.mockRejectedValueOnce(
+				Object.assign(new Error("locked"), { code: "ELOCKED" }),
+			)
 			.mockResolvedValueOnce(release);
 		vi.spyOn(Math, "random").mockReturnValue(0);
 		const update = vi.fn(async () => ({ result: undefined }));
@@ -257,7 +349,10 @@ describe("AuthStorage", () => {
 	test("surfaces a compromised file storage lock", async () => {
 		writeAuthJson({ anthropic: { type: "api_key", key: "stored" } });
 		const backend = new FileAuthStorageBackend(authJsonPath);
-		const update = vi.fn(async () => ({ result: undefined, next: JSON.stringify({}) }));
+		const update = vi.fn(async () => ({
+			result: undefined,
+			next: JSON.stringify({}),
+		}));
 		const compromised = new Error("lock compromised");
 		vi.spyOn(lockfile, "lock").mockImplementation(async (_file, options) => {
 			options?.onCompromised?.(compromised);
@@ -272,12 +367,16 @@ describe("AuthStorage", () => {
 	});
 
 	test(
-		"pre-aborted file operations do not create the backing file or " + "run the mutation",
+		"pre-aborted file operations do not create the backing file or " +
+			"run the mutation",
 		async () => {
 			const backend = new FileAuthStorageBackend(authJsonPath);
 			const controller = new AbortController();
 			controller.abort();
-			const update = vi.fn(async () => ({ result: undefined, next: JSON.stringify({}) }));
+			const update = vi.fn(async () => ({
+				result: undefined,
+				next: JSON.stringify({}),
+			}));
 
 			await expect(
 				backend.withLockAsync(update, { signal: controller.signal }),
@@ -290,14 +389,20 @@ describe("AuthStorage", () => {
 	);
 
 	test(
-		"aborts while waiting for a held file lock without running " + "the mutation later",
+		"aborts while waiting for a held file lock without running " +
+			"the mutation later",
 		async () => {
 			writeAuthJson({ anthropic: { type: "api_key", key: "stored" } });
 			const release = await lockfile.lock(authJsonPath, { realpath: false });
 			const backend = new FileAuthStorageBackend(authJsonPath);
 			const controller = new AbortController();
-			const update = vi.fn(async () => ({ result: undefined, next: JSON.stringify({}) }));
-			const pending = backend.withLockAsync(update, { signal: controller.signal });
+			const update = vi.fn(async () => ({
+				result: undefined,
+				next: JSON.stringify({}),
+			}));
+			const pending = backend.withLockAsync(update, {
+				signal: controller.signal,
+			});
 
 			await new Promise((resolve) => setTimeout(resolve, 10));
 			controller.abort();
@@ -314,7 +419,8 @@ describe("AuthStorage", () => {
 	);
 
 	test(
-		"releases a file lock acquired concurrently with " + "cancellation before mutation",
+		"releases a file lock acquired concurrently with " +
+			"cancellation before mutation",
 		async () => {
 			writeAuthJson({ anthropic: { type: "api_key", key: "stored" } });
 			const backend = new FileAuthStorageBackend(authJsonPath);
@@ -324,7 +430,10 @@ describe("AuthStorage", () => {
 				controller.abort();
 				return release;
 			});
-			const update = vi.fn(async () => ({ result: undefined, next: JSON.stringify({}) }));
+			const update = vi.fn(async () => ({
+				result: undefined,
+				next: JSON.stringify({}),
+			}));
 
 			await expect(
 				backend.withLockAsync(update, { signal: controller.signal }),
@@ -338,7 +447,8 @@ describe("AuthStorage", () => {
 	);
 
 	test(
-		"holds the file lock until a cancelled active callback settles " + "without committing it",
+		"holds the file lock until a cancelled active callback settles " +
+			"without committing it",
 		async () => {
 			writeAuthJson({ anthropic: { type: "api_key", key: "stored" } });
 			const backend = new FileAuthStorageBackend(authJsonPath);
@@ -357,7 +467,9 @@ describe("AuthStorage", () => {
 					await blocked;
 					return {
 						result: undefined,
-						next: JSON.stringify({ openai: { type: "api_key", key: "cancelled" } }),
+						next: JSON.stringify({
+							openai: { type: "api_key", key: "cancelled" },
+						}),
 					};
 				},
 				{ signal: controller.signal },
@@ -367,7 +479,9 @@ describe("AuthStorage", () => {
 			controller.abort();
 			const competingMutation = vi.fn(async () => ({
 				result: undefined,
-				next: JSON.stringify({ google: { type: "api_key", key: "committed" } }),
+				next: JSON.stringify({
+					google: { type: "api_key", key: "committed" },
+				}),
 			}));
 			const competing = backend.withLockAsync(competingMutation);
 			await new Promise((resolve) => setTimeout(resolve, 20));
@@ -383,26 +497,31 @@ describe("AuthStorage", () => {
 		},
 	);
 
-	test("cancels a signalled credential read waiting for a held file lock", async () => {
-		writeAuthJson({ anthropic: { type: "api_key", key: "old" } });
-		const storage = AuthStorage.create(authJsonPath);
-		writeAuthJson({ anthropic: { type: "api_key", key: "new-value" } });
-		const release = await lockfile.lock(authJsonPath, { realpath: false });
-		const lockSpy = vi.spyOn(lockfile, "lock");
-		const controller = new AbortController();
-		const pending = storage.read("anthropic", { signal: controller.signal });
+	test(
+		"cancels a signalled credential " + "read waiting for a held file lock",
+		async () => {
+			writeAuthJson({ anthropic: { type: "api_key", key: "old" } });
+			const storage = AuthStorage.create(authJsonPath);
+			writeAuthJson({ anthropic: { type: "api_key", key: "new-value" } });
+			const release = await lockfile.lock(authJsonPath, { realpath: false });
+			const lockSpy = vi.spyOn(lockfile, "lock");
+			const controller = new AbortController();
+			const pending = storage.read("anthropic", {
+				signal: controller.signal,
+			});
 
-		await new Promise((resolve) => setTimeout(resolve, 10));
-		controller.abort();
-		await expect(pending).rejects.toMatchObject({ name: "AbortError" });
-		await release();
-		await new Promise((resolve) => setTimeout(resolve, 150));
-		expect(lockSpy).toHaveBeenCalledTimes(1);
-		await expect(storage.read("anthropic")).resolves.toEqual({
-			type: "api_key",
-			key: "new-value",
-		});
-	});
+			await new Promise((resolve) => setTimeout(resolve, 10));
+			controller.abort();
+			await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+			await release();
+			await new Promise((resolve) => setTimeout(resolve, 150));
+			expect(lockSpy).toHaveBeenCalledTimes(1);
+			await expect(storage.read("anthropic")).resolves.toEqual({
+				type: "api_key",
+				key: "new-value",
+			});
+		},
+	);
 
 	test("serializes in-memory mutations across providers", async () => {
 		const storage = AuthStorage.inMemory();
@@ -420,49 +539,67 @@ describe("AuthStorage", () => {
 			return { type: "api_key", key: "anthropic-key" };
 		});
 		await started;
-		const secondMutation = vi.fn(async () => ({ type: "api_key" as const, key: "openai-key" }));
+		const secondMutation = vi.fn(async () => ({
+			type: "api_key" as const,
+			key: "openai-key",
+		}));
 		const second = storage.modify("openai", secondMutation);
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(secondMutation).not.toHaveBeenCalled();
 
 		finish?.();
 		await Promise.all([first, second]);
-		expect(await storage.read("anthropic")).toEqual({ type: "api_key", key: "anthropic-key" });
-		expect(await storage.read("openai")).toEqual({ type: "api_key", key: "openai-key" });
-	});
-
-	test("cancels a queued in-memory mutation without running it later", async () => {
-		const storage = AuthStorage.inMemory();
-		let markStarted: (() => void) | undefined;
-		let finish: (() => void) | undefined;
-		const started = new Promise<void>((resolve) => {
-			markStarted = resolve;
+		expect(await storage.read("anthropic")).toEqual({
+			type: "api_key",
+			key: "anthropic-key",
 		});
-		const blocked = new Promise<void>((resolve) => {
-			finish = resolve;
+		expect(await storage.read("openai")).toEqual({
+			type: "api_key",
+			key: "openai-key",
 		});
-		const first = storage.modify("anthropic", async () => {
-			markStarted?.();
-			await blocked;
-			return { type: "api_key", key: "anthropic-key" };
-		});
-		await started;
-		const controller = new AbortController();
-		const secondMutation = vi.fn(async () => ({ type: "api_key" as const, key: "openai-key" }));
-		const second = storage.modify("openai", secondMutation, { signal: controller.signal });
-
-		controller.abort();
-		await expect(second).rejects.toMatchObject({ name: "AbortError" });
-		expect(secondMutation).not.toHaveBeenCalled();
-		finish?.();
-		await first;
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		expect(secondMutation).not.toHaveBeenCalled();
-		expect(await storage.read("openai")).toBeUndefined();
 	});
 
 	test(
-		"preserves the stored credential after cancelling an " + "active refresh mutation",
+		"cancels a queued in-memory " + "mutation without running it later",
+		async () => {
+			const storage = AuthStorage.inMemory();
+			let markStarted: (() => void) | undefined;
+			let finish: (() => void) | undefined;
+			const started = new Promise<void>((resolve) => {
+				markStarted = resolve;
+			});
+			const blocked = new Promise<void>((resolve) => {
+				finish = resolve;
+			});
+			const first = storage.modify("anthropic", async () => {
+				markStarted?.();
+				await blocked;
+				return { type: "api_key", key: "anthropic-key" };
+			});
+			await started;
+			const controller = new AbortController();
+			const secondMutation = vi.fn(async () => ({
+				type: "api_key" as const,
+				key: "openai-key",
+			}));
+			const second = storage.modify("openai", secondMutation, {
+				signal: controller.signal,
+			});
+
+			controller.abort();
+			await expect(second).rejects.toMatchObject({ name: "AbortError" });
+			expect(secondMutation).not.toHaveBeenCalled();
+			finish?.();
+			await first;
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(secondMutation).not.toHaveBeenCalled();
+			expect(await storage.read("openai")).toBeUndefined();
+		},
+	);
+
+	test(
+		"preserves the stored credential after cancelling an " +
+			"active refresh mutation",
 		async () => {
 			const previous = {
 				type: "api_key" as const,
@@ -491,7 +628,10 @@ describe("AuthStorage", () => {
 			await started;
 			controller.abort();
 			await expect(pending).rejects.toMatchObject({ name: "AbortError" });
-			const competingMutation = vi.fn(async () => ({ type: "api_key" as const, key: "other" }));
+			const competingMutation = vi.fn(async () => ({
+				type: "api_key" as const,
+				key: "other",
+			}));
 			const competing = storage.modify("other", competingMutation);
 			await new Promise((resolve) => setTimeout(resolve, 0));
 			expect(competingMutation).not.toHaveBeenCalled();
@@ -508,7 +648,10 @@ describe("AuthStorage", () => {
 		const storage = AuthStorage.create(authJsonPath);
 		writeFileSync(authJsonPath, "{invalid-json", "utf8");
 		await expect(
-			storage.modify("openai", async () => ({ type: "api_key", key: "new" })),
+			storage.modify("openai", async () => ({
+				type: "api_key",
+				key: "new",
+			})),
 		).rejects.toThrow();
 		expect(readFileSync(authJsonPath, "utf8")).toBe("{invalid-json");
 	});

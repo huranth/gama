@@ -1,3 +1,5 @@
+// TRIGGER COMPACT -------------------------------------------------------------
+
 import { describe, expect, test, vi } from "vitest";
 import triggerCompactExtension from "../examples/extensions/trigger-compact.ts";
 import type {
@@ -6,7 +8,12 @@ import type {
 	ExtensionContext,
 } from "../src/core/ext/index.ts";
 
-function createContext(tokens: number | null, compact = vi.fn()): ExtensionContext {
+// create context
+
+function createContext(
+	tokens: number | null,
+	compact = vi.fn(),
+): ExtensionContext {
 	return {
 		mode: "print",
 		hasUI: false,
@@ -17,7 +24,6 @@ function createContext(tokens: number | null, compact = vi.fn()): ExtensionConte
 		model: undefined,
 		scopedModels: [],
 		isIdle: () => true,
-		isProjectTrusted: () => true,
 		signal: undefined,
 		abort: vi.fn(),
 		hasPendingMessages: () => false,
@@ -35,13 +41,19 @@ function createContext(tokens: number | null, compact = vi.fn()): ExtensionConte
 describe("trigger-compact example extension", () => {
 	test("only auto-compacts when context usage crosses the threshold", () => {
 		let turnEndHandler:
-			| ((event: { type: "turn_end" }, ctx: ExtensionContext | ExtensionCommandContext) => void)
+			| ((
+					event: { type: "turn_end" },
+					ctx: ExtensionContext | ExtensionCommandContext,
+			  ) => void)
 			| undefined;
 
 		const api = {
 			on: (
 				event: string,
-				handler: (event: { type: "turn_end" }, ctx: ExtensionContext) => void,
+				handler: (
+					event: { type: "turn_end" },
+					ctx: ExtensionContext,
+				) => void,
 			) => {
 				if (event === "turn_end") {
 					turnEndHandler = handler;

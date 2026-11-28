@@ -1,9 +1,12 @@
+// TRUNCATE TO -----------------------------------------------------------------
+
 import { truncateToWidth, visibleWidth } from "@huranth/gama-tui";
 import { describe, expect, it } from "vitest";
 
 describe("truncateToWidth", () => {
 	it("truncate messages with Unicode characters correctly", () => {
-		const message = '✔ script to run › dev $ concurrently "vite" "node --import tsx ./';
+		const message =
+			'✔ script to run › dev $ concurrently "vite" "node --import tsx ./';
 		const width = 67;
 		const maxMsgWidth = width - 2;
 
@@ -14,7 +17,8 @@ describe("truncateToWidth", () => {
 	});
 
 	it("handle emoji characters", () => {
-		const message = "🎉 Celebration! 🚀 Launch 📦 Package ready for deployment now";
+		const message =
+			"🎉 Celebration! 🚀 Launch 📦 Package ready for deployment now";
 		const width = 40;
 		const maxMsgWidth = width - 2;
 
@@ -58,7 +62,9 @@ describe("truncateToWidth", () => {
 	});
 
 	it("handle the exact crash case from issue report", () => {
-		const message = '✔ script to run › dev $ concurrently "vite" "node --import tsx ./server.ts"';
+		const message =
+			'✔ script to run › dev $ concurrently "vite" "node --import tsx ' +
+			'./server.ts"';
 		const terminalWidth = 67;
 		const cursorWidth = 2;
 		const maxMsgWidth = terminalWidth - cursorWidth;
