@@ -1,4 +1,8 @@
+// STEERING --------------------------------------------------------------------
+
 import type { ImageContent, TextContent } from "@huranth/gama-ai";
+
+// user content
 
 type UserContent = TextContent | ImageContent;
 
@@ -9,14 +13,19 @@ const STEERING_OPEN = `<${STEERING_TAG}>`;
 const STEERING_CLOSE = `</${STEERING_TAG}>`;
 
 export const STEERING_NOTE =
-	"The user sent this while you were working. Continue the earlier request too, " +
-	"unless this message changes or cancels it.";
+	"The user sent this while you were working. Continue the earlier request " +
+	"too, " +
+	"unless this message changes or cancels it";
+
+// steering text
 
 export function frameSteeringText(text: string): string {
 	if (text.startsWith(STEERING_OPEN)) return text;
 
 	return `${STEERING_OPEN}\n${text}\n${STEERING_CLOSE}\n\n${STEERING_NOTE}`;
 }
+
+// steering text
 
 export function unwrapSteeringText(text: string): string {
 	if (!text.startsWith(STEERING_OPEN)) return text;
@@ -29,7 +38,11 @@ export function unwrapSteeringText(text: string): string {
 	return body.replace(/^\n|\n$/g, "");
 }
 
-export function frameSteeringContent(content: readonly UserContent[]): UserContent[] {
+// steering content
+
+export function frameSteeringContent(
+	content: readonly UserContent[],
+): UserContent[] {
 	const index = content.findIndex((part) => part.type === "text");
 
 	if (index === -1) {

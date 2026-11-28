@@ -1,22 +1,37 @@
+// TIMINGS ---------------------------------------------------------------------
+
+import { BRAND } from "../config.ts";
+
 interface TimingNamespace {
 	timings: Array<{ label: string; ms: number }>;
 	lastTime: number;
 }
 
+// timing label
+
 type TimingLabel = "main" | "extensions";
 
-const TIMING_ENV = "GAMA_TIMING";
+const TIMING_ENV = BRAND.env.timing;
 
 const DIVIDER_PAD = 8;
 
 const timingNamespaces = new Map<TimingLabel, TimingNamespace>();
 
+// namespace
+
+function createNamespace(): TimingNamespace {
+	return { timings: [], lastTime: Date.now() };
+}
+
+// reset timings
+
 export function resetTimings(namespace: TimingLabel = "main"): void {
 	if (!isEnabled()) return;
 
-	const bucket = { timings: [], lastTime: Date.now() };
-	timingNamespaces.set(namespace, bucket);
+	timingNamespaces.set(namespace, createNamespace());
 }
+
+// print timings
 
 export function printTimings(): void {
 	if (!isEnabled()) return;
@@ -25,6 +40,8 @@ export function printTimings(): void {
 		printTimingGroup(`Startup Timings: ${name}`, bucket.timings);
 	}
 }
+
+// time
 
 export function time(label: string, namespace: TimingLabel = "main"): void {
 	if (!isEnabled()) return;
@@ -36,21 +53,30 @@ export function time(label: string, namespace: TimingLabel = "main"): void {
 	bucket.lastTime = now;
 }
 
+// is enabled
+
 function isEnabled(): boolean {
 	return process.env[TIMING_ENV] === "1";
 }
+
+// ensure namespace
 
 function ensureNamespace(namespace: TimingLabel): TimingNamespace {
 	const existing = timingNamespaces.get(namespace);
 	if (existing) return existing;
 
-	const bucket = { timings: [], lastTime: Date.now() };
+	const bucket = createNamespace();
 	timingNamespaces.set(namespace, bucket);
 
 	return bucket;
 }
 
-function printTimingGroup(title: string, timings: TimingNamespace["timings"]): void {
+// RENDER ----------------------------------------------------------------------
+
+function printTimingGroup(
+	title: string,
+	timings: TimingNamespace["timings"],
+): void {
 	const printableTimings = timings.filter((timing) => timing.ms >= 0);
 	if (printableTimings.length === 0) return;
 

@@ -1,27 +1,43 @@
+// VAULT -----------------------------------------------------------------------
+
+import {
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type {
 	AuthOperationOptions,
 	Credential,
 	CredentialInfo,
 	CredentialStore,
 } from "@huranth/gama-ai";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "fs";
-import { dirname, join } from "path";
+import { raceWithAbortSignal } from "@huranth/gama-ai/utils/abort";
 import lockfile from "proper-lockfile";
-import { setTimeout as sleep } from "timers/promises";
 import { getAgentDir } from "../config.ts";
-import { raceWithAbortSignal } from "../utils/abort.ts";
 import { writeFileAtomicSync } from "../utils/atomic-write.ts";
+import { isRecord } from "../utils/json.ts";
+import { PRIVATE_DIR_MODE, PRIVATE_FILE_MODE } from "../utils/mode.ts";
 import { getFileRevision, normalizePath } from "../utils/paths.ts";
 import { sleepSync } from "../utils/sleep.ts";
 import { stripBom } from "../utils/text.ts";
 import { resolveConfigValue } from "./resolve-config-value.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 type AuthStorageData = Record<string, Credential>;
+
+// lock result
 
 type LockResult<T> = {
 	result: T;
 	next?: string;
 };
+
+// file reload
 
 type AuthFileReload = {
 	controller: AbortController;
@@ -29,11 +45,15 @@ type AuthFileReload = {
 	readers: number;
 };
 
+// file state
+
 type AuthFileReadState = {
 	data: AuthStorageData;
 	revision?: string;
 	reload?: AuthFileReload;
 };
+
+// BACKEND ---------------------------------------------------------------------
 
 export interface AuthStorageBackend {
 	withLock<T>(fn: (current: string | undefined) => LockResult<T>): T;
@@ -43,7 +63,15 @@ export interface AuthStorageBackend {
 	): Promise<T>;
 }
 
-const AUTH_FILE_MODE = 0o600;
+// CONSTANTS -------------------------------------------------------------------
+
+const AUTH_DIR_MODE = PRIVATE_DIR_MODE;
+
+const AUTH_FILE_MODE = PRIVATE_FILE_MODE;
+
+const AUTH_LOCK_ATTEMPTS = 10;
+
+const AUTH_LOCK_RETRY_MS = 20;
 
 const INVALID_AUTH_SHAPE = "Invalid auth file";
 
@@ -53,21 +81,31 @@ const LOCK_MAX_DELAY_MS = 2_000;
 
 const LOCK_RETRY_BASE_MS = 10;
 
+// STATE -----------------------------------------------------------------------
+
 const sharedAuthFileReadStates = new Map<string, AuthFileReadState>();
 
+// READER ----------------------------------------------------------------------
+
 function readErrorCode(error: unknown): string | undefined {
-	if (typeof error !== "object" || error === null || !("code" in error)) return undefined;
+	if (typeof error !== "object" || error === null || !("code" in error))
+		return undefined;
 
 	return String((error as { code?: unknown }).code);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+// GUARDS ----------------------------------------------------------------------
+
+// string record
 
 function isStringRecord(value: unknown): boolean {
-	return isRecord(value) && Object.values(value).every((entry) => typeof entry === "string");
+	return (
+		isRecord(value) &&
+		Object.values(value).every((entry) => typeof entry === "string")
+	);
 }
+
+// valid credential
 
 function isValidCredential(value: Record<string, unknown>): boolean {
 	if (value.type === "api_key") {
@@ -86,12 +124,16 @@ function isValidCredential(value: Record<string, unknown>): boolean {
 	);
 }
 
+// stored credential
+
 export function readStoredCredential(
 	providerId: string,
 	authPath: string = join(getAgentDir(), "auth.json"),
 ): Credential | undefined {
 	try {
-		const data = JSON.parse(stripBom(readFileSync(normalizePath(authPath), "utf-8")));
+		const data = JSON.parse(
+			stripBom(readFileSync(normalizePath(authPath), "utf-8")),
+		);
 		if (!isRecord(data)) return undefined;
 		const credential = data[providerId];
 		return isRecord(credential) && isValidCredential(credential)
@@ -99,9 +141,12 @@ export function readStoredCredential(
 			: undefined;
 	} catch (error) {
 		if (error instanceof SyntaxError) throw error;
+		// no credential
 		return undefined;
 	}
 }
+
+// API -------------------------------------------------------------------------
 
 export class FileAuthStorageBackend implements AuthStorageBackend {
 	private authPath: string;
@@ -113,7 +158,7 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 	private ensureParentDir(): void {
 		const dir = dirname(this.authPath);
 		if (!existsSync(dir)) {
-			mkdirSync(dir, { recursive: true, mode: 0o700 });
+			mkdirSync(dir, { recursive: true, mode: AUTH_DIR_MODE });
 		}
 	}
 
@@ -131,11 +176,10 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 	}
 
 	private writeAuthFile(next: string): void {
-		// Owner only
 		let mode = AUTH_FILE_MODE;
 		if (existsSync(this.authPath)) {
 			try {
-				mode = statSync(this.authPath).mode & 0o600;
+				mode = statSync(this.authPath).mode & AUTH_FILE_MODE;
 			} catch {
 				mode = AUTH_FILE_MODE;
 			}
@@ -144,22 +188,19 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 	}
 
 	private acquireLockSyncWithRetry(path: string): () => void {
-		const maxAttempts = 10;
-		const delayMs = 20;
-
 		let lastError: unknown;
 
-		for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+		for (let attempt = 1; attempt <= AUTH_LOCK_ATTEMPTS; attempt++) {
 			try {
 				return lockfile.lockSync(path, { realpath: false });
 			} catch (error) {
 				const code = readErrorCode(error);
-				if (code !== "ELOCKED" || attempt === maxAttempts) {
+				if (code !== "ELOCKED" || attempt === AUTH_LOCK_ATTEMPTS) {
 					throw error;
 				}
 
 				lastError = error;
-				sleepSync(delayMs);
+				sleepSync(AUTH_LOCK_RETRY_MS);
 			}
 		}
 
@@ -215,10 +256,16 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 				const remainingMs = deadline - Date.now();
 				if (code !== "ELOCKED" || remainingMs <= 0) throw error;
 
-				const baseDelayMs = Math.min(LOCK_RETRY_BASE_MS * 2 ** retry, LOCK_MAX_DELAY_MS / 2);
+				const baseDelayMs = Math.min(
+					LOCK_RETRY_BASE_MS * 2 ** retry,
+					LOCK_MAX_DELAY_MS / 2,
+				);
 				const spread = 1 + Math.random();
 				retry++;
-				const delayMs = Math.min(Math.round(baseDelayMs * spread), remainingMs);
+				const delayMs = Math.min(
+					Math.round(baseDelayMs * spread),
+					remainingMs,
+				);
 
 				if (signal) {
 					await sleep(delayMs, undefined, { signal });
@@ -281,11 +328,15 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 			if (release) {
 				try {
 					await release();
-				} catch {}
+				} catch {
+					// cleanup
+				}
 			}
 		}
 	}
 }
+
+// storage backend
 
 export class InMemoryAuthStorageBackend implements AuthStorageBackend {
 	private value: string | undefined;
@@ -305,7 +356,9 @@ export class InMemoryAuthStorageBackend implements AuthStorageBackend {
 	): Promise<T> {
 		const previous = this.asyncChain;
 		const operation = (async () => {
-			await previous.catch(() => {});
+			await previous.catch(() => {
+				// chain
+			});
 			options?.signal?.throwIfAborted();
 			const { result, next } = await fn(this.value);
 			options?.signal?.throwIfAborted();
@@ -314,10 +367,14 @@ export class InMemoryAuthStorageBackend implements AuthStorageBackend {
 			}
 			return result;
 		})();
-		this.asyncChain = operation.catch(() => {});
+		this.asyncChain = operation.catch(() => {
+			// chain
+		});
 		return raceWithAbortSignal(operation, options?.signal);
 	}
 }
+
+// STORE -----------------------------------------------------------------------
 
 export class AuthStorage implements CredentialStore {
 	private storage: AuthStorageBackend;
@@ -327,21 +384,29 @@ export class AuthStorage implements CredentialStore {
 	private constructor(storage: AuthStorageBackend, authPath?: string) {
 		this.storage = storage;
 		this.authPath = authPath;
-		const sharedReadState = authPath ? sharedAuthFileReadStates.get(authPath) : undefined;
+		const sharedReadState = authPath
+			? sharedAuthFileReadStates.get(authPath)
+			: undefined;
 		this.readState = sharedReadState ?? { data: {} };
 		if (authPath && !sharedReadState) {
 			sharedAuthFileReadStates.set(authPath, this.readState);
 		}
 		if (authPath) {
 			const revision = getFileRevision(authPath);
-			if (revision !== undefined && revision === this.readState.revision) return;
+			if (revision !== undefined && revision === this.readState.revision)
+				return;
 		}
 		this.reload();
 	}
 
-	static create(authPath: string = join(getAgentDir(), "auth.json")): AuthStorage {
+	static create(
+		authPath: string = join(getAgentDir(), "auth.json"),
+	): AuthStorage {
 		const normalizedAuthPath = normalizePath(authPath);
-		return new AuthStorage(new FileAuthStorageBackend(normalizedAuthPath), normalizedAuthPath);
+		return new AuthStorage(
+			new FileAuthStorageBackend(normalizedAuthPath),
+			normalizedAuthPath,
+		);
 	}
 
 	static fromStorage(storage: AuthStorageBackend): AuthStorage {
@@ -350,7 +415,10 @@ export class AuthStorage implements CredentialStore {
 
 	static inMemory(data: AuthStorageData = {}): AuthStorage {
 		const storage = new InMemoryAuthStorageBackend();
-		storage.withLock(() => ({ result: undefined, next: JSON.stringify(data, null, 2) }));
+		storage.withLock(() => ({
+			result: undefined,
+			next: JSON.stringify(data, null, 2),
+		}));
 		return AuthStorage.fromStorage(storage);
 	}
 
@@ -362,12 +430,9 @@ export class AuthStorage implements CredentialStore {
 		try {
 			parsed = JSON.parse(stripBom(content));
 		} catch {
-			// No parser
 			throw new Error("Invalid auth file");
 		}
-		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-			throw new Error(INVALID_AUTH_SHAPE);
-		}
+		if (!isRecord(parsed)) throw new Error(INVALID_AUTH_SHAPE);
 		for (const [providerId, credential] of Object.entries(parsed)) {
 			if (!isRecord(credential) || !isValidCredential(credential)) {
 				throw new Error(`Invalid credential: ${providerId}`);
@@ -387,25 +452,34 @@ export class AuthStorage implements CredentialStore {
 		try {
 			this.storage.withLock((current) => {
 				content = current;
-				revision = this.authPath ? getFileRevision(this.authPath) : undefined;
+				revision = this.authPath
+					? getFileRevision(this.authPath)
+					: undefined;
 				return { result: undefined };
 			});
 			this.updateReadState(this.parseStorageData(content), revision);
 		} catch {
+			// no auth
 			this.updateReadState({}, undefined);
 		}
 	}
 
-	private async reloadFromStorageAsync(options?: AuthOperationOptions): Promise<AuthStorageData> {
+	private async reloadFromStorageAsync(
+		options?: AuthOperationOptions,
+	): Promise<AuthStorageData> {
 		return this.storage.withLockAsync(async (content) => {
 			const currentData = this.parseStorageData(content);
-			const revision = this.authPath ? getFileRevision(this.authPath) : undefined;
+			const revision = this.authPath
+				? getFileRevision(this.authPath)
+				: undefined;
 			this.updateReadState(currentData, revision);
 			return { result: currentData };
 		}, options);
 	}
 
-	private async readLatestOrStale(promise: Promise<AuthStorageData>): Promise<AuthStorageData> {
+	private async readLatestOrStale(
+		promise: Promise<AuthStorageData>,
+	): Promise<AuthStorageData> {
 		try {
 			return await promise;
 		} catch (error) {
@@ -413,11 +487,14 @@ export class AuthStorage implements CredentialStore {
 				this.updateReadState({}, undefined);
 				throw error;
 			}
+			// stale data
 			return this.readState.data;
 		}
 	}
 
-	private async readLatestData(options?: AuthOperationOptions): Promise<AuthStorageData> {
+	private async readLatestData(
+		options?: AuthOperationOptions,
+	): Promise<AuthStorageData> {
 		options?.signal?.throwIfAborted();
 		if (!this.authPath) {
 			const reload = this.reloadFromStorageAsync(options);
@@ -438,10 +515,12 @@ export class AuthStorage implements CredentialStore {
 			this.readState.reload = reload;
 			void reload.promise.then(
 				() => {
-					if (this.readState.reload === reload) this.readState.reload = undefined;
+					if (this.readState.reload === reload)
+						this.readState.reload = undefined;
 				},
 				() => {
-					if (this.readState.reload === reload) this.readState.reload = undefined;
+					if (this.readState.reload === reload)
+						this.readState.reload = undefined;
 				},
 			);
 		}
@@ -451,7 +530,9 @@ export class AuthStorage implements CredentialStore {
 
 		try {
 			const result = raceWithAbortSignal(reload.promise, options?.signal);
-			return options?.signal ? await result : await this.readLatestOrStale(result);
+			return options?.signal
+				? await result
+				: await this.readLatestOrStale(result);
 		} finally {
 			reload.readers--;
 			if (reload.readers === 0 && this.readState.reload === reload) {
@@ -461,16 +542,24 @@ export class AuthStorage implements CredentialStore {
 		}
 	}
 
-	async read(provider: string, options?: AuthOperationOptions): Promise<Credential | undefined> {
+	async read(
+		provider: string,
+		options?: AuthOperationOptions,
+	): Promise<Credential | undefined> {
 		const credential = (await this.readLatestData(options))[provider];
 		options?.signal?.throwIfAborted();
 
 		if (credential?.type !== "api_key") {
-			return credential === undefined ? undefined : structuredClone(credential);
+			return credential === undefined
+				? undefined
+				: structuredClone(credential);
 		}
 		if (credential.key === undefined) return structuredClone(credential);
 
-		return { ...credential, key: resolveConfigValue(credential.key, credential.env) };
+		return {
+			...credential,
+			key: resolveConfigValue(credential.key, credential.env),
+		};
 	}
 
 	async modify(
@@ -483,7 +572,9 @@ export class AuthStorage implements CredentialStore {
 		const result = await this.storage.withLockAsync(async (content) => {
 			const currentData = this.parseStorageData(content);
 			const current = currentData[provider];
-			const next = await fn(current === undefined ? undefined : structuredClone(current));
+			const next = await fn(
+				current === undefined ? undefined : structuredClone(current),
+			);
 			if (next === undefined) {
 				latestData = currentData;
 				return { result: currentData[provider] };
@@ -495,26 +586,43 @@ export class AuthStorage implements CredentialStore {
 			return { result: next, next: JSON.stringify(merged, null, 2) };
 		}, options);
 
-		this.updateReadState(latestData, this.authPath ? getFileRevision(this.authPath) : undefined);
+		this.updateReadState(
+			latestData,
+			this.authPath ? getFileRevision(this.authPath) : undefined,
+		);
 		return result;
 	}
 
-	async delete(provider: string, options?: AuthOperationOptions): Promise<void> {
+	async delete(
+		provider: string,
+		options?: AuthOperationOptions,
+	): Promise<void> {
 		let latestData = this.readState.data;
 
 		await this.storage.withLockAsync(async (content) => {
 			const currentData = this.parseStorageData(content);
 			delete currentData[provider];
 			latestData = currentData;
-			return { result: undefined, next: JSON.stringify(currentData, null, 2) };
+			return {
+				result: undefined,
+				next: JSON.stringify(currentData, null, 2),
+			};
 		}, options);
 
-		this.updateReadState(latestData, this.authPath ? getFileRevision(this.authPath) : undefined);
+		this.updateReadState(
+			latestData,
+			this.authPath ? getFileRevision(this.authPath) : undefined,
+		);
 	}
 
-	async list(options?: AuthOperationOptions): Promise<readonly CredentialInfo[]> {
+	async list(
+		options?: AuthOperationOptions,
+	): Promise<readonly CredentialInfo[]> {
 		const entries = Object.entries(await this.readLatestData(options));
 		options?.signal?.throwIfAborted();
-		return entries.map(([providerId, credential]) => ({ providerId, type: credential.type }));
+		return entries.map(([providerId, credential]) => ({
+			providerId,
+			type: credential.type,
+		}));
 	}
 }

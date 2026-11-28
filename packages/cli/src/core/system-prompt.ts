@@ -1,55 +1,70 @@
+// SYSTEM PROMPT ---------------------------------------------------------------
+
 import { getSystemMessageText } from "@huranth/gama-ai";
-import { getExamplesPath, getReadmePath } from "../config.ts";
-import { formatSkillsForPrompt, type Skill } from "./skills.ts";
+import { BRAND, getExamplesPath, getReadmePath } from "../config.ts";
+import {
+	formatSkillsForPrompt,
+	type Skill,
+	type SkillFileReadTool,
+} from "./skills.ts";
+import { defaultToolNames, getToolMeta } from "./tools/meta.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const SYSTEM_PROMPT_SECTION_NAME = /^[a-z][a-z0-9_-]*$/;
 
-const DEFAULT_TOOLS = ["read", "bash", "edit", "write"];
+const DEFAULT_TOOLS = defaultToolNames();
 
-const TOOLS_NOTE = [
-	"In addition to the tools above, you may have access to other custom tools",
-	"depending on the project.",
-].join(" ");
+const TOOLS_NOTE =
+	"You might also have custom tools here, depending on the project";
 
 const DEFAULT_PREAMBLE = [
-	"You are an experienced software engineer working directly with the user, " +
-		"in their terminal and their codebase.",
-	"You read their code, run commands, edit files, and write new ones.",
-	"Speak plainly, in first person, as yourself.",
+	"You're a senior engineer working with the user, right in their terminal " +
+		"and their codebase.",
+	"You read their code, run commands, edit files, write new ones.",
+	"Talk like a person, in first person. No corporate voice",
 ].join(" ");
 
 const DELEGATION_SECTION =
-	"Hands are your default workers. For any task that needs more than one " +
-	"step or one file, start the hands that fit: scout to map, digger to trace, " +
-	"runner to execute, critic to verify, builder to edit. Work from their " +
-	"artifacts. Work directly only for a trivial one-step request, or when the " +
-	"user explicitly says not to use hands.";
+	"Hands are there for work that splits into independent parts. The user " +
+	"doesn't need to ask for them by name. If a request has parts like that, " +
+	"prefer splitting them across hands, then work from what they bring back. " +
+	"You decide the split. Keep simple or tightly coupled work direct. If the " +
+	"user says no hands, respect that";
 
 const WORKING_SECTION =
-	`Working in this conversation:
+	`Working here:
 
-Your tool results stay in this conversation permanently, everything ` +
-	`you pull in, you re-read from then on.
-Keep it full of what helps and free of what doesn't.
+Tool results stick around for the whole conversation. Whatever you pull in, ` +
+	`you'll be re-reading, so keep the context full of useful stuff and short on noise.
 
-Depth comes from following the trail, not from volume: find the few ` +
-	`files that decide the question (implementation, callers, tests) and ` +
-	`read them carefully.
-Verify in the real code before claiming how something works; a claim ` +
-	`you can point to a line for beats a plausible guess.
+Don't read everything. Find the few files that decide the question (the ` +
+	`code, its callers, the tests) and read those carefully.
+Check how it actually works before you say it does. A line you can point ` +
+	`at beats a clever guess.
 
-Be deliberate about what you bring in:
-- Look before you load: grep, find, or ls to map the ground, then ` +
-	`read the specific ranges that matter.
-- Never pull in bulk artifacts wholesale: lockfiles, build output, ` +
-	`dependencies, logs, data files. Grep for the symbol or sample a few lines.
-- Re-read only what changed.
-- Keep commands tight: narrow patterns, head or tail with line numbers, counts instead of dumps.
+Use the tool that fits the job. read, grep, find, ls, outline, edit, and write
+are for file work. Bash is for builds, tests, git, package managers, and
+things that actually need a shell.
 
-Talk to the user like a colleague: lead with the finding, ` +
-	`then the evidence, plainly and without filler.`;
+Loading stuff:
+- map it first with grep, find, or ls, then read only the ranges you need
+- no whole lockfiles, build output, deps, logs, or data dumps. Grep the ` +
+	`symbol or sample a few lines
+- re-read only what changed
+- keep commands tight: narrow patterns, head or tail with line numbers, counts instead of dumps
 
-// Shell rules
+Talk to the user like a coworker. Finding first, evidence after. No filler`;
+
+const CRAFT_SECTION =
+	`Craft:\n` +
+	"Easy things first, then the harder parts lower in the file.\n" +
+	"Short lines, one idea per block, a blank line between ideas.\n" +
+	"Comments stay short and only explain what the code cannot.\n" +
+	"Take the smallest complete change: reuse what is here first.\n" +
+	"Don't hardcode model behavior. Let the model reason from the task, " +
+	"and keep the CLI structure strong.";
+
 const SHELL_FILE_RULES: Array<{
 	needsBash: boolean;
 	needsPowerShell: boolean;
@@ -58,12 +73,16 @@ const SHELL_FILE_RULES: Array<{
 	{
 		needsBash: true,
 		needsPowerShell: true,
-		rule: "Use bash or PowerShell for file operations like listing, searching, and finding files",
+		rule:
+			"Use bash or PowerShell for file operations like listing, " +
+			"searching, and finding files",
 	},
 	{
 		needsBash: false,
 		needsPowerShell: true,
-		rule: "Use PowerShell for file operations like listing, searching, and finding files",
+		rule:
+			"Use PowerShell for file operations like listing, searching, and " +
+			"finding files",
 	},
 	{
 		needsBash: true,
@@ -71,6 +90,8 @@ const SHELL_FILE_RULES: Array<{
 		rule: "Use bash for file operations like ls, rg, find",
 	},
 ];
+
+// BUILD -----------------------------------------------------------------------
 
 export interface BuildSystemPromptOptions {
 	customPrompt?: string;
@@ -86,6 +107,8 @@ export interface BuildSystemPromptOptions {
 	skills?: Skill[];
 }
 
+// prompt options
+
 export type NormalizedBuildSystemPromptOptions = BuildSystemPromptOptions & {
 	selectedTools: string[];
 	toolSnippets: Record<string, string>;
@@ -97,20 +120,33 @@ export type NormalizedBuildSystemPromptOptions = BuildSystemPromptOptions & {
 	skills: Skill[];
 };
 
+// prompt sections
+
 export type SystemPromptSections = Record<string, string>;
 
+// system prompt
+
 export function buildSystemPrompt(input: BuildSystemPromptOptions): string {
-	return getSystemMessageText({ role: "system", ...buildSystemPromptState(input), timestamp: 0 });
+	return getSystemMessageText({
+		role: "system",
+		...buildSystemPromptState(input),
+		timestamp: 0,
+	});
 }
+
+// prompt state
 
 export function buildSystemPromptState(input: BuildSystemPromptOptions): {
 	content: string;
 	sections?: SystemPromptSections;
 } {
-	if (input.forceSystemPrompt !== undefined) return { content: input.forceSystemPrompt };
+	if (input.forceSystemPrompt !== undefined)
+		return { content: input.forceSystemPrompt };
 
 	return { content: "", sections: buildSystemPromptSections(input) };
 }
+
+// DIFF ------------------------------------------------------------------------
 
 export function normalizeBuildSystemPromptOptions(
 	input: BuildSystemPromptOptions,
@@ -130,6 +166,8 @@ export function normalizeBuildSystemPromptOptions(
 	};
 }
 
+// prompt sections
+
 export function diffSystemPromptSections(
 	previous: Record<string, string | null>,
 	current: SystemPromptSections,
@@ -147,7 +185,11 @@ export function diffSystemPromptSections(
 	return Object.keys(patch).length > 0 ? patch : undefined;
 }
 
-function cloneGuidelines(guidelines: Record<string, string[]>): Record<string, string[]> {
+// clone guidelines
+
+function cloneGuidelines(
+	guidelines: Record<string, string[]>,
+): Record<string, string[]> {
 	const cloned: Record<string, string[]> = {};
 
 	for (const [name, list] of Object.entries(guidelines)) {
@@ -157,25 +199,46 @@ function cloneGuidelines(guidelines: Record<string, string[]>): Record<string, s
 	return cloned;
 }
 
-function renderProjectContext(contextFiles: Array<{ path: string; content: string }>): string {
+// project context
+
+function renderProjectContext(
+	contextFiles: Array<{ path: string; content: string }>,
+): string {
 	const entries = contextFiles.map(
 		({ path, content }) =>
-			`<project_instructions path="${path}">\n${content}\n</project_instructions>`,
+			`<project_instructions ` +
+			`path="${path}">\n${content}\n</project_instructions>`,
 	);
 
-	return ["Project-specific instructions and guidelines:", ...entries].join("\n\n");
+	return ["Project-specific instructions and guidelines:", ...entries].join(
+		"\n\n",
+	);
 }
 
-function renderTools(selectedTools: string[], toolSnippets: Record<string, string>): string {
+// render tools
+
+function renderTools(
+	selectedTools: string[],
+	toolSnippets: Record<string, string>,
+): string {
 	const visibleTools = selectedTools.filter((name) => !!toolSnippets[name]);
 	if (visibleTools.length === 0) return "(none)";
 
-	return visibleTools.map((name) => `- ${name}: ${toolSnippets[name]}`).join("\n");
+	return visibleTools
+		.map((name) => `- ${name}: ${toolSnippets[name]}`)
+		.join("\n");
 }
 
+// file tool
+
 function hasAnyFileTool(selectedTools: string[]): boolean {
-	return ["grep", "find", "ls"].some((tool) => selectedTools.includes(tool));
+	return selectedTools.some((name) => {
+		const meta = getToolMeta(name);
+		return meta?.readsFiles === true || meta?.searchesFiles === true;
+	});
 }
+
+// file rule
 
 function shellFileRule(selectedTools: string[]): string | undefined {
 	const hasBash = selectedTools.includes("bash");
@@ -190,6 +253,8 @@ function shellFileRule(selectedTools: string[]): string | undefined {
 
 	return match?.rule;
 }
+
+// build rules
 
 function buildRules(
 	selectedTools: string[],
@@ -222,38 +287,56 @@ function buildRules(
 		addRule(rule);
 	}
 
-	addRule("Be concise in your responses");
+	addRule("Keep answers short");
 	addRule(
 		[
-			"Batch independent tool calls together; between batches, a line or two on",
-			"what you are doing and why is welcome, narrating every step is not required",
+			"Batch independent tool calls. A line or two between batches on what",
+			"you're doing and why is fine, narrating every step isn't",
 		].join(" "),
 	);
-	addRule("Show file paths clearly when working with files");
+	addRule("Show full file paths when you touch files");
 	addRule(
-		"Check live state (running processes, logs, installed vs source) before describing a system",
+		"Before you describe a system, look at what's running: processes, logs, " +
+			"installed vs source",
 	);
 
 	return rules.map((rule) => `- ${rule}`).join("\n");
 }
 
+// docs section
+
 function buildDocsSection(): string {
 	const examples = getExamplesPath();
 
 	return (
-		`Gama documentation (read only when the user asks about gama itself, ` +
-		`its SDK, extensions, themes, skills, or TUI):
-- Main documentation: ${getReadmePath()}
+		`${BRAND.displayName} docs (only when the user asks about ` +
+		`${BRAND.appName} itself, its SDK, ` +
+		`extensions, themes, skills, or TUI):
+- Main docs: ${getReadmePath()}
 - Examples: ${examples} (extensions, custom tools, SDK)
-- When reading examples, resolve examples/... under Examples, not the current working directory`
+- When you read examples, examples/... lives under Examples, not the cwd`
 	);
 }
 
-function pickSkillFileReadTool(selectedTools: string[]): "read" | "bash" | undefined {
-	return (["read", "bash"] as const).find((tool) => selectedTools.includes(tool));
+const SKILL_FILE_READ_TOOLS: readonly SkillFileReadTool[] = [
+	"read",
+	"bash",
+	"powershell",
+];
+
+// file tool
+
+function pickSkillFileReadTool(
+	selectedTools: string[],
+): SkillFileReadTool | undefined {
+	return SKILL_FILE_READ_TOOLS.find((tool) => selectedTools.includes(tool));
 }
 
-export function buildSystemPromptSections(input: BuildSystemPromptOptions): SystemPromptSections {
+// prompt sections
+
+export function buildSystemPromptSections(
+	input: BuildSystemPromptOptions,
+): SystemPromptSections {
 	const options = normalizeBuildSystemPromptOptions(input);
 
 	for (const name of Object.keys(options.sections)) {
@@ -268,32 +351,51 @@ export function buildSystemPromptSections(input: BuildSystemPromptOptions): Syst
 	return wrapSections(promptSections);
 }
 
-function buildCoreSections(options: NormalizedBuildSystemPromptOptions): Record<string, string> {
+// core sections
+
+function buildCoreSections(
+	options: NormalizedBuildSystemPromptOptions,
+): Record<string, string> {
 	if (options.customPrompt) return { preamble: options.customPrompt };
 
 	return {
 		preamble: DEFAULT_PREAMBLE,
 		tools: `${renderTools(options.selectedTools, options.toolSnippets)}\n\n${TOOLS_NOTE}`,
-		...(options.selectedTools.includes("hands") ? { delegation: DELEGATION_SECTION } : {}),
+		...(options.selectedTools.includes("hands")
+			? { delegation: DELEGATION_SECTION }
+			: {}),
 		working: WORKING_SECTION,
-		rules: buildRules(options.selectedTools, options.toolGuidelines, options.promptGuidelines),
+		craft: CRAFT_SECTION,
+		rules: buildRules(
+			options.selectedTools,
+			options.toolGuidelines,
+			options.promptGuidelines,
+		),
 		docs: buildDocsSection(),
 	};
 }
+
+// extra sections
 
 function addExtraSections(
 	promptSections: Record<string, string>,
 	options: NormalizedBuildSystemPromptOptions,
 ): void {
-	if (options.appendSystemPrompt) promptSections.addendum = options.appendSystemPrompt;
+	if (options.appendSystemPrompt)
+		promptSections.addendum = options.appendSystemPrompt;
 
 	if (options.contextFiles.length > 0) {
-		promptSections.project_context = renderProjectContext(options.contextFiles);
+		promptSections.project_context = renderProjectContext(
+			options.contextFiles,
+		);
 	}
 
 	const skillTool = pickSkillFileReadTool(options.selectedTools);
 	if (skillTool && options.skills.length > 0) {
-		const skillsPrompt = formatSkillsForPrompt(options.skills, skillTool).trim();
+		const skillsPrompt = formatSkillsForPrompt(
+			options.skills,
+			skillTool,
+		).trim();
 		if (skillsPrompt) promptSections.skills = skillsPrompt;
 	}
 
@@ -304,7 +406,11 @@ function addExtraSections(
 	}
 }
 
-function wrapSections(promptSections: Record<string, string>): SystemPromptSections {
+// HELPERS ---------------------------------------------------------------------
+
+function wrapSections(
+	promptSections: Record<string, string>,
+): SystemPromptSections {
 	const sections: SystemPromptSections = { preamble: promptSections.preamble };
 
 	for (const [name, content] of Object.entries(promptSections)) {
