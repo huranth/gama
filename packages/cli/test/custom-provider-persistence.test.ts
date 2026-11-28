@@ -1,3 +1,5 @@
+// CUSTOM PROVIDER -------------------------------------------------------------
+
 import { mkdtempSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -13,6 +15,8 @@ import {
 } from "../src/core/custom-provider.ts";
 import { ModelHub } from "../src/core/model-run.ts";
 import { AuthStorage } from "../src/core/vault.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const cleanupDirs: string[] = [];
 
@@ -55,14 +59,20 @@ describe("custom provider persistence", () => {
 			models: definitions,
 		});
 		const auth = AuthStorage.create(authPath);
-		await auth.modify("tokenharbor", async () => ({ type: "api_key", key: "sk-test" }));
+		await auth.modify("tokenharbor", async () => ({
+			type: "api_key",
+			key: "sk-test",
+		}));
 
 		const runtime = await ModelHub.create({
 			credentials: auth,
 			modelsPath,
 			refreshOnCreate: false,
 		});
-		await runtime.refresh({ allowNetwork: false, providers: ["tokenharbor"] });
+		await runtime.refresh({
+			allowNetwork: false,
+			providers: ["tokenharbor"],
+		});
 
 		const available = runtime
 			.getAvailableSnapshot()
@@ -97,79 +107,117 @@ describe("custom provider persistence", () => {
 				},
 			],
 		});
-		await saveModelOverride(modelsPath, "tokenharbor", "deepseek-v4", { contextWindow: 200_000 });
+		await saveModelOverride(modelsPath, "tokenharbor", "deepseek-v4", {
+			contextWindow: 200_000,
+		});
 
-		await saveProviderBaseUrl(modelsPath, "tokenharbor", "https://proxy.example.com/v1");
+		await saveProviderBaseUrl(
+			modelsPath,
+			"tokenharbor",
+			"https://proxy.example.com/v1",
+		);
 
 		const saved = JSON.parse(await readFile(modelsPath, "utf-8"));
-		expect(saved.providers.tokenharbor.baseUrl).toBe("https://proxy.example.com/v1");
+		expect(saved.providers.tokenharbor.baseUrl).toBe(
+			"https://proxy.example.com/v1",
+		);
 		expect(saved.providers.tokenharbor.api).toBe(CUSTOM_PROVIDER_API);
 		expect(saved.providers.tokenharbor.models).toHaveLength(1);
-		expect(saved.providers.tokenharbor.modelOverrides["deepseek-v4"].contextWindow).toBe(200_000);
+		expect(
+			saved.providers.tokenharbor.modelOverrides["deepseek-v4"]
+				.contextWindow,
+		).toBe(200_000);
 
 		const auth = AuthStorage.create(authPath);
-		await auth.modify("tokenharbor", async () => ({ type: "api_key", key: "sk-test" }));
+		await auth.modify("tokenharbor", async () => ({
+			type: "api_key",
+			key: "sk-test",
+		}));
 
 		const runtime = await ModelHub.create({
 			credentials: auth,
 			modelsPath,
 			refreshOnCreate: false,
 		});
-		await runtime.refresh({ allowNetwork: false, providers: ["tokenharbor"] });
+		await runtime.refresh({
+			allowNetwork: false,
+			providers: ["tokenharbor"],
+		});
 
-		// Reload
 		expect(runtime.getModel("tokenharbor", "deepseek-v4")?.baseUrl).toBe(
 			"https://proxy.example.com/v1",
 		);
-		expect(runtime.getModel("tokenharbor", "deepseek-v4")?.contextWindow).toBe(200_000);
-	});
-
-	it("persists a per-model contextWindow override and reapplies it on reload", async () => {
-		const dir = mkdtempSync(join(tmpdir(), "gama-custom-override-"));
-		cleanupDirs.push(dir);
-		const modelsPath = join(dir, "models.json");
-		const authPath = join(dir, "auth.json");
-
-		await saveCustomProviderModels(modelsPath, "tokenharbor", {
-			name: "tokenharbor",
-			baseUrl: "https://tokenharbor.ai/v1",
-			api: CUSTOM_PROVIDER_API,
-			models: [
-				{
-					id: "deepseek-v4",
-					name: "DeepSeek V4",
-					input: ["text"],
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-					reasoning: false,
-					contextWindow: 100_000,
-					maxTokens: 8192,
-				},
-			],
-		});
-		const auth = AuthStorage.create(authPath);
-		await auth.modify("tokenharbor", async () => ({ type: "api_key", key: "sk-test" }));
-
-		const runtime = await ModelHub.create({
-			credentials: auth,
-			modelsPath,
-			refreshOnCreate: false,
-		});
-		await runtime.refresh({ allowNetwork: false, providers: ["tokenharbor"] });
-		expect(runtime.getModel("tokenharbor", "deepseek-v4")?.contextWindow).toBe(100_000);
-
-		await saveModelOverride(modelsPath, "tokenharbor", "deepseek-v4", {
-			contextWindow: 1_000_000,
-		});
-		await runtime.refresh({ allowNetwork: false });
-		expect(runtime.getModel("tokenharbor", "deepseek-v4")?.contextWindow).toBe(1_000_000);
-
-		const raw = JSON.parse(await readFile(modelsPath, "utf-8"));
-		expect(raw.providers.tokenharbor.models[0].contextWindow).toBe(100_000);
-		expect(raw.providers.tokenharbor.modelOverrides["deepseek-v4"].contextWindow).toBe(1_000_000);
+		expect(
+			runtime.getModel("tokenharbor", "deepseek-v4")?.contextWindow,
+		).toBe(200_000);
 	});
 
 	it(
-		"remembers a picked model the local snapshot lacks so " + "it resolves next launch",
+		"persists a per-model contextWindow " +
+			"override and reapplies it on reload",
+		async () => {
+			const dir = mkdtempSync(join(tmpdir(), "gama-custom-override-"));
+			cleanupDirs.push(dir);
+			const modelsPath = join(dir, "models.json");
+			const authPath = join(dir, "auth.json");
+
+			await saveCustomProviderModels(modelsPath, "tokenharbor", {
+				name: "tokenharbor",
+				baseUrl: "https://tokenharbor.ai/v1",
+				api: CUSTOM_PROVIDER_API,
+				models: [
+					{
+						id: "deepseek-v4",
+						name: "DeepSeek V4",
+						input: ["text"],
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+						reasoning: false,
+						contextWindow: 100_000,
+						maxTokens: 8192,
+					},
+				],
+			});
+			const auth = AuthStorage.create(authPath);
+			await auth.modify("tokenharbor", async () => ({
+				type: "api_key",
+				key: "sk-test",
+			}));
+
+			const runtime = await ModelHub.create({
+				credentials: auth,
+				modelsPath,
+				refreshOnCreate: false,
+			});
+			await runtime.refresh({
+				allowNetwork: false,
+				providers: ["tokenharbor"],
+			});
+			expect(
+				runtime.getModel("tokenharbor", "deepseek-v4")?.contextWindow,
+			).toBe(100_000);
+
+			await saveModelOverride(modelsPath, "tokenharbor", "deepseek-v4", {
+				contextWindow: 1_000_000,
+			});
+			await runtime.refresh({ allowNetwork: false });
+			expect(
+				runtime.getModel("tokenharbor", "deepseek-v4")?.contextWindow,
+			).toBe(1_000_000);
+
+			const raw = JSON.parse(await readFile(modelsPath, "utf-8"));
+			expect(raw.providers.tokenharbor.models[0].contextWindow).toBe(
+				100_000,
+			);
+			expect(
+				raw.providers.tokenharbor.modelOverrides["deepseek-v4"]
+					.contextWindow,
+			).toBe(1_000_000);
+		},
+	);
+
+	it(
+		"remembers a picked model the local snapshot lacks so " +
+			"it resolves next launch",
 		async () => {
 			const dir = mkdtempSync(join(tmpdir(), "gama-custom-remember-"));
 			cleanupDirs.push(dir);
@@ -193,7 +241,10 @@ describe("custom provider persistence", () => {
 				],
 			});
 			const auth = AuthStorage.create(authPath);
-			await auth.modify("tokenharbor", async () => ({ type: "api_key", key: "sk-test" }));
+			await auth.modify("tokenharbor", async () => ({
+				type: "api_key",
+				key: "sk-test",
+			}));
 
 			const picked = {
 				provider: "tokenharbor",
@@ -208,8 +259,12 @@ describe("custom provider persistence", () => {
 				maxTokens: 8192,
 			};
 
-			expect(await rememberCustomProviderModel(modelsPath, picked)).toBe("added");
-			expect(await rememberCustomProviderModel(modelsPath, picked)).toBe("already-known");
+			expect(await rememberCustomProviderModel(modelsPath, picked)).toBe(
+				"added",
+			);
+			expect(await rememberCustomProviderModel(modelsPath, picked)).toBe(
+				"already-known",
+			);
 			expect(
 				await rememberCustomProviderModel(modelsPath, {
 					...picked,
@@ -219,20 +274,23 @@ describe("custom provider persistence", () => {
 			).toBe("not-custom");
 
 			const raw = JSON.parse(await readFile(modelsPath, "utf-8"));
-			expect(raw.providers.tokenharbor.models.map((m: { id: string }) => m.id)).toEqual([
-				"deepseek-v4",
-				"claude-haiku-5.5:free",
-			]);
+			expect(
+				raw.providers.tokenharbor.models.map((m: { id: string }) => m.id),
+			).toEqual(["deepseek-v4", "claude-haiku-5.5:free"]);
 
 			const runtime = await ModelHub.create({
 				credentials: auth,
 				modelsPath,
 				refreshOnCreate: false,
 			});
-			await runtime.refresh({ allowNetwork: false, providers: ["tokenharbor"] });
-			expect(runtime.getModel("tokenharbor", "claude-haiku-5.5:free")?.contextWindow).toBe(
-				200000,
-			);
+			await runtime.refresh({
+				allowNetwork: false,
+				providers: ["tokenharbor"],
+			});
+			expect(
+				runtime.getModel("tokenharbor", "claude-haiku-5.5:free")
+					?.contextWindow,
+			).toBe(200000);
 		},
 	);
 });

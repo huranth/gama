@@ -1,3 +1,5 @@
+// CONNECT PROVIDER ------------------------------------------------------------
+
 import { setKeybindings, type TuiMouseEvent } from "@huranth/gama-tui";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Keymap } from "../src/core/hotkeys.ts";
@@ -5,9 +7,15 @@ import { ConnectProviderDialogComponent } from "../src/term/parts/connect-provid
 import { initTheme } from "../src/term/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const WIDTH = 100;
 
-function mouseEvent(partial: Partial<TuiMouseEvent> & Pick<TuiMouseEvent, "y">): TuiMouseEvent {
+// mouse event
+
+function mouseEvent(
+	partial: Partial<TuiMouseEvent> & Pick<TuiMouseEvent, "y">,
+): TuiMouseEvent {
 	return {
 		type: "click",
 		button: "left",
@@ -23,11 +31,18 @@ function mouseEvent(partial: Partial<TuiMouseEvent> & Pick<TuiMouseEvent, "y">):
 	};
 }
 
+// render
+
 function render(dialog: ConnectProviderDialogComponent): string {
 	return stripAnsi(dialog.render(WIDTH).join("\n"));
 }
 
-function rowOf(dialog: ConnectProviderDialogComponent, fragment: string): number {
+// row of
+
+function rowOf(
+	dialog: ConnectProviderDialogComponent,
+	fragment: string,
+): number {
 	return render(dialog)
 		.split("\n")
 		.findIndex((line) => line.includes(fragment));
@@ -84,26 +99,38 @@ describe("connect provider dialog", () => {
 		expect(output).toContain("Edit provider tokenharbor");
 		expect(output).toContain("https://tokenharbor.ai/v1");
 		expect(output).toContain("Save");
-		expect(output).toContain("A key is already stored. Leave blank to keep it.");
+		expect(output).toContain(
+			"A key is already stored. Leave blank to keep it.",
+		);
 		expect(output).not.toContain("Continue");
 	});
 
-	it("submits an empty key when left blank so an edit can keep the stored one", () => {
+	it(
+		"submits an empty key when left blank so an edit can keep the stored " +
+			"one",
+		() => {
+			const onContinue = vi.fn();
+			const dialog = new ConnectProviderDialogComponent({
+				onContinue,
+				onCancel: () => {},
+				initialBaseUrl: "https://tokenharbor.ai/v1",
+			});
+			dialog.handleInput("\r");
+			dialog.handleInput("\r");
+
+			expect(onContinue).toHaveBeenCalledWith({
+				baseUrl: "https://tokenharbor.ai/v1",
+				apiKey: "",
+			});
+		},
+	);
+
+	it("continues with Enter after filling both fields", () => {
 		const onContinue = vi.fn();
 		const dialog = new ConnectProviderDialogComponent({
 			onContinue,
 			onCancel: () => {},
-			initialBaseUrl: "https://tokenharbor.ai/v1",
 		});
-		dialog.handleInput("\r");
-		dialog.handleInput("\r");
-
-		expect(onContinue).toHaveBeenCalledWith({ baseUrl: "https://tokenharbor.ai/v1", apiKey: "" });
-	});
-
-	it("continues with Enter after filling both fields", () => {
-		const onContinue = vi.fn();
-		const dialog = new ConnectProviderDialogComponent({ onContinue, onCancel: () => {} });
 		dialog.handleInput("https://tokenharbor.ai/v1");
 		dialog.handleInput("\t");
 		dialog.handleInput("sk-secret");
@@ -116,16 +143,25 @@ describe("connect provider dialog", () => {
 
 	it("continues on Enter with an empty API key", () => {
 		const onContinue = vi.fn();
-		const dialog = new ConnectProviderDialogComponent({ onContinue, onCancel: () => {} });
+		const dialog = new ConnectProviderDialogComponent({
+			onContinue,
+			onCancel: () => {},
+		});
 		dialog.handleInput("http://localhost:11434/v1");
 		dialog.handleInput("\r");
 		dialog.handleInput("\r");
-		expect(onContinue).toHaveBeenCalledWith({ baseUrl: "http://localhost:11434/v1", apiKey: "" });
+		expect(onContinue).toHaveBeenCalledWith({
+			baseUrl: "http://localhost:11434/v1",
+			apiKey: "",
+		});
 	});
 
 	it("continues on a mouse click of the Continue button", () => {
 		const onContinue = vi.fn();
-		const dialog = new ConnectProviderDialogComponent({ onContinue, onCancel: () => {} });
+		const dialog = new ConnectProviderDialogComponent({
+			onContinue,
+			onCancel: () => {},
+		});
 		dialog.render(WIDTH);
 		dialog.handleInput("https://tokenharbor.ai/v1");
 		dialog.handleInput("\t");
@@ -139,10 +175,15 @@ describe("connect provider dialog", () => {
 
 	it("focuses the API key field when it is clicked", () => {
 		const onContinue = vi.fn();
-		const dialog = new ConnectProviderDialogComponent({ onContinue, onCancel: () => {} });
+		const dialog = new ConnectProviderDialogComponent({
+			onContinue,
+			onCancel: () => {},
+		});
 		dialog.render(WIDTH);
 		dialog.handleInput("https://tokenharbor.ai/v1");
-		dialog.handleMouse(mouseEvent({ y: rowOf(dialog, "API key") + 1, type: "press" }));
+		dialog.handleMouse(
+			mouseEvent({ y: rowOf(dialog, "API key") + 1, type: "press" }),
+		);
 		dialog.handleInput("sk-typed-by-mouse");
 		dialog.handleInput("\r");
 		expect(onContinue).toHaveBeenCalledWith({
@@ -171,14 +212,20 @@ describe("connect provider dialog", () => {
 		process.env.WT_SESSION = "test-session";
 		try {
 			const onContinue = vi.fn();
-			const dialog = new ConnectProviderDialogComponent({ onContinue, onCancel: () => {} });
+			const dialog = new ConnectProviderDialogComponent({
+				onContinue,
+				onCancel: () => {},
+			});
 			dialog.handleInput("https://x.dev");
 			dialog.handleInput("\x08");
 			dialog.handleInput("\x08");
 			dialog.handleInput("\t");
 			dialog.handleInput("sk-1");
 			dialog.handleInput("\r");
-			expect(onContinue).toHaveBeenCalledWith({ baseUrl: "https://x.d", apiKey: "sk-1" });
+			expect(onContinue).toHaveBeenCalledWith({
+				baseUrl: "https://x.d",
+				apiKey: "sk-1",
+			});
 		} finally {
 			if (previous === undefined) delete process.env.WT_SESSION;
 			else process.env.WT_SESSION = previous;
@@ -187,7 +234,10 @@ describe("connect provider dialog", () => {
 
 	it("cancels on Escape", () => {
 		const onCancel = vi.fn();
-		const dialog = new ConnectProviderDialogComponent({ onContinue: () => {}, onCancel });
+		const dialog = new ConnectProviderDialogComponent({
+			onContinue: () => {},
+			onCancel,
+		});
 		dialog.handleInput("\x1b");
 		expect(onCancel).toHaveBeenCalled();
 	});

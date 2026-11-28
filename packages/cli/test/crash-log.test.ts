@@ -1,7 +1,13 @@
+// CRASH LOG -------------------------------------------------------------------
+
 import { describe, expect, test } from "vitest";
 import { findExtensionStackMatches } from "../src/core/crash-log.ts";
 
+// stack extension
+
 type StackExtension = Parameters<typeof findExtensionStackMatches>[1][number];
+
+// package extension
 
 function packageExtension(
 	source: string,
@@ -34,10 +40,13 @@ describe("extension crash attribution", () => {
 			"/home/user/.gama/agent/npm/node_modules/unrelated",
 		);
 		const stack =
-			"TypeError: Cannot read properties of undefined (reading 'runtime')\n" +
-			"    at streamSimple (file:///home/user/.local/lib/node_modules/@huranth/" +
+			"TypeError: Cannot read properties of undefined (reading " +
+			"'runtime')\n" +
+			"    at streamSimple " +
+			"(file:///home/user/.local/lib/node_modules/@huranth/" +
 			"gama-coding-agent/dist/bundle/chunks/chunk-CMRUVXTE.js:1093:16944)\n" +
-			"    at /home/user/.gama/agent/npm/node_modules/gama-observational-memory/src/agents/" +
+			"    at " +
+			"/home/user/.gama/agent/npm/node_modules/gama-observational-memory/src/agents/" +
 			"worker-stream.ts:43:45";
 
 		expect(findExtensionStackMatches(stack, [memory, unrelated])).toEqual([
@@ -46,15 +55,27 @@ describe("extension crash attribution", () => {
 	});
 
 	test("normalizes Windows paths and deduplicates package extensions", () => {
-		const root = "C:\\Users\\reporter\\.gama\\agent\\npm\\node_modules\\@scope\\memory";
-		const first = packageExtension("npm:@scope/memory", root, "extensions/first.ts");
-		const second = packageExtension("npm:@scope/memory", root, "extensions/second.ts");
+		const root =
+			"C:\\Users\\reporter\\.gama\\agent\\npm\\node_modules\\@scope\\memory";
+		const first = packageExtension(
+			"npm:@scope/memory",
+			root,
+			"extensions/first.ts",
+		);
+		const second = packageExtension(
+			"npm:@scope/memory",
+			root,
+			"extensions/second.ts",
+		);
 		const stack =
 			"Error: broken\n" +
-			"    at run (c:\\users\\reporter\\.gama\\agent\\npm\\node_modules\\@scope\\memory\\src\\" +
+			"    at run " +
+			"(c:\\users\\reporter\\.gama\\agent\\npm\\node_modules\\@scope\\memory\\src\\" +
 			"worker.ts:4:2)";
 
-		expect(findExtensionStackMatches(stack, [first, second])).toEqual(["npm:@scope/memory"]);
+		expect(findExtensionStackMatches(stack, [first, second])).toEqual([
+			"npm:@scope/memory",
+		]);
 	});
 
 	test("does not attribute sibling single-file packages", () => {
@@ -71,13 +92,16 @@ describe("extension crash attribution", () => {
 		});
 		const stack = "Error: broken\n    at run (file:///plugins/b.ts:4:2)";
 
-		expect(findExtensionStackMatches(stack, [extension("a"), extension("b")])).toEqual([
-			"/plugins/b.ts",
-		]);
+		expect(
+			findExtensionStackMatches(stack, [extension("a"), extension("b")]),
+		).toEqual(["/plugins/b.ts"]);
 	});
 
 	test("ignores extension paths in the error message", () => {
-		const extension = packageExtension("npm:memory", "/tmp/node_modules/memory");
+		const extension = packageExtension(
+			"npm:memory",
+			"/tmp/node_modules/memory",
+		);
 		const stack =
 			`Error: Failed to read ${extension.resolvedPath}\n` +
 			`    at run (file:///opt/gama/dist/core.js:4:2)`;
@@ -88,9 +112,12 @@ describe("extension crash attribution", () => {
 	test("decodes frame paths independently from malformed error text", () => {
 		const extension: StackExtension = {
 			path: "/Users/reporter/.gama/agent/extensions/local memory/index.ts",
-			resolvedPath: "/Users/reporter/.gama/agent/extensions/local memory/index.ts",
+			resolvedPath:
+				"/Users/reporter/.gama/agent/extensions/local memory/index.ts",
 			sourceInfo: {
-				path: "/Users/reporter/.gama/agent/extensions/local memory/index.ts",
+				path:
+					"/Users/reporter/.gama/agent/extensions/local " +
+					"memory/index.ts",
 				source: "local",
 				scope: "user",
 				origin: "top-level",
@@ -98,9 +125,12 @@ describe("extension crash attribution", () => {
 			},
 		};
 		const stack =
-			"Error: progress 100%\n    at run (file:///Users/reporter/.gama/agent/extensions/" +
+			"Error: progress 100%\n    at run " +
+			"(file:///Users/reporter/.gama/agent/extensions/" +
 			"local%20memory/worker.ts:4:2)";
 
-		expect(findExtensionStackMatches(stack, [extension])).toEqual([extension.path]);
+		expect(findExtensionStackMatches(stack, [extension])).toEqual([
+			extension.path,
+		]);
 	});
 });

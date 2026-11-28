@@ -1,6 +1,11 @@
+// CUSTOM MESSAGE --------------------------------------------------------------
+
 import { Text } from "@huranth/gama-tui";
 import { describe, expect, test } from "vitest";
-import type { MessageRenderer, MessageRenderOptions } from "../src/core/ext/types.ts";
+import type {
+	MessageRenderer,
+	MessageRenderOptions,
+} from "../src/core/ext/types.ts";
 import type { CustomMessage } from "../src/core/msg.ts";
 import { CustomMessageComponent } from "../src/term/parts/custom-message.ts";
 import { initTheme } from "../src/term/theme/theme.ts";
@@ -21,7 +26,12 @@ describe("CustomMessageComponent", () => {
 			display: true,
 			timestamp: Date.now(),
 		};
-		const component = new CustomMessageComponent(message, renderer, undefined, 1);
+		const component = new CustomMessageComponent(
+			message,
+			renderer,
+			undefined,
+			1,
+		);
 
 		expect(optionsSeen).toEqual([{ expanded: false, outputPad: 1 }]);
 		expect(

@@ -1,3 +1,5 @@
+// CUSTOM EDITOR ---------------------------------------------------------------
+
 import { MainScreen, setKeybindings } from "@huranth/gama-tui";
 import { afterEach, describe, expect, it } from "vitest";
 import { defaultEditorTheme } from "../../ui/test/test-themes.ts";
