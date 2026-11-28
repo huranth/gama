@@ -1,5 +1,10 @@
+// HARNESS API -----------------------------------------------------------------
+
+// API -------------------------------------------------------------------------
+
 export {
 	CONFIG_DIR_NAME,
+	ENV_AGENT_DIR,
 	getAgentDir,
 	getDocsPath,
 	getExamplesPath,
@@ -31,7 +36,14 @@ export {
 	serializeConversation,
 	shouldCompact,
 } from "./core/comp/index.ts";
-export { createEventBus, type EventBus, type EventBusController } from "./core/event-bus.ts";
+export {
+	createEventBus,
+	type EventBus,
+	type EventBusController,
+} from "./core/event-bus.ts";
+
+// API -------------------------------------------------------------------------
+
 export type {
 	AfterProviderResponseEvent,
 	AgentActivityOutcome,
@@ -110,11 +122,6 @@ export type {
 	ModelSelectSource,
 	NormalizedBuildSystemPromptOptions,
 	PowerShellToolCallEvent,
-	ProjectTrustContext,
-	ProjectTrustEvent,
-	ProjectTrustEventDecision,
-	ProjectTrustEventResult,
-	ProjectTrustHandler,
 	ProviderConfig,
 	ProviderModelConfig,
 	ProviderStreamEvent,
@@ -200,6 +207,7 @@ export {
 	type VirtualModelStateData,
 } from "./core/fake-models.ts";
 export type { ReadonlyFooterDataProvider } from "./core/footer-data-provider.ts";
+
 export {
 	type AgentSessionRuntimeDiagnostic,
 	type AgentSessionServices,
@@ -237,6 +245,7 @@ export {
 
 export { convertToLlm } from "./core/msg.ts";
 export { createSyntheticSourceInfo } from "./core/origin.ts";
+
 export type {
 	PackageManager,
 	PathMetadata,
@@ -259,8 +268,12 @@ export type {
 	ResourceDiagnostic,
 	ResourceLoader,
 } from "./core/resource-loader.ts";
-export { DefaultResourceLoader, loadProjectContextFiles } from "./core/resource-loader.ts";
+export {
+	DefaultResourceLoader,
+	loadProjectContextFiles,
+} from "./core/resource-loader.ts";
 export { ModelRegistry } from "./core/roster.ts";
+
 export {
 	type AgentSessionConfig,
 	type AgentSessionEventListener,
@@ -308,13 +321,11 @@ export {
 export {
 	type CompactionModelOverride,
 	type CompactionSettings,
-	type DefaultProjectTrust,
 	type FullscreenExitOutput,
 	type ImageSettings,
 	type PackageSource,
 	type QuietStartup,
 	type RetrySettings,
-	type SettingsManagerCreateOptions,
 	SettingsStore,
 	type TuiMode,
 } from "./core/settings.ts";
@@ -328,6 +339,7 @@ export {
 	type Skill,
 	type SkillFrontmatter,
 } from "./core/skills.ts";
+
 export {
 	type EditDiffResult,
 	generateDiffString,
@@ -390,21 +402,25 @@ export {
 	type WriteToolOptions,
 	withFileMutationQueue,
 } from "./core/tools/index.ts";
-export {
-	hasTrustRequiringProjectResources,
-	type ProjectTrustDecision,
-	ProjectTrustStore,
-	type ProjectTrustStoreEntry,
-	type ProjectTrustUpdate,
-} from "./core/trust-manager.ts";
 export { readStoredCredential } from "./core/vault.ts";
-export { type CodemodeExtensionOptions, createCodemodeExtension } from "./ext/codemode/index.ts";
-export type { CodemodeStoreEntryData, CodemodeToolDetails } from "./ext/codemode/tool.ts";
+
+// EXTENSIONS ------------------------------------------------------------------
+
+export {
+	type CodemodeExtensionOptions,
+	createCodemodeExtension,
+} from "./ext/codemode/index.ts";
+export type {
+	CodemodeStoreEntryData,
+	CodemodeToolDetails,
+} from "./ext/codemode/tool.ts";
 export { createToolSearchExtension } from "./ext/search/index.ts";
+
 export type { JsonAgentSessionEvent } from "./json-event.ts";
 
 export { type MainOptions, main } from "./main.ts";
 export { type PrintModeOptions, runPrintMode } from "./print.ts";
+
 export {
 	type ModelInfo,
 	RpcClient,
@@ -420,6 +436,9 @@ export type {
 	RpcSessionState,
 } from "./rpc/types.ts";
 export { type Args, parseArgs } from "./start/args.ts";
+
+// UI --------------------------------------------------------------------------
+
 export { type InteractiveModeOptions, TermApp } from "./term/app.ts";
 export {
 	AssistantMessageComponent,
@@ -470,13 +489,19 @@ export {
 	type ThemeToken,
 } from "./term/theme/theme.ts";
 
+// UTILS -----------------------------------------------------------------------
+
 export { copyToClipboard } from "./utils/clipboard.ts";
 
 export { parseFrontmatter, stripFrontmatter } from "./utils/frontmatter.ts";
 
 export { convertToPng } from "./utils/image-convert.ts";
 
-export { formatDimensionNote, type ResizedImage, resizeImage } from "./utils/image-resize.ts";
+export {
+	formatDimensionNote,
+	type ResizedImage,
+	resizeImage,
+} from "./utils/image-resize.ts";
 
 export { detectSupportedImageMimeTypeFromFile } from "./utils/mime.ts";
 

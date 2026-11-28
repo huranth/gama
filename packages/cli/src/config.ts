@@ -1,15 +1,33 @@
-import { accessSync, constants, existsSync, readFileSync, realpathSync } from "fs";
+// CONFIG ----------------------------------------------------------------------
+
+import {
+	accessSync,
+	constants,
+	existsSync,
+	readFileSync,
+	realpathSync,
+} from "fs";
 import { createRequire } from "module";
 import { homedir } from "os";
 import { basename, dirname, join, resolve, sep, win32 } from "path";
 import { fileURLToPath } from "url";
-import { getReleasesUrl, getShareViewerBaseUrl } from "./core/endpoints.ts";
+import { createBrand, resolveBrandUrl } from "./core/brand.ts";
 import { exitCodeLabel } from "./core/exit-code.ts";
 import { spawnProcessSync } from "./utils/child-process.ts";
 import { normalizePath } from "./utils/paths.ts";
 import { stripBom } from "./utils/text.ts";
 
-export type InstallMethod = "bun-binary" | "npm" | "pnpm" | "yarn" | "bun" | "unknown";
+// TYPES AND CONSTANTS ---------------------------------------------------------
+
+export type InstallMethod =
+	| "bun-binary"
+	| "npm"
+	| "pnpm"
+	| "yarn"
+	| "bun"
+	| "unknown";
+
+// command step
 
 interface SelfUpdateCommandStep {
 	command: string;
@@ -17,20 +35,43 @@ interface SelfUpdateCommandStep {
 	display: string;
 }
 
+// update command
+
 export interface SelfUpdateCommand extends SelfUpdateCommandStep {
 	steps?: SelfUpdateCommandStep[];
 }
 
-export type SelfUpdatePackageTarget = string | { packageName: string; installSpec?: string };
+// package target
+
+export type SelfUpdatePackageTarget =
+	| string
+	| { packageName: string; installSpec?: string };
+
+// package json
 
 interface PackageJson {
 	name?: string;
 	version?: string;
 	gamaConfig?: {
+		localVersion?: string;
 		name?: string;
+		title?: string;
 		configDir?: string;
+		sessionExtension?: string;
+		manifestKey?: string;
+		brand?: {
+			site?: string;
+			repo?: string;
+			updateCheck?: string;
+			docs?: string;
+			releases?: string;
+			shareViewer?: string;
+			installPing?: string;
+		};
 	};
 }
+
+// CONSTANTS -------------------------------------------------------------------
 
 const __filename = fileURLToPath(import.meta.url);
 
@@ -41,19 +82,26 @@ export const isBunBinary =
 	import.meta.url.includes("~BUN") ||
 	import.meta.url.includes("%7EBUN");
 
-export const isBunRuntime = !!process.versions.bun;
+const isBunRuntime = !!process.versions.bun;
 
-// Ordered checks
-const INSTALL_SIGNATURES: ReadonlyArray<{ marker: string; method: InstallMethod }> = [
+const INSTALL_SIGNATURES: ReadonlyArray<{
+	marker: string;
+	method: InstallMethod;
+}> = [
 	{ marker: "/pnpm/", method: "pnpm" },
 	{ marker: "/.pnpm/", method: "pnpm" },
 	{ marker: "/yarn/", method: "yarn" },
 	{ marker: "/.yarn/", method: "yarn" },
 ];
 
+// SETUP -----------------------------------------------------------------------
+
 declare const GAMA_BUNDLED_NODE: boolean;
 
-export const isBundledNode = typeof GAMA_BUNDLED_NODE !== "undefined" && GAMA_BUNDLED_NODE;
+export const isBundledNode =
+	typeof GAMA_BUNDLED_NODE !== "undefined" && GAMA_BUNDLED_NODE;
+
+// DETECTION AND UPDATES -------------------------------------------------------
 
 function normalizeSelfUpdatePackageTarget(target: SelfUpdatePackageTarget): {
 	packageName: string;
@@ -68,6 +116,8 @@ function normalizeSelfUpdatePackageTarget(target: SelfUpdatePackageTarget): {
 	};
 }
 
+// update command
+
 function makeSelfUpdateCommand(
 	installStep: SelfUpdateCommandStep,
 	uninstallStep?: SelfUpdateCommandStep,
@@ -80,20 +130,31 @@ function makeSelfUpdateCommand(
 	};
 }
 
-function makeSelfUpdateCommandStep(command: string, args: string[]): SelfUpdateCommandStep {
+// command step
+
+function makeSelfUpdateCommandStep(
+	command: string,
+	args: string[],
+): SelfUpdateCommandStep {
 	return {
 		command,
 		args,
-		display: [command, ...args].map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg)).join(" "),
+		display: [command, ...args]
+			.map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg))
+			.join(" "),
 	};
 }
+
+// install method
 
 export function detectInstallMethod(): InstallMethod {
 	if (isBunBinary) {
 		return "bun-binary";
 	}
 
-	const resolvedPath = `${__dirname}\0${process.execPath || ""}`.toLowerCase().replace(/\\/g, "/");
+	const resolvedPath = `${__dirname}\0${process.execPath || ""}`
+		.toLowerCase()
+		.replace(/\\/g, "/");
 
 	for (const signature of INSTALL_SIGNATURES) {
 		if (resolvedPath.includes(signature.marker)) return signature.method;
@@ -103,16 +164,22 @@ export function detectInstallMethod(): InstallMethod {
 		return "bun";
 	}
 
-	if (resolvedPath.includes("/npm/") || resolvedPath.includes("/node_modules/")) {
+	if (
+		resolvedPath.includes("/npm/") ||
+		resolvedPath.includes("/node_modules/")
+	) {
 		return "npm";
 	}
 
 	return "unknown";
 }
 
+// READER ----------------------------------------------------------------------
+
 function getInferredNpmInstall(): { root: string; prefix: string } | undefined {
 	const packageDir = getPackageDir();
-	const useWindowsPaths = process.platform === "win32" || packageDir.includes("\\");
+	const useWindowsPaths =
+		process.platform === "win32" || packageDir.includes("\\");
 	const path = useWindowsPaths ? win32 : { basename, dirname };
 	const parent = path.dirname(packageDir);
 	let root: string | undefined;
@@ -129,10 +196,13 @@ function getInferredNpmInstall(): { root: string; prefix: string } | undefined {
 	if (!root) return undefined;
 
 	const rootParent = path.dirname(root);
-	if (path.basename(rootParent) === "lib") return { root, prefix: path.dirname(rootParent) };
+	if (path.basename(rootParent) === "lib")
+		return { root, prefix: path.dirname(rootParent) };
 
 	return undefined;
 }
+
+// command output
 
 function readCommandOutput(
 	command: string,
@@ -157,6 +227,8 @@ function readCommandOutput(
 	return undefined;
 }
 
+// for method
+
 function getSelfUpdateCommandForMethod(
 	method: InstallMethod,
 	installedPackageName: string,
@@ -171,9 +243,13 @@ function getSelfUpdateCommandForMethod(
 			const globalRoot = readCommandOutput("pnpm", ["root", "-g"]);
 			const match = globalRoot
 				? undefined
-				: /^(.*[\\/]global[\\/][^\\/]+)[\\/]\.pnpm[\\/]/.exec(getPackageDir());
+				: /^(.*[\\/]global[\\/][^\\/]+)[\\/]\.pnpm[\\/]/.exec(
+						getPackageDir(),
+					);
 			const binDirArgs = match
-				? [`--config.global-bin-dir=${process.env.PNPM_HOME || dirname(dirname(match[1]))}`]
+				? [
+						`--config.global-bin-dir=${process.env.PNPM_HOME || dirname(dirname(match[1]))}`,
+					]
 				: [];
 			return makeSelfUpdateCommand(
 				makeSelfUpdateCommandStep("pnpm", [
@@ -204,7 +280,11 @@ function getSelfUpdateCommandForMethod(
 				]),
 				target.packageName === installedPackageName
 					? undefined
-					: makeSelfUpdateCommandStep("yarn", ["global", "remove", installedPackageName]),
+					: makeSelfUpdateCommandStep("yarn", [
+							"global",
+							"remove",
+							installedPackageName,
+						]),
 			);
 		case "bun":
 			return makeSelfUpdateCommand(
@@ -217,12 +297,21 @@ function getSelfUpdateCommandForMethod(
 				]),
 				target.packageName === installedPackageName
 					? undefined
-					: makeSelfUpdateCommandStep("bun", ["uninstall", "-g", installedPackageName]),
+					: makeSelfUpdateCommandStep("bun", [
+							"uninstall",
+							"-g",
+							installedPackageName,
+						]),
 			);
 		case "npm": {
 			const [command = "npm", ...npmArgs] = npmCommand ?? [];
-			const inferred = npmCommand?.length ? undefined : getInferredNpmInstall();
-			const prefixArgs = [...npmArgs, ...(inferred ? ["--prefix", inferred.prefix] : [])];
+			const inferred = npmCommand?.length
+				? undefined
+				: getInferredNpmInstall();
+			const prefixArgs = [
+				...npmArgs,
+				...(inferred ? ["--prefix", inferred.prefix] : []),
+			];
 			const installStep = makeSelfUpdateCommandStep(command, [
 				...prefixArgs,
 				"install",
@@ -247,6 +336,8 @@ function getSelfUpdateCommandForMethod(
 	}
 }
 
+// package roots
+
 function getGlobalPackageRoots(
 	method: InstallMethod,
 	_packageName: string,
@@ -257,12 +348,20 @@ function getGlobalPackageRoots(
 			const configured = !!npmCommand?.length;
 			const [command = "npm", ...npmArgs] = npmCommand ?? [];
 			if (configured && command === "bun") {
-				const bunBin = readCommandOutput(command, [...npmArgs, "pm", "bin", "-g"], {
-					requireSuccess: true,
-				});
-				const roots = [join(homedir(), ".bun", "install", "global", "node_modules")];
+				const bunBin = readCommandOutput(
+					command,
+					[...npmArgs, "pm", "bin", "-g"],
+					{
+						requireSuccess: true,
+					},
+				);
+				const roots = [
+					join(homedir(), ".bun", "install", "global", "node_modules"),
+				];
 				if (bunBin) {
-					roots.push(join(dirname(bunBin), "install", "global", "node_modules"));
+					roots.push(
+						join(dirname(bunBin), "install", "global", "node_modules"),
+					);
 				}
 				return roots;
 			}
@@ -275,7 +374,9 @@ function getGlobalPackageRoots(
 		case "pnpm": {
 			const root = readCommandOutput("pnpm", ["root", "-g"]);
 			if (root) return [root, dirname(root)];
-			const match = /^(.*[\\/]global[\\/][^\\/]+)[\\/]\.pnpm[\\/]/.exec(getPackageDir());
+			const match = /^(.*[\\/]global[\\/][^\\/]+)[\\/]\.pnpm[\\/]/.exec(
+				getPackageDir(),
+			);
 			return match ? [match[1]] : [];
 		}
 		case "yarn": {
@@ -284,9 +385,13 @@ function getGlobalPackageRoots(
 		}
 		case "bun": {
 			const bunBin = readCommandOutput("bun", ["pm", "bin", "-g"]);
-			const roots = [join(homedir(), ".bun", "install", "global", "node_modules")];
+			const roots = [
+				join(homedir(), ".bun", "install", "global", "node_modules"),
+			];
 			if (bunBin) {
-				roots.push(join(dirname(bunBin), "install", "global", "node_modules"));
+				roots.push(
+					join(dirname(bunBin), "install", "global", "node_modules"),
+				);
 			}
 			return roots;
 		}
@@ -295,6 +400,8 @@ function getGlobalPackageRoots(
 			return [];
 	}
 }
+
+// GUARDS ----------------------------------------------------------------------
 
 function normalizeExistingPathForComparison(
 	path: string,
@@ -318,6 +425,8 @@ function normalizeExistingPathForComparison(
 	return normalizedPath;
 }
 
+// comparison candidates
+
 function getPathComparisonCandidates(path: string): string[] {
 	const candidates = [
 		normalizeExistingPathForComparison(path, false),
@@ -326,6 +435,8 @@ function getPathComparisonCandidates(path: string): string[] {
 
 	return Array.from(new Set(candidates));
 }
+
+// package dir
 
 function getEntrypointPackageDir(): string | undefined {
 	const entrypoint = process.argv[1];
@@ -340,6 +451,8 @@ function getEntrypointPackageDir(): string | undefined {
 	return undefined;
 }
 
+// path writable
+
 function isSelfUpdatePathWritable(): boolean {
 	const packageDir = getPackageDir();
 	try {
@@ -351,6 +464,8 @@ function isSelfUpdatePathWritable(): boolean {
 	}
 }
 
+// package manager
+
 function isManagedByGlobalPackageManager(
 	method: InstallMethod,
 	packageName: string,
@@ -359,16 +474,24 @@ function isManagedByGlobalPackageManager(
 	const packageDirs = [getPackageDir(), getEntrypointPackageDir()].filter(
 		(dir): dir is string => !!dir,
 	);
-	const packageDirCandidates = packageDirs.flatMap((dir) => getPathComparisonCandidates(dir));
-	return getGlobalPackageRoots(method, packageName, npmCommand).some((root) => {
-		return getPathComparisonCandidates(root).some((normalizedRoot) => {
-			const rootPrefix = normalizedRoot.endsWith(sep)
-				? normalizedRoot
-				: `${normalizedRoot}${sep}`;
-			return packageDirCandidates.some((packageDir) => packageDir.startsWith(rootPrefix));
-		});
-	});
+	const packageDirCandidates = packageDirs.flatMap((dir) =>
+		getPathComparisonCandidates(dir),
+	);
+	return getGlobalPackageRoots(method, packageName, npmCommand).some(
+		(root) => {
+			return getPathComparisonCandidates(root).some((normalizedRoot) => {
+				const rootPrefix = normalizedRoot.endsWith(sep)
+					? normalizedRoot
+					: `${normalizedRoot}${sep}`;
+				return packageDirCandidates.some((packageDir) =>
+					packageDir.startsWith(rootPrefix),
+				);
+			});
+		},
+	);
 }
+
+// update command
 
 export function getSelfUpdateCommand(
 	packageName: string,
@@ -392,6 +515,8 @@ export function getSelfUpdateCommand(
 	return command;
 }
 
+// unavailable instruction
+
 export function getSelfUpdateUnavailableInstruction(
 	packageName: string,
 	npmCommand?: string[],
@@ -400,9 +525,18 @@ export function getSelfUpdateUnavailableInstruction(
 	const method = detectInstallMethod();
 	const target = normalizeSelfUpdatePackageTarget(updatePackageTarget);
 	if (method === "bun-binary") {
-		return `Download from: ${getReleasesUrl()}`;
+		const releases = resolveBrandUrl(
+			BRAND.env.releasesUrl,
+			BRAND.urls.releases,
+		);
+		return `Download from: ${releases}`;
 	}
-	const command = getSelfUpdateCommandForMethod(method, packageName, target, npmCommand);
+	const command = getSelfUpdateCommandForMethod(
+		method,
+		packageName,
+		target,
+		npmCommand,
+	);
 	if (command) {
 		if (
 			isManagedByGlobalPackageManager(method, packageName, npmCommand) &&
@@ -410,12 +544,14 @@ export function getSelfUpdateUnavailableInstruction(
 		) {
 			return (
 				`This installation is managed by a global ${method} install, ` +
-				`but the install path is not writable. Update it yourself with: ${command.display}`
+				`but the install path is not writable. Update it yourself with: ` +
+				`${command.display}`
 			);
 		}
 		return (
 			`This installation is not managed by a global ${method} install. ` +
-			"Update it with the package manager, wrapper, or source checkout that provides it."
+			"Update it with the package manager, wrapper, or source checkout " +
+			"that provides it."
 		);
 	}
 	return (
@@ -423,6 +559,8 @@ export function getSelfUpdateUnavailableInstruction(
 		"or source checkout that provides this installation."
 	);
 }
+
+// update instruction
 
 export function getUpdateInstruction(packageName: string): string {
 	const method = detectInstallMethod();
@@ -433,12 +571,17 @@ export function getUpdateInstruction(packageName: string): string {
 	return getSelfUpdateUnavailableInstruction(packageName);
 }
 
+// package dir
+
 export function findNodePackageDir(startDir: string): string {
 	let dir = startDir;
 	while (dir !== dirname(dir)) {
 		if (existsSync(join(dir, "package.json"))) {
 			const parent = dirname(dir);
-			if (basename(dir) === "dist" && existsSync(join(parent, "package.json"))) {
+			if (
+				basename(dir) === "dist" &&
+				existsSync(join(parent, "package.json"))
+			) {
 				return parent;
 			}
 			return dir;
@@ -448,8 +591,16 @@ export function findNodePackageDir(startDir: string): string {
 	return startDir;
 }
 
+// PATHS AND BRAND -------------------------------------------------------------
+
+// bootstrap env
+
+export const PACKAGE_DIR_ENV = "GAMA_PACKAGE_DIR";
+
+// package dir
+
 export function getPackageDir(): string {
-	const envDir = process.env.GAMA_PACKAGE_DIR;
+	const envDir = process.env[PACKAGE_DIR_ENV];
 	if (envDir) {
 		return normalizePath(envDir);
 	}
@@ -460,11 +611,15 @@ export function getPackageDir(): string {
 	return findNodePackageDir(__dirname);
 }
 
+// code dir
+
 function getCodeDir(): string {
 	const packageDir = getPackageDir();
 	const srcOrDist = existsSync(join(packageDir, "src")) ? "src" : "dist";
 	return join(packageDir, srcOrDist);
 }
+
+// themes dir
 
 export function getThemesDir(): string {
 	if (isBunBinary) {
@@ -473,6 +628,8 @@ export function getThemesDir(): string {
 	return join(getCodeDir(), "term", "theme");
 }
 
+// template dir
+
 export function getExportTemplateDir(): string {
 	if (isBunBinary) {
 		return join(getPackageDir(), "html");
@@ -480,21 +637,31 @@ export function getExportTemplateDir(): string {
 	return join(getCodeDir(), "core", "html");
 }
 
-export function getPackageJsonPath(): string {
+// json path
+
+function getPackageJsonPath(): string {
 	return join(getPackageDir(), "package.json");
 }
+
+// readme path
 
 export function getReadmePath(): string {
 	return resolve(join(getPackageDir(), "README.md"));
 }
 
+// docs path
+
 export function getDocsPath(): string {
 	return resolve(join(getPackageDir(), "docs"));
 }
 
+// examples path
+
 export function getExamplesPath(): string {
 	return resolve(join(getPackageDir(), "examples"));
 }
+
+// changelog path
 
 export function getChangelogPath(): string {
 	return resolve(join(getPackageDir(), "CHANGELOG.md"));
@@ -502,37 +669,59 @@ export function getChangelogPath(): string {
 
 let embeddedQuickJSWasmPath: string | undefined;
 
+// jswasm path
+
 export function setEmbeddedQuickJSWasmPath(path: string): void {
 	embeddedQuickJSWasmPath = path;
 }
 
+// jswasm path
+
 export function getQuickJSWasmPath(): string {
 	return (
-		embeddedQuickJSWasmPath ?? createRequire(import.meta.url).resolve("quickjs-wasi/quickjs.wasm")
+		embeddedQuickJSWasmPath ??
+		createRequire(import.meta.url).resolve("quickjs-wasi/quickjs.wasm")
 	);
 }
 
+// viewer url
+
 export function getShareViewerUrl(gistId: string): string {
-	return `${getShareViewerBaseUrl()}#${gistId}`;
+	const base = resolveBrandUrl(
+		BRAND.env.shareViewerUrl,
+		BRAND.urls.shareViewer,
+	);
+	return `${base}#${gistId}`;
 }
+
+// worker specifier
 
 export function resolveCodemodeWorkerSpecifier(
 	runtime: "bun-binary" | "bundled-node" | "unbundled",
 	moduleUrl: string,
 ): string | URL | undefined {
 	if (runtime === "bun-binary") return "./src/ext/codemode/worker.ts";
-	if (runtime === "bundled-node") return new URL("./codemode-worker.js", moduleUrl);
+	if (runtime === "bundled-node")
+		return new URL("./codemode-worker.js", moduleUrl);
 	return undefined;
 }
 
+// worker specifier
+
 export function getCodemodeWorkerSpecifier(): string | URL | undefined {
-	const runtime = isBunBinary ? "bun-binary" : isBundledNode ? "bundled-node" : "unbundled";
+	const runtime = isBunBinary
+		? "bun-binary"
+		: isBundledNode
+			? "bundled-node"
+			: "unbundled";
 	return resolveCodemodeWorkerSpecifier(runtime, import.meta.url);
 }
 
 let pkg: PackageJson = {};
 try {
-	pkg = JSON.parse(stripBom(readFileSync(getPackageJsonPath(), "utf-8"))) as PackageJson;
+	pkg = JSON.parse(
+		stripBom(readFileSync(getPackageJsonPath(), "utf-8")),
+	) as PackageJson;
 } catch (e: unknown) {
 	const err = e as NodeJS.ErrnoException;
 	if (err.code !== "ENOENT") throw e;
@@ -540,23 +729,53 @@ try {
 
 const gamaConfigName: string | undefined = pkg.gamaConfig?.name;
 
+const gamaConfigTitle: string | undefined = pkg.gamaConfig?.title;
+
+const gamaManifestKey: string | undefined = pkg.gamaConfig?.manifestKey;
+
 export const PACKAGE_NAME: string = pkg.name || "@huranth/gama-harness";
 
 export const APP_NAME: string = gamaConfigName || "gama";
 
-export const APP_TITLE: string = gamaConfigName ? APP_NAME : "γ";
+export const APP_TITLE: string =
+	gamaConfigTitle || (gamaConfigName ? APP_NAME : "γ");
 
 export const CONFIG_DIR_NAME: string = pkg.gamaConfig?.configDir || ".gama";
 
-export const VERSION: string = pkg.version || "0.0.0";
+export const MANIFEST_KEY: string = gamaManifestKey || "gama";
 
-export const ENV_AGENT_DIR = `${APP_NAME.toUpperCase()}_CODING_AGENT_DIR`;
+const sessionExtension = pkg.gamaConfig?.sessionExtension || CONFIG_DIR_NAME;
 
-export const ENV_SESSION_DIR = `${APP_NAME.toUpperCase()}_CODING_AGENT_SESSION_DIR`;
+export const SESSION_FILE_EXTENSION: string = sessionExtension.startsWith(".")
+	? sessionExtension
+	: `.${sessionExtension}`;
+
+export const SESSION_FILE_EXTENSIONS: readonly string[] = Array.from(
+	new Set([SESSION_FILE_EXTENSION, ".gama", ".jsonl"]),
+);
+
+export const VERSION: string =
+	pkg.gamaConfig?.localVersion || pkg.version || "0.0.0";
+
+export const BRAND = createBrand({
+	name: APP_NAME,
+	title: APP_TITLE,
+	configDir: CONFIG_DIR_NAME,
+	version: VERSION,
+	...pkg.gamaConfig?.brand,
+});
+
+export const ENV_AGENT_DIR = BRAND.env.agentDir;
+
+export const ENV_SESSION_DIR = BRAND.env.sessionDir;
+
+// HELPERS ---------------------------------------------------------------------
 
 export function expandTildePath(path: string): string {
 	return normalizePath(path);
 }
+
+// agent dir
 
 export function getAgentDir(): string {
 	const envDir = process.env[ENV_AGENT_DIR];
@@ -566,25 +785,37 @@ export function getAgentDir(): string {
 	return join(homedir(), CONFIG_DIR_NAME, "agent");
 }
 
+// themes dir
+
 export function getCustomThemesDir(): string {
 	return join(getAgentDir(), "themes");
 }
+
+// models path
 
 export function getModelsPath(): string {
 	return join(getAgentDir(), "models.json");
 }
 
+// auth path
+
 export function getAuthPath(): string {
 	return join(getAgentDir(), "auth.json");
 }
+
+// bin dir
 
 export function getBinDir(): string {
 	return join(getAgentDir(), "bin");
 }
 
+// sessions dir
+
 export function getSessionsDir(): string {
 	return join(getAgentDir(), "sessions");
 }
+
+// log path
 
 export function getDebugLogPath(): string {
 	return join(getAgentDir(), `${APP_NAME}-debug.log`);

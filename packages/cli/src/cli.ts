@@ -1,9 +1,15 @@
 #!/usr/bin/env node
+
+// CLI -------------------------------------------------------------------------
+
 import { main } from "./main.ts";
 import { setupCli } from "./start/setup.ts";
 import { runUpdateCommand, UPDATE_USAGE } from "./start/update.ts";
+import { errorMessage as toErrorMessage } from "./utils/errors.ts";
 
 setupCli();
+
+// run update
 
 function runUpdate(args: string[]): Promise<number> {
 	let wantsHelp = false;
@@ -34,6 +40,8 @@ function runUpdate(args: string[]): Promise<number> {
 	return runUpdateCommand({ checkOnly });
 }
 
+// run
+
 async function run(argv: string[]): Promise<void> {
 	if (argv[0] === "update") {
 		process.exitCode = await runUpdate(argv.slice(1));
@@ -43,9 +51,8 @@ async function run(argv: string[]): Promise<void> {
 	await main(argv);
 }
 
-// Last resort
 void run(process.argv.slice(2)).catch((error) => {
-	const message = error instanceof Error ? error.message : String(error);
+	const message = toErrorMessage(error);
 	console.error(`Error: ${message}`);
 	process.exitCode = 1;
 });

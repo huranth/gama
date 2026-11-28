@@ -1,5 +1,8 @@
+// PRINT -----------------------------------------------------------------------
+
 import type { ImageContent } from "@huranth/gama-ai";
 import { formatMoney, formatPercent } from "./core/cache/view.ts";
+import { formatNotice } from "./core/notices.ts";
 import {
 	flushRawStdout,
 	waitForRawStdoutBackpressure,
@@ -8,20 +11,27 @@ import {
 import type { SessionRuntime } from "./core/session/runtime.ts";
 import { toJsonEvent } from "./json-event.ts";
 import { disposeWithTimeout } from "./utils/dispose.ts";
-import { killTrackedDetachedChildren } from "./utils/shell.ts";
+import { errorMessage as toErrorMessage } from "./utils/errors.ts";
+import { registerSignalHandlers as registerProcessSignalHandlers } from "./utils/signals.ts";
 
-function exitCodeForSignal(signal: NodeJS.Signals): number {
-	if (signal === "SIGHUP") return 129;
-	if (signal === "SIGINT") return 130;
-
-	return 143;
-}
+// TYPES -----------------------------------------------------------------------
 
 export interface PrintModeOptions {
 	mode: "text" | "json";
 	messages?: string[];
 	initialMessage?: string;
 	initialImages?: ImageContent[];
+}
+
+// MODE ------------------------------------------------------------------------
+
+// failure text
+
+function failureText(message: {
+	errorMessage?: string;
+	stopReason: string;
+}): string {
+	return formatNotice(message.errorMessage || `Request ${message.stopReason}`);
 }
 
 export async function runPrintMode(
@@ -41,7 +51,7 @@ export async function runPrintMode(
 		const last = session.state.messages[session.state.messages.length - 1];
 		if (last?.role !== "assistant") return;
 		if (last.stopReason !== "error" && last.stopReason !== "aborted") return;
-		failureMessage ??= last.errorMessage || `Request ${last.stopReason}`;
+		failureMessage ??= failureText(last);
 	};
 
 	const disposeRuntime = () => {
@@ -62,23 +72,10 @@ export async function runPrintMode(
 		}
 	}
 
-	const registerSignalHandlers = () => {
-		const signals: NodeJS.Signals[] = ["SIGTERM", "SIGINT"];
-		if (process.platform !== "win32") {
-			signals.push("SIGHUP");
-		}
-
-		for (const signal of signals) {
-			const handler = () => {
-				killTrackedDetachedChildren();
-				void exitOnSignal(exitCodeForSignal(signal));
-			};
-			process.on(signal, handler);
-			signalCleanupHandlers.push(() => process.off(signal, handler));
-		}
-	};
-
-	registerSignalHandlers();
+	registerProcessSignalHandlers(
+		(code) => void exitOnSignal(code),
+		signalCleanupHandlers,
+	);
 
 	const rebindSession = async () => {
 		session = runtimeHost.session;
@@ -86,7 +83,8 @@ export async function runPrintMode(
 			mode: mode === "json" ? "json" : "print",
 			commandContextActions: {
 				waitForIdle: () => session.waitForIdle(),
-				newSession: async (newSessionOptions) => runtimeHost.newSession(newSessionOptions),
+				newSession: async (newSessionOptions) =>
+					runtimeHost.newSession(newSessionOptions),
 				fork: async (entryId, forkOptions) => {
 					const result = await runtimeHost.fork(entryId, forkOptions);
 					return { cancelled: result.cancelled };
@@ -160,16 +158,18 @@ export async function runPrintMode(
 			const lastMessage = state.messages[state.messages.length - 1];
 			if (lastMessage?.role === "assistant") {
 				const failed =
-					lastMessage.stopReason === "error" || lastMessage.stopReason === "aborted";
+					lastMessage.stopReason === "error" ||
+					lastMessage.stopReason === "aborted";
 
 				if (failed) {
 					if (mode === "text") {
-						console.error(lastMessage.errorMessage || `Request ${lastMessage.stopReason}`);
+						console.error(failureText(lastMessage));
 					}
 					exitCode = 1;
 				} else if (mode === "text") {
 					for (const content of lastMessage.content) {
-						if (content.type === "text") writeRawStdout(`${content.text}\n`);
+						if (content.type === "text")
+							writeRawStdout(`${content.text}\n`);
 					}
 				}
 			}
@@ -186,7 +186,7 @@ export async function runPrintMode(
 
 		return exitCode;
 	} catch (error) {
-		console.error(error instanceof Error ? error.message : String(error));
+		console.error(toErrorMessage(error));
 		return 1;
 	} finally {
 		for (const cleanup of signalCleanupHandlers) {

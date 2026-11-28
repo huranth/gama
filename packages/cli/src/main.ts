@@ -1,3 +1,5 @@
+// MAIN ------------------------------------------------------------------------
+
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,23 +9,32 @@ import { setCapabilityOverrides } from "@huranth/gama-tui";
 import chalk from "chalk";
 import {
 	APP_NAME,
+	BRAND,
 	ENV_AGENT_DIR,
 	ENV_SESSION_DIR,
 	expandTildePath,
 	getAgentDir,
+	SESSION_FILE_EXTENSIONS,
 	VERSION,
 } from "./config.ts";
 import { formatNoModelsAvailableMessage } from "./core/auth-guidance.ts";
 import type { InlineExtension } from "./core/ext/types.ts";
 import { exportFromFile } from "./core/html/index.ts";
-import { applyHttpProxySettings, configureHttpDispatcher } from "./core/http-dispatcher.ts";
+import {
+	applyHttpProxySettings,
+	configureHttpDispatcher,
+} from "./core/http-dispatcher.ts";
 import type { CreateAgentSessionOptions } from "./core/kit.ts";
 import type { ModelHub } from "./core/model-run.ts";
 import { formatNotice } from "./core/notices.ts";
 import { restoreStdout, takeOverStdout } from "./core/output-guard.ts";
-import { resolveCliModel, resolveModelScope, type ScopedModel } from "./core/pick.ts";
+import {
+	resolveCliModel,
+	resolveModelScope,
+	type ScopedModel,
+} from "./core/pick.ts";
 import { isTruthyEnvFlag } from "./core/ping.ts";
-import { type AppMode, resolveProjectTrusted } from "./core/project-trust.ts";
+
 import {
 	type CreateAgentSessionRuntimeFactory,
 	createAgentSessionRuntime,
@@ -41,9 +52,11 @@ import {
 } from "./core/session-cwd.ts";
 import { assertValidSessionId, SessionStore } from "./core/sessions.ts";
 import { SettingsStore } from "./core/settings.ts";
-import { collectSettingsDiagnostics, deduplicateDiagnostics } from "./core/settings-err.ts";
+import {
+	collectSettingsDiagnostics,
+	deduplicateDiagnostics,
+} from "./core/settings-err.ts";
 import { printTimings, resetTimings, time } from "./core/timings.ts";
-import { hasTrustRequiringProjectResources, ProjectTrustStore } from "./core/trust-manager.ts";
 import { builtInExtensions } from "./ext/index.ts";
 import { runMigrations, showDeprecationWarnings } from "./migrations.ts";
 import { runPrintMode } from "./print.ts";
@@ -60,26 +73,32 @@ import { processFileArguments } from "./start/files.ts";
 import { buildInitialMessage } from "./start/message.ts";
 import { listModels } from "./start/models.ts";
 import { selectSession } from "./start/picker.ts";
-import { createProjectTrustContext } from "./start/trust.ts";
 import { showStartupSelector } from "./start/ui.ts";
 import { TermApp } from "./term/app.ts";
-import { initTheme, setThemeJsonValidator, stopThemeWatcher } from "./term/theme/theme.ts";
+import {
+	initTheme,
+	setThemeJsonValidator,
+	stopThemeWatcher,
+} from "./term/theme/theme.ts";
 import { validateThemeJson } from "./term/theme/theme-json.ts";
+import { errorMessage } from "./utils/errors.ts";
 import { isLocalPath, normalizePath, resolvePath } from "./utils/paths.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const MODEL_LOAD_TIMEOUT_MS = 15_000;
 
 const BENCH_SETTLE_MS = 150;
 
-const SESSION_FILE_EXTENSIONS = [".gama", ".jsonl"];
-
 const WINDOWS_DRIVE_PATH = /^[a-zA-Z]:/;
 
 const EXTENSION_LOAD_FAILURE_HINT = `Hint: Start without extensions using "${APP_NAME} -ne"`;
 
-function errorText(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
+const EXTENSION_FAILED_PREFIX = "Extension failed";
+
+// TYPES -----------------------------------------------------------------------
+
+// resolved session
 
 type ResolvedSession =
 	| { type: "path"; path: string }
@@ -87,9 +106,13 @@ type ResolvedSession =
 	| { type: "global"; path: string; cwd: string }
 	| { type: "not_found"; arg: string };
 
+// TYPES AND HELPERS -----------------------------------------------------------
+
 export interface MainOptions {
 	extensionFactories?: InlineExtension[];
 }
+
+// piped stdin
 
 async function readPipedStdin(): Promise<string | undefined> {
 	if (process.stdin.isTTY) {
@@ -111,7 +134,10 @@ async function readPipedStdin(): Promise<string | undefined> {
 			data += chunk;
 		};
 		const onEnd = () => finish(data.trim() || undefined);
-		const onError = () => finish(undefined);
+		const onError = (error: Error) => {
+			console.error(chalk.yellow(`stdin failed: ${error.message}`));
+			finish(undefined);
+		};
 		process.stdin.setEncoding("utf8");
 		process.stdin.on("data", onData);
 		process.stdin.on("end", onEnd);
@@ -120,7 +146,11 @@ async function readPipedStdin(): Promise<string | undefined> {
 	});
 }
 
-function reportDiagnostics(diagnostics: readonly AgentSessionRuntimeDiagnostic[]): void {
+// DIAGNOSTICS -----------------------------------------------------------------
+
+function reportDiagnostics(
+	diagnostics: readonly AgentSessionRuntimeDiagnostic[],
+): void {
 	for (const diagnostic of diagnostics) {
 		const isError = diagnostic.type === "error";
 		const isWarning = diagnostic.type === "warning";
@@ -130,6 +160,8 @@ function reportDiagnostics(diagnostics: readonly AgentSessionRuntimeDiagnostic[]
 		console.error(color(`${prefix}${formatNotice(diagnostic.message)}`));
 	}
 }
+
+// args diagnostics
 
 function reportArgsDiagnostics(parsed: Args): void {
 	if (parsed.diagnostics.length === 0) return;
@@ -147,14 +179,20 @@ function reportArgsDiagnostics(parsed: Args): void {
 	}
 }
 
-async function exportSessionOrExit(sessionFile: string, outputPath?: string): Promise<never> {
+// or exit
+
+async function exportSessionOrExit(
+	sessionFile: string,
+	outputPath?: string,
+): Promise<never> {
 	let result: string;
 
 	try {
 		result = await exportFromFile(sessionFile, outputPath);
 	} catch (error: unknown) {
-		const message = error instanceof Error ? error.message : "Export failed";
-		console.error(chalk.red(`Error: ${message}`));
+		console.error(
+			chalk.red(`Error: ${errorMessage(error, "Export failed")}`),
+		);
 		process.exit(1);
 	}
 
@@ -162,19 +200,19 @@ async function exportSessionOrExit(sessionFile: string, outputPath?: string): Pr
 	process.exit(0);
 }
 
-// Trust check
-export function isProjectTrustedAtStartup(
-	cwd: string,
-	trustOverride: boolean | undefined,
-	trustStore: ProjectTrustStore,
-): boolean {
-	return (
-		trustOverride ?? (!hasTrustRequiringProjectResources(cwd) || trustStore.get(cwd) === true)
-	);
-}
+// app mode
 
-function resolveSessionDir(parsed: Args, settingsManager: SettingsStore): string | undefined {
-	const explicit = parsed.sessionDir ? normalizePath(parsed.sessionDir) : undefined;
+type AppMode = "interactive" | "print" | "json" | "rpc";
+
+// session dir
+
+function resolveSessionDir(
+	parsed: Args,
+	settingsManager: SettingsStore,
+): string | undefined {
+	const explicit = parsed.sessionDir
+		? normalizePath(parsed.sessionDir)
+		: undefined;
 	if (explicit) return explicit;
 
 	const fromEnv = process.env[ENV_SESSION_DIR];
@@ -183,7 +221,13 @@ function resolveSessionDir(parsed: Args, settingsManager: SettingsStore): string
 	return settingsManager.getSessionDir();
 }
 
-function resolveAppMode(parsed: Args, stdinIsTTY: boolean, stdoutIsTTY: boolean): AppMode {
+// app mode
+
+function resolveAppMode(
+	parsed: Args,
+	stdinIsTTY: boolean,
+	stdoutIsTTY: boolean,
+): AppMode {
 	if (parsed.mode === "rpc") {
 		return "rpc";
 	}
@@ -196,13 +240,22 @@ function resolveAppMode(parsed: Args, stdinIsTTY: boolean, stdoutIsTTY: boolean)
 	return "interactive";
 }
 
+// OUTPUT MODE -----------------------------------------------------------------
+
 function toPrintOutputMode(appMode: AppMode): Exclude<Mode, "rpc"> {
 	return appMode === "json" ? "json" : "text";
 }
 
+// metadata command
+
 function isPlainRuntimeMetadataCommand(parsed: Args): boolean {
-	return parsed.mode === undefined && (parsed.help === true || parsed.listModels !== undefined);
+	return (
+		parsed.mode === undefined &&
+		(parsed.help === true || parsed.listModels !== undefined)
+	);
 }
+
+// initial message
 
 async function prepareInitialMessage(
 	parsed: Args,
@@ -228,6 +281,8 @@ async function prepareInitialMessage(
 	});
 }
 
+// exact id
+
 function findLocalSessionByExactId(
 	sessionId: string,
 	cwd: string,
@@ -236,6 +291,8 @@ function findLocalSessionByExactId(
 	const path = SessionStore.findById(cwd, sessionId, sessionDir);
 	return path ? { type: "local", path } : undefined;
 }
+
+// session path
 
 function looksLikeSessionPath(value: string): boolean {
 	const lower = value.toLowerCase();
@@ -247,6 +304,8 @@ function looksLikeSessionPath(value: string): boolean {
 	);
 }
 
+// session path
+
 async function resolveSessionPath(
 	sessionArg: string,
 	cwd: string,
@@ -256,13 +315,19 @@ async function resolveSessionPath(
 		return { type: "path", path: resolvePath(sessionArg, cwd) };
 	}
 
-	const exactLocalMatch = findLocalSessionByExactId(sessionArg, cwd, sessionDir);
+	const exactLocalMatch = findLocalSessionByExactId(
+		sessionArg,
+		cwd,
+		sessionDir,
+	);
 	if (exactLocalMatch) {
 		return exactLocalMatch;
 	}
 
 	const localSessions = await SessionStore.list(cwd, sessionDir);
-	const localMatch = localSessions.find((session) => session.id.startsWith(sessionArg));
+	const localMatch = localSessions.find((session) =>
+		session.id.startsWith(sessionArg),
+	);
 
 	if (localMatch) {
 		return { type: "local", path: localMatch.path };
@@ -279,6 +344,8 @@ async function resolveSessionPath(
 
 	return { type: "not_found", arg: sessionArg };
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 async function promptConfirm(message: string): Promise<boolean> {
 	return new Promise((resolve) => {
@@ -297,7 +364,6 @@ async function promptConfirm(message: string): Promise<boolean> {
 				rl.close();
 			}
 		};
-		// Handle close
 		rl.on("close", () => {
 			interfaceClosed = true;
 			finish(false);
@@ -307,6 +373,8 @@ async function promptConfirm(message: string): Promise<boolean> {
 		});
 	});
 }
+
+// conflicting flags
 
 function conflictingFlags(parsed: Args, includeNoSession: boolean): string[] {
 	const flags = [
@@ -319,40 +387,50 @@ function conflictingFlags(parsed: Args, includeNoSession: boolean): string[] {
 	return flags.filter((flag): flag is string => flag !== undefined);
 }
 
-function assertNoConflicts(_owner: string, flags: string[]): void {
+// GUARDS ----------------------------------------------------------------------
+
+function assertNoConflicts(flags: string[]): void {
 	if (flags.length === 0) return;
 
 	console.error(chalk.red(`Conflicting flags: ${flags.join(", ")}`));
 	process.exit(1);
 }
 
+// fork flags
+
 function validateForkFlags(parsed: Args): void {
 	if (!parsed.fork) return;
 
-	assertNoConflicts("--fork", conflictingFlags(parsed, true));
+	assertNoConflicts(conflictingFlags(parsed, true));
 }
+
+// id flags
 
 function validateSessionIdFlags(parsed: Args): void {
 	if (parsed.sessionId === undefined) return;
 
-	assertNoConflicts("--session-id", conflictingFlags(parsed, false));
+	assertNoConflicts(conflictingFlags(parsed, false));
 
 	try {
 		assertValidSessionId(parsed.sessionId);
 	} catch (error: unknown) {
-		console.error(chalk.red(`Error: ${errorText(error)}`));
+		console.error(chalk.red(`Error: ${errorMessage(error)}`));
 		process.exit(1);
 	}
 }
+
+// or exit
 
 function openSessionOrExit(path: string, sessionDir?: string): SessionStore {
 	try {
 		return SessionStore.open(path, sessionDir);
 	} catch (error: unknown) {
-		console.error(chalk.red(`Error: ${errorText(error)}`));
+		console.error(chalk.red(`Error: ${errorMessage(error)}`));
 		process.exit(1);
 	}
 }
+
+// or exit
 
 function forkSessionOrExit(
 	sourcePath: string,
@@ -361,12 +439,16 @@ function forkSessionOrExit(
 	sessionId?: string,
 ): SessionStore {
 	try {
-		return SessionStore.forkFrom(sourcePath, cwd, sessionDir, { id: sessionId });
+		return SessionStore.forkFrom(sourcePath, cwd, sessionDir, {
+			id: sessionId,
+		});
 	} catch (error: unknown) {
-		console.error(chalk.red(`Error: ${errorText(error)}`));
+		console.error(chalk.red(`Error: ${errorMessage(error)}`));
 		process.exit(1);
 	}
 }
+
+// STARTUP ---------------------------------------------------------------------
 
 export async function createSessionManager(
 	parsed: Args,
@@ -383,7 +465,11 @@ export async function createSessionManager(
 
 	if (parsed.fork) {
 		if (parsed.sessionId) {
-			const existingTarget = findLocalSessionByExactId(parsed.sessionId, cwd, sessionDir);
+			const existingTarget = findLocalSessionByExactId(
+				parsed.sessionId,
+				cwd,
+				sessionDir,
+			);
 			if (existingTarget) {
 				console.error(chalk.red(`Session exists: ${parsed.sessionId}`));
 				process.exit(1);
@@ -396,7 +482,12 @@ export async function createSessionManager(
 			case "path":
 			case "local":
 			case "global":
-				return forkSessionOrExit(resolved.path, cwd, sessionDir, parsed.sessionId);
+				return forkSessionOrExit(
+					resolved.path,
+					cwd,
+					sessionDir,
+					parsed.sessionId,
+				);
 
 			case "not_found":
 				console.error(chalk.red(`Session not found: ${resolved.arg}`));
@@ -405,7 +496,11 @@ export async function createSessionManager(
 	}
 
 	if (parsed.session) {
-		const resolved = await resolveSessionPath(parsed.session, cwd, sessionDir);
+		const resolved = await resolveSessionPath(
+			parsed.session,
+			cwd,
+			sessionDir,
+		);
 
 		switch (resolved.type) {
 			case "path":
@@ -414,9 +509,8 @@ export async function createSessionManager(
 
 			case "global": {
 				console.log(chalk.yellow(`Other project: ${resolved.cwd}`));
-				// Keep stdin.
 				const shouldFork = process.stdin.isTTY
-					? await promptConfirm("Fork this session into current directory?")
+					? await promptConfirm("Fork session into this folder?")
 					: true;
 				if (!shouldFork) {
 					console.log(chalk.dim("Aborted"));
@@ -434,8 +528,10 @@ export async function createSessionManager(
 	if (parsed.resume) {
 		try {
 			const selectedPath = await selectSession(
-				(onProgress, signal) => SessionStore.list(cwd, sessionDir, onProgress, signal),
-				(onProgress, signal) => SessionStore.listAll(sessionDir, onProgress, signal),
+				(onProgress, signal) =>
+					SessionStore.list(cwd, sessionDir, onProgress, signal),
+				(onProgress, signal) =>
+					SessionStore.listAll(sessionDir, onProgress, signal),
 				settingsManager,
 			);
 			if (!selectedPath) {
@@ -453,7 +549,11 @@ export async function createSessionManager(
 	}
 
 	if (parsed.sessionId) {
-		const existingSession = findLocalSessionByExactId(parsed.sessionId, cwd, sessionDir);
+		const existingSession = findLocalSessionByExactId(
+			parsed.sessionId,
+			cwd,
+			sessionDir,
+		);
 		if (existingSession) {
 			return SessionStore.open(existingSession.path, sessionDir);
 		}
@@ -463,10 +563,12 @@ export async function createSessionManager(
 	try {
 		return SessionStore.create(cwd, sessionDir, { id: parsed.sessionId });
 	} catch (error: unknown) {
-		console.error(chalk.red(`Error: ${errorText(error)}`));
+		console.error(chalk.red(`Error: ${errorMessage(error)}`));
 		process.exit(1);
 	}
 }
+
+// scoped model
 
 function findSavedScopedModel(
 	settingsManager: SettingsStore,
@@ -482,6 +584,8 @@ function findSavedScopedModel(
 
 	return scopedModels.find((scoped) => modelsAreEqual(scoped.model, model));
 }
+
+// session options
 
 function buildSessionOptions(
 	parsed: Args,
@@ -531,7 +635,11 @@ function buildSessionOptions(
 	}
 
 	if (!options.model && scopedModels.length > 0 && !hasExistingSession) {
-		const saved = findSavedScopedModel(settingsManager, modelRuntime, scopedModels);
+		const saved = findSavedScopedModel(
+			settingsManager,
+			modelRuntime,
+			scopedModels,
+		);
 		const selected = saved ?? scopedModels[0];
 
 		options.model = selected.model;
@@ -567,19 +675,34 @@ function buildSessionOptions(
 	return { options, cliThinkingFromModel, diagnostics };
 }
 
-function resolveCliPaths(cwd: string, paths: string[] | undefined): string[] | undefined {
-	return paths?.map((value) => (isLocalPath(value) ? resolvePath(value, cwd) : value));
+// cli paths
+
+function resolveCliPaths(
+	cwd: string,
+	paths: string[] | undefined,
+): string[] | undefined {
+	return paths?.map((value) =>
+		isLocalPath(value) ? resolvePath(value, cwd) : value,
+	);
 }
+
+// session cwd
 
 async function promptForMissingSessionCwd(
 	issue: SessionCwdIssue,
 	settingsManager: SettingsStore,
 ): Promise<string | undefined> {
-	return showStartupSelector(settingsManager, formatMissingSessionCwdPrompt(issue), [
-		{ label: "Continue", value: issue.fallbackCwd },
-		{ label: "Cancel", value: undefined },
-	]);
+	return showStartupSelector(
+		settingsManager,
+		formatMissingSessionCwdPrompt(issue),
+		[
+			{ label: "Continue", value: issue.fallbackCwd },
+			{ label: "Cancel", value: undefined },
+		],
+	);
 }
+
+// first state
 
 function useFirstRunState(): void {
 	const dir = mkdtempSync(join(tmpdir(), `${APP_NAME}-first-run-`));
@@ -587,9 +710,13 @@ function useFirstRunState(): void {
 	process.once("exit", () => {
 		try {
 			rmSync(dir, { recursive: true, force: true });
-		} catch {}
+		} catch {
+			// cleanup
+		}
 	});
 }
+
+// main
 
 export async function main(args: string[], options?: MainOptions) {
 	resetTimings();
@@ -598,19 +725,24 @@ export async function main(args: string[], options?: MainOptions) {
 	time("parseArgs");
 
 	if (parsed.firstRun) useFirstRunState();
-	const extensionFactories = [...builtInExtensions, ...(options?.extensionFactories ?? [])];
-	const offlineMode = parsed.offline === true || isTruthyEnvFlag(process.env.GAMA_OFFLINE);
+	const extensionFactories = [
+		...builtInExtensions,
+		...(options?.extensionFactories ?? []),
+	];
+	const offlineMode =
+		parsed.offline === true ||
+		isTruthyEnvFlag(process.env[BRAND.env.offline]);
 	if (offlineMode) {
-		process.env.GAMA_OFFLINE = "1";
-		process.env.GAMA_SKIP_VERSION_CHECK = "1";
+		process.env[BRAND.env.offline] = "1";
+		process.env[BRAND.env.skipVersionCheck] = "1";
 	}
 
 	const cwd = process.cwd();
 	const agentDir = getAgentDir();
-	const bootstrapSettingsManager = SettingsStore.create(cwd, agentDir, {
-		projectTrusted: false,
-	});
-	applyHttpProxySettings(bootstrapSettingsManager.getGlobalSettings().httpProxy);
+	const bootstrapSettingsManager = SettingsStore.create(cwd, agentDir);
+	applyHttpProxySettings(
+		bootstrapSettingsManager.getGlobalSettings().httpProxy,
+	);
 	configureHttpDispatcher();
 
 	if (parsed.version) {
@@ -622,8 +754,13 @@ export async function main(args: string[], options?: MainOptions) {
 		await exportSessionOrExit(parsed.export, parsed.messages[0]);
 	}
 
-	let appMode = resolveAppMode(parsed, process.stdin.isTTY, process.stdout.isTTY);
-	const shouldTakeOverStdout = appMode !== "interactive" && !isPlainRuntimeMetadataCommand(parsed);
+	let appMode = resolveAppMode(
+		parsed,
+		process.stdin.isTTY,
+		process.stdout.isTTY,
+	);
+	const shouldTakeOverStdout =
+		appMode !== "interactive" && !isPlainRuntimeMetadataCommand(parsed);
 	if (shouldTakeOverStdout) {
 		takeOverStdout();
 	}
@@ -636,22 +773,30 @@ export async function main(args: string[], options?: MainOptions) {
 	validateForkFlags(parsed);
 	validateSessionIdFlags(parsed);
 
-	const { migratedAuthProviders: migratedProviders, deprecationWarnings } = runMigrations(cwd);
+	const { migratedAuthProviders: migratedProviders, deprecationWarnings } =
+		runMigrations(cwd);
 	time("runMigrations");
 
-	const trustStore = new ProjectTrustStore(agentDir);
-	const startupSettingsManager = SettingsStore.create(cwd, agentDir, {
-		projectTrusted: isProjectTrustedAtStartup(cwd, parsed.projectTrustOverride, trustStore),
-	});
-	const startupSettingsDiagnostics = collectSettingsDiagnostics(startupSettingsManager);
+	const startupSettingsManager = SettingsStore.create(cwd, agentDir);
+	const startupSettingsDiagnostics = collectSettingsDiagnostics(
+		startupSettingsManager,
+	);
 
 	if (appMode === "interactive" && parsed.useTheme !== undefined) {
 		startupSettingsManager.applyOverrides({ theme: parsed.useTheme });
 	}
 
 	const sessionDir = resolveSessionDir(parsed, startupSettingsManager);
-	let sessionManager = await createSessionManager(parsed, cwd, sessionDir, startupSettingsManager);
-	const missingSessionCwdIssue = getMissingSessionCwdIssue(sessionManager, cwd);
+	let sessionManager = await createSessionManager(
+		parsed,
+		cwd,
+		sessionDir,
+		startupSettingsManager,
+	);
+	const missingSessionCwdIssue = getMissingSessionCwdIssue(
+		sessionManager,
+		cwd,
+	);
 	if (missingSessionCwdIssue) {
 		if (appMode === "interactive") {
 			const selectedCwd = await promptForMissingSessionCwd(
@@ -667,7 +812,11 @@ export async function main(args: string[], options?: MainOptions) {
 				selectedCwd,
 			);
 		} else {
-			console.error(chalk.red(new MissingSessionCwdError(missingSessionCwdIssue).message));
+			console.error(
+				chalk.red(
+					new MissingSessionCwdError(missingSessionCwdIssue).message,
+				),
+			);
 			process.exit(1);
 		}
 	}
@@ -689,87 +838,26 @@ export async function main(args: string[], options?: MainOptions) {
 	}
 	time("createSessionManager");
 
-	const sessionCwd = sessionManager.getCwd();
-	const autoTrustOnReloadCwd =
-		parsed.projectTrustOverride === undefined && !hasTrustRequiringProjectResources(sessionCwd)
-			? sessionCwd
-			: undefined;
-	const trustPromptMode: AppMode =
-		parsed.help || parsed.listModels !== undefined ? "print" : appMode;
-	const projectTrustByCwd = new Map<string, boolean>();
-
 	const resolvedExtensionPaths = resolveCliPaths(cwd, parsed.extensions);
 	const resolvedSkillPaths = resolveCliPaths(cwd, parsed.skills);
-	const resolvedPromptTemplatePaths = resolveCliPaths(cwd, parsed.promptTemplates);
+	const resolvedPromptTemplatePaths = resolveCliPaths(
+		cwd,
+		parsed.promptTemplates,
+	);
 	const resolvedThemePaths = resolveCliPaths(cwd, parsed.themes);
 	const createRuntime: CreateAgentSessionRuntimeFactory = async ({
 		cwd,
 		agentDir,
 		sessionManager,
 		sessionStartEvent,
-		projectTrustContext,
 	}) => {
-		const isInitialRuntime = sessionStartEvent === undefined;
-		const projectTrustDiagnostics: AgentSessionRuntimeDiagnostic[] = [];
-		const cachedProjectTrust = projectTrustByCwd.get(cwd);
-		const hasTrustRequiringResources = hasTrustRequiringProjectResources(cwd);
-		const shouldResolveProjectTrust =
-			parsed.projectTrustOverride === undefined &&
-			cachedProjectTrust === undefined &&
-			hasTrustRequiringResources;
-		const projectTrusted = shouldResolveProjectTrust
-			? false
-			: (cachedProjectTrust ??
-				parsed.projectTrustOverride ??
-				(!hasTrustRequiringResources || trustStore.get(cwd) === true));
-		const runtimeSettingsManager = SettingsStore.create(cwd, agentDir, { projectTrusted });
+		const runtimeSettingsManager = SettingsStore.create(cwd, agentDir);
 		const services = await createAgentSessionServices({
 			cwd,
 			agentDir,
 			settingsManager: runtimeSettingsManager,
 			modelRuntimeSignal: AbortSignal.timeout(MODEL_LOAD_TIMEOUT_MS),
 			extensionFlagValues: parsed.unknownFlags,
-			resourceLoaderReloadOptions: shouldResolveProjectTrust
-				? {
-						resolveProjectTrust: async ({ extensionsResult }) => {
-							const trustContext =
-								projectTrustContext ??
-								createProjectTrustContext({
-									cwd,
-									mode: isInitialRuntime ? trustPromptMode : appMode,
-									settingsManager: startupSettingsManager,
-									hasUI: isInitialRuntime && trustPromptMode === "interactive",
-								});
-							const trusted = await resolveProjectTrusted({
-								cwd,
-								trustStore,
-								trustOverride: parsed.projectTrustOverride,
-								defaultProjectTrust: startupSettingsManager.getDefaultProjectTrust(),
-								extensionsResult,
-								projectTrustContext: trustContext,
-								onExtensionError: (message) =>
-									projectTrustDiagnostics.push({ type: "warning", message }),
-							});
-							if (
-								!trusted &&
-								parsed.projectTrustOverride === undefined &&
-								!trustContext.hasUI &&
-								startupSettingsManager.getDefaultProjectTrust() === "ask" &&
-								trustStore.get(cwd) === null
-							) {
-								projectTrustDiagnostics.push({
-									type: "warning",
-									message:
-										`Project ${cwd} is not trusted; project settings, extensions,` +
-										` and resources were skipped. Run interactively to approve it` +
-										` or pass --approve.`,
-								});
-							}
-							projectTrustByCwd.set(cwd, trusted);
-							return trusted;
-						},
-					}
-				: undefined,
 			resourceLoaderOptions: {
 				additionalExtensionPaths: resolvedExtensionPaths,
 				additionalSkillPaths: resolvedSkillPaths,
@@ -787,12 +875,11 @@ export async function main(args: string[], options?: MainOptions) {
 		});
 		const { settingsManager, modelRuntime, resourceLoader } = services;
 		const diagnostics: AgentSessionRuntimeDiagnostic[] = [
-			...projectTrustDiagnostics,
 			...services.diagnostics,
 			...collectSettingsDiagnostics(settingsManager),
 			...resourceLoader.getExtensions().errors.map(({ path }) => ({
 				type: "error" as const,
-				message: `Extension failed: ${path}`,
+				message: `${EXTENSION_FAILED_PREFIX}: ${path}`,
 			})),
 			...(resourceLoader.getExtensions().warnings ?? []).map(({ path }) => ({
 				type: "warning" as const,
@@ -824,11 +911,13 @@ export async function main(args: string[], options?: MainOptions) {
 			if (!sessionOptions.model) {
 				diagnostics.push({
 					type: "error",
-					message:
-						"--api-key requires a model to be specified via --model, --provider/--model, or --models",
+					message: "Set a model alongside --api-key",
 				});
 			} else {
-				await modelRuntime.setRuntimeApiKey(sessionOptions.model.provider, parsed.apiKey);
+				await modelRuntime.setRuntimeApiKey(
+					sessionOptions.model.provider,
+					parsed.apiKey,
+				);
 			}
 		}
 
@@ -843,9 +932,12 @@ export async function main(args: string[], options?: MainOptions) {
 			excludeTools: sessionOptions.excludeTools,
 			noTools: sessionOptions.noTools,
 			customTools: sessionOptions.customTools,
-			enableHands: sessionOptions.tools === undefined && sessionOptions.noTools !== "all",
+			enableHands:
+				sessionOptions.tools === undefined &&
+				sessionOptions.noTools !== "all",
 		});
-		const cliThinkingOverride = parsed.thinking !== undefined || cliThinkingFromModel;
+		const cliThinkingOverride =
+			parsed.thinking !== undefined || cliThinkingFromModel;
 		if (created.session.model && cliThinkingOverride) {
 			created.session.setThinkingLevel(created.session.thinkingLevel);
 		}
@@ -883,15 +975,22 @@ export async function main(args: string[], options?: MainOptions) {
 		reportDiagnostics(startupSettingsDiagnostics);
 		const extensionFlags = resourceLoader
 			.getExtensions()
-			.extensions.flatMap((extension) => Array.from(extension.flags.values()));
+			.extensions.flatMap((extension) =>
+				Array.from(extension.flags.values()),
+			);
 		printHelp(extensionFlags);
 		process.exit(0);
 	}
 
 	if (parsed.listModels !== undefined) {
 		reportDiagnostics(startupSettingsDiagnostics);
-		const searchPattern = typeof parsed.listModels === "string" ? parsed.listModels : undefined;
-		await listModels(modelRuntime, searchPattern, AbortSignal.timeout(MODEL_LOAD_TIMEOUT_MS));
+		const searchPattern =
+			typeof parsed.listModels === "string" ? parsed.listModels : undefined;
+		await listModels(
+			modelRuntime,
+			searchPattern,
+			AbortSignal.timeout(MODEL_LOAD_TIMEOUT_MS),
+		);
 		process.exit(0);
 	}
 
@@ -923,13 +1022,17 @@ export async function main(args: string[], options?: MainOptions) {
 		...startupSettingsDiagnostics,
 		...runtime.diagnostics,
 	]);
-	const hasRuntimeErrors = runtime.diagnostics.some((diagnostic) => diagnostic.type === "error");
+	const hasRuntimeErrors = runtime.diagnostics.some(
+		(diagnostic) => diagnostic.type === "error",
+	);
 	if (appMode !== "interactive" || hasRuntimeErrors) {
 		reportDiagnostics(startupDiagnostics);
 	}
 	if (hasRuntimeErrors) {
 		if (
-			runtime.diagnostics.some((diagnostic) => diagnostic.message.includes("Extension failed"))
+			runtime.diagnostics.some((diagnostic) =>
+				diagnostic.message.includes(EXTENSION_FAILED_PREFIX),
+			)
 		) {
 			console.error(chalk.yellow(EXTENSION_LOAD_FAILURE_HINT));
 		}
@@ -942,7 +1045,9 @@ export async function main(args: string[], options?: MainOptions) {
 		process.exit(1);
 	}
 
-	const startupBenchmark = isTruthyEnvFlag(process.env.GAMA_STARTUP_BENCHMARK);
+	const startupBenchmark = isTruthyEnvFlag(
+		process.env[BRAND.env.startupBenchmark],
+	);
 	if (startupBenchmark && appMode !== "interactive") {
 		console.error(chalk.red("Interactive mode only"));
 		process.exit(1);
@@ -950,10 +1055,15 @@ export async function main(args: string[], options?: MainOptions) {
 
 	if (!offlineMode && appMode === "rpc") {
 		const controller = new AbortController();
-		const timeout = setTimeout(() => controller.abort(), MODEL_LOAD_TIMEOUT_MS);
+		const timeout = setTimeout(
+			() => controller.abort(),
+			MODEL_LOAD_TIMEOUT_MS,
+		);
 		void modelRuntime
 			.refresh({ signal: controller.signal })
-			.catch(() => {})
+			.catch(() => {
+				// best effort
+			})
 			.finally(() => clearTimeout(timeout));
 	}
 
@@ -965,7 +1075,6 @@ export async function main(args: string[], options?: MainOptions) {
 			migratedProviders,
 			startupDiagnostics,
 			modelFallbackMessage,
-			autoTrustOnReloadCwd,
 			initialMessage,
 			initialImages,
 			initialMessages: parsed.messages,
@@ -981,10 +1090,14 @@ export async function main(args: string[], options?: MainOptions) {
 			stopThemeWatcher();
 			printTimings();
 			if (process.stdout.writableLength > 0) {
-				await new Promise<void>((resolve) => process.stdout.once("drain", resolve));
+				await new Promise<void>((resolve) =>
+					process.stdout.once("drain", resolve),
+				);
 			}
 			if (process.stderr.writableLength > 0) {
-				await new Promise<void>((resolve) => process.stderr.once("drain", resolve));
+				await new Promise<void>((resolve) =>
+					process.stderr.once("drain", resolve),
+				);
 			}
 			return;
 		}
