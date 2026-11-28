@@ -1,11 +1,17 @@
+// SESSION TOOL ----------------------------------------------------------------
+
 import type { AgentTool } from "@huranth/gama-agent-core";
 import { fauxAssistantMessage, fauxToolCall } from "@huranth/gama-ai";
 import { Type } from "typebox";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHarness, type Harness } from "./harness.ts";
 
-const normalizeToolResultImages = vi.hoisted(() => vi.fn(async (content: unknown[]) => content));
-vi.mock("../../src/utils/tool-result-images.ts", () => ({ normalizeToolResultImages }));
+const normalizeToolResultImages = vi.hoisted(() =>
+	vi.fn(async (content: unknown[]) => content),
+);
+vi.mock("../../src/utils/tool-result-images.ts", () => ({
+	normalizeToolResultImages,
+}));
 
 const TINY_PNG_BASE64 =
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
@@ -35,7 +41,8 @@ describe("RunSession tool result images", () => {
 	});
 
 	it(
-		"passes image settings and the current model profile to tool result " + "normalization",
+		"passes image settings and the current model profile to tool result " +
+			"normalization",
 		async () => {
 			const resizeOptions = {
 				maxWidth: 1200,
@@ -49,18 +56,25 @@ describe("RunSession tool result images", () => {
 			});
 			harnesses.push(harness);
 			if (!harness.session.model) throw new Error("Expected a model");
-			harness.session.model.inputLimits = { images: { resize: resizeOptions } };
+			harness.session.model.inputLimits = {
+				images: { resize: resizeOptions },
+			};
 			harness.setResponses([
-				fauxAssistantMessage([fauxToolCall("screenshot", {})], { stopReason: "toolUse" }),
+				fauxAssistantMessage([fauxToolCall("screenshot", {})], {
+					stopReason: "toolUse",
+				}),
 				fauxAssistantMessage("done"),
 			]);
 
 			await harness.session.prompt("take a screenshot");
 
-			expect(normalizeToolResultImages).toHaveBeenCalledWith(expect.any(Array), {
-				autoResizeImages: false,
-				resizeOptions,
-			});
+			expect(normalizeToolResultImages).toHaveBeenCalledWith(
+				expect.any(Array),
+				{
+					autoResizeImages: false,
+					resizeOptions,
+				},
+			);
 		},
 	);
 });

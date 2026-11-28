@@ -1,8 +1,14 @@
+// SESSION PROMPT --------------------------------------------------------------
+
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentTool } from "@huranth/gama-agent-core";
-import { fauxAssistantMessage, fauxToolCall, type Model } from "@huranth/gama-ai";
+import {
+	fauxAssistantMessage,
+	fauxToolCall,
+	type Model,
+} from "@huranth/gama-ai";
 import { Type } from "typebox";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ExtensionAPI, InputEvent } from "../../src/core/ext/index.ts";
@@ -10,6 +16,8 @@ import { createSyntheticSourceInfo } from "../../src/core/origin.ts";
 import type { PromptTemplate } from "../../src/core/prompt-templates.ts";
 import { createTestResourceLoader } from "../test-helpers.ts";
 import { createHarness, getMessageText, type Harness } from "./harness.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const processImage = vi.hoisted(() =>
 	vi.fn(async (_bytes: Uint8Array, mimeType: string) => ({
@@ -58,46 +66,49 @@ describe("RunSession prompt characterization", () => {
 		expect(harness.getPendingResponseCount()).toBe(0);
 	});
 
-	it("handles a tool call turn and waits for the follow-up LLM response", async () => {
-		const toolRuns: string[] = [];
-		const echoTool: AgentTool = {
-			name: "echo",
-			label: "Echo",
-			description: "Echo text back",
-			parameters: Type.Object({ text: Type.String() }),
-			execute: async (_toolCallId, params) => {
-				const text =
-					typeof params === "object" && params !== null && "text" in params
-						? String(params.text)
-						: "";
-				toolRuns.push(text);
-				return {
-					content: [{ type: "text", text: `echo:${text}` }],
-					details: { text },
-				};
-			},
-		};
-		const harness = await createHarness({ tools: [echoTool] });
-		harnesses.push(harness);
+	it(
+		"handles a tool call turn and waits " + "for the follow-up LLM response",
+		async () => {
+			const toolRuns: string[] = [];
+			const echoTool: AgentTool = {
+				name: "echo",
+				label: "Echo",
+				description: "Echo text back",
+				parameters: Type.Object({ text: Type.String() }),
+				execute: async (_toolCallId, params) => {
+					const text =
+						typeof params === "object" &&
+						params !== null &&
+						"text" in params
+							? String(params.text)
+							: "";
+					toolRuns.push(text);
+					return {
+						content: [{ type: "text", text: `echo:${text}` }],
+						details: { text },
+					};
+				},
+			};
+			const harness = await createHarness({ tools: [echoTool] });
+			harnesses.push(harness);
 
-		harness.setResponses([
-			fauxAssistantMessage(fauxToolCall("echo", { text: "hello" }), { stopReason: "toolUse" }),
-			fauxAssistantMessage("done"),
-		]);
+			harness.setResponses([
+				fauxAssistantMessage(fauxToolCall("echo", { text: "hello" }), {
+					stopReason: "toolUse",
+				}),
+				fauxAssistantMessage("done"),
+			]);
 
-		await harness.session.prompt("start");
+			await harness.session.prompt("start");
 
-		expect(toolRuns).toEqual(["hello"]);
-		expect(harness.session.messages.map((message) => message.role)).toEqual([
-			"system",
-			"user",
-			"assistant",
-			"toolResult",
-			"assistant",
-		]);
-		expect(harness.session.messages[3]?.role).toBe("toolResult");
-		expect(harness.session.messages[4]?.role).toBe("assistant");
-	});
+			expect(toolRuns).toEqual(["hello"]);
+			expect(
+				harness.session.messages.map((message) => message.role),
+			).toEqual(["system", "user", "assistant", "toolResult", "assistant"]);
+			expect(harness.session.messages[3]?.role).toBe("toolResult");
+			expect(harness.session.messages[4]?.role).toBe("assistant");
+		},
+	);
 
 	it(
 		"executes multiple tool calls from one response and continues with " +
@@ -111,7 +122,9 @@ describe("RunSession prompt characterization", () => {
 				parameters: Type.Object({ value: Type.String() }),
 				execute: async (_toolCallId, params) => {
 					const value =
-						typeof params === "object" && params !== null && "value" in params
+						typeof params === "object" &&
+						params !== null &&
+						"value" in params
 							? String(params.value)
 							: "";
 					await new Promise((resolve) => setTimeout(resolve, delayMs));
@@ -129,7 +142,10 @@ describe("RunSession prompt characterization", () => {
 
 			harness.setResponses([
 				fauxAssistantMessage(
-					[fauxToolCall("slow", { value: "a" }), fauxToolCall("fast", { value: "b" })],
+					[
+						fauxToolCall("slow", { value: "a" }),
+						fauxToolCall("fast", { value: "b" }),
+					],
 					{
 						stopReason: "toolUse",
 					},
@@ -138,7 +154,9 @@ describe("RunSession prompt characterization", () => {
 					const toolResults = context.messages.filter(
 						(message) => message.role === "toolResult",
 					);
-					return fauxAssistantMessage(`tool results: ${toolResults.length}`);
+					return fauxAssistantMessage(
+						`tool results: ${toolResults.length}`,
+					);
 				},
 			]);
 
@@ -146,11 +164,13 @@ describe("RunSession prompt characterization", () => {
 
 			expect(toolRuns.sort()).toEqual(["fast:b", "slow:a"]);
 			expect(
-				harness.session.messages.filter((message) => message.role === "toolResult"),
+				harness.session.messages.filter(
+					(message) => message.role === "toolResult",
+				),
 			).toHaveLength(2);
-			expect(harness.session.messages[harness.session.messages.length - 1]?.role).toBe(
-				"assistant",
-			);
+			expect(
+				harness.session.messages[harness.session.messages.length - 1]?.role,
+			).toBe("assistant");
 		},
 	);
 
@@ -161,7 +181,9 @@ describe("RunSession prompt characterization", () => {
 
 		harness.setResponses([
 			(context) => {
-				const user = context.messages.find((message) => message.role === "user");
+				const user = context.messages.find(
+					(message) => message.role === "user",
+				);
 				sawImage =
 					user?.role === "user" &&
 					typeof user.content !== "string" &&
@@ -183,42 +205,59 @@ describe("RunSession prompt characterization", () => {
 		expect(sawImage).toBe(true);
 	});
 
-	it("uses the model selected by before_agent_start for image normalization", async () => {
-		let strictModel: Model<string> | undefined;
-		const harness = await createHarness({
-			models: [{ id: "wide" }, { id: "strict" }],
-			extensionFactories: [
-				(gama) => {
-					gama.on("before_agent_start", async () => {
-						if (!strictModel) throw new Error("Expected strict model");
-						await gama.setModel(strictModel);
-					});
+	it(
+		"uses the model selected by " +
+			"before_agent_start for image normalization",
+		async () => {
+			let strictModel: Model<string> | undefined;
+			const harness = await createHarness({
+				models: [{ id: "wide" }, { id: "strict" }],
+				extensionFactories: [
+					(gama) => {
+						gama.on("before_agent_start", async () => {
+							if (!strictModel) throw new Error("Expected strict model");
+							await gama.setModel(strictModel);
+						});
+					},
+				],
+			});
+			harnesses.push(harness);
+			strictModel = harness.getModel("strict");
+			if (!strictModel) throw new Error("Expected strict model");
+			const resizeOptions = {
+				maxWidth: 1000,
+				maxHeight: 1000,
+				maxBytes: 500000,
+				jpegQuality: 70,
+			};
+			strictModel.inputLimits = { images: { resize: resizeOptions } };
+			harness.setResponses([fauxAssistantMessage("done")]);
+
+			await harness.session.prompt("inspect", {
+				images: [
+					{ type: "image", data: TINY_PNG_BASE64, mimeType: "image/png" },
+				],
+			});
+
+			expect(harness.session.model?.id).toBe("strict");
+			expect(processImage).toHaveBeenCalledWith(
+				expect.any(Uint8Array),
+				"image/png",
+				{
+					autoResizeImages: true,
+					resizeOptions,
 				},
-			],
-		});
-		harnesses.push(harness);
-		strictModel = harness.getModel("strict");
-		if (!strictModel) throw new Error("Expected strict model");
-		const resizeOptions = { maxWidth: 1000, maxHeight: 1000, maxBytes: 500000, jpegQuality: 70 };
-		strictModel.inputLimits = { images: { resize: resizeOptions } };
-		harness.setResponses([fauxAssistantMessage("done")]);
-
-		await harness.session.prompt("inspect", {
-			images: [{ type: "image", data: TINY_PNG_BASE64, mimeType: "image/png" }],
-		});
-
-		expect(harness.session.model?.id).toBe("strict");
-		expect(processImage).toHaveBeenCalledWith(expect.any(Uint8Array), "image/png", {
-			autoResizeImages: true,
-			resizeOptions,
-		});
-		const userMessage = harness.session.messages.find((message) => message.role === "user");
-		expect(userMessage?.content).toContainEqual({
-			type: "image",
-			data: Buffer.from("normalized").toString("base64"),
-			mimeType: "image/png",
-		});
-	});
+			);
+			const userMessage = harness.session.messages.find(
+				(message) => message.role === "user",
+			);
+			expect(userMessage?.content).toContainEqual({
+				type: "image",
+				data: Buffer.from("normalized").toString("base64"),
+				mimeType: "image/png",
+			});
+		},
+	);
 
 	it("expands skill commands before sending the prompt", async () => {
 		const tempDir = join(
@@ -257,7 +296,9 @@ describe("RunSession prompt characterization", () => {
 
 		harness.setResponses([
 			(context) => {
-				const user = context.messages.find((message) => message.role === "user");
+				const user = context.messages.find(
+					(message) => message.role === "user",
+				);
 				expandedPrompt = user ? getMessageText(user) : "";
 				return fauxAssistantMessage("ok");
 			},
@@ -292,7 +333,9 @@ describe("RunSession prompt characterization", () => {
 
 		harness.setResponses([
 			(context) => {
-				const user = context.messages.find((message) => message.role === "user");
+				const user = context.messages.find(
+					(message) => message.role === "user",
+				);
 				expandedPrompt = user ? getMessageText(user) : "";
 				return fauxAssistantMessage("ok");
 			},
@@ -325,7 +368,9 @@ describe("RunSession prompt characterization", () => {
 
 		harness.setResponses([
 			(context) => {
-				const user = context.messages.find((message) => message.role === "user");
+				const user = context.messages.find(
+					(message) => message.role === "user",
+				);
 				expandedPrompt = user ? getMessageText(user) : "";
 				return fauxAssistantMessage("ok");
 			},
@@ -338,58 +383,67 @@ describe("RunSession prompt characterization", () => {
 		expect(expandedPrompt).toBe("Review this code: src/index.ts");
 	});
 
-	it("dispatches extension commands without consuming a provider response", async () => {
-		const commandRuns: string[] = [];
-		const harness = await createHarness({
-			extensionFactories: [
-				(gama) => {
-					gama.registerCommand("testcmd", {
-						description: "Test command",
-						handler: async (args) => {
-							commandRuns.push(args);
-						},
-					});
-				},
-			],
-		});
-		harnesses.push(harness);
-		harness.setResponses([fauxAssistantMessage("should stay queued")]);
+	it(
+		"dispatches extension commands " +
+			"without consuming a provider response",
+		async () => {
+			const commandRuns: string[] = [];
+			const harness = await createHarness({
+				extensionFactories: [
+					(gama) => {
+						gama.registerCommand("testcmd", {
+							description: "Test command",
+							handler: async (args) => {
+								commandRuns.push(args);
+							},
+						});
+					},
+				],
+			});
+			harnesses.push(harness);
+			harness.setResponses([fauxAssistantMessage("should stay queued")]);
 
-		await harness.session.prompt("/testcmd hello world");
+			await harness.session.prompt("/testcmd hello world");
 
-		expect(commandRuns).toEqual(["hello world"]);
-		expect(harness.session.messages).toEqual([]);
-		expect(harness.getPendingResponseCount()).toBe(1);
-	});
+			expect(commandRuns).toEqual(["hello world"]);
+			expect(harness.session.messages).toEqual([]);
+			expect(harness.getPendingResponseCount()).toBe(1);
+		},
+	);
 
-	it("extension sendUserMessage can opt into extension command dispatch", async () => {
-		let extensionApi: ExtensionAPI | undefined;
-		let resolveCommandRun: (args: string) => void = () => {};
-		const commandRun = new Promise<string>((resolve) => {
-			resolveCommandRun = resolve;
-		});
-		const harness = await createHarness({
-			extensionFactories: [
-				(gama) => {
-					extensionApi = gama;
-					gama.registerCommand("testcmd", {
-						description: "Test command",
-						handler: async (args) => {
-							resolveCommandRun(args);
-						},
-					});
-				},
-			],
-		});
-		harnesses.push(harness);
-		expect(extensionApi).toBeDefined();
+	it(
+		"extension sendUserMessage can opt " + "into extension command dispatch",
+		async () => {
+			let extensionApi: ExtensionAPI | undefined;
+			let resolveCommandRun: (args: string) => void = () => {};
+			const commandRun = new Promise<string>((resolve) => {
+				resolveCommandRun = resolve;
+			});
+			const harness = await createHarness({
+				extensionFactories: [
+					(gama) => {
+						extensionApi = gama;
+						gama.registerCommand("testcmd", {
+							description: "Test command",
+							handler: async (args) => {
+								resolveCommandRun(args);
+							},
+						});
+					},
+				],
+			});
+			harnesses.push(harness);
+			expect(extensionApi).toBeDefined();
 
-		extensionApi?.sendUserMessage("/testcmd hello world", { expandPromptTemplates: true });
+			extensionApi?.sendUserMessage("/testcmd hello world", {
+				expandPromptTemplates: true,
+			});
 
-		await expect(commandRun).resolves.toBe("hello world");
-		expect(harness.session.messages).toEqual([]);
-		expect(harness.getPendingResponseCount()).toBe(0);
-	});
+			await expect(commandRun).resolves.toBe("hello world");
+			expect(harness.session.messages).toEqual([]);
+			expect(harness.getPendingResponseCount()).toBe(0);
+		},
+	);
 
 	it("sendUserMessage while idle triggers a turn", async () => {
 		const harness = await createHarness();
@@ -404,125 +458,149 @@ describe("RunSession prompt characterization", () => {
 			"user",
 			"assistant",
 		]);
-		expect(getMessageText(harness.session.messages[1]!)).toBe("from extension");
+		expect(getMessageText(harness.session.messages[1]!)).toBe(
+			"from extension",
+		);
 	});
 
-	it("does not report streamingBehavior to input handlers while idle", async () => {
-		const inputEvents: InputEvent[] = [];
-		const harness = await createHarness({
-			extensionFactories: [
-				(gama) => {
-					gama.on("input", (event) => {
-						inputEvents.push(event);
-					});
-				},
-			],
-		});
-		harnesses.push(harness);
-		harness.setResponses([fauxAssistantMessage("ok")]);
-
-		await harness.session.prompt("idle", { streamingBehavior: "followUp" });
-
-		expect(inputEvents).toHaveLength(1);
-		expect(inputEvents[0]?.streamingBehavior).toBeUndefined();
-	});
-
-	it("reports streamingBehavior to input handlers while streaming", async () => {
-		let releaseToolExecution: (() => void) | undefined;
-		const toolRelease = new Promise<void>((resolve) => {
-			releaseToolExecution = resolve;
-		});
-		const inputEvents: InputEvent[] = [];
-		const waitTool: AgentTool = {
-			name: "wait",
-			label: "Wait",
-			description: "Wait for release",
-			parameters: Type.Object({}),
-			execute: async () => {
-				await toolRelease;
-				return {
-					content: [{ type: "text", text: "released" }],
-					details: {},
-				};
-			},
-		};
-		const harness = await createHarness({
-			tools: [waitTool],
-			extensionFactories: [
-				(gama) => {
-					gama.on("input", (event) => {
-						inputEvents.push(event);
-					});
-				},
-			],
-		});
-		harnesses.push(harness);
-		harness.setResponses([
-			fauxAssistantMessage(fauxToolCall("wait", {}), { stopReason: "toolUse" }),
-			fauxAssistantMessage("done"),
-		]);
-
-		const sawToolStart = new Promise<void>((resolve) => {
-			const unsubscribe = harness.session.subscribe((event) => {
-				if (event.type === "tool_execution_start") {
-					unsubscribe();
-					resolve();
-				}
+	it(
+		"does not report streamingBehavior " + "to input handlers while idle",
+		async () => {
+			const inputEvents: InputEvent[] = [];
+			const harness = await createHarness({
+				extensionFactories: [
+					(gama) => {
+						gama.on("input", (event) => {
+							inputEvents.push(event);
+						});
+					},
+				],
 			});
-		});
+			harnesses.push(harness);
+			harness.setResponses([fauxAssistantMessage("ok")]);
 
-		const promptPromise = harness.session.prompt("start");
-		await sawToolStart;
-		await harness.session.prompt("queued", { streamingBehavior: "followUp" });
-
-		expect(inputEvents.map((event) => event.streamingBehavior)).toEqual([undefined, "followUp"]);
-
-		releaseToolExecution?.();
-		await promptPromise;
-	});
-
-	it("throws when prompted during streaming without a streamingBehavior", async () => {
-		let releaseToolExecution: (() => void) | undefined;
-		const toolRelease = new Promise<void>((resolve) => {
-			releaseToolExecution = resolve;
-		});
-		const waitTool: AgentTool = {
-			name: "wait",
-			label: "Wait",
-			description: "Wait for release",
-			parameters: Type.Object({}),
-			execute: async () => {
-				await toolRelease;
-				return {
-					content: [{ type: "text", text: "released" }],
-					details: {},
-				};
-			},
-		};
-		const harness = await createHarness({ tools: [waitTool] });
-		harnesses.push(harness);
-		harness.setResponses([
-			fauxAssistantMessage(fauxToolCall("wait", {}), { stopReason: "toolUse" }),
-			fauxAssistantMessage("done"),
-		]);
-
-		const sawToolStart = new Promise<void>((resolve) => {
-			const unsubscribe = harness.session.subscribe((event) => {
-				if (event.type === "tool_execution_start") {
-					unsubscribe();
-					resolve();
-				}
+			await harness.session.prompt("idle", {
+				streamingBehavior: "followUp",
 			});
-		});
 
-		const promptPromise = harness.session.prompt("start");
-		await sawToolStart;
+			expect(inputEvents).toHaveLength(1);
+			expect(inputEvents[0]?.streamingBehavior).toBeUndefined();
+		},
+	);
 
-		await expect(harness.session.prompt("second")).rejects.toThrow("Agent busy");
+	it(
+		"reports streamingBehavior to " + "input handlers while streaming",
+		async () => {
+			let releaseToolExecution: (() => void) | undefined;
+			const toolRelease = new Promise<void>((resolve) => {
+				releaseToolExecution = resolve;
+			});
+			const inputEvents: InputEvent[] = [];
+			const waitTool: AgentTool = {
+				name: "wait",
+				label: "Wait",
+				description: "Wait for release",
+				parameters: Type.Object({}),
+				execute: async () => {
+					await toolRelease;
+					return {
+						content: [{ type: "text", text: "released" }],
+						details: {},
+					};
+				},
+			};
+			const harness = await createHarness({
+				tools: [waitTool],
+				extensionFactories: [
+					(gama) => {
+						gama.on("input", (event) => {
+							inputEvents.push(event);
+						});
+					},
+				],
+			});
+			harnesses.push(harness);
+			harness.setResponses([
+				fauxAssistantMessage(fauxToolCall("wait", {}), {
+					stopReason: "toolUse",
+				}),
+				fauxAssistantMessage("done"),
+			]);
 
-		releaseToolExecution?.();
-		await promptPromise;
-	});
+			const sawToolStart = new Promise<void>((resolve) => {
+				const unsubscribe = harness.session.subscribe((event) => {
+					if (event.type === "tool_execution_start") {
+						unsubscribe();
+						resolve();
+					}
+				});
+			});
+
+			const promptPromise = harness.session.prompt("start");
+			await sawToolStart;
+			await harness.session.prompt("queued", {
+				streamingBehavior: "followUp",
+			});
+
+			expect(inputEvents.map((event) => event.streamingBehavior)).toEqual([
+				undefined,
+				"followUp",
+			]);
+
+			releaseToolExecution?.();
+			await promptPromise;
+		},
+	);
+
+	it(
+		"throws when prompted during " + "streaming without a streamingBehavior",
+		async () => {
+			let releaseToolExecution: (() => void) | undefined;
+			const toolRelease = new Promise<void>((resolve) => {
+				releaseToolExecution = resolve;
+			});
+			const waitTool: AgentTool = {
+				name: "wait",
+				label: "Wait",
+				description: "Wait for release",
+				parameters: Type.Object({}),
+				execute: async () => {
+					await toolRelease;
+					return {
+						content: [{ type: "text", text: "released" }],
+						details: {},
+					};
+				},
+			};
+			const harness = await createHarness({ tools: [waitTool] });
+			harnesses.push(harness);
+			harness.setResponses([
+				fauxAssistantMessage(fauxToolCall("wait", {}), {
+					stopReason: "toolUse",
+				}),
+				fauxAssistantMessage("done"),
+			]);
+
+			const sawToolStart = new Promise<void>((resolve) => {
+				const unsubscribe = harness.session.subscribe((event) => {
+					if (event.type === "tool_execution_start") {
+						unsubscribe();
+						resolve();
+					}
+				});
+			});
+
+			const promptPromise = harness.session.prompt("start");
+			await sawToolStart;
+
+			await expect(harness.session.prompt("second")).rejects.toThrow(
+				"Agent busy",
+			);
+
+			releaseToolExecution?.();
+			await promptPromise;
+		},
+	);
 
 	it("throws when prompted during manual compaction", async () => {
 		let markCompactionStarted = () => {};
@@ -553,7 +631,10 @@ describe("RunSession prompt characterization", () => {
 			],
 		});
 		harnesses.push(harness);
-		harness.setResponses([fauxAssistantMessage("one"), fauxAssistantMessage("two")]);
+		harness.setResponses([
+			fauxAssistantMessage("one"),
+			fauxAssistantMessage("two"),
+		]);
 		await harness.session.prompt("first");
 		await harness.session.prompt("second");
 
@@ -561,52 +642,61 @@ describe("RunSession prompt characterization", () => {
 		await compactionStarted;
 
 		try {
-			await expect(harness.session.prompt("third")).rejects.toThrow("Compaction running");
+			await expect(harness.session.prompt("third")).rejects.toThrow(
+				"Compaction running",
+			);
 		} finally {
 			releaseCompaction();
 			await compactPromise;
 		}
 	});
 
-	it("rejects manual compaction while a prompt is still being prepared", async () => {
-		let markHookEntered = () => {};
-		const hookEntered = new Promise<void>((resolve) => {
-			markHookEntered = resolve;
-		});
-		let releaseHook = () => {};
-		const hookReleased = new Promise<void>((resolve) => {
-			releaseHook = resolve;
-		});
-		const harness = await createHarness({
-			extensionFactories: [
-				(gama) => {
-					gama.on("before_agent_start", async () => {
-						markHookEntered();
-						await hookReleased;
-					});
-				},
-			],
-		});
-		harnesses.push(harness);
-		harness.setResponses([fauxAssistantMessage("done")]);
+	it(
+		"rejects manual compaction while " + "a prompt is still being prepared",
+		async () => {
+			let markHookEntered = () => {};
+			const hookEntered = new Promise<void>((resolve) => {
+				markHookEntered = resolve;
+			});
+			let releaseHook = () => {};
+			const hookReleased = new Promise<void>((resolve) => {
+				releaseHook = resolve;
+			});
+			const harness = await createHarness({
+				extensionFactories: [
+					(gama) => {
+						gama.on("before_agent_start", async () => {
+							markHookEntered();
+							await hookReleased;
+						});
+					},
+				],
+			});
+			harnesses.push(harness);
+			harness.setResponses([fauxAssistantMessage("done")]);
 
-		const promptPromise = harness.session.prompt("hello");
-		await hookEntered;
+			const promptPromise = harness.session.prompt("hello");
+			await hookEntered;
 
-		try {
-			await expect(harness.session.compact()).rejects.toThrow("Prompt preparing");
-		} finally {
-			releaseHook();
-			await promptPromise;
-		}
-	});
+			try {
+				await expect(harness.session.compact()).rejects.toThrow(
+					"Prompt preparing",
+				);
+			} finally {
+				releaseHook();
+				await promptPromise;
+			}
+		},
+	);
 
 	it("throws when prompting without a model", async () => {
 		const harness = await createHarness();
 		harnesses.push(harness);
 		harness.session.agent.state.model = undefined as unknown as Model<any>;
 
-		await expect(harness.session.prompt("hi")).rejects.toThrow("No model selected.");
+		await expect(harness.session.prompt("hi")).rejects.toThrow(
+			"No model selected, run /model",
+		);
 	});
 
 	it("throws when prompting without configured auth", async () => {
@@ -614,7 +704,7 @@ describe("RunSession prompt characterization", () => {
 		harnesses.push(harness);
 
 		await expect(harness.session.prompt("hi")).rejects.toThrow(
-			`No API key found for ${harness.getModel().provider}.`,
+			`No API key for ${harness.getModel().provider}`,
 		);
 	});
 });
