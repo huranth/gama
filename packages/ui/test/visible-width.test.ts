@@ -1,3 +1,5 @@
+// VISIBLE WIDTH ---------------------------------------------------------------
+
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { visibleWidth } from "../src/utils.ts";
@@ -5,7 +7,10 @@ import { visibleWidth } from "../src/utils.ts";
 describe("visibleWidth", () => {
 	it("measures styled ASCII without counting escape sequences", () => {
 		assert.strictEqual(visibleWidth("\x1b[38;5;4mhello\x1b[39m world"), 11);
-		assert.strictEqual(visibleWidth("\x1b]8;;https://example.com\x07link\x1b]8;;\x07"), 4);
+		assert.strictEqual(
+			visibleWidth("\x1b]8;;https://example.com\x07link\x1b]8;;\x07"),
+			4,
+		);
 		assert.strictEqual(visibleWidth("\x1b]133;A\x1b\\prompt"), 6);
 		assert.strictEqual(visibleWidth("\x1b_gama:c\x07cursor"), 6);
 	});
@@ -19,8 +24,12 @@ describe("visibleWidth", () => {
 		assert.strictEqual(visibleWidth("\x1b[31m─→\x1b[39m"), 2);
 	});
 
-	it("treats unterminated escape sequences as zero-width control characters", () => {
-		assert.strictEqual(visibleWidth("\x1b[31"), 3);
-		assert.strictEqual(visibleWidth("a\x1b"), 1);
-	});
+	it(
+		"treats unterminated escape sequences " +
+			"as zero-width control characters",
+		() => {
+			assert.strictEqual(visibleWidth("\x1b[31"), 3);
+			assert.strictEqual(visibleWidth("a\x1b"), 1);
+		},
+	);
 });

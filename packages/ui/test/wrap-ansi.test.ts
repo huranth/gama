@@ -1,6 +1,9 @@
+// WRAP ANSI -------------------------------------------------------------------
+
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { visibleWidth, wrapTextWithAnsi } from "../src/utils.ts";
+import { stripAnsi } from "./ansi.ts";
 
 describe("wrapTextWithAnsi", () => {
 	describe("underline styling", () => {
@@ -21,96 +24,112 @@ describe("wrapTextWithAnsi", () => {
 		it("not have whitespace before underline reset code", () => {
 			const underlineOn = "\x1b[4m";
 			const underlineOff = "\x1b[24m";
-			const textWithUnderlinedTrailingSpace = `${underlineOn}underlined text here ${underlineOff}more`;
+			const textWithUnderlinedTrailingSpace =
+				`${underlineOn}underlined ` + `text here ${underlineOff}more`;
 
 			const wrapped = wrapTextWithAnsi(textWithUnderlinedTrailingSpace, 18);
 
 			assert.ok(!wrapped[0].includes(` ${underlineOff}`));
 		});
 
-		it("not bleed underline to padding - each line ends with a reset for underline only", () => {
-			const underlineOn = "\x1b[4m";
-			const underlineOff = "\x1b[24m";
-			const url = "https://example.com/very/long/path/that/will/definitely/wrap";
-			const text = `prefix ${underlineOn}${url}${underlineOff} suffix`;
+		it(
+			"not bleed underline to padding - each line ends with a reset for " +
+				"underline only",
+			() => {
+				const underlineOn = "\x1b[4m";
+				const underlineOff = "\x1b[24m";
+				const url =
+					"https://example.com/very/long/path/that/will/definitely/wrap";
+				const text = `prefix ${underlineOn}${url}${underlineOff} suffix`;
 
-			const wrapped = wrapTextWithAnsi(text, 30);
+				const wrapped = wrapTextWithAnsi(text, 30);
 
-			for (let i = 1; i < wrapped.length - 1; i++) {
-				const line = wrapped[i];
-				if (line.includes(underlineOn)) {
-					assert.strictEqual(line.endsWith(underlineOff), true);
-					assert.strictEqual(line.endsWith("\x1b[0m"), false);
+				for (let i = 1; i < wrapped.length - 1; i++) {
+					const line = wrapped[i];
+					if (line.includes(underlineOn)) {
+						assert.strictEqual(line.endsWith(underlineOff), true);
+						assert.strictEqual(line.endsWith("\x1b[0m"), false);
+					}
 				}
-			}
-		});
+			},
+		);
 	});
 
 	describe("background color preservation", () => {
-		it("preserve background color across wrapped lines without full reset", () => {
-			const bgBlue = "\x1b[44m";
-			const reset = "\x1b[0m";
-			const text = `${bgBlue}hello world this is blue background text${reset}`;
+		it(
+			"preserve background color across " +
+				"wrapped lines without full reset",
+			() => {
+				const bgBlue = "\x1b[44m";
+				const reset = "\x1b[0m";
+				const text =
+					`${bgBlue}hello world this is blue background ` + `text${reset}`;
 
-			const wrapped = wrapTextWithAnsi(text, 15);
+				const wrapped = wrapTextWithAnsi(text, 15);
 
-			for (const line of wrapped) {
-				assert.ok(line.includes(bgBlue));
-			}
-
-			for (let i = 0; i < wrapped.length - 1; i++) {
-				assert.strictEqual(wrapped[i].endsWith("\x1b[0m"), false);
-			}
-		});
-
-		it("reset underline but preserve background when wrapping underlined text inside background", () => {
-			const underlineOn = "\x1b[4m";
-			const underlineOff = "\x1b[24m";
-			const reset = "\x1b[0m";
-
-			const body = `${underlineOn}UNDERLINED_CONTENT_THAT_WRAPS${underlineOff}`;
-			const text = `\x1b[41mprefix ${body} suffix${reset}`;
-
-			const wrapped = wrapTextWithAnsi(text, 20);
-
-			for (const line of wrapped) {
-				const hasBgColor =
-					line.includes("[41m") || line.includes(";41m") || line.includes("[41;");
-				assert.ok(hasBgColor);
-			}
-
-			for (let i = 0; i < wrapped.length - 1; i++) {
-				const line = wrapped[i];
-				if (
-					(line.includes("[4m") || line.includes("[4;") || line.includes(";4m")) &&
-					!line.includes(underlineOff)
-				) {
-					assert.strictEqual(line.endsWith(underlineOff), true);
-					assert.strictEqual(line.endsWith("\x1b[0m"), false);
+				for (const line of wrapped) {
+					assert.ok(line.includes(bgBlue));
 				}
-			}
-		});
+
+				for (let i = 0; i < wrapped.length - 1; i++) {
+					assert.strictEqual(wrapped[i].endsWith("\x1b[0m"), false);
+				}
+			},
+		);
+
+		it(
+			"reset underline but preserve background when wrapping underlined " +
+				"text inside background",
+			() => {
+				const underlineOn = "\x1b[4m";
+				const underlineOff = "\x1b[24m";
+				const reset = "\x1b[0m";
+
+				const body = `${underlineOn}UNDERLINED_CONTENT_THAT_WRAPS${underlineOff}`;
+				const text = `\x1b[41mprefix ${body} suffix${reset}`;
+
+				const wrapped = wrapTextWithAnsi(text, 20);
+
+				for (const line of wrapped) {
+					const hasBgColor =
+						line.includes("[41m") ||
+						line.includes(";41m") ||
+						line.includes("[41;");
+					assert.ok(hasBgColor);
+				}
+
+				for (let i = 0; i < wrapped.length - 1; i++) {
+					const line = wrapped[i];
+					if (
+						(line.includes("[4m") ||
+							line.includes("[4;") ||
+							line.includes(";4m")) &&
+						!line.includes(underlineOff)
+					) {
+						assert.strictEqual(line.endsWith(underlineOff), true);
+						assert.strictEqual(line.endsWith("\x1b[0m"), false);
+					}
+				}
+			},
+		);
 	});
 
 	describe("basic wrapping", () => {
 		it("handle LF, CRLF, and CR line endings", () => {
-			assert.deepStrictEqual(wrapTextWithAnsi("first\nsecond\r\nthird\rfourth", 80), [
-				"first",
-				"second",
-				"third",
-				"fourth",
-			]);
+			assert.deepStrictEqual(
+				wrapTextWithAnsi("first\nsecond\r\nthird\rfourth", 80),
+				["first", "second", "third", "fourth"],
+			);
 		});
 
 		it("preserve ANSI state across CRLF and CR line endings", () => {
 			const red = "\x1b[31m";
 			const reset = "\x1b[0m";
 
-			assert.deepStrictEqual(wrapTextWithAnsi(`${red}first\r\nsecond\rthird${reset}`, 80), [
-				`${red}first`,
-				`${red}second`,
-				`${red}third${reset}`,
-			]);
+			assert.deepStrictEqual(
+				wrapTextWithAnsi(`${red}first\r\nsecond\rthird${reset}`, 80),
+				[`${red}first`, `${red}second`, `${red}third${reset}`],
+			);
 		});
 
 		it("wrap plain text correctly", () => {
@@ -124,7 +143,8 @@ describe("wrapTextWithAnsi", () => {
 		});
 
 		it("break CJK runs at grapheme boundaries after Latin text", () => {
-			const text = "This is an example 中文汉字测试段落内容中文汉字测试段落内容.";
+			const text =
+				"This is an example 中文汉字测试段落内容中文汉字测试段落内容.";
 			const wrapped = wrapTextWithAnsi(text, 40);
 
 			assert.deepStrictEqual(wrapped, [
@@ -140,11 +160,15 @@ describe("wrapTextWithAnsi", () => {
 			const red = "\x1b[31m";
 			const reset = "\x1b[0m";
 			const text =
-				`${red}This is an example 中文汉字测试段` + `落内容中文汉字测试段落内容.${reset}`;
+				`${red}This is an example 中文汉字测试段` +
+				`落内容中文汉字测试段落内容.${reset}`;
 			const wrapped = wrapTextWithAnsi(text, 40);
 
 			assert.strictEqual(wrapped.length, 2);
-			assert.strictEqual(wrapped[0], `${red}This is an example 中文汉字测试段落内容`);
+			assert.strictEqual(
+				wrapped[0],
+				`${red}This is an example 中文汉字测试段落内容`,
+			);
 			assert.strictEqual(wrapped[1], `${red}中文汉字测试段落内容.${reset}`);
 			for (const line of wrapped) {
 				assert.ok(visibleWidth(line) <= 40);
@@ -196,12 +220,13 @@ describe("wrapTextWithAnsi with OSC 8 hyperlinks", () => {
 		const lines = wrapTextWithAnsi(input, 6);
 
 		for (const line of lines) {
-			const stripped = line
-				.replace(/\x1b\]8;;[^\x1b\x07]*\x1b\\/g, "")
-				.replace(/\x1b\[[0-9;]*m/g, "");
+			const stripped = stripAnsi(
+				line.replace(/\x1b\]8;;[^\x1b\x07]*\x1b\\/g, ""),
+			);
 			if (stripped.trim().length > 0) {
 				assert.ok(
-					line.startsWith(`\x1b]8;;${url}\x1b\\`) || line.includes(`\x1b]8;;${url}\x1b\\`),
+					line.startsWith(`\x1b]8;;${url}\x1b\\`) ||
+						line.includes(`\x1b]8;;${url}\x1b\\`),
 					`Line "${line}" has visible text but no OSC 8 re-open`,
 				);
 			}
@@ -218,7 +243,8 @@ describe("wrapTextWithAnsi with OSC 8 hyperlinks", () => {
 			if (line.includes(`\x1b]8;;${url}\x1b\\`)) {
 				assert.ok(
 					line.endsWith("\x1b]8;;\x1b\\"),
-					`Non-final line "${line}" is inside a hyperlink but does not close it`,
+					`Non-final line "${line}" is inside a hyperlink but does not ` +
+						`close it`,
 				);
 			}
 		}
@@ -248,17 +274,23 @@ describe("wrapTextWithAnsi with OSC 8 hyperlinks", () => {
 		}
 	});
 
-	it("does not emit OSC 8 sequences on lines that are outside the hyperlink", () => {
-		const url = "https://example.com";
-		const input = `before \x1b]8;;${url}\x1b\\link\x1b]8;;\x1b\\ after`;
-		const lines = wrapTextWithAnsi(input, 80);
+	it(
+		"does not emit OSC 8 sequences on " +
+			"lines that are outside the hyperlink",
+		() => {
+			const url = "https://example.com";
+			const input = `before \x1b]8;;${url}\x1b\\link\x1b]8;;\x1b\\ after`;
+			const lines = wrapTextWithAnsi(input, 80);
 
-		assert.strictEqual(lines.length, 1);
-		const openCount = (lines[0].match(/\x1b\]8;;https:[^\x1b]+\x1b\\/g) ?? []).length;
-		const closeCount = (lines[0].match(/\x1b\]8;;\x1b\\/g) ?? []).length;
-		assert.strictEqual(openCount, 1);
-		assert.strictEqual(closeCount, 1);
-	});
+			assert.strictEqual(lines.length, 1);
+			const openCount = (
+				lines[0].match(/\x1b\]8;;https:[^\x1b]+\x1b\\/g) ?? []
+			).length;
+			const closeCount = (lines[0].match(/\x1b\]8;;\x1b\\/g) ?? []).length;
+			assert.strictEqual(openCount, 1);
+			assert.strictEqual(closeCount, 1);
+		},
+	);
 
 	it("returns one empty line at width zero", () => {
 		assert.deepStrictEqual(wrapTextWithAnsi("abc", 0), [""]);
