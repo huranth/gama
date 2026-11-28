@@ -1,3 +1,5 @@
+// SETTINGS BUG ----------------------------------------------------------------
+
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -5,7 +7,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SettingsStore } from "../src/core/settings.ts";
 
 describe("SettingsStore - External Edit Preservation", () => {
-	const testDir = join(tmpdir(), `gama-settings-bug-${process.pid}-${Date.now()}`);
+	const testDir = join(
+		tmpdir(),
+		`gama-settings-bug-${process.pid}-${Date.now()}`,
+	);
 	const agentDir = join(testDir, "agent");
 	const projectDir = join(testDir, "project");
 
@@ -24,7 +29,8 @@ describe("SettingsStore - External Edit Preservation", () => {
 	});
 
 	it(
-		"preserveeserve file changes to packages array when " + "changing unrelated setting",
+		"preserveeserve file changes to packages array when " +
+			"changing unrelated setting",
 		async () => {
 			const settingsPath = join(agentDir, "settings.json");
 
@@ -40,11 +46,15 @@ describe("SettingsStore - External Edit Preservation", () => {
 
 			expect(manager.getPackages()).toEqual(["npm:gama-mcp-adapter"]);
 
-			const currentSettings = JSON.parse(readFileSync(settingsPath, "utf-8"));
+			const currentSettings = JSON.parse(
+				readFileSync(settingsPath, "utf-8"),
+			);
 			currentSettings.packages = [];
 			writeFileSync(settingsPath, JSON.stringify(currentSettings, null, 2));
 
-			expect(JSON.parse(readFileSync(settingsPath, "utf-8")).packages).toEqual([]);
+			expect(
+				JSON.parse(readFileSync(settingsPath, "utf-8")).packages,
+			).toEqual([]);
 
 			manager.setTheme("light");
 			await manager.flush();
@@ -57,7 +67,8 @@ describe("SettingsStore - External Edit Preservation", () => {
 	);
 
 	it(
-		"preserveeserve file changes to extensions array when " + "changing unrelated setting",
+		"preserveeserve file changes to extensions array when " +
+			"changing unrelated setting",
 		async () => {
 			const settingsPath = join(agentDir, "settings.json");
 
@@ -71,7 +82,9 @@ describe("SettingsStore - External Edit Preservation", () => {
 
 			const manager = SettingsStore.create(projectDir, agentDir);
 
-			const currentSettings = JSON.parse(readFileSync(settingsPath, "utf-8"));
+			const currentSettings = JSON.parse(
+				readFileSync(settingsPath, "utf-8"),
+			);
 			currentSettings.extensions = ["/new/extension.ts"];
 			writeFileSync(settingsPath, JSON.stringify(currentSettings, null, 2));
 
@@ -85,7 +98,8 @@ describe("SettingsStore - External Edit Preservation", () => {
 	);
 
 	it(
-		"preserveeserve external project settings changes when " + "updating unrelated project field",
+		"preserveeserve external project settings changes when " +
+			"updating unrelated project field",
 		async () => {
 			const projectSettingsPath = join(projectDir, ".gama", "settings.json");
 			writeFileSync(
@@ -98,21 +112,31 @@ describe("SettingsStore - External Edit Preservation", () => {
 
 			const manager = SettingsStore.create(projectDir, agentDir);
 
-			const currentProjectSettings = JSON.parse(readFileSync(projectSettingsPath, "utf-8"));
+			const currentProjectSettings = JSON.parse(
+				readFileSync(projectSettingsPath, "utf-8"),
+			);
 			currentProjectSettings.prompts = ["./new-prompt.md"];
-			writeFileSync(projectSettingsPath, JSON.stringify(currentProjectSettings, null, 2));
+			writeFileSync(
+				projectSettingsPath,
+				JSON.stringify(currentProjectSettings, null, 2),
+			);
 
 			manager.setProjectExtensionPaths(["./updated-extension.ts"]);
 			await manager.flush();
 
-			const savedProjectSettings = JSON.parse(readFileSync(projectSettingsPath, "utf-8"));
+			const savedProjectSettings = JSON.parse(
+				readFileSync(projectSettingsPath, "utf-8"),
+			);
 			expect(savedProjectSettings.prompts).toEqual(["./new-prompt.md"]);
-			expect(savedProjectSettings.extensions).toEqual(["./updated-extension.ts"]);
+			expect(savedProjectSettings.extensions).toEqual([
+				"./updated-extension.ts",
+			]);
 		},
 	);
 
 	it(
-		"lett in-memory project changes override external " + "changes for the same project field",
+		"lett in-memory project changes override external " +
+			"changes for the same project field",
 		async () => {
 			const projectSettingsPath = join(projectDir, ".gama", "settings.json");
 			writeFileSync(
@@ -124,15 +148,24 @@ describe("SettingsStore - External Edit Preservation", () => {
 
 			const manager = SettingsStore.create(projectDir, agentDir);
 
-			const currentProjectSettings = JSON.parse(readFileSync(projectSettingsPath, "utf-8"));
+			const currentProjectSettings = JSON.parse(
+				readFileSync(projectSettingsPath, "utf-8"),
+			);
 			currentProjectSettings.extensions = ["./external-extension.ts"];
-			writeFileSync(projectSettingsPath, JSON.stringify(currentProjectSettings, null, 2));
+			writeFileSync(
+				projectSettingsPath,
+				JSON.stringify(currentProjectSettings, null, 2),
+			);
 
 			manager.setProjectExtensionPaths(["./in-memory-extension.ts"]);
 			await manager.flush();
 
-			const savedProjectSettings = JSON.parse(readFileSync(projectSettingsPath, "utf-8"));
-			expect(savedProjectSettings.extensions).toEqual(["./in-memory-extension.ts"]);
+			const savedProjectSettings = JSON.parse(
+				readFileSync(projectSettingsPath, "utf-8"),
+			);
+			expect(savedProjectSettings.extensions).toEqual([
+				"./in-memory-extension.ts",
+			]);
 		},
 	);
 });

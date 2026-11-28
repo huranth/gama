@@ -1,6 +1,16 @@
+// SETTINGS SELECTOR -----------------------------------------------------------
+
 import { type SettingsList, setKeybindings } from "@huranth/gama-tui";
 import chalk from "chalk";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	vi,
+} from "vitest";
 import { Keymap } from "../src/core/hotkeys.ts";
 import {
 	type SettingsCallbacks,
@@ -20,7 +30,6 @@ describe("SettingsSelectorComponent", () => {
 	});
 
 	beforeEach(() => {
-		// Locate highlight
 		chalk.level = 3;
 	});
 
@@ -30,7 +39,6 @@ describe("SettingsSelectorComponent", () => {
 		harness = undefined;
 	});
 
-	// Highlight helper
 	function getSelectedLabel(list: SettingsList): string {
 		const highlighted = list
 			.render(120)
@@ -63,7 +71,10 @@ describe("SettingsSelectorComponent", () => {
 		} as unknown as SettingsCallbacks;
 
 		const cycle = (label: string, count: number) => {
-			const list = new SettingsSelectorComponent(config, callbacks).getSettingsList();
+			const list = new SettingsSelectorComponent(
+				config,
+				callbacks,
+			).getSettingsList();
 			for (const character of label) {
 				list.handleInput(character);
 			}
@@ -73,13 +84,24 @@ describe("SettingsSelectorComponent", () => {
 		};
 
 		cycle("Fullscreen exit output", 2);
-		expect(onExitOutputChange.mock.calls.flat()).toEqual(["resume-hint", "transcript"]);
+		expect(onExitOutputChange.mock.calls.flat()).toEqual([
+			"resume-hint",
+			"transcript",
+		]);
 		cycle("Fullscreen scrollbar", 3);
-		expect(onScrollbarChange.mock.calls.flat()).toEqual(["always", "hidden", "auto"]);
+		expect(onScrollbarChange.mock.calls.flat()).toEqual([
+			"always",
+			"hidden",
+			"auto",
+		]);
 		cycle("Fullscreen copy on select", 2);
 		expect(onCopyOnSelectChange.mock.calls.flat()).toEqual([false, true]);
 		cycle("Fullscreen wheel scrolling", 3);
-		expect(onWheelScrollLinesChange.mock.calls.flat()).toEqual([10, "auto", 1]);
+		expect(onWheelScrollLinesChange.mock.calls.flat()).toEqual([
+			10,
+			"auto",
+			1,
+		]);
 	});
 
 	it("toggles the turn bell", () => {
@@ -93,8 +115,13 @@ describe("SettingsSelectorComponent", () => {
 			modelThinkingLevels: {},
 			availableThemes: [],
 		} as unknown as SettingsConfig;
-		const callbacks = { onNotifyOnTurnEndChange } as unknown as SettingsCallbacks;
-		const list = new SettingsSelectorComponent(config, callbacks).getSettingsList();
+		const callbacks = {
+			onNotifyOnTurnEndChange,
+		} as unknown as SettingsCallbacks;
+		const list = new SettingsSelectorComponent(
+			config,
+			callbacks,
+		).getSettingsList();
 
 		for (const character of "Turn bell") {
 			list.handleInput(character);
@@ -117,13 +144,16 @@ describe("SettingsSelectorComponent", () => {
 			onThemePreview: vi.fn(),
 			onCancel: () => {},
 		} as unknown as SettingsCallbacks;
-		const list = new SettingsSelectorComponent(config, callbacks).getSettingsList();
+		const list = new SettingsSelectorComponent(
+			config,
+			callbacks,
+		).getSettingsList();
 
 		list.selectItem("theme");
 		list.handleInput("\r");
 		let output = stripAnsi(list.render(120).join("\n"));
 		expect(output).toMatch(/system/);
-		expect(output).toContain("Theme created from your terminal's colors");
+		expect(output).toContain("Theme from terminal colors");
 		expect(output).toContain("automatic");
 		expect(getSelectedLabel(list)).toBe("dark");
 
@@ -146,7 +176,10 @@ describe("SettingsSelectorComponent", () => {
 			onThemePreview: vi.fn(),
 			onCancel: () => {},
 		} as unknown as SettingsCallbacks;
-		const list = new SettingsSelectorComponent(config, callbacks).getSettingsList();
+		const list = new SettingsSelectorComponent(
+			config,
+			callbacks,
+		).getSettingsList();
 
 		list.selectItem("theme");
 		list.handleInput("\r");
@@ -160,32 +193,41 @@ describe("SettingsSelectorComponent", () => {
 		expect(getSelectedLabel(list)).toBe("other");
 	});
 
-	it("keeps the configured per-model thinking level marked while browsing", async () => {
-		harness = await createHarness({
-			models: [{ id: "thinking-model", reasoning: true }],
-		});
-		const model = harness.getModel("thinking-model")!;
-		const modelKey = `${model.provider}/${model.id}`;
-		const config = {
-			defaultModel: modelKey,
-			availableDefaultModels: [model],
-			thinkingLevel: "high",
-			modelThinkingLevels: { [modelKey]: "medium" },
-		} as unknown as SettingsConfig;
-		const callbacks = { onCancel: () => {} } as unknown as SettingsCallbacks;
-		const list = new SettingsSelectorComponent(config, callbacks).getSettingsList();
+	it(
+		"keeps the configured per-model " +
+			"thinking level marked while browsing",
+		async () => {
+			harness = await createHarness({
+				models: [{ id: "thinking-model", reasoning: true }],
+			});
+			const model = harness.getModel("thinking-model")!;
+			const modelKey = `${model.provider}/${model.id}`;
+			const config = {
+				defaultModel: modelKey,
+				availableDefaultModels: [model],
+				thinkingLevel: "high",
+				modelThinkingLevels: { [modelKey]: "medium" },
+			} as unknown as SettingsConfig;
+			const callbacks = {
+				onCancel: () => {},
+			} as unknown as SettingsCallbacks;
+			const list = new SettingsSelectorComponent(
+				config,
+				callbacks,
+			).getSettingsList();
 
-		list.selectItem("model-thinking");
-		list.handleInput("\r");
-		list.handleInput("\r");
+			list.selectItem("model-thinking");
+			list.handleInput("\r");
+			list.handleInput("\r");
 
-		let output = stripAnsi(list.render(120).join("\n"));
-		expect(output).toContain("(clear override)");
-		expect(output).toContain("pushing");
-		expect(getSelectedLabel(list)).toMatch(/^medium\b/);
+			let output = stripAnsi(list.render(120).join("\n"));
+			expect(output).toContain("(clear override)");
+			expect(output).toContain("pushing");
+			expect(getSelectedLabel(list)).toMatch(/^medium\b/);
 
-		list.handleInput("\x1b[B");
-		output = stripAnsi(list.render(120).join("\n"));
-		expect(getSelectedLabel(list)).toMatch(/^high\b/);
-	});
+			list.handleInput("\x1b[B");
+			output = stripAnsi(list.render(120).join("\n"));
+			expect(getSelectedLabel(list)).toMatch(/^high\b/);
+		},
+	);
 });

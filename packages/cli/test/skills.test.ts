@@ -1,3 +1,5 @@
+// SKILLS ----------------------------------------------------------------------
+
 import { homedir } from "os";
 import { join, resolve } from "path";
 import { describe, expect, it } from "vitest";
@@ -10,8 +12,12 @@ import {
 	type Skill,
 } from "../src/core/skills.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const fixturesDir = resolve(__dirname, "fixtures/skills");
 const collisionFixturesDir = resolve(__dirname, "fixtures/skills-collision");
+
+// test skill
 
 function createTestSkill(options: {
 	name: string;
@@ -26,7 +32,9 @@ function createTestSkill(options: {
 		description: options.description,
 		filePath: options.filePath,
 		baseDir: options.baseDir,
-		sourceInfo: createSyntheticSourceInfo(options.filePath, { source: options.source ?? "test" }),
+		sourceInfo: createSyntheticSourceInfo(options.filePath, {
+			source: options.source ?? "test",
+		}),
 		disableModelInvocation: options.disableModelInvocation ?? false,
 	};
 }
@@ -41,7 +49,9 @@ describe("skills", () => {
 
 			expect(skills).toHaveLength(1);
 			expect(skills[0].name).toBe("valid-skill");
-			expect(skills[0].description).toBe("A valid skill for testing purposes.");
+			expect(skills[0].description).toBe(
+				"A valid skill for testing purposes.",
+			);
 			expect(skills[0].sourceInfo.source).toBe("test");
 			expect(diagnostics).toHaveLength(0);
 		});
@@ -69,7 +79,9 @@ describe("skills", () => {
 
 			expect(skills).toHaveLength(1);
 			expect(
-				diagnostics.some((d: ResourceDiagnostic) => d.message.includes("invalid characters")),
+				diagnostics.some((d: ResourceDiagnostic) =>
+					d.message.includes("Use lowercase, digits, hyphens"),
+				),
 			).toBe(true);
 		});
 
@@ -122,17 +134,20 @@ describe("skills", () => {
 			expect(diagnostics).toHaveLength(0);
 		});
 
-		it("prefer a directory's root SKILL.md over nested SKILL.md files", () => {
-			const { skills, diagnostics } = loadSkillsFromDir({
-				dir: join(fixturesDir, "root-skill-preferred"),
-				source: "test",
-			});
+		it(
+			"prefer a directory's root SKILL.md " + "over nested SKILL.md files",
+			() => {
+				const { skills, diagnostics } = loadSkillsFromDir({
+					dir: join(fixturesDir, "root-skill-preferred"),
+					source: "test",
+				});
 
-			expect(skills).toHaveLength(1);
-			expect(skills[0].name).toBe("root-skill-preferred");
-			expect(skills[0].description).toBe("Root skill should win.");
-			expect(diagnostics).toHaveLength(0);
-		});
+				expect(skills).toHaveLength(1);
+				expect(skills[0].name).toBe("root-skill-preferred");
+				expect(skills[0].description).toBe("Root skill should win.");
+				expect(diagnostics).toHaveLength(0);
+			},
+		);
 
 		it("skip files without frontmatter", () => {
 			const { skills, diagnostics } = loadSkillsFromDir({
@@ -155,20 +170,24 @@ describe("skills", () => {
 			});
 
 			expect(skills).toHaveLength(0);
-			expect(diagnostics.some((d: ResourceDiagnostic) => d.message.includes("at line"))).toBe(
-				true,
-			);
+			expect(
+				diagnostics.some((d: ResourceDiagnostic) =>
+					d.message.includes("at line"),
+				),
+			).toBe(true);
 		});
 
 		it("preserve multiline descriptions from YAML", () => {
 			const { skills, diagnostics } = loadSkillsFromDir({
-				dir: join(fixturesDir, "multiline-description"),
+				dir: join(fixturesDir, "long-desc"),
 				source: "test",
 			});
 
 			expect(skills).toHaveLength(1);
 			expect(skills[0].description).toContain("\n");
-			expect(skills[0].description).toContain("This is a multiline description.");
+			expect(skills[0].description).toContain(
+				"This is a multiline description.",
+			);
 			expect(diagnostics).toHaveLength(0);
 		});
 
@@ -180,7 +199,9 @@ describe("skills", () => {
 
 			expect(skills).toHaveLength(1);
 			expect(
-				diagnostics.some((d: ResourceDiagnostic) => d.message.includes("consecutive hyphens")),
+				diagnostics.some((d: ResourceDiagnostic) =>
+					d.message.includes("consecutive hyphens"),
+				),
 			).toBe(true);
 		});
 
@@ -215,12 +236,12 @@ describe("skills", () => {
 
 		it("parse disable-model-invocation frontmatter field", () => {
 			const { skills, diagnostics } = loadSkillsFromDir({
-				dir: join(fixturesDir, "disable-model-invocation"),
+				dir: join(fixturesDir, "no-model"),
 				source: "test",
 			});
 
 			expect(skills).toHaveLength(1);
-			expect(skills[0].name).toBe("disable-model-invocation");
+			expect(skills[0].name).toBe("no-model");
 			expect(skills[0].disableModelInvocation).toBe(true);
 			expect(
 				diagnostics.some((d: ResourceDiagnostic) =>
@@ -263,7 +284,9 @@ describe("skills", () => {
 			expect(result).toContain("<skill>");
 			expect(result).toContain("<name>test-skill</name>");
 			expect(result).toContain("<description>A test skill.</description>");
-			expect(result).toContain("<location>/path/to/skill/SKILL.md</location>");
+			expect(result).toContain(
+				"<location>/path/to/skill/SKILL.md</location>",
+			);
 		});
 
 		it("include intro text before XML", () => {
@@ -280,8 +303,10 @@ describe("skills", () => {
 			const xmlStart = result.indexOf("<available_skills>");
 			const introText = result.substring(0, xmlStart);
 
-			expect(introText).toContain("The following skills provide specialized instructions");
-			expect(introText).toContain("Use the read tool to load a skill's file");
+			expect(introText).toContain("Skills add task-specific instructions");
+			expect(introText).toContain(
+				"Use the read tool to load a skill's file",
+			);
 		});
 
 		it("escape XML special characters", () => {
@@ -348,20 +373,23 @@ describe("skills", () => {
 			expect((result.match(/<skill>/g) || []).length).toBe(1);
 		});
 
-		it("return empty string when all skills have disableModelInvocation", () => {
-			const skills: Skill[] = [
-				createTestSkill({
-					name: "hidden-skill",
-					description: "A hidden skill.",
-					filePath: "/path/hidden/SKILL.md",
-					baseDir: "/path/hidden",
-					disableModelInvocation: true,
-				}),
-			];
+		it(
+			"return empty string when all " + "skills have disableModelInvocation",
+			() => {
+				const skills: Skill[] = [
+					createTestSkill({
+						name: "hidden-skill",
+						description: "A hidden skill.",
+						filePath: "/path/hidden/SKILL.md",
+						baseDir: "/path/hidden",
+						disableModelInvocation: true,
+					}),
+				];
 
-			const result = formatSkillsForPrompt(skills);
-			expect(result).toBe("");
-		});
+				const result = formatSkillsForPrompt(skills);
+				expect(result).toBe("");
+			},
+		);
 	});
 
 	describe("loadSkills with options", () => {
@@ -389,7 +417,9 @@ describe("skills", () => {
 			});
 			expect(skills).toHaveLength(0);
 			expect(
-				diagnostics.some((d: ResourceDiagnostic) => d.message.includes("does not exist")),
+				diagnostics.some((d: ResourceDiagnostic) =>
+					d.message.includes("does not exist"),
+				),
 			).toBe(true);
 		});
 
@@ -416,7 +446,10 @@ describe("skills", () => {
 			const { skills, diagnostics } = loadSkills({
 				agentDir: resolve(__dirname, "fixtures/empty-agent"),
 				cwd: resolve(__dirname, "fixtures/empty-cwd"),
-				skillPaths: [join(collisionFixturesDir, "first"), join(collisionFixturesDir, "second")],
+				skillPaths: [
+					join(collisionFixturesDir, "first"),
+					join(collisionFixturesDir, "second"),
+				],
 				includeDefaults: false,
 			});
 

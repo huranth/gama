@@ -1,13 +1,25 @@
+// STARTUP SESSION -------------------------------------------------------------
+
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { ENV_AGENT_DIR } from "../src/config.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const cliPath = resolve(__dirname, "../src/cli.ts");
-const sourceResolverUrl = pathToFileURL(resolve(__dirname, "../src/dev/source-resolver.ts")).href;
+const sourceResolverUrl = pathToFileURL(
+	resolve(__dirname, "../src/dev/source-resolver.ts"),
+).href;
 const tempDirs: string[] = [];
 
 afterEach(() => {
@@ -16,11 +28,15 @@ afterEach(() => {
 	}
 });
 
+// temp dir
+
 function createTempDir(): string {
 	const dir = mkdtempSync(join(tmpdir(), "gama-startup-session-name-"));
 	tempDirs.push(dir);
 	return dir;
 }
+
+// TYPES -----------------------------------------------------------------------
 
 interface CliDirs {
 	agentDir: string;
@@ -28,11 +44,15 @@ interface CliDirs {
 	sessionFile: string;
 }
 
+// cli result
+
 interface CliResult {
 	code: number | null;
 	signal: NodeJS.Signals | null;
 	stderr: string;
 }
+
+// session file
 
 function createSessionFile(projectDir: string, sessionFile: string): void {
 	const timestamp = new Date().toISOString();
@@ -60,6 +80,8 @@ function createSessionFile(projectDir: string, sessionFile: string): void {
 	);
 }
 
+// info names
+
 function readSessionInfoNames(sessionFile: string): string[] {
 	return readFileSync(sessionFile, "utf8")
 		.trim()
@@ -69,17 +91,23 @@ function readSessionInfoNames(sessionFile: string): string[] {
 		.map((entry) => entry.name ?? "");
 }
 
+// run cli
+
 async function runCli(args: string[], dirs: CliDirs): Promise<CliResult> {
 	let stderr = "";
-	const child = spawn(process.execPath, ["--import", sourceResolverUrl, cliPath, ...args], {
-		cwd: dirs.projectDir,
-		env: {
-			...process.env,
-			[ENV_AGENT_DIR]: dirs.agentDir,
-			GAMA_OFFLINE: "1",
+	const child = spawn(
+		process.execPath,
+		["--import", sourceResolverUrl, cliPath, ...args],
+		{
+			cwd: dirs.projectDir,
+			env: {
+				...process.env,
+				[ENV_AGENT_DIR]: dirs.agentDir,
+				GAMA_OFFLINE: "1",
+			},
+			stdio: ["ignore", "ignore", "pipe"],
 		},
-		stdio: ["ignore", "ignore", "pipe"],
-	});
+	);
 	child.stderr.on("data", (chunk) => {
 		stderr += chunk.toString();
 	});
@@ -99,6 +127,8 @@ async function runCli(args: string[], dirs: CliDirs): Promise<CliResult> {
 	});
 }
 
+// setup
+
 function setup(): CliDirs {
 	const tempRoot = createTempDir();
 	const dirs = {
@@ -113,24 +143,30 @@ function setup(): CliDirs {
 }
 
 describe("startup session name", () => {
-	it("sets --name on the selected session before runtime model validation", async () => {
-		const dirs = setup();
-		const result = await runCli(
-			[
-				"--session",
-				dirs.sessionFile,
-				"--name",
-				"  CLI Named Session  ",
-				"--model",
-				"missing-model",
-				"-p",
-				"hi",
-			],
-			dirs,
-		);
+	it(
+		"sets --name on the selected session " +
+			"before runtime model validation",
+		async () => {
+			const dirs = setup();
+			const result = await runCli(
+				[
+					"--session",
+					dirs.sessionFile,
+					"--name",
+					"  CLI Named Session  ",
+					"--model",
+					"missing-model",
+					"-p",
+					"hi",
+				],
+				dirs,
+			);
 
-		expect(result.code).toBe(1);
-		expect(result.signal).toBeNull();
-		expect(readSessionInfoNames(dirs.sessionFile)).toEqual(["CLI Named Session"]);
-	});
+			expect(result.code).toBe(1);
+			expect(result.signal).toBeNull();
+			expect(readSessionInfoNames(dirs.sessionFile)).toEqual([
+				"CLI Named Session",
+			]);
+		},
+	);
 });

@@ -1,3 +1,5 @@
+// STDOUT CLEANLINESS ----------------------------------------------------------
+
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,8 +9,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ENV_AGENT_DIR } from "../src/config.ts";
 import { allowNetwork } from "./test-network-env.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const cliPath = resolve(__dirname, "../src/cli.ts");
-const sourceResolverUrl = pathToFileURL(resolve(__dirname, "../src/dev/source-resolver.ts")).href;
+const sourceResolverUrl = pathToFileURL(
+	resolve(__dirname, "../src/dev/source-resolver.ts"),
+).href;
 
 const tempDirs: string[] = [];
 
@@ -22,11 +28,15 @@ afterEach(() => {
 	}
 });
 
+// temp dir
+
 function createTempDir(): string {
 	const dir = mkdtempSync(join(tmpdir(), "gama-stdout-clean-"));
 	tempDirs.push(dir);
 	return dir;
 }
+
+// run cli
 
 async function runCli(
 	args: string[],
@@ -63,14 +73,18 @@ async function runCli(
 	);
 
 	return await new Promise((resolvePromise, reject) => {
-		const child = spawn(process.execPath, ["--import", sourceResolverUrl, cliPath, ...args], {
-			cwd: projectDir,
-			env: {
-				...process.env,
-				[ENV_AGENT_DIR]: agentDir,
+		const child = spawn(
+			process.execPath,
+			["--import", sourceResolverUrl, cliPath, ...args],
+			{
+				cwd: projectDir,
+				env: {
+					...process.env,
+					[ENV_AGENT_DIR]: agentDir,
+				},
+				stdio: ["ignore", "pipe", "pipe"],
 			},
-			stdio: ["ignore", "pipe", "pipe"],
-		});
+		);
 
 		let stdout = "";
 		let stderr = "";
@@ -100,9 +114,9 @@ describe("stdout cleanliness in non-interactive modes", () => {
 
 	it(
 		"keeps stdout empty for --mode json --help while routing " +
-			"trusted startup chatter to stderr",
+			"startup chatter to stderr",
 		async () => {
-			const result = await runCli(["--mode", "json", "--help", "--approve"]);
+			const result = await runCli(["--mode", "json", "--help"]);
 
 			expect(result.code).toBe(0);
 			expect(result.stdout).toBe("");

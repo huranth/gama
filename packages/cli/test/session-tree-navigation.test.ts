@@ -1,3 +1,5 @@
+// SESSION TREE ----------------------------------------------------------------
+
 import { fauxAssistantMessage } from "@huranth/gama-ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestSession, type TestSessionContext } from "./test-helpers.ts";
@@ -7,7 +9,8 @@ describe("RunSession tree navigation e2e", () => {
 
 	beforeEach(async () => {
 		ctx = await createTestSession({
-			systemPrompt: "You are a helpful assistant. Reply with just a few words.",
+			systemPrompt:
+				"You are a helpful assistant. Reply with just a few words.",
 			settingsOverrides: { compaction: { keepRecentTokens: 1 } },
 		});
 		ctx.faux.setResponses([fauxAssistantMessage("acknowledged")]);
@@ -30,10 +33,15 @@ describe("RunSession tree navigation e2e", () => {
 
 		const firstUser = session.sessionManager
 			.getEntries()
-			.find((entry) => entry.type === "message" && entry.message.role === "user");
+			.find(
+				(entry) =>
+					entry.type === "message" && entry.message.role === "user",
+			);
 		expect(firstUser).toBeDefined();
 
-		const result = await session.navigateTree(firstUser!.id, { summarize: false });
+		const result = await session.navigateTree(firstUser!.id, {
+			summarize: false,
+		});
 
 		expect(result.cancelled).toBe(false);
 		expect(result.editorText).toBe("First message");
@@ -53,7 +61,9 @@ describe("RunSession tree navigation e2e", () => {
 		);
 		expect(assistantEntry).toBeDefined();
 
-		const result = await session.navigateTree(assistantEntry!.id, { summarize: false });
+		const result = await session.navigateTree(assistantEntry!.id, {
+			summarize: false,
+		});
 
 		expect(result.cancelled).toBe(false);
 		expect(result.editorText).toBeUndefined();
@@ -71,11 +81,18 @@ describe("RunSession tree navigation e2e", () => {
 
 		const firstUser = sessionManager
 			.getEntries()
-			.find((entry) => entry.type === "message" && entry.message.role === "user");
+			.find(
+				(entry) =>
+					entry.type === "message" && entry.message.role === "user",
+			);
 		expect(firstUser).toBeDefined();
 
-		ctx.faux.setResponses([fauxAssistantMessage("Summary of the conversation branch.")]);
-		const result = await session.navigateTree(firstUser!.id, { summarize: true });
+		ctx.faux.setResponses([
+			fauxAssistantMessage("Summary of the conversation branch."),
+		]);
+		const result = await session.navigateTree(firstUser!.id, {
+			summarize: true,
+		});
 
 		expect(result.cancelled).toBe(false);
 		expect(result.editorText).toBe("What is 2+2?");
@@ -89,7 +106,8 @@ describe("RunSession tree navigation e2e", () => {
 		expect(sessionManager.getLeafId()).toBe(result.summaryEntry?.id);
 	}, 120000);
 
-	it("attach summary to correct parent when navigating " + "to nested user message", async () => {
+	it("attach summary to correct parent when navigating " +
+		"to nested user message", async () => {
 		const { session, sessionManager } = ctx;
 
 		await session.prompt("Message one");
@@ -100,13 +118,17 @@ describe("RunSession tree navigation e2e", () => {
 		await session.agent.waitForIdle();
 
 		const entries = sessionManager.getEntries();
-		const userEntries = entries.filter((e) => e.type === "message" && e.message.role === "user");
+		const userEntries = entries.filter(
+			(e) => e.type === "message" && e.message.role === "user",
+		);
 		expect(userEntries.length).toBe(3);
 
 		const u2 = userEntries[1];
 		const a1 = entries.find((e) => e.id === u2.parentId);
 
-		ctx.faux.setResponses([fauxAssistantMessage("Summary of the conversation branch.")]);
+		ctx.faux.setResponses([
+			fauxAssistantMessage("Summary of the conversation branch."),
+		]);
 		const result = await session.navigateTree(u2.id, { summarize: true });
 
 		expect(result.cancelled).toBe(false);
@@ -123,7 +145,8 @@ describe("RunSession tree navigation e2e", () => {
 		expect(childTypes).toContain("message");
 	}, 120000);
 
-	it("attach summary to selected node when navigating " + "to assistant message", async () => {
+	it("attach summary to selected node when navigating " +
+		"to assistant message", async () => {
 		const { session, sessionManager } = ctx;
 
 		await session.prompt("Hello");
@@ -137,7 +160,9 @@ describe("RunSession tree navigation e2e", () => {
 		);
 		const a1 = assistantEntries[0];
 
-		ctx.faux.setResponses([fauxAssistantMessage("Summary of the conversation branch.")]);
+		ctx.faux.setResponses([
+			fauxAssistantMessage("Summary of the conversation branch."),
+		]);
 		const result = await session.navigateTree(a1.id, { summarize: true });
 
 		expect(result.cancelled).toBe(false);
@@ -151,9 +176,9 @@ describe("RunSession tree navigation e2e", () => {
 
 	it("handle abort during summarization", async () => {
 		ctx.cleanup();
-		// Slow stream
 		ctx = await createTestSession({
-			systemPrompt: "You are a helpful assistant. Reply with just a few words.",
+			systemPrompt:
+				"You are a helpful assistant. Reply with just a few words.",
 			settingsOverrides: { compaction: { keepRecentTokens: 1 } },
 			fauxOptions: { tokensPerSecond: 20 },
 		});
@@ -170,14 +195,20 @@ describe("RunSession tree navigation e2e", () => {
 
 		const firstUser = sessionManager
 			.getEntries()
-			.find((entry) => entry.type === "message" && entry.message.role === "user");
+			.find(
+				(entry) =>
+					entry.type === "message" && entry.message.role === "user",
+			);
 		expect(firstUser).toBeDefined();
 
-		// Long summary
 		ctx.faux.setResponses([
-			fauxAssistantMessage("Summary of the conversation branch. ".repeat(20)),
+			fauxAssistantMessage(
+				"Summary of the conversation branch. ".repeat(20),
+			),
 		]);
-		const navigationPromise = session.navigateTree(firstUser!.id, { summarize: true });
+		const navigationPromise = session.navigateTree(firstUser!.id, {
+			summarize: true,
+		});
 
 		await vi.waitFor(() => {
 			expect(session.isCompacting).toBe(true);
@@ -196,7 +227,8 @@ describe("RunSession tree navigation e2e", () => {
 		expect(sessionManager.getLeafId()).toBe(leafBefore);
 	}, 60000);
 
-	it("not create summary when navigating without summarize option", async () => {
+	it("not create summary when navigating " +
+		"without summarize option", async () => {
 		const { session, sessionManager } = ctx;
 
 		await session.prompt("First");
@@ -212,7 +244,9 @@ describe("RunSession tree navigation e2e", () => {
 		const entriesAfter = sessionManager.getEntries().length;
 		expect(entriesAfter).toBe(entriesBefore);
 
-		const summaries = sessionManager.getEntries().filter((e) => e.type === "branch_summary");
+		const summaries = sessionManager
+			.getEntries()
+			.filter((e) => e.type === "branch_summary");
 		expect(summaries.length).toBe(0);
 	}, 60000);
 
@@ -226,7 +260,9 @@ describe("RunSession tree navigation e2e", () => {
 		expect(leafBefore).toBeTruthy();
 		const entriesBefore = sessionManager.getEntries().length;
 
-		const result = await session.navigateTree(leafBefore!, { summarize: false });
+		const result = await session.navigateTree(leafBefore!, {
+			summarize: false,
+		});
 
 		expect(result.cancelled).toBe(false);
 		expect(sessionManager.getLeafId()).toBe(leafBefore);
@@ -240,11 +276,14 @@ describe("RunSession tree navigation e2e", () => {
 		await session.agent.waitForIdle();
 
 		const tree = sessionManager.getTree();
-		ctx.faux.setResponses([fauxAssistantMessage("TypeScript summary. MONKEY MONKEY MONKEY.")]);
+		ctx.faux.setResponses([
+			fauxAssistantMessage("TypeScript summary. MONKEY MONKEY MONKEY."),
+		]);
 		const result = await session.navigateTree(tree[0].entry.id, {
 			summarize: true,
 			customInstructions:
-				"After the summary, you MUST end with exactly: MONKEY MONKEY MONKEY. " +
+				"After the summary, you MUST end with exactly: MONKEY MONKEY " +
+				"MONKEY. " +
 				"This is of utmost importance.",
 		});
 
@@ -259,7 +298,8 @@ describe("RunSession tree navigation - branch scenarios", () => {
 
 	beforeEach(async () => {
 		ctx = await createTestSession({
-			systemPrompt: "You are a helpful assistant. Reply with just a few words.",
+			systemPrompt:
+				"You are a helpful assistant. Reply with just a few words.",
 		});
 		ctx.faux.setResponses([fauxAssistantMessage("acknowledged")]);
 	});
@@ -277,16 +317,22 @@ describe("RunSession tree navigation - branch scenarios", () => {
 		await session.agent.waitForIdle();
 
 		const entries = sessionManager.getEntries();
-		const a1 = entries.find((e) => e.type === "message" && e.message.role === "assistant");
+		const a1 = entries.find(
+			(e) => e.type === "message" && e.message.role === "assistant",
+		);
 
 		sessionManager.branch(a1!.id);
 		await session.prompt("Branch path");
 		await session.agent.waitForIdle();
 
-		const userEntries = entries.filter((e) => e.type === "message" && e.message.role === "user");
+		const userEntries = entries.filter(
+			(e) => e.type === "message" && e.message.role === "user",
+		);
 		const u2 = userEntries[1];
 
-		ctx.faux.setResponses([fauxAssistantMessage("Summary of the conversation branch.")]);
+		ctx.faux.setResponses([
+			fauxAssistantMessage("Summary of the conversation branch."),
+		]);
 		const result = await session.navigateTree(u2.id, { summarize: true });
 
 		expect(result.cancelled).toBe(false);

@@ -1,9 +1,14 @@
+// SETTINGS DIAGNOSTICS --------------------------------------------------------
+
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type SettingsStorage, SettingsStore } from "../src/core/settings.ts";
-import { collectSettingsDiagnostics, deduplicateDiagnostics } from "../src/core/settings-err.ts";
+import {
+	collectSettingsDiagnostics,
+	deduplicateDiagnostics,
+} from "../src/core/settings-err.ts";
 
 describe("settings diagnostics", () => {
 	it("includes the settings file path for file-backed storage", () => {
@@ -14,11 +19,15 @@ describe("settings diagnostics", () => {
 		writeFileSync(settingsPath, "{");
 
 		try {
-			const diagnostics = collectSettingsDiagnostics(SettingsStore.create(tempDir, agentDir));
+			const diagnostics = collectSettingsDiagnostics(
+				SettingsStore.create(tempDir, agentDir),
+			);
 
 			expect(diagnostics).toHaveLength(1);
 			expect(diagnostics[0]?.type).toBe("warning");
-			expect(diagnostics[0]?.message).toContain(`Invalid settings file ${settingsPath}:`);
+			expect(diagnostics[0]?.message).toContain(
+				`Invalid settings file ${settingsPath}:`,
+			);
 		} finally {
 			rmSync(tempDir, { recursive: true, force: true });
 		}
@@ -31,10 +40,15 @@ describe("settings diagnostics", () => {
 				fn(undefined);
 			},
 		};
-		const diagnostics = collectSettingsDiagnostics(SettingsStore.fromStorage(storage));
+		const diagnostics = collectSettingsDiagnostics(
+			SettingsStore.fromStorage(storage),
+		);
 
 		expect(diagnostics).toEqual([
-			{ type: "warning", message: "Invalid global settings: backend failed" },
+			{
+				type: "warning",
+				message: "Invalid global settings: backend failed",
+			},
 		]);
 	});
 
@@ -44,9 +58,12 @@ describe("settings diagnostics", () => {
 			message: "Invalid settings file /tmp/settings.json",
 		};
 
-		expect(deduplicateDiagnostics([warning, warning, { ...warning, type: "error" }])).toEqual([
-			warning,
-			{ ...warning, type: "error" },
-		]);
+		expect(
+			deduplicateDiagnostics([
+				warning,
+				warning,
+				{ ...warning, type: "error" },
+			]),
+		).toEqual([warning, { ...warning, type: "error" }]);
 	});
 });

@@ -1,3 +1,5 @@
+// STATUS INDICATOR ------------------------------------------------------------
+
 import { type TUI, visibleWidth } from "@huranth/gama-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Keymap } from "../src/core/hotkeys.ts";
@@ -17,13 +19,17 @@ describe("status indicators", () => {
 		vi.useRealTimers();
 	});
 
-	it("keeps idle status at the same height as standalone status indicators", () => {
-		const idleStatus = new IdleStatus();
+	it(
+		"keeps idle status at the same height " +
+			"as standalone status indicators",
+		() => {
+			const idleStatus = new IdleStatus();
 
-		const lines = idleStatus.render(20);
-		expect(lines).toHaveLength(2);
-		expect(lines).toEqual([" ".repeat(20), " ".repeat(20)]);
-	});
+			const lines = idleStatus.render(20);
+			expect(lines).toHaveLength(2);
+			expect(lines).toEqual([" ".repeat(20), " ".repeat(20)]);
+		},
+	);
 
 	it("keeps the top border unchanged unless the editor opts in", () => {
 		initTheme("dark");
@@ -53,8 +59,11 @@ describe("status indicators", () => {
 		});
 		expect(editor.embedWorkingStatus).toBe(true);
 		editor.borderColor = theme.getThinkingBorderColor("high");
-		const indicator = new WorkingStatusIndicator(tui, "Working", undefined, (text) =>
-			editor.borderColor(text),
+		const indicator = new WorkingStatusIndicator(
+			tui,
+			"Working",
+			undefined,
+			(text) => editor.borderColor(text),
 		);
 		editor.setWorkingStatusIndicator(indicator);
 
@@ -65,42 +74,56 @@ describe("status indicators", () => {
 		indicator.dispose();
 	});
 
-	it("embeds compaction, summary, and retry labels within the border width", () => {
-		initTheme("dark");
-		vi.useFakeTimers();
-		const tui = { requestRender: vi.fn(), terminal: { rows: 10 } } as unknown as TUI;
-		const editor = new CustomEditor(tui, getEditorTheme(), Keymap.create(), {
-			embedWorkingStatus: true,
-		});
-		const indicators = [
-			new CompactionStatusIndicator(tui, "manual"),
-			new CompactionStatusIndicator(tui, "threshold"),
-			new CompactionStatusIndicator(tui, "overflow"),
-			new BranchSummaryStatusIndicator(tui),
-			new RetryStatusIndicator(tui, 1, 3),
-		];
-		try {
-			for (const indicator of indicators) {
-				editor.setWorkingStatusIndicator(indicator);
-				const label = stripAnsi(indicator.render(120)[1]!).trim();
-				expect(stripAnsi(editor.render(120)[0]!)).toContain(`── ${label} `);
-				for (const width of [1, 4, 10, 20, 80, 120]) {
-					expect(visibleWidth(editor.render(width)[0]!)).toBe(width);
+	it(
+		"embeds compaction, summary, and " +
+			"retry labels within the border width",
+		() => {
+			initTheme("dark");
+			vi.useFakeTimers();
+			const tui = {
+				requestRender: vi.fn(),
+				terminal: { rows: 10 },
+			} as unknown as TUI;
+			const editor = new CustomEditor(
+				tui,
+				getEditorTheme(),
+				Keymap.create(),
+				{
+					embedWorkingStatus: true,
+				},
+			);
+			const indicators = [
+				new CompactionStatusIndicator(tui, "manual"),
+				new CompactionStatusIndicator(tui, "threshold"),
+				new CompactionStatusIndicator(tui, "overflow"),
+				new BranchSummaryStatusIndicator(tui),
+				new RetryStatusIndicator(tui, 1, 3),
+			];
+			try {
+				for (const indicator of indicators) {
+					editor.setWorkingStatusIndicator(indicator);
+					const label = stripAnsi(indicator.render(120)[1]!).trim();
+					expect(stripAnsi(editor.render(120)[0]!)).toContain(
+						`── ${label} `,
+					);
+					for (const width of [1, 4, 10, 20, 80, 120]) {
+						expect(visibleWidth(editor.render(width)[0]!)).toBe(width);
+					}
+				}
+				vi.advanceTimersByTime(1000);
+				const retryBorder = stripAnsi(editor.render(120)[0]!);
+				expect(retryBorder).toContain("Retrying 1/3");
+				expect(retryBorder).not.toContain("in ");
+				expect(retryBorder).not.toContain("escape");
+				editor.setWorkingStatusIndicator(undefined);
+				expect(stripAnsi(editor.render(120)[0]!)).toBe("─".repeat(120));
+			} finally {
+				for (const indicator of indicators) {
+					indicator.dispose();
 				}
 			}
-			vi.advanceTimersByTime(1000);
-			const retryBorder = stripAnsi(editor.render(120)[0]!);
-			expect(retryBorder).toContain("Retrying 1/3");
-			expect(retryBorder).not.toContain("in ");
-			expect(retryBorder).not.toContain("escape");
-			editor.setWorkingStatusIndicator(undefined);
-			expect(stripAnsi(editor.render(120)[0]!)).toBe("─".repeat(120));
-		} finally {
-			for (const indicator of indicators) {
-				indicator.dispose();
-			}
-		}
-	});
+		},
+	);
 
 	it("renders a compact retry label without a countdown", () => {
 		initTheme("dark");

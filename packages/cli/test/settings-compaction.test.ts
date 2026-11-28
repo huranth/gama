@@ -1,9 +1,20 @@
+// SETTINGS COMPACTION ---------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
-import { InMemorySettingsStorage, SettingsStore } from "../src/core/settings.ts";
+import {
+	InMemorySettingsStorage,
+	SettingsStore,
+} from "../src/core/settings.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const model = { provider: "provider", id: "family/model" };
 const modelKey = "provider/family/model";
-const defaults = { enabled: true, reserveTokens: 16384, keepRecentTokens: 20000 };
+const defaults = {
+	enabled: true,
+	reserveTokens: 16384,
+	keepRecentTokens: 20000,
+};
 
 describe("compaction model overrides", () => {
 	it("uses defaults without compaction settings", () => {
@@ -12,160 +23,283 @@ describe("compaction model overrides", () => {
 		expect(manager.getCompactionSettings(model)).toEqual(defaults);
 	});
 
-	it("resolves each field independently and keeps individual getters consistent", () => {
-		const manager = SettingsStore.inMemory({
-			compaction: {
+	it(
+		"resolves each field independently and keeps individual getters " +
+			"consistent",
+		() => {
+			const manager = SettingsStore.inMemory({
+				compaction: {
+					reserveTokens: 8192,
+					keepRecentTokens: 10000,
+					modelOverrides: { [modelKey]: { reserveTokens: 400000 } },
+				},
+			});
+			expect(manager.getCompactionSettings(model)).toEqual({
+				enabled: true,
+				reserveTokens: 400000,
+				keepRecentTokens: 10000,
+			});
+			expect(manager.getCompactionReserveTokens(model)).toBe(400000);
+			expect(manager.getCompactionKeepRecentTokens(model)).toBe(10000);
+			expect(manager.getCompactionSettings()).toEqual({
+				enabled: true,
 				reserveTokens: 8192,
 				keepRecentTokens: 10000,
-				modelOverrides: { [modelKey]: { reserveTokens: 400000 } },
-			},
-		});
-		expect(manager.getCompactionSettings(model)).toEqual({
-			enabled: true,
-			reserveTokens: 400000,
-			keepRecentTokens: 10000,
-		});
-		expect(manager.getCompactionReserveTokens(model)).toBe(400000);
-		expect(manager.getCompactionKeepRecentTokens(model)).toBe(10000);
-		expect(manager.getCompactionSettings()).toEqual({
-			enabled: true,
-			reserveTokens: 8192,
-			keepRecentTokens: 10000,
-		});
+			});
 
-		manager.applyOverrides({
-			compaction: { modelOverrides: { [modelKey]: { keepRecentTokens: 30000 } } },
-		});
-		expect(manager.getCompactionKeepRecentTokens(model)).toBe(30000);
-		expect(manager.getCompactionReserveTokens(model)).toBe(400000);
-	});
+			manager.applyOverrides({
+				compaction: {
+					modelOverrides: { [modelKey]: { keepRecentTokens: 30000 } },
+				},
+			});
+			expect(manager.getCompactionKeepRecentTokens(model)).toBe(30000);
+			expect(manager.getCompactionReserveTokens(model)).toBe(400000);
+		},
+	);
 
 	it("falls back to built-in defaults for missing fields", () => {
 		const manager = SettingsStore.inMemory({
-			compaction: { modelOverrides: { [modelKey]: { keepRecentTokens: 1024 } } },
-		});
-		expect(manager.getCompactionSettings(model)).toEqual({ ...defaults, keepRecentTokens: 1024 });
-	});
-
-	it("matches exact provider/model IDs, including IDs containing slashes", () => {
-		const manager = SettingsStore.inMemory({
 			compaction: {
-				modelOverrides: {
-					[modelKey]: { reserveTokens: 400000 },
-					"provider/*": { reserveTokens: 1 },
-					"family/model": { reserveTokens: 2 },
-				},
+				modelOverrides: { [modelKey]: { keepRecentTokens: 1024 } },
 			},
 		});
-		expect(manager.getCompactionReserveTokens(model)).toBe(400000);
-		for (const other of [
-			{ provider: "other", id: model.id },
-			{ provider: model.provider, id: "other" },
-			{ provider: model.provider, id: "family/Model" },
-		]) {
-			expect(manager.getCompactionSettings(other)).toEqual(defaults);
-		}
-	});
-
-	it("merges project model overrides per field before resolving fallbacks", async () => {
-		const storage = new InMemorySettingsStorage();
-		storage.withLock("global", () =>
-			JSON.stringify({
-				compaction: {
-					reserveTokens: 8192,
-					modelOverrides: {
-						[modelKey]: { reserveTokens: 400000, keepRecentTokens: 30000 },
-						"provider/other": { keepRecentTokens: 4096 },
-					},
-				},
-			}),
-		);
-		storage.withLock("project", () =>
-			JSON.stringify({
-				compaction: {
-					reserveTokens: 1024,
-					modelOverrides: { [modelKey]: { keepRecentTokens: 2000 } },
-				},
-			}),
-		);
-		const manager = SettingsStore.fromStorage(storage);
-		expect(manager.getCompactionSettings(model)).toEqual({
-			enabled: true,
-			reserveTokens: 400000,
-			keepRecentTokens: 2000,
-		});
-		expect(manager.getCompactionSettings({ provider: "provider", id: "other" })).toEqual({
-			enabled: true,
-			reserveTokens: 1024,
-			keepRecentTokens: 4096,
-		});
-		await manager.reload();
-		expect(manager.getCompactionKeepRecentTokens(model)).toBe(2000);
-		manager.setProjectTrusted(false);
-		expect(manager.getCompactionKeepRecentTokens(model)).toBe(30000);
-	});
-
-	it("keeps enabled global and preserves overrides when saving the toggle", async () => {
-		const storage = new InMemorySettingsStorage();
-		storage.withLock("global", () =>
-			JSON.stringify({
-				compaction: {
-					modelOverrides: { [modelKey]: { enabled: false, reserveTokens: 400000 } },
-				},
-			}),
-		);
-		const manager = SettingsStore.fromStorage(storage);
-		expect(manager.getCompactionSettings(model).enabled).toBe(true);
-		manager.setCompactionEnabled(false);
-		await manager.flush();
-		await manager.reload();
 		expect(manager.getCompactionSettings(model)).toEqual({
 			...defaults,
-			enabled: false,
-			reserveTokens: 400000,
+			keepRecentTokens: 1024,
 		});
 	});
 
-	describe.each(["reserveTokens", "keepRecentTokens"] as const)("model override %s", (field) => {
-		it.each([null, -1, 1.5, "400000", true, {}, [], Number.MAX_SAFE_INTEGER + 1])(
-			"reports invalid token values: %j",
-			(value) => {
+	it(
+		"matches exact provider/model IDs, " + "including IDs containing slashes",
+		() => {
+			const manager = SettingsStore.inMemory({
+				compaction: {
+					modelOverrides: {
+						[modelKey]: { reserveTokens: 400000 },
+						"provider/*": { reserveTokens: 1 },
+						"family/model": { reserveTokens: 2 },
+					},
+				},
+			});
+			expect(manager.getCompactionReserveTokens(model)).toBe(400000);
+			for (const other of [
+				{ provider: "other", id: model.id },
+				{ provider: model.provider, id: "other" },
+				{ provider: model.provider, id: "family/Model" },
+			]) {
+				expect(manager.getCompactionSettings(other)).toEqual(defaults);
+			}
+		},
+	);
+
+	it(
+		"merges project model overrides per " +
+			"field before resolving fallbacks",
+		async () => {
+			const storage = new InMemorySettingsStorage();
+			storage.withLock("global", () =>
+				JSON.stringify({
+					compaction: {
+						reserveTokens: 8192,
+						modelOverrides: {
+							[modelKey]: {
+								reserveTokens: 400000,
+								keepRecentTokens: 30000,
+							},
+							"provider/other": { keepRecentTokens: 4096 },
+						},
+					},
+				}),
+			);
+			storage.withLock("project", () =>
+				JSON.stringify({
+					compaction: {
+						reserveTokens: 1024,
+						modelOverrides: { [modelKey]: { keepRecentTokens: 2000 } },
+					},
+				}),
+			);
+			const manager = SettingsStore.fromStorage(storage);
+			expect(manager.getCompactionSettings(model)).toEqual({
+				enabled: true,
+				reserveTokens: 400000,
+				keepRecentTokens: 2000,
+			});
+			expect(
+				manager.getCompactionSettings({
+					provider: "provider",
+					id: "other",
+				}),
+			).toEqual({
+				enabled: true,
+				reserveTokens: 1024,
+				keepRecentTokens: 4096,
+			});
+			await manager.reload();
+			expect(manager.getCompactionKeepRecentTokens(model)).toBe(2000);
+		},
+	);
+
+	it("persists and clears the context limit", async () => {
+		const storage = new InMemorySettingsStorage();
+		const manager = SettingsStore.fromStorage(storage);
+
+		manager.setCompactionLimitTokens(80_000);
+		await manager.flush();
+		await manager.reload();
+		expect(manager.getCompactionSettings()).toEqual({
+			...defaults,
+			limitTokens: 80_000,
+		});
+
+		manager.setCompactionLimitTokens(undefined);
+		await manager.flush();
+		await manager.reload();
+		expect(manager.getCompactionSettings()).toEqual(defaults);
+	});
+
+	it("reads the old trigger key as the context limit", async () => {
+		const storage = new InMemorySettingsStorage();
+		storage.withLock("global", () =>
+			JSON.stringify({ compaction: { triggerTokens: 80_000 } }),
+		);
+		const manager = SettingsStore.fromStorage(storage);
+
+		expect(manager.getCompactionSettings()).toEqual({
+			...defaults,
+			limitTokens: 80_000,
+		});
+
+		manager.setCompactionLimitTokens(90_000);
+		await manager.flush();
+		await manager.reload();
+		expect(manager.getCompactionSettings()).toEqual({
+			...defaults,
+			limitTokens: 90_000,
+		});
+	});
+
+	it("rejects an invalid context limit", () => {
+		const manager = SettingsStore.inMemory();
+		expect(() => manager.setCompactionLimitTokens(0)).toThrow(
+			"Invalid setting: compaction.limitTokens",
+		);
+		expect(() => manager.setCompactionLimitTokens(1.5)).toThrow(
+			"Invalid setting: compaction.limitTokens",
+		);
+
+		const storage = new InMemorySettingsStorage();
+		storage.withLock("global", () =>
+			JSON.stringify({ compaction: { limitTokens: 0 } }),
+		);
+		expect(() =>
+			SettingsStore.fromStorage(storage).getCompactionSettings(),
+		).toThrow("Invalid setting: compaction.limitTokens");
+
+		const legacy = new InMemorySettingsStorage();
+		legacy.withLock("global", () =>
+			JSON.stringify({ compaction: { triggerTokens: 0 } }),
+		);
+		expect(() =>
+			SettingsStore.fromStorage(legacy).getCompactionSettings(),
+		).toThrow("Invalid setting: compaction.limitTokens");
+	});
+
+	it(
+		"keeps enabled global and preserves " +
+			"overrides when saving the toggle",
+		async () => {
+			const storage = new InMemorySettingsStorage();
+			storage.withLock("global", () =>
+				JSON.stringify({
+					compaction: {
+						modelOverrides: {
+							[modelKey]: { enabled: false, reserveTokens: 400000 },
+						},
+					},
+				}),
+			);
+			const manager = SettingsStore.fromStorage(storage);
+			expect(manager.getCompactionSettings(model).enabled).toBe(true);
+			manager.setCompactionEnabled(false);
+			await manager.flush();
+			await manager.reload();
+			expect(manager.getCompactionSettings(model)).toEqual({
+				...defaults,
+				enabled: false,
+				reserveTokens: 400000,
+			});
+		},
+	);
+
+	describe.each(["reserveTokens", "keepRecentTokens"] as const)(
+		"model override %s",
+		(field) => {
+			it.each([
+				null,
+				-1,
+				1.5,
+				"400000",
+				true,
+				{},
+				[],
+				Number.MAX_SAFE_INTEGER + 1,
+			])("reports invalid token values: %j", (value) => {
 				const storage = new InMemorySettingsStorage();
 				storage.withLock("global", () =>
 					JSON.stringify({
-						compaction: { modelOverrides: { [modelKey]: { [field]: value } } },
+						compaction: {
+							modelOverrides: { [modelKey]: { [field]: value } },
+						},
 					}),
 				);
 				const manager = SettingsStore.fromStorage(storage);
 				expect(() => manager.getCompactionSettings(model)).toThrow(
-					`Invalid setting: compaction.modelOverrides["${modelKey}"].${field}`,
+					`Invalid setting: ` +
+						`compaction.modelOverrides["${modelKey}"].${field}`,
 				);
 				expect(manager.getCompactionSettings()).toEqual(defaults);
-				expect(manager.getCompactionSettings({ provider: "other", id: model.id })).toEqual(
-					defaults,
-				);
-			},
-		);
+				expect(
+					manager.getCompactionSettings({
+						provider: "other",
+						id: model.id,
+					}),
+				).toEqual(defaults);
+			});
 
-		it.each([Number.NaN, Infinity, -Infinity])(
-			"reports non-finite runtime values: %s",
-			(value) => {
-				const manager = SettingsStore.inMemory();
-				manager.applyOverrides({
-					compaction: { modelOverrides: { [modelKey]: { [field]: value } } },
-				});
-				expect(() => manager.getCompactionSettings(model)).toThrow(
-					`Invalid setting: compaction.modelOverrides["${modelKey}"].${field}`,
-				);
-			},
-		);
-	});
+			it.each([Number.NaN, Infinity, -Infinity])(
+				"reports non-finite runtime values: %s",
+				(value) => {
+					const manager = SettingsStore.inMemory();
+					manager.applyOverrides({
+						compaction: {
+							modelOverrides: { [modelKey]: { [field]: value } },
+						},
+					});
+					expect(() => manager.getCompactionSettings(model)).toThrow(
+						`Invalid setting: ` +
+							`compaction.modelOverrides["${modelKey}"].${field}`,
+					);
+				},
+			);
+		},
+	);
 
 	describe.each(["reserveTokens", "keepRecentTokens"] as const)(
 		"ordinary compaction.%s",
 		(field) => {
-			it.each([null, -1, 1.5, "400000", true, {}, [], Number.MAX_SAFE_INTEGER + 1])(
-				"reports invalid values even when a valid model override exists: %j",
+			it.each([
+				null,
+				-1,
+				1.5,
+				"400000",
+				true,
+				{},
+				[],
+				Number.MAX_SAFE_INTEGER + 1,
+			])(
+				"reports invalid values even when a valid model override exists: " +
+					"%j",
 				(value) => {
 					const storage = new InMemorySettingsStorage();
 					storage.withLock("global", () =>
@@ -179,7 +313,9 @@ describe("compaction model overrides", () => {
 					const manager = SettingsStore.fromStorage(storage);
 					const error = `Invalid setting: compaction.${field}`;
 					expect(() => manager.getCompactionSettings()).toThrow(error);
-					expect(() => manager.getCompactionSettings(model)).toThrow(error);
+					expect(() => manager.getCompactionSettings(model)).toThrow(
+						error,
+					);
 				},
 			);
 
@@ -196,15 +332,20 @@ describe("compaction model overrides", () => {
 		},
 	);
 
-	it.each([null, false, 42, "invalid", []])("reports malformed model entries: %j", (entry) => {
-		const storage = new InMemorySettingsStorage();
-		storage.withLock("global", () =>
-			JSON.stringify({ compaction: { modelOverrides: { [modelKey]: entry } } }),
-		);
-		expect(() => SettingsStore.fromStorage(storage).getCompactionSettings(model)).toThrow(
-			`Invalid setting: ${modelKey}`,
-		);
-	});
+	it.each([null, false, 42, "invalid", []])(
+		"reports malformed model entries: %j",
+		(entry) => {
+			const storage = new InMemorySettingsStorage();
+			storage.withLock("global", () =>
+				JSON.stringify({
+					compaction: { modelOverrides: { [modelKey]: entry } },
+				}),
+			);
+			expect(() =>
+				SettingsStore.fromStorage(storage).getCompactionSettings(model),
+			).toThrow(`Invalid setting: ${modelKey}`);
+		},
+	);
 
 	it("accepts zero in ordinary settings and model overrides", () => {
 		const manager = SettingsStore.inMemory({
@@ -219,7 +360,9 @@ describe("compaction model overrides", () => {
 			compaction: {
 				reserveTokens: 1000,
 				keepRecentTokens: 1000,
-				modelOverrides: { [modelKey]: { reserveTokens: 0, keepRecentTokens: 0 } },
+				modelOverrides: {
+					[modelKey]: { reserveTokens: 0, keepRecentTokens: 0 },
+				},
 			},
 		});
 		expect(manager.getCompactionSettings(model)).toEqual({
