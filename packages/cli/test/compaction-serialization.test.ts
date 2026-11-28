@@ -1,3 +1,5 @@
+// COMPACTION SERIALIZATION ----------------------------------------------------
+
 import type { Message } from "@huranth/gama-ai";
 import { describe, expect, it } from "vitest";
 import { serializeConversation } from "../src/core/comp/utils.ts";
@@ -63,7 +65,13 @@ describe("serializeConversation", () => {
 					cacheRead: 0,
 					cacheWrite: 0,
 					totalTokens: 0,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					cost: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						total: 0,
+					},
 				},
 				stopReason: "stop",
 				timestamp: Date.now(),
@@ -93,7 +101,13 @@ describe("serializeConversation", () => {
 					cacheRead: 0,
 					cacheWrite: 0,
 					totalTokens: 0,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					cost: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						total: 0,
+					},
 				},
 				stopReason: "stop",
 				timestamp: Date.now(),

@@ -1,3 +1,5 @@
+// COMPACTION ------------------------------------------------------------------
+
 import type { AgentMessage } from "@huranth/gama-agent-core";
 import { fauxAssistantMessage } from "@huranth/gama-ai";
 import type { AssistantMessage, Usage } from "@huranth/gama-ai/compat";
@@ -12,6 +14,8 @@ import {
 	DEFAULT_COMPACTION_SETTINGS,
 	estimateContextTokens,
 	findCutPoint,
+	getCompactionLimitTokens,
+	getCompactionTriggerTokens,
 	getLastAssistantUsage,
 	prepareCompaction,
 	shouldCompact,
@@ -27,6 +31,9 @@ import {
 	type SessionMessageEntry,
 	type ThinkingLevelChangeEntry,
 } from "../src/core/sessions.ts";
+import { createAssistantMessage as makeMsg } from "./assistant-fixture.ts";
+
+// session entries
 
 function loadLargeSessionEntries(): SessionEntry[] {
 	const sessionPath = join(__dirname, "fixtures/large-session.jsonl");
@@ -36,7 +43,14 @@ function loadLargeSessionEntries(): SessionEntry[] {
 	return entries.filter((e): e is SessionEntry => e.type !== "session");
 }
 
-function createMockUsage(input: number, output: number, cacheRead = 0, cacheWrite = 0): Usage {
+// mock usage
+
+function createMockUsage(
+	input: number,
+	output: number,
+	cacheRead = 0,
+	cacheWrite = 0,
+): Usage {
 	return {
 		input,
 		output,
@@ -47,25 +61,27 @@ function createMockUsage(input: number, output: number, cacheRead = 0, cacheWrit
 	};
 }
 
+// user message
+
 function createUserMessage(text: string): AgentMessage {
 	return { role: "user", content: text, timestamp: Date.now() };
 }
 
+// assistant message
+
 function createAssistantMessage(text: string, usage?: Usage): AssistantMessage {
-	return {
-		role: "assistant",
-		content: [{ type: "text", text }],
+	return makeMsg(text, {
 		usage: usage || createMockUsage(100, 50),
-		stopReason: "stop",
-		timestamp: Date.now(),
 		api: "anthropic-messages",
 		provider: "anthropic",
 		model: "claude-sonnet-4-5",
-	};
+	});
 }
 
 let entryCounter = 0;
 let lastId: string | null = null;
+
+// entry counter
 
 function resetEntryCounter() {
 	entryCounter = 0;
@@ -75,6 +91,8 @@ function resetEntryCounter() {
 beforeEach(() => {
 	resetEntryCounter();
 });
+
+// message entry
 
 function createMessageEntry(message: AgentMessage): SessionMessageEntry {
 	const id = `test-id-${entryCounter++}`;
@@ -89,7 +107,12 @@ function createMessageEntry(message: AgentMessage): SessionMessageEntry {
 	return entry;
 }
 
-function createCompactionEntry(summary: string, firstKeptEntryId: string): CompactionEntry {
+// compaction entry
+
+function createCompactionEntry(
+	summary: string,
+	firstKeptEntryId: string,
+): CompactionEntry {
 	const id = `test-id-${entryCounter++}`;
 	const entry: CompactionEntry = {
 		type: "compaction",
@@ -104,7 +127,12 @@ function createCompactionEntry(summary: string, firstKeptEntryId: string): Compa
 	return entry;
 }
 
-function createModelChangeEntry(provider: string, modelId: string): ModelChangeEntry {
+// change entry
+
+function createModelChangeEntry(
+	provider: string,
+	modelId: string,
+): ModelChangeEntry {
 	const id = `test-id-${entryCounter++}`;
 	const entry: ModelChangeEntry = {
 		type: "model_change",
@@ -118,7 +146,11 @@ function createModelChangeEntry(provider: string, modelId: string): ModelChangeE
 	return entry;
 }
 
-function createThinkingLevelEntry(thinkingLevel: string): ThinkingLevelChangeEntry {
+// level entry
+
+function createThinkingLevelEntry(
+	thinkingLevel: string,
+): ThinkingLevelChangeEntry {
 	const id = `test-id-${entryCounter++}`;
 	const entry: ThinkingLevelChangeEntry = {
 		type: "thinking_level_change",
@@ -130,6 +162,8 @@ function createThinkingLevelEntry(thinkingLevel: string): ThinkingLevelChangeEnt
 	lastId = id;
 	return entry;
 }
+
+// message entry
 
 function createCustomMessageEntry(content: string): CustomMessageEntry {
 	const id = `test-id-${entryCounter++}`;
@@ -145,6 +179,8 @@ function createCustomMessageEntry(content: string): CustomMessageEntry {
 	lastId = id;
 	return entry;
 }
+
+// extract text
 
 function extractText(messages: AgentMessage[]): string {
 	return messages
@@ -162,7 +198,10 @@ function extractText(messages: AgentMessage[]): string {
 								.join(" ");
 				case "assistant":
 					return message.content
-						.filter((block): block is { type: "text"; text: string } => block.type === "text")
+						.filter(
+							(block): block is { type: "text"; text: string } =>
+								block.type === "text",
+						)
 						.map((block) => block.text)
 						.join(" ");
 				case "branchSummary":
@@ -204,9 +243,13 @@ describe("getLastAssistantUsage", () => {
 	it("kind the last non-aborted assistant message usage", () => {
 		const entries: SessionEntry[] = [
 			createMessageEntry(createUserMessage("Hello")),
-			createMessageEntry(createAssistantMessage("Hi", createMockUsage(100, 50))),
+			createMessageEntry(
+				createAssistantMessage("Hi", createMockUsage(100, 50)),
+			),
 			createMessageEntry(createUserMessage("How are you?")),
-			createMessageEntry(createAssistantMessage("Good", createMockUsage(200, 100))),
+			createMessageEntry(
+				createAssistantMessage("Good", createMockUsage(200, 100)),
+			),
 		];
 
 		const usage = getLastAssistantUsage(entries);
@@ -222,7 +265,9 @@ describe("getLastAssistantUsage", () => {
 
 		const entries: SessionEntry[] = [
 			createMessageEntry(createUserMessage("Hello")),
-			createMessageEntry(createAssistantMessage("Hi", createMockUsage(100, 50))),
+			createMessageEntry(
+				createAssistantMessage("Hi", createMockUsage(100, 50)),
+			),
 			createMessageEntry(createUserMessage("How are you?")),
 			createMessageEntry(abortedMsg),
 		];
@@ -235,9 +280,13 @@ describe("getLastAssistantUsage", () => {
 	it("skip all-zero assistant usage", () => {
 		const entries: SessionEntry[] = [
 			createMessageEntry(createUserMessage("Hello")),
-			createMessageEntry(createAssistantMessage("Hi", createMockUsage(100, 50))),
+			createMessageEntry(
+				createAssistantMessage("Hi", createMockUsage(100, 50)),
+			),
 			createMessageEntry(createUserMessage("continue")),
-			createMessageEntry(createAssistantMessage("Partial", createMockUsage(0, 0))),
+			createMessageEntry(
+				createAssistantMessage("Partial", createMockUsage(0, 0)),
+			),
 		];
 
 		const usage = getLastAssistantUsage(entries);
@@ -246,7 +295,9 @@ describe("getLastAssistantUsage", () => {
 	});
 
 	it("return undefined if no assistant messages", () => {
-		const entries: SessionEntry[] = [createMessageEntry(createUserMessage("Hello"))];
+		const entries: SessionEntry[] = [
+			createMessageEntry(createUserMessage("Hello")),
+		];
 		expect(getLastAssistantUsage(entries)).toBeUndefined();
 	});
 });
@@ -270,26 +321,32 @@ describe("estimateContextTokens", () => {
 });
 
 describe("shouldCompact", () => {
-	it("return true when context exceeds threshold", () => {
+	it("triggers at 80% of the model window by default", () => {
 		const settings: CompactionSettings = {
 			enabled: true,
 			reserveTokens: 10000,
 			keepRecentTokens: 20000,
 		};
 
-		expect(shouldCompact(95000, 100000, settings)).toBe(true);
-		expect(shouldCompact(89000, 100000, settings)).toBe(false);
+		expect(getCompactionLimitTokens(100000, settings)).toBe(100000);
+		expect(getCompactionTriggerTokens(100000, settings)).toBe(80000);
+		expect(shouldCompact(79999, 100000, settings)).toBe(false);
+		expect(shouldCompact(80000, 100000, settings)).toBe(true);
 	});
 
-	it("clamps a reserve larger than the context window", () => {
+	it("uses the user limit and clamps it to the model window", () => {
 		const settings: CompactionSettings = {
 			enabled: true,
-			reserveTokens: 500000,
+			reserveTokens: 10000,
 			keepRecentTokens: 20000,
+			limitTokens: 32000,
 		};
 
-		expect(shouldCompact(5000, 100000, settings)).toBe(false);
-		expect(shouldCompact(20000, 100000, settings)).toBe(true);
+		expect(getCompactionLimitTokens(1000000, settings)).toBe(32000);
+		expect(getCompactionTriggerTokens(1000000, settings)).toBe(25600);
+		expect(shouldCompact(25599, 1000000, settings)).toBe(false);
+		expect(shouldCompact(25600, 1000000, settings)).toBe(true);
+		expect(getCompactionLimitTokens(20000, settings)).toBe(20000);
 	});
 
 	it("does not compact when the context window is unknown", () => {
@@ -321,7 +378,10 @@ describe("findCutPoint", () => {
 			entries.push(createMessageEntry(createUserMessage(`User ${i}`)));
 			entries.push(
 				createMessageEntry(
-					createAssistantMessage(`Assistant ${i}`, createMockUsage(0, 100, (i + 1) * 1000, 0)),
+					createAssistantMessage(
+						`Assistant ${i}`,
+						createMockUsage(0, 100, (i + 1) * 1000, 0),
+					),
 				),
 			);
 		}
@@ -329,12 +389,15 @@ describe("findCutPoint", () => {
 		const result = findCutPoint(entries, 0, entries.length, 2500);
 
 		expect(entries[result.firstKeptEntryIndex].type).toBe("message");
-		const role = (entries[result.firstKeptEntryIndex] as SessionMessageEntry).message.role;
+		const role = (entries[result.firstKeptEntryIndex] as SessionMessageEntry)
+			.message.role;
 		expect(role === "user" || role === "assistant").toBe(true);
 	});
 
 	it("return startIndex if no valid cut points in range", () => {
-		const entries: SessionEntry[] = [createMessageEntry(createAssistantMessage("a"))];
+		const entries: SessionEntry[] = [
+			createMessageEntry(createAssistantMessage("a")),
+		];
 		const result = findCutPoint(entries, 0, entries.length, 1000);
 		expect(result.firstKeptEntryIndex).toBe(0);
 	});
@@ -342,9 +405,13 @@ describe("findCutPoint", () => {
 	it("keep everything if all messages fit within budget", () => {
 		const entries: SessionEntry[] = [
 			createMessageEntry(createUserMessage("1")),
-			createMessageEntry(createAssistantMessage("a", createMockUsage(0, 50, 500, 0))),
+			createMessageEntry(
+				createAssistantMessage("a", createMockUsage(0, 50, 500, 0)),
+			),
 			createMessageEntry(createUserMessage("2")),
-			createMessageEntry(createAssistantMessage("b", createMockUsage(0, 50, 1000, 0))),
+			createMessageEntry(
+				createAssistantMessage("b", createMockUsage(0, 50, 1000, 0)),
+			),
 		];
 
 		const result = findCutPoint(entries, 0, entries.length, 50000);
@@ -354,16 +421,26 @@ describe("findCutPoint", () => {
 	it("indicate split turn when cutting at assistant message", () => {
 		const entries: SessionEntry[] = [
 			createMessageEntry(createUserMessage("Turn 1")),
-			createMessageEntry(createAssistantMessage("A1", createMockUsage(0, 100, 1000, 0))),
+			createMessageEntry(
+				createAssistantMessage("A1", createMockUsage(0, 100, 1000, 0)),
+			),
 			createMessageEntry(createUserMessage("Turn 2")),
-			createMessageEntry(createAssistantMessage("A2-1", createMockUsage(0, 100, 5000, 0))),
-			createMessageEntry(createAssistantMessage("A2-2", createMockUsage(0, 100, 8000, 0))),
-			createMessageEntry(createAssistantMessage("A2-3", createMockUsage(0, 100, 10000, 0))),
+			createMessageEntry(
+				createAssistantMessage("A2-1", createMockUsage(0, 100, 5000, 0)),
+			),
+			createMessageEntry(
+				createAssistantMessage("A2-2", createMockUsage(0, 100, 8000, 0)),
+			),
+			createMessageEntry(
+				createAssistantMessage("A2-3", createMockUsage(0, 100, 10000, 0)),
+			),
 		];
 
 		const result = findCutPoint(entries, 0, entries.length, 3000);
 
-		const cutEntry = entries[result.firstKeptEntryIndex] as SessionMessageEntry;
+		const cutEntry = entries[
+			result.firstKeptEntryIndex
+		] as SessionMessageEntry;
 		if (cutEntry.message.role === "assistant") {
 			expect(result.isSplitTurn).toBe(true);
 			expect(result.turnStartIndex).toBe(2);
@@ -390,15 +467,25 @@ describe("findCutPoint", () => {
 	});
 
 	it(
-		"callll back to the latest valid cut point before " + "oversized trailing tool results",
+		"callll back to the latest valid cut point before " +
+			"oversized trailing tool results",
 		() => {
 			const oldUser = createMessageEntry(createUserMessage("old history"));
-			const oldAssistant = createMessageEntry(createAssistantMessage("old answer"));
-			const currentUser = createMessageEntry(createUserMessage("read the large file"));
+			const oldAssistant = createMessageEntry(
+				createAssistantMessage("old answer"),
+			);
+			const currentUser = createMessageEntry(
+				createUserMessage("read the large file"),
+			);
 			const toolCall = createMessageEntry({
 				...createAssistantMessage(""),
 				content: [
-					{ type: "toolCall", id: "call-1", name: "read", arguments: { path: "big.txt" } },
+					{
+						type: "toolCall",
+						id: "call-1",
+						name: "read",
+						arguments: { path: "big.txt" },
+					},
 				],
 				stopReason: "toolUse",
 			});
@@ -410,7 +497,13 @@ describe("findCutPoint", () => {
 				isError: false,
 				timestamp: Date.now(),
 			});
-			const entries = [oldUser, oldAssistant, currentUser, toolCall, toolResult];
+			const entries = [
+				oldUser,
+				oldAssistant,
+				currentUser,
+				toolCall,
+				toolResult,
+			];
 
 			const result = findCutPoint(entries, 0, entries.length, 1000);
 			expect(result).toEqual({
@@ -424,7 +517,10 @@ describe("findCutPoint", () => {
 				keepRecentTokens: 1000,
 			});
 			expect(preparation?.firstKeptEntryId).toBe(toolCall.id);
-			expect(preparation?.messagesToSummarize).toEqual([oldUser.message, oldAssistant.message]);
+			expect(preparation?.messagesToSummarize).toEqual([
+				oldUser.message,
+				oldAssistant.message,
+			]);
 			expect(preparation?.turnPrefixMessages).toEqual([currentUser.message]);
 		},
 	);
@@ -442,7 +538,10 @@ describe("buildSessionContext", () => {
 		const loaded = buildSessionContext(entries);
 		expect(loaded.messages.length).toBe(4);
 		expect(loaded.thinkingLevel).toBe("off");
-		expect(loaded.model).toEqual({ provider: "anthropic", modelId: "claude-sonnet-4-5" });
+		expect(loaded.model).toEqual({
+			provider: "anthropic",
+			modelId: "claude-sonnet-4-5",
+		});
 	});
 
 	it("handle single compaction", () => {
@@ -459,7 +558,9 @@ describe("buildSessionContext", () => {
 		const loaded = buildSessionContext(entries);
 		expect(loaded.messages.length).toBe(5);
 		expect(loaded.messages[0].role).toBe("compactionSummary");
-		expect((loaded.messages[0] as any).summary).toContain("Summary of 1,a,2,b");
+		expect((loaded.messages[0] as any).summary).toContain(
+			"Summary of 1,a,2,b",
+		);
 	});
 
 	it("handle multiple compactions (only latest matters)", () => {
@@ -474,7 +575,18 @@ describe("buildSessionContext", () => {
 		const u4 = createMessageEntry(createUserMessage("4"));
 		const d = createMessageEntry(createAssistantMessage("d"));
 
-		const entries: SessionEntry[] = [u1, a1, compact1, u2, b, u3, c, compact2, u4, d];
+		const entries: SessionEntry[] = [
+			u1,
+			a1,
+			compact1,
+			u2,
+			b,
+			u3,
+			c,
+			compact2,
+			u4,
+			d,
+		];
 
 		const loaded = buildSessionContext(entries);
 		expect(loaded.messages.length).toBe(5);
@@ -503,7 +615,10 @@ describe("buildSessionContext", () => {
 		];
 
 		const loaded = buildSessionContext(entries);
-		expect(loaded.model).toEqual({ provider: "anthropic", modelId: "claude-sonnet-4-5" });
+		expect(loaded.model).toEqual({
+			provider: "anthropic",
+			modelId: "claude-sonnet-4-5",
+		});
 		expect(loaded.thinkingLevel).toBe("high");
 	});
 });
@@ -517,7 +632,9 @@ describe("prepareCompaction", () => {
 			timestamp: Date.now(),
 		});
 		const user = createMessageEntry(createUserMessage("one long turn"));
-		const assistant = createMessageEntry(createAssistantMessage("assistant suffix"));
+		const assistant = createMessageEntry(
+			createAssistantMessage("assistant suffix"),
+		);
 		const preparation = prepareCompaction([system, user, assistant], {
 			...DEFAULT_COMPACTION_SETTINGS,
 			keepRecentTokens: 1,
@@ -533,65 +650,92 @@ describe("prepareCompaction", () => {
 
 describe("prepareCompaction with previous compaction", () => {
 	it("skip repeated compactions when kept messages still fit", () => {
-		const u1 = createMessageEntry(createUserMessage("user msg 1 (summarized by compaction1)"));
+		const u1 = createMessageEntry(
+			createUserMessage("user msg 1 (summarized by compaction1)"),
+		);
 		const a1 = createMessageEntry(createAssistantMessage("assistant msg 1"));
-		const u2 = createMessageEntry(createUserMessage("user msg 2 - kept by compaction1"));
+		const u2 = createMessageEntry(
+			createUserMessage("user msg 2 - kept by compaction1"),
+		);
 		const a2 = createMessageEntry(createAssistantMessage("assistant msg 2"));
-		const u3 = createMessageEntry(createUserMessage("user msg 3 - kept by compaction1"));
+		const u3 = createMessageEntry(
+			createUserMessage("user msg 3 - kept by compaction1"),
+		);
 		const a3 = createMessageEntry(
 			createAssistantMessage("assistant msg 3", createMockUsage(5000, 1000)),
 		);
 		const compaction1 = createCompactionEntry("First summary", u2.id);
-		const u4 = createMessageEntry(createUserMessage("user msg 4 (new after compaction1)"));
+		const u4 = createMessageEntry(
+			createUserMessage("user msg 4 (new after compaction1)"),
+		);
 		const a4 = createMessageEntry(
 			createAssistantMessage("assistant msg 4", createMockUsage(8000, 2000)),
 		);
 
 		const pathEntries = [u1, a1, u2, a2, u3, a3, compaction1, u4, a4];
-		const preparation = prepareCompaction(pathEntries, DEFAULT_COMPACTION_SETTINGS);
+		const preparation = prepareCompaction(
+			pathEntries,
+			DEFAULT_COMPACTION_SETTINGS,
+		);
 
 		expect(preparation).toBeUndefined();
 	});
 
-	it("be-summarize previously kept messages when the " + "recent window moves past them", () => {
-		const u1 = createMessageEntry(
-			createUserMessage("user msg 1 (summarized by compaction1)".repeat(4)),
-		);
-		const a1 = createMessageEntry(createAssistantMessage("assistant msg 1".repeat(4)));
-		const u2 = createMessageEntry(
-			createUserMessage("user msg 2 - kept by compaction1 ".repeat(12)),
-		);
-		const a2 = createMessageEntry(createAssistantMessage("assistant msg 2 ".repeat(12)));
-		const u3 = createMessageEntry(
-			createUserMessage("user msg 3 - kept by compaction1 ".repeat(12)),
-		);
-		const a3 = createMessageEntry(
-			createAssistantMessage("assistant msg 3 ".repeat(12), createMockUsage(5000, 1000)),
-		);
-		const compaction1 = createCompactionEntry("First summary", u2.id);
-		const u4 = createMessageEntry(
-			createUserMessage("user msg 4 (new after compaction1) ".repeat(12)),
-		);
-		const a4 = createMessageEntry(
-			createAssistantMessage("assistant msg 4 ".repeat(12), createMockUsage(8000, 2000)),
-		);
+	it(
+		"be-summarize previously kept messages when the " +
+			"recent window moves past them",
+		() => {
+			const u1 = createMessageEntry(
+				createUserMessage(
+					"user msg 1 (summarized by compaction1)".repeat(4),
+				),
+			);
+			const a1 = createMessageEntry(
+				createAssistantMessage("assistant msg 1".repeat(4)),
+			);
+			const u2 = createMessageEntry(
+				createUserMessage("user msg 2 - kept by compaction1 ".repeat(12)),
+			);
+			const a2 = createMessageEntry(
+				createAssistantMessage("assistant msg 2 ".repeat(12)),
+			);
+			const u3 = createMessageEntry(
+				createUserMessage("user msg 3 - kept by compaction1 ".repeat(12)),
+			);
+			const a3 = createMessageEntry(
+				createAssistantMessage(
+					"assistant msg 3 ".repeat(12),
+					createMockUsage(5000, 1000),
+				),
+			);
+			const compaction1 = createCompactionEntry("First summary", u2.id);
+			const u4 = createMessageEntry(
+				createUserMessage("user msg 4 (new after compaction1) ".repeat(12)),
+			);
+			const a4 = createMessageEntry(
+				createAssistantMessage(
+					"assistant msg 4 ".repeat(12),
+					createMockUsage(8000, 2000),
+				),
+			);
 
-		const settings: CompactionSettings = {
-			...DEFAULT_COMPACTION_SETTINGS,
-			keepRecentTokens: 100,
-		};
-		const preparation = prepareCompaction(
-			[u1, a1, u2, a2, u3, a3, compaction1, u4, a4],
-			settings,
-		);
+			const settings: CompactionSettings = {
+				...DEFAULT_COMPACTION_SETTINGS,
+				keepRecentTokens: 100,
+			};
+			const preparation = prepareCompaction(
+				[u1, a1, u2, a2, u3, a3, compaction1, u4, a4],
+				settings,
+			);
 
-		expect(preparation).toBeDefined();
-		const summarizedText = extractText(preparation!.messagesToSummarize);
-		expect(summarizedText).toContain("user msg 2 - kept by compaction1");
-		expect(summarizedText).toContain("user msg 3 - kept by compaction1");
-		expect(summarizedText).not.toContain("First summary");
-		expect(preparation!.previousSummary).toBe("First summary");
-	});
+			expect(preparation).toBeDefined();
+			const summarizedText = extractText(preparation!.messagesToSummarize);
+			expect(summarizedText).toContain("user msg 2 - kept by compaction1");
+			expect(summarizedText).toContain("user msg 3 - kept by compaction1");
+			expect(summarizedText).not.toContain("First summary");
+			expect(preparation!.previousSummary).toBe("First summary");
+		},
+	);
 });
 
 describe("Large session fixture", () => {
@@ -613,7 +757,8 @@ describe("Large session fixture", () => {
 		);
 
 		expect(entries[result.firstKeptEntryIndex].type).toBe("message");
-		const role = (entries[result.firstKeptEntryIndex] as SessionMessageEntry).message.role;
+		const role = (entries[result.firstKeptEntryIndex] as SessionMessageEntry)
+			.message.role;
 		expect(role === "user" || role === "assistant").toBe(true);
 	});
 
@@ -628,17 +773,25 @@ describe("Large session fixture", () => {
 
 describe("LLM summarization", () => {
 	const summaryText =
-		"The session covered the tool execution rendering pipeline: activity rows, the ticker, " +
-		"compaction, and session navigation. File operations touched the interactive components. " +
+		"The session covered the tool execution rendering pipeline: activity " +
+		"rows, the ticker, " +
+		"compaction, and session navigation. File operations touched the " +
+		"interactive components. " +
 		"The remaining work is the agent loop and the provider adapters.";
 
 	it("generate a compaction result for the large session", async () => {
 		const entries = loadLargeSessionEntries();
 		const faux = registerFauxProvider();
 		const model = faux.getModel();
-		faux.setResponses([fauxAssistantMessage(summaryText), fauxAssistantMessage(summaryText)]);
+		faux.setResponses([
+			fauxAssistantMessage(summaryText),
+			fauxAssistantMessage(summaryText),
+		]);
 
-		const preparation = prepareCompaction(entries, DEFAULT_COMPACTION_SETTINGS);
+		const preparation = prepareCompaction(
+			entries,
+			DEFAULT_COMPACTION_SETTINGS,
+		);
 		expect(preparation).toBeDefined();
 
 		const compactionResult = await compact({
@@ -658,9 +811,15 @@ describe("LLM summarization", () => {
 		const loaded = buildSessionContext(entries);
 		const faux = registerFauxProvider();
 		const model = faux.getModel();
-		faux.setResponses([fauxAssistantMessage(summaryText), fauxAssistantMessage(summaryText)]);
+		faux.setResponses([
+			fauxAssistantMessage(summaryText),
+			fauxAssistantMessage(summaryText),
+		]);
 
-		const preparation = prepareCompaction(entries, DEFAULT_COMPACTION_SETTINGS);
+		const preparation = prepareCompaction(
+			entries,
+			DEFAULT_COMPACTION_SETTINGS,
+		);
 		expect(preparation).toBeDefined();
 
 		const compactionResult = await compact({
@@ -687,6 +846,8 @@ describe("LLM summarization", () => {
 			(message) => message.role === "compactionSummary",
 		);
 		expect(summaryMessage).toBeDefined();
-		expect((summaryMessage as any).summary).toContain(compactionResult.summary);
+		expect((summaryMessage as any).summary).toContain(
+			compactionResult.summary,
+		);
 	}, 60000);
 });

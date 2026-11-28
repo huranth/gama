@@ -1,3 +1,5 @@
+// COMPACTION EXTENSIONS -------------------------------------------------------
+
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,7 +20,10 @@ import { SessionStore } from "../src/core/sessions.ts";
 import { SettingsStore } from "../src/core/settings.ts";
 import { AuthStorage } from "../src/core/vault.ts";
 import { createCodingTools } from "../src/index.ts";
-import { createModelRegistry, getModelRuntime } from "./model-run-test-utils.ts";
+import {
+	createModelRegistry,
+	getModelRuntime,
+} from "./model-run-test-utils.ts";
 import { createTestResourceLoader } from "./test-helpers.ts";
 
 describe("Compaction extensions", () => {
@@ -47,7 +52,10 @@ describe("Compaction extensions", () => {
 		) => { cancel?: boolean; compaction?: any } | undefined,
 		onCompact?: (event: SessionCompactEvent) => void,
 	): Extension {
-		const handlers = new Map<string, ((event: any, ctx: any) => Promise<any>)[]>();
+		const handlers = new Map<
+			string,
+			((event: any, ctx: any) => Promise<any>)[]
+		>();
 
 		handlers.set("session_before_compact", [
 			async (event: SessionBeforeCompactEvent) => {
@@ -72,7 +80,9 @@ describe("Compaction extensions", () => {
 		return {
 			path: "test-extension",
 			resolvedPath: "/test/test-extension.ts",
-			sourceInfo: createSyntheticSourceInfo("<test:test-extension>", { source: "test" }),
+			sourceInfo: createSyntheticSourceInfo("<test:test-extension>", {
+				source: "test",
+			}),
 			handlers,
 			tools: new Map(),
 			messageRenderers: new Map(),
@@ -86,7 +96,9 @@ describe("Compaction extensions", () => {
 		const faux = registerFauxProvider();
 		const model = faux.getModel();
 		faux.setResponses(
-			Array.from({ length: 12 }, (_, index) => fauxAssistantMessage(`response ${index}`)),
+			Array.from({ length: 12 }, (_, index) =>
+				fauxAssistantMessage(`response ${index}`),
+			),
 		);
 		const agent = new Runner({
 			getApiKey: () => "faux-key",
@@ -102,7 +114,10 @@ describe("Compaction extensions", () => {
 		const settingsManager = SettingsStore.create(tempDir, tempDir);
 		settingsManager.applyOverrides({ compaction: { keepRecentTokens: 1 } });
 		const authStorage = AuthStorage.create(join(tempDir, "auth.json"));
-		await authStorage.modify(model.provider, async () => ({ type: "api_key", key: "faux-key" }));
+		await authStorage.modify(model.provider, async () => ({
+			type: "api_key",
+			key: "faux-key",
+		}));
 		const modelRegistry = await createModelRegistry(authStorage);
 		modelRegistry.registerProvider(model.provider, {
 			baseUrl: model.baseUrl,
@@ -152,7 +167,8 @@ describe("Compaction extensions", () => {
 		await session.compact();
 
 		const beforeCompactEvents = capturedEvents.filter(
-			(e): e is SessionBeforeCompactEvent => e.type === "session_before_compact",
+			(e): e is SessionBeforeCompactEvent =>
+				e.type === "session_before_compact",
 		);
 		const compactEvents = capturedEvents.filter(
 			(e): e is SessionCompactEvent => e.type === "session_compact",
@@ -185,7 +201,9 @@ describe("Compaction extensions", () => {
 
 		await expect(session.compact()).rejects.toThrow("Compaction cancelled");
 
-		const compactEvents = capturedEvents.filter((e) => e.type === "session_compact");
+		const compactEvents = capturedEvents.filter(
+			(e) => e.type === "session_compact",
+		);
 		expect(compactEvents.length).toBe(0);
 	}, 120000);
 
@@ -216,7 +234,9 @@ describe("Compaction extensions", () => {
 
 		expect(result.summary).toBe(customSummary);
 
-		const compactEvents = capturedEvents.filter((e) => e.type === "session_compact");
+		const compactEvents = capturedEvents.filter(
+			(e) => e.type === "session_compact",
+		);
 		expect(compactEvents.length).toBe(1);
 
 		const afterEvent = compactEvents[0];
@@ -226,7 +246,8 @@ describe("Compaction extensions", () => {
 		}
 	}, 120000);
 
-	it("include entries in compact event after compaction is saved", async () => {
+	it("include entries in compact " +
+		"event after compaction is saved", async () => {
 		const extension = createExtension();
 		await createSession([extension]);
 
@@ -235,22 +256,29 @@ describe("Compaction extensions", () => {
 
 		await session.compact();
 
-		const compactEvents = capturedEvents.filter((e) => e.type === "session_compact");
+		const compactEvents = capturedEvents.filter(
+			(e) => e.type === "session_compact",
+		);
 		expect(compactEvents.length).toBe(1);
 
 		const afterEvent = compactEvents[0];
 		if (afterEvent.type === "session_compact") {
 			const entries = session.sessionManager.getEntries();
-			const hasCompactionEntry = entries.some((e: { type: string }) => e.type === "compaction");
+			const hasCompactionEntry = entries.some(
+				(e: { type: string }) => e.type === "compaction",
+			);
 			expect(hasCompactionEntry).toBe(true);
 		}
 	}, 120000);
 
-	it("continue with default compaction if extension throws error", async () => {
+	it("continue with default compaction " +
+		"if extension throws error", async () => {
 		const throwingExtension: Extension = {
 			path: "throwing-extension",
 			resolvedPath: "/test/throwing-extension.ts",
-			sourceInfo: createSyntheticSourceInfo("<test:throwing-extension>", { source: "test" }),
+			sourceInfo: createSyntheticSourceInfo("<test:throwing-extension>", {
+				source: "test",
+			}),
 			handlers: new Map<string, ((event: any, ctx: any) => Promise<any>)[]>([
 				[
 					"session_before_compact",
@@ -301,7 +329,9 @@ describe("Compaction extensions", () => {
 		const extension1: Extension = {
 			path: "extension1",
 			resolvedPath: "/test/extension1.ts",
-			sourceInfo: createSyntheticSourceInfo("<test:extension1>", { source: "test" }),
+			sourceInfo: createSyntheticSourceInfo("<test:extension1>", {
+				source: "test",
+			}),
 			handlers: new Map<string, ((event: any, ctx: any) => Promise<any>)[]>([
 				[
 					"session_before_compact",
@@ -332,7 +362,9 @@ describe("Compaction extensions", () => {
 		const extension2: Extension = {
 			path: "extension2",
 			resolvedPath: "/test/extension2.ts",
-			sourceInfo: createSyntheticSourceInfo("<test:extension2>", { source: "test" }),
+			sourceInfo: createSyntheticSourceInfo("<test:extension2>", {
+				source: "test",
+			}),
 			handlers: new Map<string, ((event: any, ctx: any) => Promise<any>)[]>([
 				[
 					"session_before_compact",

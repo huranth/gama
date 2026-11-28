@@ -1,3 +1,5 @@
+// COMPACTION NESTED -----------------------------------------------------------
+
 import type { ToolResultMessage } from "@huranth/gama-ai/compat";
 import { describe, expect, it } from "vitest";
 import {
@@ -17,20 +19,33 @@ describe("compaction file operations", () => {
 			timestamp: 0,
 			nestedCalls: {
 				calls: [
-					{ id: "codemode-1/1", name: "read", arguments: { path: "a.ts" }, status: "ok" },
+					{
+						id: "codemode-1/1",
+						name: "read",
+						arguments: { path: "a.ts" },
+						status: "ok",
+					},
 					{
 						id: "codemode-1/2",
 						name: "edit",
 						arguments: { path: "b.ts", edits: [] },
 						status: "ok",
 					},
-					{ id: "codemode-1/3", name: "write", argumentsBytes: 40000, status: "ok" },
+					{
+						id: "codemode-1/3",
+						name: "write",
+						argumentsBytes: 40000,
+						status: "ok",
+					},
 				],
 				complete: false,
 			},
 		};
 		const fileOps = createFileOps();
 		extractFileOpsFromMessage(result, fileOps);
-		expect(computeFileLists(fileOps)).toEqual({ readFiles: ["a.ts"], modifiedFiles: ["b.ts"] });
+		expect(computeFileLists(fileOps)).toEqual({
+			readFiles: ["a.ts"],
+			modifiedFiles: ["b.ts"],
+		});
 	});
 });

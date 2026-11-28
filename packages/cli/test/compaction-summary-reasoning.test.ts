@@ -1,3 +1,5 @@
+// COMPACTION SUMMARY ----------------------------------------------------------
+
 import type { AgentMessage } from "@huranth/gama-agent-core";
 import {
 	type AssistantMessage,
@@ -19,12 +21,15 @@ const { completeSimpleMock } = vi.hoisted(() => ({
 }));
 
 vi.mock("@huranth/gama-ai/compat", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("@huranth/gama-ai/compat")>();
+	const actual =
+		await importOriginal<typeof import("@huranth/gama-ai/compat")>();
 	return {
 		...actual,
 		completeSimple: completeSimpleMock,
 	};
 });
+
+// create model
 
 function createModel(
 	reasoning: boolean,
@@ -45,6 +50,8 @@ function createModel(
 		...(compat ? { compat } : {}),
 	};
 }
+
+// CONSTANTS -------------------------------------------------------------------
 
 const mockSummaryResponse: AssistantMessage = {
 	role: "assistant",
@@ -67,7 +74,12 @@ const mockSummaryResponse: AssistantMessage = {
 const mockToolCallResponse: AssistantMessage = {
 	...mockSummaryResponse,
 	content: [
-		{ type: "toolCall", id: "tool-call-1", name: "read", arguments: { path: "README.md" } },
+		{
+			type: "toolCall",
+			id: "tool-call-1",
+			name: "read",
+			arguments: { path: "README.md" },
+		},
 	],
 	stopReason: "toolUse",
 };
@@ -82,24 +94,27 @@ describe("generateSummary reasoning options", () => {
 		completeSimpleMock.mockResolvedValue(mockSummaryResponse);
 	});
 
-	it("uses the provided thinking level for reasoning-capable models", async () => {
-		const result = await generateSummaryWithUsage({
-			currentMessages: messages,
-			model: createModel(true),
-			reserveTokens: 2000,
-			apiKey: "test-key",
-			thinkingLevel: "medium",
-		});
+	it(
+		"uses the provided thinking level " + "for reasoning-capable models",
+		async () => {
+			const result = await generateSummaryWithUsage({
+				currentMessages: messages,
+				model: createModel(true),
+				reserveTokens: 2000,
+				apiKey: "test-key",
+				thinkingLevel: "medium",
+			});
 
-		expect(result.text).toBe("## Goal\nTest summary");
-		expect(result.usage).toEqual(mockSummaryResponse.usage);
+			expect(result.text).toBe("## Goal\nTest summary");
+			expect(result.usage).toEqual(mockSummaryResponse.usage);
 
-		expect(completeSimpleMock).toHaveBeenCalledTimes(1);
-		expect(completeSimpleMock.mock.calls[0][2]).toMatchObject({
-			reasoning: "medium",
-			apiKey: "test-key",
-		});
-	});
+			expect(completeSimpleMock).toHaveBeenCalledTimes(1);
+			expect(completeSimpleMock.mock.calls[0][2]).toMatchObject({
+				reasoning: "medium",
+				apiKey: "test-key",
+			});
+		},
+	);
 
 	it("keeps the previous summary in a lineage request", async () => {
 		await generateSummaryWithUsage({
@@ -127,7 +142,9 @@ describe("generateSummary reasoning options", () => {
 		const text = (last.content as Array<{ type: string; text?: string }>)
 			.map((block) => block.text ?? "")
 			.join("");
-		expect(text).toContain("<previous-summary>\nEARLIER-SUMMARY-TEXT\n</previous-summary>");
+		expect(text).toContain(
+			"<previous-summary>\nEARLIER-SUMMARY-TEXT\n</previous-summary>",
+		);
 	});
 
 	it("keeps a usable budget when the reserve is zero", async () => {
@@ -138,7 +155,9 @@ describe("generateSummary reasoning options", () => {
 			apiKey: "test-key",
 		});
 
-		expect(completeSimpleMock.mock.calls[0][2]).toMatchObject({ maxTokens: 1024 });
+		expect(completeSimpleMock.mock.calls[0][2]).toMatchObject({
+			maxTokens: 1024,
+		});
 	});
 
 	it("preserves the string result from generateSummary", async () => {
@@ -166,16 +185,21 @@ describe("generateSummary reasoning options", () => {
 			apiKey: "test-key",
 		});
 
-		const requestOptions = completeSimpleMock.mock.calls.map((call) => call[2]);
+		const requestOptions = completeSimpleMock.mock.calls.map(
+			(call) => call[2],
+		);
 		expect(requestOptions).toHaveLength(2);
-		expect(requestOptions.every((options) => options?.cacheRetention === "none")).toBe(true);
+		expect(
+			requestOptions.every((options) => options?.cacheRetention === "none"),
+		).toBe(true);
 
 		const sessionIds = requestOptions.map((options) => options?.sessionId);
 		expect(sessionIds[0]).not.toBe(sessionIds[1]);
 	});
 
 	it(
-		"honors caller-supplied routing session and tool choice " + "without prompt caching",
+		"honors caller-supplied routing session and tool choice " +
+			"without prompt caching",
 		async () => {
 			await completeSummarization(
 				createModel(false),
@@ -196,7 +220,8 @@ describe("generateSummary reasoning options", () => {
 	);
 
 	it(
-		"preserves the previous summary without an empty history request for " + "a split turn",
+		"preserves the previous summary without an empty history request for " +
+			"a split turn",
 		async () => {
 			const preparation: CompactionPreparation = {
 				firstKeptEntryId: "entry-keep",
@@ -206,7 +231,11 @@ describe("generateSummary reasoning options", () => {
 				tokensBefore: 100,
 				previousSummary: "previous checkpoint",
 				fileOps: { read: new Set(), written: new Set(), edited: new Set() },
-				settings: { enabled: true, reserveTokens: 2000, keepRecentTokens: 20 },
+				settings: {
+					enabled: true,
+					reserveTokens: 2000,
+					keepRecentTokens: 20,
+				},
 			};
 
 			const result = await compact({
@@ -219,11 +248,13 @@ describe("generateSummary reasoning options", () => {
 			expect(result.summary).toContain("previous checkpoint");
 			expect(result.summary).toContain("## Requests");
 			expect(result.summary).toContain("- Summarize this.");
-			const requestContext = completeSimpleMock.mock.calls[0][1] as TranscriptContext;
+			const requestContext = completeSimpleMock.mock
+				.calls[0][1] as TranscriptContext;
 			const prompt = JSON.stringify(requestContext.messages);
 			expect(prompt).toContain("# Conversation\\n[User]: Summarize this.");
 			expect(prompt).toContain(
-				"# Instructions\\nThe messages above are earlier context from an ongoing conversation.",
+				"# Instructions\\nThe messages above are earlier context from an " +
+					"ongoing conversation.",
 			);
 		},
 	);
@@ -239,6 +270,44 @@ describe("generateSummary reasoning options", () => {
 				apiKey: "test-key",
 			}),
 		).rejects.toThrow("Summary used tool");
+	});
+
+	it("turns off tools for summaries", async () => {
+		await generateSummaryWithUsage({
+			currentMessages: messages,
+			model: createModel(false),
+			reserveTokens: 2000,
+			apiKey: "test-key",
+		});
+
+		expect(completeSimpleMock.mock.calls[0][2]).toMatchObject({
+			toolChoice: "none",
+		});
+	});
+
+	it("keeps the text when the model calls a tool too", async () => {
+		completeSimpleMock.mockResolvedValueOnce({
+			...mockSummaryResponse,
+			content: [
+				{ type: "text", text: "## Goal\nUsed text" },
+				{
+					type: "toolCall",
+					id: "tool-call-2",
+					name: "read",
+					arguments: {},
+				},
+			],
+			stopReason: "toolUse",
+		});
+
+		await expect(
+			generateSummaryWithUsage({
+				currentMessages: messages,
+				model: createModel(false),
+				reserveTokens: 2000,
+				apiKey: "test-key",
+			}),
+		).resolves.toMatchObject({ text: "## Goal\nUsed text" });
 	});
 
 	it("rejects an empty split-turn summary", async () => {
@@ -257,7 +326,11 @@ describe("generateSummary reasoning options", () => {
 		};
 
 		await expect(
-			compact({ preparation, model: createModel(false), apiKey: "test-key" }),
+			compact({
+				preparation,
+				model: createModel(false),
+				apiKey: "test-key",
+			}),
 		).rejects.toThrow("Empty summary");
 	});
 
@@ -274,7 +347,11 @@ describe("generateSummary reasoning options", () => {
 		};
 
 		await expect(
-			compact({ preparation, model: createModel(false), apiKey: "test-key" }),
+			compact({
+				preparation,
+				model: createModel(false),
+				apiKey: "test-key",
+			}),
 		).rejects.toThrow("Summary used tool");
 	});
 
@@ -312,7 +389,11 @@ describe("generateSummary reasoning options", () => {
 		};
 
 		await expect(
-			compact({ preparation, model: createModel(false), apiKey: "test-key" }),
+			compact({
+				preparation,
+				model: createModel(false),
+				apiKey: "test-key",
+			}),
 		).rejects.toThrow("generation hit the token cap");
 	});
 
@@ -329,7 +410,9 @@ describe("generateSummary reasoning options", () => {
 		expect(completeSimpleMock.mock.calls[0][2]).toMatchObject({
 			apiKey: "test-key",
 		});
-		expect(completeSimpleMock.mock.calls[0][2]).not.toHaveProperty("reasoning");
+		expect(completeSimpleMock.mock.calls[0][2]).not.toHaveProperty(
+			"reasoning",
+		);
 	});
 
 	it("does not set reasoning for non-reasoning models", async () => {
@@ -345,31 +428,45 @@ describe("generateSummary reasoning options", () => {
 		expect(completeSimpleMock.mock.calls[0][2]).toMatchObject({
 			apiKey: "test-key",
 		});
-		expect(completeSimpleMock.mock.calls[0][2]).not.toHaveProperty("reasoning");
-	});
-
-	it("leaves Anthropic refusal fallback handling to gama-ai model metadata", async () => {
-		await generateSummary({
-			currentMessages: messages,
-			model: createModel(true, 8192, {
-				allowedFallbackModels: [
-					{
-						provider: "anthropic",
-						model: "claude-opus-4-8",
-						cost: { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
-					},
-				],
-			}),
-			reserveTokens: 2000,
-			apiKey: "test-key",
-		});
-
-		expect(completeSimpleMock).toHaveBeenCalledTimes(1);
-		expect(completeSimpleMock.mock.calls[0][2]).not.toHaveProperty("refusalFallbacks");
+		expect(completeSimpleMock.mock.calls[0][2]).not.toHaveProperty(
+			"reasoning",
+		);
 	});
 
 	it(
-		"does not set Anthropic refusal fallback for models without allowed " + "fallback targets",
+		"leaves Anthropic refusal fallback " +
+			"handling to gama-ai model metadata",
+		async () => {
+			await generateSummary({
+				currentMessages: messages,
+				model: createModel(true, 8192, {
+					allowedFallbackModels: [
+						{
+							provider: "anthropic",
+							model: "claude-opus-4-8",
+							cost: {
+								input: 5,
+								output: 25,
+								cacheRead: 0.5,
+								cacheWrite: 6.25,
+							},
+						},
+					],
+				}),
+				reserveTokens: 2000,
+				apiKey: "test-key",
+			});
+
+			expect(completeSimpleMock).toHaveBeenCalledTimes(1);
+			expect(completeSimpleMock.mock.calls[0][2]).not.toHaveProperty(
+				"refusalFallbacks",
+			);
+		},
+	);
+
+	it(
+		"does not set Anthropic refusal fallback for models without allowed " +
+			"fallback targets",
 		async () => {
 			await generateSummary({
 				currentMessages: messages,
@@ -379,36 +476,53 @@ describe("generateSummary reasoning options", () => {
 			});
 
 			expect(completeSimpleMock).toHaveBeenCalledTimes(1);
-			expect(completeSimpleMock.mock.calls[0][2]).not.toHaveProperty("refusalFallbacks");
+			expect(completeSimpleMock.mock.calls[0][2]).not.toHaveProperty(
+				"refusalFallbacks",
+			);
 		},
 	);
 
-	it("clamps compaction summary maxTokens to the model output cap", async () => {
-		const preparation: CompactionPreparation = {
-			firstKeptEntryId: "entry-keep",
-			messagesToSummarize: messages,
-			turnPrefixMessages: messages,
-			isSplitTurn: true,
-			tokensBefore: 600000,
-			fileOps: { read: new Set(), written: new Set(), edited: new Set() },
-			settings: { enabled: true, reserveTokens: 500000, keepRecentTokens: 20000 },
-		};
+	it(
+		"clamps compaction summary " + "maxTokens to the model output cap",
+		async () => {
+			const preparation: CompactionPreparation = {
+				firstKeptEntryId: "entry-keep",
+				messagesToSummarize: messages,
+				turnPrefixMessages: messages,
+				isSplitTurn: true,
+				tokensBefore: 600000,
+				fileOps: { read: new Set(), written: new Set(), edited: new Set() },
+				settings: {
+					enabled: true,
+					reserveTokens: 500000,
+					keepRecentTokens: 20000,
+				},
+			};
 
-		const result = await compact({
-			preparation,
-			model: createModel(false, 128000),
-			apiKey: "test-key",
-		});
+			const result = await compact({
+				preparation,
+				model: createModel(false, 128000),
+				apiKey: "test-key",
+			});
 
-		expect(result.usage).toEqual({
-			...mockSummaryResponse.usage,
-			input: 20,
-			output: 20,
-			totalTokens: 40,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-		});
-		expect(completeSimpleMock.mock.calls.map((call) => call[2]?.maxTokens)).toEqual([2000, 2000]);
-	});
+			expect(result.usage).toEqual({
+				...mockSummaryResponse.usage,
+				input: 20,
+				output: 20,
+				totalTokens: 40,
+				cost: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					total: 0,
+				},
+			});
+			expect(
+				completeSimpleMock.mock.calls.map((call) => call[2]?.maxTokens),
+			).toEqual([2000, 2000]);
+		},
+	);
 
 	it("asks for the handoff checkpoint format", async () => {
 		await generateSummary({

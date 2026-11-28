@@ -1,8 +1,12 @@
+// COMPACTION MEMORY -----------------------------------------------------------
+
 import type { AgentMessage } from "@huranth/gama-agent-core";
 import type { JsonObject } from "@huranth/gama-ai";
 import { describe, expect, it } from "vitest";
 import { buildCompactionMemory, outlineOf } from "../src/core/comp/memory.ts";
 import { createFileOps } from "../src/core/comp/utils.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const usage = {
 	input: 0,
@@ -13,9 +17,13 @@ const usage = {
 	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 };
 
+// user
+
 function user(text: string): AgentMessage {
 	return { role: "user", content: text, timestamp: Date.now() };
 }
+
+// call
 
 function call(id: string, name: string, args: JsonObject): AgentMessage {
 	return {
@@ -29,6 +37,8 @@ function call(id: string, name: string, args: JsonObject): AgentMessage {
 		timestamp: Date.now(),
 	};
 }
+
+// result
 
 function result(
 	id: string,
@@ -56,7 +66,10 @@ describe("buildCompactionMemory", () => {
 			result("r2", "read", "export const version = 2;"),
 		];
 
-		const memory = buildCompactionMemory({ messages, fileOps: createFileOps() });
+		const memory = buildCompactionMemory({
+			messages,
+			fileOps: createFileOps(),
+		});
 
 		expect(memory).toContain("## Requests");
 		expect(memory).toContain("- Fix the parser.");
@@ -72,9 +85,11 @@ describe("buildCompactionMemory", () => {
 			result(
 				"r1",
 				"read",
-				["// header", "export function parse(input: string) {", "\treturn input;", "}"].join(
-					"\n",
-				),
+				[
+					"export function parse(input: string) {",
+					"\treturn input;",
+					"}",
+				].join("\n"),
 			),
 			call("e1", "edit", { path: "src/parser.ts" }),
 			result("e1", "edit", "ok"),
@@ -86,7 +101,7 @@ describe("buildCompactionMemory", () => {
 
 		expect(memory).toContain("src/parser.ts (edited)");
 		expect(memory).toContain("edited after this read");
-		expect(memory).toContain("L2 export function parse");
+		expect(memory).toContain("L1 export function parse");
 		expect(memory).not.toContain("return input;");
 	});
 
@@ -133,7 +148,10 @@ describe("buildCompactionMemory", () => {
 			result("e1", "edit", "ok"),
 		];
 
-		const memory = buildCompactionMemory({ messages, fileOps: createFileOps() });
+		const memory = buildCompactionMemory({
+			messages,
+			fileOps: createFileOps(),
+		});
 
 		expect(memory).toContain("L100 export function parse()");
 	});
@@ -144,7 +162,10 @@ describe("buildCompactionMemory", () => {
 			result("r1", "read", ["```", "npm test", "```"].join("\n")),
 		];
 
-		const memory = buildCompactionMemory({ messages, fileOps: createFileOps() });
+		const memory = buildCompactionMemory({
+			messages,
+			fileOps: createFileOps(),
+		});
 
 		expect(memory).toContain("````");
 		expect(memory).toContain("npm test");
@@ -156,33 +177,51 @@ describe("buildCompactionMemory", () => {
 			result("p1", "powershell", "failed", { isError: true }),
 		];
 
-		const memory = buildCompactionMemory({ messages, fileOps: createFileOps() });
+		const memory = buildCompactionMemory({
+			messages,
+			fileOps: createFileOps(),
+		});
 
 		expect(memory).toContain("`npm test` failed");
 	});
 
-	it("keeps failed command errors and successful verification commands", () => {
-		const messages: AgentMessage[] = [
-			call("b1", "bash", { command: "npm test" }),
-			result("b1", "bash", "2532 passed"),
-			call("b2", "bash", { command: "npm run build" }),
-			result("b2", "bash", "Error: unresolved import './missing.ts'", { isError: true }),
-		];
+	it(
+		"keeps failed command errors and " + "successful verification commands",
+		() => {
+			const messages: AgentMessage[] = [
+				call("b1", "bash", { command: "npm test" }),
+				result("b1", "bash", "2532 passed"),
+				call("b2", "bash", { command: "npm run build" }),
+				result("b2", "bash", "Error: unresolved import './missing.ts'", {
+					isError: true,
+				}),
+			];
 
-		const memory = buildCompactionMemory({ messages, fileOps: createFileOps() });
+			const memory = buildCompactionMemory({
+				messages,
+				fileOps: createFileOps(),
+			});
 
-		expect(memory).toContain("## Commands");
-		expect(memory).toContain("- `npm test` ok");
-		expect(memory).toContain("`npm run build` failed: Error: unresolved import './missing.ts'");
-	});
+			expect(memory).toContain("## Commands");
+			expect(memory).toContain("- `npm test` ok");
+			expect(memory).toContain(
+				"`npm run build` failed: Error: unresolved import './missing.ts'",
+			);
+		},
+	);
 
 	it("keeps answers the user gave", () => {
 		const messages: AgentMessage[] = [
-			call("q1", "ask_user", { questions: [{ question: "Which database?" }] }),
+			call("q1", "ask_user", {
+				questions: [{ question: "Which database?" }],
+			}),
 			result("q1", "ask_user", "Use Postgres"),
 		];
 
-		const memory = buildCompactionMemory({ messages, fileOps: createFileOps() });
+		const memory = buildCompactionMemory({
+			messages,
+			fileOps: createFileOps(),
+		});
 
 		expect(memory).toContain("## Answers");
 		expect(memory).toContain("- Use Postgres");
@@ -195,14 +234,20 @@ describe("buildCompactionMemory", () => {
 			result("r1", "read", "export const value = 1;\n".repeat(500)),
 		];
 
-		const memory = buildCompactionMemory({ messages, fileOps: createFileOps(), maxChars: 400 });
+		const memory = buildCompactionMemory({
+			messages,
+			fileOps: createFileOps(),
+			maxChars: 400,
+		});
 
 		expect(memory.length).toBeLessThanOrEqual(400);
 	});
 
 	it("outlines top-level declarations with line numbers", () => {
 		const outline = outlineOf(
-			["// a", "export function one() {", "}", "export class Two {", "}"].join("\n"),
+			["", "export function one() {", "}", "export class Two {", "}"].join(
+				"\n",
+			),
 		);
 
 		expect(outline).toContain("L2 export function one()");

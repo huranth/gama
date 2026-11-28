@@ -1,3 +1,5 @@
+// CODEMODE RENDERER -----------------------------------------------------------
+
 import { stripVTControlCharacters } from "node:util";
 import type { AgentToolResult } from "@huranth/gama-agent-core";
 import type { Component } from "@huranth/gama-tui";
@@ -6,6 +8,8 @@ import type { ToolRenderContext } from "../src/core/ext/types.ts";
 import { codemodeRenderers } from "../src/ext/codemode/renderer.ts";
 import type { CodemodeToolDetails } from "../src/ext/codemode/tool.ts";
 import { initTheme, theme } from "../src/term/theme/theme.ts";
+
+// render
 
 function render(
 	result: AgentToolResult<CodemodeToolDetails | undefined>,
@@ -46,12 +50,21 @@ describe("codemode renderer", () => {
 	it("hides the script header and shows the output", () => {
 		const text = render({
 			content: [
-				{ type: "text", text: "Script completed\nWall time 0.1 seconds\nOutput:\n" },
+				{
+					type: "text",
+					text: "Script completed\nWall time 0.1 seconds\nOutput:\n",
+				},
 				{ type: "text", text: "hello" },
 			],
 			details: {
 				calls: [
-					{ id: "call/1", name: "read", args: '{"path":"a"}', status: "ok", durationMs: 5 },
+					{
+						id: "call/1",
+						name: "read",
+						args: '{"path":"a"}',
+						status: "ok",
+						durationMs: 5,
+					},
 				],
 			},
 		});
@@ -66,7 +79,12 @@ describe("codemode renderer", () => {
 			durationMs: 5,
 		};
 		const text = render({
-			content: [{ type: "text", text: "Script completed\nWall time 0.1 seconds\nOutput:\n" }],
+			content: [
+				{
+					type: "text",
+					text: "Script completed\nWall time 0.1 seconds\nOutput:\n",
+				},
+			],
 			details: {
 				calls: [
 					{ ...call, id: "call/models.classify/1", cost: 0.000012936 },
@@ -89,20 +107,30 @@ describe("codemode renderer", () => {
 		const text = render(
 			{
 				content: [
-					{ type: "text", text: "The @options line must be followed by JavaScript source" },
+					{
+						type: "text",
+						text:
+							"The @options line must be followed by JavaScript " +
+							"source",
+					},
 				],
 				details: undefined,
 			},
 			true,
 		);
-		expect(text).toBe("The @options line must be followed by JavaScript source");
+		expect(text).toBe(
+			"The @options line must be followed by JavaScript source",
+		);
 	});
 
 	it("limits collapsed output to wrapped lines, not logical lines", () => {
 		const text = render(
 			{
 				content: [
-					{ type: "text", text: "Script completed\nWall time 0.1 seconds\nOutput:\n" },
+					{
+						type: "text",
+						text: "Script completed\nWall time 0.1 seconds\nOutput:\n",
+					},
 					{ type: "text", text: "x".repeat(1000) },
 				],
 				details: { calls: [], fullOutputPath: "/tmp/out.txt" },

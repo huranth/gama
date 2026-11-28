@@ -1,9 +1,15 @@
+// COMMAND FAILURE -------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
-import { describeCommandFailure, formatCommandFailure } from "../src/core/tools/command-failure.ts";
+import {
+	describeCommandFailure,
+	formatCommandFailure,
+} from "../src/core/tools/command-failure.ts";
 
 describe("command failures", () => {
 	it("explains a missing git repository", () => {
-		const output = "fatal: not a git repository (or any of the parent directories): .git";
+		const output =
+			"fatal: not a git repository (or any of the parent directories): .git";
 
 		expect(describeCommandFailure(output, 128)).toEqual({
 			error: "No git",
@@ -44,9 +50,10 @@ describe("command failures", () => {
 	});
 
 	it("does not reuse an old error far from the end", () => {
-		const output = ["permission denied", ...Array.from({ length: 12 }, () => "test failed")].join(
-			"\n",
-		);
+		const output = [
+			"permission denied",
+			...Array.from({ length: 12 }, () => "test failed"),
+		].join("\n");
 
 		expect(describeCommandFailure(output, 1)).toEqual({
 			error: "Test failed",
@@ -55,7 +62,11 @@ describe("command failures", () => {
 	});
 
 	it("still explains a failure near the end", () => {
-		const output = ["noise", "noise", "bash: deploy.sh: Permission denied"].join("\n");
+		const output = [
+			"noise",
+			"noise",
+			"bash: deploy.sh: Permission denied",
+		].join("\n");
 
 		expect(describeCommandFailure(output, 1)).toEqual({
 			error: "Permission denied",
@@ -71,7 +82,8 @@ describe("command failures", () => {
 			"Error: ENOENT: no such file or directory, open 'missing.json'",
 			...Array.from(
 				{ length: 20 },
-				() => "    at Module._load (node:internal/modules/cjs/loader:922:12)",
+				() =>
+					"    at Module._load (node:internal/modules/cjs/loader:922:12)",
 			),
 		].join("\n");
 
@@ -99,15 +111,28 @@ describe("command failures", () => {
 			{ error: "Docker down", hint: "Start Docker" },
 		],
 		["HTTP 404 Not Found", { error: "HTTP 404", hint: "Check URL" }],
-		["Access is denied.", { error: "Permission denied", hint: "Check permissions" }],
-		["No space left on device", { error: "Disk full", hint: "Free disk space" }],
-		["fatal: something new", { error: "fatal: something new", hint: "Check command" }],
+		[
+			"Access is denied.",
+			{ error: "Permission denied", hint: "Check permissions" },
+		],
+		[
+			"No space left on device",
+			{ error: "Disk full", hint: "Free disk space" },
+		],
+		[
+			"fatal: something new",
+			{ error: "fatal: something new", hint: "Check command" },
+		],
 	])("explains %s", (output, expected) => {
 		expect(describeCommandFailure(output, 1)).toEqual(expected);
 	});
 
 	it("spots a jest FAIL line after earlier noise", () => {
-		const output = ["Running tests", "warmup ok", "FAIL src/app.test.ts"].join("\n");
+		const output = [
+			"Running tests",
+			"warmup ok",
+			"FAIL src/app.test.ts",
+		].join("\n");
 
 		expect(describeCommandFailure(output, 1)).toEqual({
 			error: "Test failed",

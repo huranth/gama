@@ -1,3 +1,5 @@
+// COLLAPSIBLE MESSAGE ---------------------------------------------------------
+
 import type { Box, TuiMouseEvent } from "@huranth/gama-tui";
 import { beforeAll, describe, expect, test } from "vitest";
 import { BranchSummaryMessageComponent } from "../src/term/parts/branch-summary-message.ts";
@@ -6,11 +8,17 @@ import { SkillInvocationMessageComponent } from "../src/term/parts/skill-invocat
 import { initTheme } from "../src/term/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const WIDTH = 80;
+
+// render text
 
 function renderText(component: Box): string {
 	return stripAnsi(component.render(WIDTH).join("\n"));
 }
+
+// click row
 
 function clickRow(component: Box, marker: string): void {
 	const lines = component.render(WIDTH);
