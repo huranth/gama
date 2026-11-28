@@ -1,3 +1,5 @@
+// UNDO STACK ------------------------------------------------------------------
+
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { MAX_UNDO_DEPTH, UndoStack } from "../src/undo-stack.ts";

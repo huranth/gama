@@ -1,6 +1,12 @@
+// TRUNCATE TO -----------------------------------------------------------------
+
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { normalizeTerminalOutput, truncateToWidth, visibleWidth } from "../src/utils.ts";
+import {
+	normalizeTerminalOutput,
+	truncateToWidth,
+	visibleWidth,
+} from "../src/utils.ts";
 
 describe("truncateToWidth", () => {
 	it("keeps output within width for very large unicode input", () => {
@@ -11,21 +17,28 @@ describe("truncateToWidth", () => {
 		assert.strictEqual(truncated.endsWith("…\x1b[0m"), true);
 	});
 
-	it("preserves ANSI styling for kept text and resets before and after ellipsis", () => {
-		const text = `\x1b[31m${"hello ".repeat(1000)}\x1b[0m`;
-		const truncated = truncateToWidth(text, 20, "…");
+	it(
+		"preserves ANSI styling for kept text and resets before and after " +
+			"ellipsis",
+		() => {
+			const text = `\x1b[31m${"hello ".repeat(1000)}\x1b[0m`;
+			const truncated = truncateToWidth(text, 20, "…");
 
-		assert.ok(visibleWidth(truncated) <= 20);
-		assert.strictEqual(truncated.includes("\x1b[31m"), true);
-		assert.strictEqual(truncated.endsWith("\x1b[0m…\x1b[0m"), true);
-	});
+			assert.ok(visibleWidth(truncated) <= 20);
+			assert.strictEqual(truncated.includes("\x1b[31m"), true);
+			assert.strictEqual(truncated.endsWith("\x1b[0m…\x1b[0m"), true);
+		},
+	);
 
 	it("closes a BEL-terminated OSC 8 link when truncating its label", () => {
 		const open = "\x1b]8;;https://example.com\x07";
 		const close = "\x1b]8;;\x07";
 		const text = `${open}some-longer-label-here${close}`;
 
-		assert.strictEqual(truncateToWidth(text, 15), `${open}some-longer-${close}\x1b[0m...\x1b[0m`);
+		assert.strictEqual(
+			truncateToWidth(text, 15),
+			`${open}some-longer-${close}\x1b[0m...\x1b[0m`,
+		);
 	});
 
 	it("handles malformed ANSI escape prefixes without hanging", () => {
@@ -37,14 +50,21 @@ describe("truncateToWidth", () => {
 
 	it("clips wide ellipsis safely and brackets it with resets", () => {
 		assert.strictEqual(truncateToWidth("abcdef", 1, "🙂"), "");
-		assert.strictEqual(truncateToWidth("abcdef", 2, "🙂"), "\x1b[0m🙂\x1b[0m");
+		assert.strictEqual(
+			truncateToWidth("abcdef", 2, "🙂"),
+			"\x1b[0m🙂\x1b[0m",
+		);
 		assert.ok(visibleWidth(truncateToWidth("abcdef", 2, "🙂")) <= 2);
 	});
 
-	it("returns the original text when it already fits even if ellipsis is too wide", () => {
-		assert.strictEqual(truncateToWidth("a", 2, "🙂"), "a");
-		assert.strictEqual(truncateToWidth("界", 2, "🙂"), "界");
-	});
+	it(
+		"returns the original text when it already fits even if ellipsis is too " +
+			"wide",
+		() => {
+			assert.strictEqual(truncateToWidth("a", 2, "🙂"), "a");
+			assert.strictEqual(truncateToWidth("界", 2, "🙂"), "界");
+		},
+	);
 
 	it("pads truncated output to requested width", () => {
 		const truncated = truncateToWidth("🙂界🙂界🙂界", 8, "…", true);
@@ -52,15 +72,23 @@ describe("truncateToWidth", () => {
 	});
 
 	it("adds a trailing reset when truncating without an ellipsis", () => {
-		const truncated = truncateToWidth(`\x1b[31m${"hello".repeat(100)}`, 10, "");
+		const truncated = truncateToWidth(
+			`\x1b[31m${"hello".repeat(100)}`,
+			10,
+			"",
+		);
 		assert.ok(visibleWidth(truncated) <= 10);
 		assert.strictEqual(truncated.endsWith("\x1b[0m"), true);
 	});
 
-	it("keeps a contiguous prefix instead of skipping a wide grapheme and resuming later", () => {
-		const truncated = truncateToWidth("🙂\t界 \x1b_abc\x07", 7, "…", true);
-		assert.strictEqual(truncated, "🙂\t\x1b[0m…\x1b[0m ");
-	});
+	it(
+		"keeps a contiguous prefix instead of skipping a wide grapheme and " +
+			"resuming later",
+		() => {
+			const truncated = truncateToWidth("🙂\t界 \x1b_abc\x07", 7, "…", true);
+			assert.strictEqual(truncated, "🙂\t\x1b[0m…\x1b[0m ");
+		},
+	);
 });
 
 describe("visibleWidth", () => {
@@ -68,16 +96,22 @@ describe("visibleWidth", () => {
 		assert.strictEqual(visibleWidth("\t\x1b[31m界\x1b[0m"), 5);
 	});
 
-	it("counts Indic conjunct spacing code points within grapheme clusters", () => {
-		assert.strictEqual(visibleWidth("र्क"), 2);
-		assert.strictEqual(visibleWidth("नेटवर्क"), 5);
-		assert.strictEqual(visibleWidth("सर्वाधिकार सुरक्षित" + "। ऑर्डर पर क्लिक करें"), 33);
-		assert.strictEqual(visibleWidth("র্ক"), 2);
-		assert.strictEqual(visibleWidth("ર્ક"), 2);
-		assert.strictEqual(visibleWidth("ର୍କ"), 2);
-		assert.strictEqual(visibleWidth("ర్క"), 2);
-		assert.strictEqual(visibleWidth("ര്‍ക"), 2);
-	});
+	it(
+		"counts Indic conjunct spacing code " + "points within grapheme clusters",
+		() => {
+			assert.strictEqual(visibleWidth("र्क"), 2);
+			assert.strictEqual(visibleWidth("नेटवर्क"), 5);
+			assert.strictEqual(
+				visibleWidth("सर्वाधिकार सुरक्षित" + "। ऑर्डर पर क्लिक करें"),
+				33,
+			);
+			assert.strictEqual(visibleWidth("র্ক"), 2);
+			assert.strictEqual(visibleWidth("ર્ક"), 2);
+			assert.strictEqual(visibleWidth("ର୍କ"), 2);
+			assert.strictEqual(visibleWidth("ర్క"), 2);
+			assert.strictEqual(visibleWidth("ര്‍ക"), 2);
+		},
+	);
 
 	it("keeps ordinary combining marks zero-width", () => {
 		assert.strictEqual(visibleWidth("e\u0301"), 1);
@@ -121,7 +155,13 @@ describe("visibleWidth", () => {
 	it("normalizes Thai and Lao AM vowels only for terminal output", () => {
 		assert.strictEqual(normalizeTerminalOutput("ำ"), "ํา");
 		assert.strictEqual(normalizeTerminalOutput("ຳ"), "ໍາ");
-		assert.strictEqual(visibleWidth(normalizeTerminalOutput("ำabc")), visibleWidth("ำabc"));
-		assert.strictEqual(visibleWidth(normalizeTerminalOutput("ຳabc")), visibleWidth("ຳabc"));
+		assert.strictEqual(
+			visibleWidth(normalizeTerminalOutput("ำabc")),
+			visibleWidth("ำabc"),
+		);
+		assert.strictEqual(
+			visibleWidth(normalizeTerminalOutput("ຳabc")),
+			visibleWidth("ຳabc"),
+		);
 	});
 });

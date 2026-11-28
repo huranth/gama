@@ -1,3 +1,5 @@
+// RENDER CHURN ----------------------------------------------------------------
+
 import { Session } from "node:inspector/promises";
 import { performance } from "node:perf_hooks";
 import { AltScreen } from "../src/alt-screen.ts";
@@ -7,11 +9,15 @@ import { ScrollView } from "../src/view/scroll-view.ts";
 import { Text } from "../src/view/text.ts";
 import { VStack } from "../src/view/v-stack.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const COLUMNS = 100;
 const ROWS = 30;
 const WARMUP_FRAMES = 20;
 const FRAMES = 300;
 const SAMPLING_INTERVAL = 4096;
+
+// null terminal
 
 class NullTerminal implements Terminal {
 	bytesWritten = 0;
@@ -40,6 +46,8 @@ class NullTerminal implements Terminal {
 	setProgress(_active: boolean): void {}
 }
 
+// editor sim
+
 class EditorSim implements Component {
 	private text = "";
 	private cachedText?: string;
@@ -57,7 +65,11 @@ class EditorSim implements Component {
 	}
 
 	render(width: number): string[] {
-		if (this.cachedLines && this.cachedText === this.text && this.cachedWidth === width) {
+		if (
+			this.cachedLines &&
+			this.cachedText === this.text &&
+			this.cachedWidth === width
+		) {
 			return this.cachedLines;
 		}
 		const border = `\x1b[90m${"─".repeat(Math.max(1, width - 2))}\x1b[39m`;
@@ -69,6 +81,8 @@ class EditorSim implements Component {
 	}
 }
 
+// build transcript
+
 function buildTranscript(): Container {
 	const container = new Container();
 	for (let i = 0; i < 150; i++) {
@@ -76,17 +90,22 @@ function buildTranscript(): Container {
 			i % 3 === 0
 				? `\x1b[1m\x1b[36muser ${i}\x1b[39m\x1b[22m message with some ` +
 					`\x1b[33mstyled\x1b[39m content padding padding`
-				: `assistant ${i} plain response line with enough text to be representative ` +
+				: `assistant ${i} plain response line with enough text to be ` +
+					`representative ` +
 					`of a transcript row`;
 		container.addChild(new Text(styled, 1, 0));
 	}
 	return container;
 }
 
+// TYPES -----------------------------------------------------------------------
+
 interface SamplingNode {
 	selfSize: number;
 	children: SamplingNode[];
 }
+
+// sum profile
 
 function sumProfile(node: SamplingNode): number {
 	let total = node.selfSize;
@@ -96,11 +115,15 @@ function sumProfile(node: SamplingNode): number {
 	return total;
 }
 
+// scenario result
+
 interface ScenarioResult {
 	allocatedBytes: number;
 	elapsedMs: number;
 	bytesWritten: number;
 }
+
+// run scenario
 
 async function runScenario(
 	session: Session,
@@ -128,17 +151,23 @@ async function runScenario(
 	};
 }
 
+// report
+
 function report(name: string, result: ScenarioResult): void {
 	const perFrameKiB = result.allocatedBytes / FRAMES / 1024;
 	const totalMiB = result.allocatedBytes / 1024 / 1024;
 	const msPerFrame = result.elapsedMs / FRAMES;
 	console.log(
-		`${name.padEnd(8)} allocated ${totalMiB.toFixed(1).padStart(7)} MiB total  ` +
+		`${name.padEnd(8)} allocated ${totalMiB.toFixed(1).padStart(7)} MiB ` +
+			`total  ` +
 			`${perFrameKiB.toFixed(1).padStart(8)} KiB/frame  ` +
 			`${msPerFrame.toFixed(3).padStart(7)} ms/frame  ` +
-			`${(result.bytesWritten / FRAMES).toFixed(0).padStart(6)} written bytes/frame`,
+			`${(result.bytesWritten / FRAMES).toFixed(0).padStart(6)} written ` +
+			`bytes/frame`,
 	);
 }
+
+// main
 
 async function main(): Promise<void> {
 	const terminal = new NullTerminal();
@@ -153,7 +182,11 @@ async function main(): Promise<void> {
 		scrollbar: "auto",
 	});
 	const status = new Text("\x1b[2mstatus: idle\x1b[22m", 1, 0);
-	const footer = new Text("\x1b[2m~/workspaces/gama  main  100k tokens\x1b[22m", 1, 0);
+	const footer = new Text(
+		"\x1b[2m~/workspaces/gama  main  100k tokens\x1b[22m",
+		1,
+		0,
+	);
 	const dock = new VStack([
 		{ component: status, shrink: 1, minSize: 0 },
 		{ component: editor, shrink: 1, minSize: 3 },

@@ -1,7 +1,11 @@
+// SELECT LIST -----------------------------------------------------------------
+
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { visibleWidth } from "../src/utils.ts";
 import { SelectList } from "../src/view/select-list.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const testTheme = {
 	selectedPrefix: (text: string) => text,
@@ -18,12 +22,42 @@ const visibleIndexOf = (line: string, text: string): number => {
 };
 
 describe("SelectList", () => {
+	it("strips control characters from labels and descriptions", () => {
+		const items = [
+			{
+				value: "x",
+				label: "\u001b[31mred\u001b[0m\u0007",
+				description: "\u001b]52;c;cHduZWQ=\u0007desc",
+			},
+		];
+
+		const rendered = new SelectList(items, 5, testTheme)
+			.render(80)
+			.join("\n");
+
+		assert.ok(!/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(rendered));
+		assert.ok(!rendered.includes("[31m"));
+		assert.ok(!rendered.includes("]52;"));
+		assert.ok(rendered.includes("red"));
+		assert.ok(rendered.includes("desc"));
+	});
+
+	it("normalizes multiline labels to single line", () => {
+		const items = [{ value: "x", label: "Line one\nLine two\rLine three" }];
+
+		const rendered = new SelectList(items, 5, testTheme).render(100);
+
+		assert.equal(rendered.length, 1);
+		assert.ok(!rendered[0].includes("\n"));
+		assert.ok(rendered[0].includes("Line one Line two Line three"));
+	});
+
 	it("normalizes multiline descriptions to single line", () => {
 		const items = [
 			{
 				value: "test",
 				label: "test",
-				description: "Line one\nLine two\nLine three",
+				description: "Line one\rLine two\r\nLine three",
 			},
 		];
 
@@ -90,30 +124,37 @@ describe("SelectList", () => {
 		assert.equal(visibleIndexOf(rendered[1], "second"), 22);
 	});
 
-	it("allows overriding primary truncation while preserving description alignment", () => {
-		const items = [
-			{
-				value: "very-long-command-name-that-needs-truncation",
-				label: "very-long-command-name-that-needs-truncation",
-				description: "first",
-			},
-			{ value: "short", label: "short", description: "second" },
-		];
+	it(
+		"allows overriding primary truncation while preserving description " +
+			"alignment",
+		() => {
+			const items = [
+				{
+					value: "very-long-command-name-that-needs-truncation",
+					label: "very-long-command-name-that-needs-truncation",
+					description: "first",
+				},
+				{ value: "short", label: "short", description: "second" },
+			];
 
-		const list = new SelectList(items, 5, testTheme, {
-			minPrimaryColumnWidth: 12,
-			maxPrimaryColumnWidth: 12,
-			truncatePrimary: ({ text, maxWidth }) => {
-				if (text.length <= maxWidth) {
-					return text;
-				}
+			const list = new SelectList(items, 5, testTheme, {
+				minPrimaryColumnWidth: 12,
+				maxPrimaryColumnWidth: 12,
+				truncatePrimary: ({ text, maxWidth }) => {
+					if (text.length <= maxWidth) {
+						return text;
+					}
 
-				return `${text.slice(0, Math.max(0, maxWidth - 1))}…`;
-			},
-		});
-		const rendered = list.render(80);
+					return `${text.slice(0, Math.max(0, maxWidth - 1))}…`;
+				},
+			});
+			const rendered = list.render(80);
 
-		assert.ok(rendered[0].includes("…"));
-		assert.equal(visibleIndexOf(rendered[0], "first"), visibleIndexOf(rendered[1], "second"));
-	});
+			assert.ok(rendered[0].includes("…"));
+			assert.equal(
+				visibleIndexOf(rendered[0], "first"),
+				visibleIndexOf(rendered[1], "second"),
+			);
+		},
+	);
 });

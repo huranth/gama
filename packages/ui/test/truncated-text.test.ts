@@ -1,8 +1,13 @@
+// TRUNCATED TEXT --------------------------------------------------------------
+
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { Chalk } from "chalk";
 import { visibleWidth } from "../src/utils.ts";
 import { TruncatedText } from "../src/view/truncated-text.ts";
+import { stripAnsi } from "./ansi.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const chalk = new Chalk({ level: 3 });
 
@@ -30,7 +35,8 @@ describe("TruncatedText component", () => {
 
 	it("truncates long text and pads to width", () => {
 		const longText =
-			"This is a very long piece of text that will definitely exceed the available width";
+			"This is a very long piece of text that will definitely exceed the " +
+			"available width";
 		const text = new TruncatedText(longText, 1, 0);
 		const lines = text.render(30);
 
@@ -38,7 +44,7 @@ describe("TruncatedText component", () => {
 
 		assert.strictEqual(visibleWidth(lines[0]), 30);
 
-		const stripped = lines[0].replace(/\x1b\[[0-9;]*m/g, "");
+		const stripped = stripAnsi(lines[0]);
 		assert.ok(stripped.includes("..."));
 	});
 
@@ -55,7 +61,9 @@ describe("TruncatedText component", () => {
 	});
 
 	it("truncates styled text and adds reset code before ellipsis", () => {
-		const longStyledText = chalk.red("This is a very long red text that will be truncated");
+		const longStyledText = chalk.red(
+			"This is a very long red text that will be truncated",
+		);
 		const text = new TruncatedText(longStyledText, 1, 0);
 		const lines = text.render(20);
 
@@ -73,7 +81,7 @@ describe("TruncatedText component", () => {
 		assert.strictEqual(lines.length, 1);
 		assert.strictEqual(visibleWidth(lines[0]), 30);
 
-		const stripped = lines[0].replace(/\x1b\[[0-9;]*m/g, "");
+		const stripped = stripAnsi(lines[0]);
 		assert.ok(!stripped.includes("..."));
 	});
 
@@ -93,16 +101,20 @@ describe("TruncatedText component", () => {
 		assert.strictEqual(lines.length, 1);
 		assert.strictEqual(visibleWidth(lines[0]), 40);
 
-		const stripped = lines[0].replace(/\x1b\[[0-9;]*m/g, "").trim();
+		const stripped = stripAnsi(lines[0]).trim();
 		assert.ok(stripped.includes("First line"));
 		assert.ok(!stripped.includes("Second line"));
 		assert.ok(!stripped.includes("Third line"));
 	});
 
 	it("splits bare CR and CRLF at the first line break", () => {
-		for (const text of ["First\rSecond", "First\r\nSecond", "First\nSecond"]) {
+		for (const text of [
+			"First\rSecond",
+			"First\r\nSecond",
+			"First\nSecond",
+		]) {
 			const lines = new TruncatedText(text, 0, 0).render(20);
-			const stripped = lines[0]?.replace(/\x1b\[[0-9;]*m/g, "") ?? "";
+			const stripped = stripAnsi(lines[0] ?? "");
 
 			assert.strictEqual(visibleWidth(lines[0] ?? ""), 20);
 			assert.ok(stripped.includes("First"));
@@ -120,14 +132,15 @@ describe("TruncatedText component", () => {
 	});
 
 	it("truncates first line even with newlines in text", () => {
-		const longMultilineText = "This is a very long first line that needs truncation\nSecond line";
+		const longMultilineText =
+			"This is a very long first line that needs truncation\nSecond line";
 		const text = new TruncatedText(longMultilineText, 1, 0);
 		const lines = text.render(25);
 
 		assert.strictEqual(lines.length, 1);
 		assert.strictEqual(visibleWidth(lines[0]), 25);
 
-		const stripped = lines[0].replace(/\x1b\[[0-9;]*m/g, "");
+		const stripped = stripAnsi(lines[0]);
 		assert.ok(stripped.includes("..."));
 		assert.ok(!stripped.includes("Second line"));
 	});

@@ -1,3 +1,5 @@
+// TERMINAL IMAGE --------------------------------------------------------------
+
 import assert from "node:assert";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -27,6 +29,8 @@ import {
 import { visibleWidth } from "../src/utils.ts";
 import { Image, setImageTranscoder } from "../src/view/image.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const ENV_KEYS = [
 	"TERM",
 	"TERM_PROGRAM",
@@ -46,7 +50,12 @@ const ENV_KEYS = [
 	"GAMA_TRUE_COLOR",
 ] as const;
 
-function withEnv<T>(overrides: Record<string, string | undefined>, fn: () => T): T {
+// with env
+
+function withEnv<T>(
+	overrides: Record<string, string | undefined>,
+	fn: () => T,
+): T {
 	const saved: Record<string, string | undefined> = {};
 	for (const key of ENV_KEYS) {
 		saved[key] = process.env[key];
@@ -69,13 +78,15 @@ function withEnv<T>(overrides: Record<string, string | undefined>, fn: () => T):
 describe("isImageLine", () => {
 	describe("iTerm2 image protocol", () => {
 		it("detect iTerm2 image escape sequence at start of line", () => {
-			const iterm2ImageLine = "\x1b]1337;File=size=100,100;inline=1:base64encodeddata==\x07";
+			const iterm2ImageLine =
+				"\x1b]1337;File=size=100,100;inline=1:base64encodeddata==\x07";
 			assert.strictEqual(isImageLine(iterm2ImageLine), true);
 		});
 
 		it("detect iTerm2 image escape sequence with text before it", () => {
 			const lineWithTextAndImage =
-				"Some text \x1b]1337;File=size=100,100;inline=1:base64data==\x07 more text";
+				"Some text \x1b]1337;File=size=100,100;inline=1:base64data==\x07 " +
+				"more text";
 			assert.strictEqual(isImageLine(lineWithTextAndImage), true);
 		});
 
@@ -101,7 +112,8 @@ describe("isImageLine", () => {
 
 	describe("Kitty image protocol", () => {
 		it("detect Kitty image escape sequence at start of line", () => {
-			const kittyImageLine = "\x1b_Ga=T,f=100,t=f,d=base64data...\x1b\\\x1b_Gm=i=1;\x1b\\";
+			const kittyImageLine =
+				"\x1b_Ga=T,f=100,t=f,d=base64data...\x1b\\\x1b_Gm=i=1;\x1b\\";
 			assert.strictEqual(isImageLine(kittyImageLine), true);
 		});
 
@@ -112,7 +124,8 @@ describe("isImageLine", () => {
 		});
 
 		it("detect Kitty image escape sequence with padding", () => {
-			const kittyWithPadding = "  \x1b_Ga=T,f=100...\x1b\\\x1b_Gm=i=1;\x1b\\  ";
+			const kittyWithPadding =
+				"  \x1b_Ga=T,f=100...\x1b\\\x1b_Gm=i=1;\x1b\\  ";
 			assert.strictEqual(isImageLine(kittyWithPadding), true);
 		});
 	});
@@ -122,7 +135,9 @@ describe("isImageLine", () => {
 			const base64Char = "A".repeat(100);
 			const imageSequence = "\x1b]1337;File=size=800,600;inline=1:";
 
-			const longLine = `Text prefix ${imageSequence}${base64Char.repeat(3000)} suffix`;
+			const longLine =
+				`Text prefix ` +
+				`${imageSequence}${base64Char.repeat(3000)} suffix`;
 
 			assert.strictEqual(longLine.length > 300000, true);
 			assert.strictEqual(isImageLine(longLine), true);
@@ -130,12 +145,14 @@ describe("isImageLine", () => {
 
 		it("detect image sequences when terminal doesn't support images", () => {
 			const lineWithImage =
-				"Read image file [image/jpeg]\x1b]1337;File=inline=1:base64data==\x07";
+				"Read image file " +
+				"[image/jpeg]\x1b]1337;File=inline=1:base64data==\x07";
 			assert.strictEqual(isImageLine(lineWithImage), true);
 		});
 
 		it("detect image sequences with ANSI codes before them", () => {
-			const lineWithAnsiAndImage = "\x1b[31mError output \x1b]1337;File=inline=1:image==\x07";
+			const lineWithAnsiAndImage =
+				"\x1b[31mError output \x1b]1337;File=inline=1:image==\x07";
 			assert.strictEqual(isImageLine(lineWithAnsiAndImage), true);
 		});
 
@@ -148,12 +165,14 @@ describe("isImageLine", () => {
 
 	describe("Negative cases - lines without images", () => {
 		it("not detect images in plain text lines", () => {
-			const plainText = "This is just a regular text line without any escape sequences";
+			const plainText =
+				"This is just a regular text line without any escape sequences";
 			assert.strictEqual(isImageLine(plainText), false);
 		});
 
 		it("not detect images in lines with only ANSI codes", () => {
-			const ansiText = "\x1b[31mRed text\x1b[0m and \x1b[32mgreen text\x1b[0m";
+			const ansiText =
+				"\x1b[31mRed text\x1b[0m and \x1b[32mgreen text\x1b[0m";
 			assert.strictEqual(isImageLine(ansiText), false);
 		});
 
@@ -163,7 +182,8 @@ describe("isImageLine", () => {
 		});
 
 		it("not detect images in lines with partial iTerm2 sequences", () => {
-			const partialSequence = "Some text with ]1337;File but missing ESC at start";
+			const partialSequence =
+				"Some text with ]1337;File but missing ESC at start";
 			assert.strictEqual(isImageLine(partialSequence), false);
 		});
 
@@ -185,19 +205,26 @@ describe("isImageLine", () => {
 	describe("Mixed content scenarios", () => {
 		it("detect images when line has both Kitty and iTerm2 sequences", () => {
 			const mixedLine =
-				"Kitty: \x1b_Ga=T...\x1b\\\x1b_Gm=i=1;\x1b\\ iTerm2: \x1b]1337;File=inline=1:data==\x07";
+				"Kitty: \x1b_Ga=T...\x1b\\\x1b_Gm=i=1;\x1b\\ iTerm2: " +
+				"\x1b]1337;File=inline=1:data==\x07";
 			assert.strictEqual(isImageLine(mixedLine), true);
 		});
 
 		it("detect image in line with multiple text and image segments", () => {
-			const complexLine = "Start \x1b]1337;File=img1==\x07 middle \x1b]1337;File=img2==\x07 end";
+			const complexLine =
+				"Start \x1b]1337;File=img1==\x07 middle \x1b]1337;File=img2==\x07 " +
+				"end";
 			assert.strictEqual(isImageLine(complexLine), true);
 		});
 
-		it("not falsely detect image in line with file path containing keywords", () => {
-			const filePathLine = "/path/to/File_1337_backup/image.jpg";
-			assert.strictEqual(isImageLine(filePathLine), false);
-		});
+		it(
+			"not falsely detect image in line " +
+				"with file path containing keywords",
+			() => {
+				const filePathLine = "/path/to/File_1337_backup/image.jpg";
+				assert.strictEqual(isImageLine(filePathLine), false);
+			},
+		);
 	});
 });
 
@@ -212,8 +239,13 @@ describe("detectCapabilities", () => {
 
 	it("applies environment overrides", () => {
 		assert.deepStrictEqual(
-			withEnv({ GAMA_HYPERLINKS: "1", GAMA_IMAGE_PROTOCOL: "kitty", GAMA_TRUE_COLOR: "1" }, () =>
-				detectCapabilities(),
+			withEnv(
+				{
+					GAMA_HYPERLINKS: "1",
+					GAMA_IMAGE_PROTOCOL: "kitty",
+					GAMA_TRUE_COLOR: "1",
+				},
+				() => detectCapabilities(),
 			),
 			{ images: "kitty", trueColor: true, hyperlinks: true },
 		);
@@ -247,25 +279,36 @@ describe("detectCapabilities", () => {
 	});
 
 	it("applies and clears programmatic overrides", () => {
-		withEnv({ GAMA_HYPERLINKS: "1", GAMA_IMAGE_PROTOCOL: "kitty", GAMA_TRUE_COLOR: "1" }, () => {
-			setCapabilityOverrides({ images: null, trueColor: false, hyperlinks: false });
-			try {
-				assert.deepStrictEqual(getCapabilities(), {
+		withEnv(
+			{
+				GAMA_HYPERLINKS: "1",
+				GAMA_IMAGE_PROTOCOL: "kitty",
+				GAMA_TRUE_COLOR: "1",
+			},
+			() => {
+				setCapabilityOverrides({
 					images: null,
 					trueColor: false,
 					hyperlinks: false,
 				});
-				setCapabilityOverrides({});
-				assert.deepStrictEqual(getCapabilities(), {
-					images: "kitty",
-					trueColor: true,
-					hyperlinks: true,
-				});
-			} finally {
-				setCapabilityOverrides({});
-				resetCapabilitiesCache();
-			}
-		});
+				try {
+					assert.deepStrictEqual(getCapabilities(), {
+						images: null,
+						trueColor: false,
+						hyperlinks: false,
+					});
+					setCapabilityOverrides({});
+					assert.deepStrictEqual(getCapabilities(), {
+						images: "kitty",
+						trueColor: true,
+						hyperlinks: true,
+					});
+				} finally {
+					setCapabilityOverrides({});
+					resetCapabilitiesCache();
+				}
+			},
+		);
 	});
 
 	it("bypasses the tmux probe when hyperlinks are overridden", () => {
@@ -288,20 +331,30 @@ describe("detectCapabilities", () => {
 	});
 
 	it("enables hyperlinks under tmux when the client forwards them", () => {
-		withEnv({ TMUX: "/tmp/tmux-1000/default,1234,0", TERM_PROGRAM: "ghostty" }, () => {
-			const caps = detectCapabilities(() => true);
-			assert.strictEqual(caps.hyperlinks, true);
-			assert.strictEqual(caps.images, null);
-		});
+		withEnv(
+			{ TMUX: "/tmp/tmux-1000/default,1234,0", TERM_PROGRAM: "ghostty" },
+			() => {
+				const caps = detectCapabilities(() => true);
+				assert.strictEqual(caps.hyperlinks, true);
+				assert.strictEqual(caps.images, null);
+			},
+		);
 	});
 
-	it("disables hyperlinks under tmux when the client does not forward them", () => {
-		withEnv({ TMUX: "/tmp/tmux-1000/default,1234,0", TERM_PROGRAM: "ghostty" }, () => {
-			const caps = detectCapabilities(() => false);
-			assert.strictEqual(caps.hyperlinks, false);
-			assert.strictEqual(caps.images, null);
-		});
-	});
+	it(
+		"disables hyperlinks under tmux when " +
+			"the client does not forward them",
+		() => {
+			withEnv(
+				{ TMUX: "/tmp/tmux-1000/default,1234,0", TERM_PROGRAM: "ghostty" },
+				() => {
+					const caps = detectCapabilities(() => false);
+					assert.strictEqual(caps.hyperlinks, false);
+					assert.strictEqual(caps.images, null);
+				},
+			);
+		},
+	);
 
 	it("checks tmux capability when TERM starts with 'tmux'", () => {
 		withEnv({ TERM: "tmux-256color", TERM_PROGRAM: "iterm.app" }, () => {
@@ -330,11 +383,14 @@ describe("detectCapabilities", () => {
 	});
 
 	it("does not disable Ghostty images solely because cmux is present", () => {
-		withEnv({ TERM_PROGRAM: "ghostty", CMUX_WORKSPACE_ID: "workspace" }, () => {
-			const caps = detectCapabilities();
-			assert.strictEqual(caps.images, "kitty");
-			assert.strictEqual(caps.hyperlinks, true);
-		});
+		withEnv(
+			{ TERM_PROGRAM: "ghostty", CMUX_WORKSPACE_ID: "workspace" },
+			() => {
+				const caps = detectCapabilities();
+				assert.strictEqual(caps.images, "kitty");
+				assert.strictEqual(caps.hyperlinks, true);
+			},
+		);
 	});
 
 	it("enables hyperlinks for Kitty", () => {
@@ -369,14 +425,24 @@ describe("detectCapabilities", () => {
 		});
 	});
 
-	it("enables images and hyperlinks for Warp via WARP_TERMINAL_SESSION_UUID", () => {
-		withEnv({ WARP_TERMINAL_SESSION_UUID: "d0e1a2e5-7ca7-44cd-9037-ac7222011161" }, () => {
-			const caps = detectCapabilities();
-			assert.strictEqual(caps.images, "kitty");
-			assert.strictEqual(caps.trueColor, true);
-			assert.strictEqual(caps.hyperlinks, true);
-		});
-	});
+	it(
+		"enables images and hyperlinks for " +
+			"Warp via WARP_TERMINAL_SESSION_UUID",
+		() => {
+			withEnv(
+				{
+					WARP_TERMINAL_SESSION_UUID:
+						"d0e1a2e5-7ca7-44cd-9037-ac7222011161",
+				},
+				() => {
+					const caps = detectCapabilities();
+					assert.strictEqual(caps.images, "kitty");
+					assert.strictEqual(caps.trueColor, true);
+					assert.strictEqual(caps.hyperlinks, true);
+				},
+			);
+		},
+	);
 
 	it("disables images for Warp inside tmux", () => {
 		withEnv(
@@ -417,27 +483,38 @@ describe("detectCapabilities", () => {
 		});
 	});
 
-	it("enables truecolor and hyperlinks for Windows Terminal outside multiplexers", () => {
-		withEnv({ WT_SESSION: "session", TERM: "xterm-256color" }, () => {
-			const caps = detectCapabilities();
-			assert.strictEqual(caps.trueColor, true);
-			assert.strictEqual(caps.hyperlinks, true);
-			assert.strictEqual(caps.images, null);
-		});
-	});
+	it(
+		"enables truecolor and hyperlinks for Windows Terminal outside " +
+			"multiplexers",
+		() => {
+			withEnv({ WT_SESSION: "session", TERM: "xterm-256color" }, () => {
+				const caps = detectCapabilities();
+				assert.strictEqual(caps.trueColor, true);
+				assert.strictEqual(caps.hyperlinks, true);
+				assert.strictEqual(caps.images, null);
+			});
+		},
+	);
 
 	it("enables truecolor without hyperlinks for JetBrains terminal", () => {
-		withEnv({ TERMINAL_EMULATOR: "JetBrains-JediTerm", TERM: "xterm-256color" }, () => {
-			const caps = detectCapabilities();
-			assert.strictEqual(caps.trueColor, true);
-			assert.strictEqual(caps.hyperlinks, false);
-			assert.strictEqual(caps.images, null);
-		});
+		withEnv(
+			{ TERMINAL_EMULATOR: "JetBrains-JediTerm", TERM: "xterm-256color" },
+			() => {
+				const caps = detectCapabilities();
+				assert.strictEqual(caps.trueColor, true);
+				assert.strictEqual(caps.hyperlinks, false);
+				assert.strictEqual(caps.images, null);
+			},
+		);
 	});
 
 	it("does not inherit Windows Terminal truecolor through tmux", () => {
 		withEnv(
-			{ WT_SESSION: "session", TMUX: "/tmp/tmux-1000/default,1234,0", TERM: "tmux-256color" },
+			{
+				WT_SESSION: "session",
+				TMUX: "/tmp/tmux-1000/default,1234,0",
+				TERM: "tmux-256color",
+			},
 			() => {
 				const caps = detectCapabilities(() => false);
 				assert.strictEqual(caps.trueColor, false);
@@ -449,7 +526,11 @@ describe("detectCapabilities", () => {
 
 	it("trusts explicit truecolor hints through tmux", () => {
 		withEnv(
-			{ COLORTERM: "truecolor", TMUX: "/tmp/tmux-1000/default,1234,0", TERM: "tmux-256color" },
+			{
+				COLORTERM: "truecolor",
+				TMUX: "/tmp/tmux-1000/default,1234,0",
+				TERM: "tmux-256color",
+			},
 			() => {
 				const caps = detectCapabilities(() => false);
 				assert.strictEqual(caps.trueColor, true);
@@ -469,18 +550,29 @@ describe("detectCapabilities", () => {
 describe("iTerm2 image encoding", () => {
 	it("includes the decoded payload size in OSC 1337 metadata", () => {
 		const sequence = encodeITerm2("AAAA", { width: 2, height: "auto" });
-		assert.strictEqual(sequence, "\x1b]1337;File=inline=1;size=3;width=2;height=auto:AAAA\x07");
+		assert.strictEqual(
+			sequence,
+			"\x1b]1337;File=inline=1;size=3;width=2;height=auto:AAAA\x07",
+		);
 	});
 });
 
 describe("Kitty image cursor movement", () => {
 	it("can request no terminal-side cursor movement", () => {
-		const sequence = encodeKitty("AAAA", { columns: 2, rows: 2, moveCursor: false });
+		const sequence = encodeKitty("AAAA", {
+			columns: 2,
+			rows: 2,
+			moveCursor: false,
+		});
 		assert.ok(sequence.startsWith("\x1b_Ga=T,f=100,q=2,C=1,c=2,r=2;"));
 	});
 
 	it("reads explicit placement rows without registered metadata", () => {
-		const sequence = encodeKitty("AAAA", { columns: 2, rows: 3, moveCursor: false });
+		const sequence = encodeKitty("AAAA", {
+			columns: 2,
+			rows: 3,
+			moveCursor: false,
+		});
 		assert.strictEqual(getKittyImagePlacementRows(sequence), 3);
 	});
 
@@ -494,7 +586,11 @@ describe("Kitty image cursor movement", () => {
 		setCapabilities({ images: "kitty", trueColor: true, hyperlinks: true });
 		setCellDimensions({ widthPx: 10, heightPx: 10 });
 		try {
-			const result = renderImage("AAAA", { widthPx: 20, heightPx: 20 }, { maxWidthCells: 2 });
+			const result = renderImage(
+				"AAAA",
+				{ widthPx: 20, heightPx: 20 },
+				{ maxWidthCells: 2 },
+			);
 			assert.ok(result);
 			assert.ok(!result.sequence.includes(",C=1,"));
 			assert.strictEqual(result.rows, 2);
@@ -539,7 +635,9 @@ describe("Kitty image cursor movement", () => {
 				widthPx: 100,
 				heightPx: 100,
 			});
-			assert.ok(cropKittyImageLine(result.sequence, 2, 1).includes("y=66,h=34,r=1"));
+			assert.ok(
+				cropKittyImageLine(result.sequence, 2, 1).includes("y=66,h=34,r=1"),
+			);
 		} finally {
 			resetCapabilitiesCache();
 			setCellDimensions({ widthPx: 9, heightPx: 18 });
@@ -547,7 +645,13 @@ describe("Kitty image cursor movement", () => {
 	});
 
 	it("creates placement-only commands for uploaded and cropped images", () => {
-		registerKittyImageMetadata({ imageId: 42, columns: 3, rows: 3, widthPx: 100, heightPx: 100 });
+		registerKittyImageMetadata({
+			imageId: 42,
+			columns: 3,
+			rows: 3,
+			widthPx: 100,
+			heightPx: 100,
+		});
 		const transmission = encodeKitty("A".repeat(8192), {
 			columns: 3,
 			rows: 3,
@@ -564,8 +668,14 @@ describe("Kitty image cursor movement", () => {
 		);
 		assert.strictEqual(placement.estimatedDecodedBytes, 100 * 100 * 4);
 		assert.strictEqual(placement.rows, 1);
-		assert.strictEqual(placement.sequence, "\x1b_Ga=p,q=2,C=1,c=3,i=42,y=66,h=34,r=1\x1b\\");
-		assert.strictEqual(placement.replacementLine, `left ${placement.sequence} right`);
+		assert.strictEqual(
+			placement.sequence,
+			"\x1b_Ga=p,q=2,C=1,c=3,i=42,y=66,h=34,r=1\x1b\\",
+		);
+		assert.strictEqual(
+			placement.replacementLine,
+			`left ${placement.sequence} right`,
+		);
 		assert.ok(!placement.replacementLine.includes("AAAA"));
 	});
 
@@ -652,14 +762,18 @@ describe("Kitty image cursor movement", () => {
 			assert.strictEqual(lines.length, 1);
 			assert.ok(
 				visibleWidth(lines[0]) <= width,
-				`fallback line wider than ${width}: visible=${visibleWidth(lines[0])} ` +
+				`fallback line wider than ${width}: ` +
+					`visible=${visibleWidth(lines[0])} ` +
 					`raw=${JSON.stringify(lines[0])}`,
 			);
 			assert.ok(
 				lines[0].includes("..."),
 				"expected ellipsis when truncating long fallback path",
 			);
-			assert.ok(lines[0].includes("~"), "expected home-shortened path in fallback");
+			assert.ok(
+				lines[0].includes("~"),
+				"expected home-shortened path in fallback",
+			);
 		} finally {
 			resetCapabilitiesCache();
 		}
@@ -674,12 +788,20 @@ describe("image cell sizing", () => {
 
 	describe("Kitty", () => {
 		beforeEach(() => {
-			setCapabilities({ images: "kitty", trueColor: true, hyperlinks: true });
+			setCapabilities({
+				images: "kitty",
+				trueColor: true,
+				hyperlinks: true,
+			});
 		});
 
 		it("reserves at least one Kitty row for thin images", () => {
 			setCellDimensions({ widthPx: 9, heightPx: 18 });
-			const result = renderImage("AAAA", { widthPx: 1200, heightPx: 12 }, { maxWidthCells: 60 });
+			const result = renderImage(
+				"AAAA",
+				{ widthPx: 1200, heightPx: 12 },
+				{ maxWidthCells: 60 },
+			);
 			assert.ok(result);
 			assert.strictEqual(result.rows, 1);
 			assert.ok(result.sequence.includes(",c=60,r=1;"));
@@ -717,69 +839,93 @@ describe("image cell sizing", () => {
 				const narrowerLines = image.render(32);
 				assert.strictEqual(narrowerLines.length, 2);
 				assert.ok(narrowerLines[0].includes(",c=30,r=2,i=8938;"));
-				assert.strictEqual(getKittyImageMetadata(narrowerLines[0])?.rows, 2);
+				assert.strictEqual(
+					getKittyImageMetadata(narrowerLines[0])?.rows,
+					2,
+				);
 			},
 		);
 
-		it("keeps the ceiling placement when rounding down would increase distortion", () => {
-			setCellDimensions({ widthPx: 15, heightPx: 28 });
-			const result = renderImage("AAAA", { widthPx: 615, heightPx: 86 }, { maxWidthCells: 60 });
-			assert.ok(result);
-			assert.strictEqual(result.rows, 5);
-			assert.ok(result.sequence.includes(",c=60,r=5;"));
-		});
-
-		it("keeps height-limited Kitty columns, reservations, and crop metadata consistent", () => {
-			setCellDimensions({ widthPx: 14, heightPx: 28 });
-			const image = new Image(
-				"AAAA",
-				"image/png",
-				{ fallbackColor: (value) => value },
-				{ maxWidthCells: 30, imageId: 8938 },
-				{ widthPx: 400, heightPx: 900 },
-			);
-			const lines = image.render(32);
-			assert.strictEqual(lines.length, 15);
-			assert.ok(lines[0].includes(",c=13,r=15,i=8938;"));
-			assert.deepStrictEqual(getKittyImageMetadata(lines[0]), {
-				imageId: 8938,
-				columns: 13,
-				rows: 15,
-				widthPx: 400,
-				heightPx: 900,
-			});
-			assert.strictEqual(
-				getKittyImagePlacement(cropKittyImageLine(lines[0], 1, 2))?.sequence,
-				"\x1b_Ga=p,q=2,C=1,c=13,i=8938,y=60,h=120,r=2\x1b\\",
-			);
-			const narrowerLines = image.render(22);
-			assert.strictEqual(narrowerLines.length, 10);
-			assert.ok(narrowerLines[0].includes(",c=9,r=10,i=8938;"));
-		});
-
-		it("chooses thin Kitty widths by proportions while keeping at least one column", () => {
-			setCellDimensions({ widthPx: 1, heightPx: 1 });
-			for (const [widthPx, columns] of [
-				[1, 1],
-				[140, 1],
-				[149, 2],
-			]) {
+		it(
+			"keeps the ceiling placement when rounding down would increase " +
+				"distortion",
+			() => {
+				setCellDimensions({ widthPx: 15, heightPx: 28 });
 				const result = renderImage(
 					"AAAA",
-					{ widthPx, heightPx: 1000 },
-					{ maxWidthCells: 30, maxHeightCells: 10 },
+					{ widthPx: 615, heightPx: 86 },
+					{ maxWidthCells: 60 },
 				);
 				assert.ok(result);
-				assert.strictEqual(result.columns, columns);
-				assert.strictEqual(result.rows, 10);
-				assert.ok(result.sequence.includes(`,c=${columns},r=10;`));
-			}
-		});
+				assert.strictEqual(result.rows, 5);
+				assert.ok(result.sequence.includes(",c=60,r=5;"));
+			},
+		);
+
+		it(
+			"keeps height-limited Kitty columns, reservations, and crop metadata " +
+				"consistent",
+			() => {
+				setCellDimensions({ widthPx: 14, heightPx: 28 });
+				const image = new Image(
+					"AAAA",
+					"image/png",
+					{ fallbackColor: (value) => value },
+					{ maxWidthCells: 30, imageId: 8938 },
+					{ widthPx: 400, heightPx: 900 },
+				);
+				const lines = image.render(32);
+				assert.strictEqual(lines.length, 15);
+				assert.ok(lines[0].includes(",c=13,r=15,i=8938;"));
+				assert.deepStrictEqual(getKittyImageMetadata(lines[0]), {
+					imageId: 8938,
+					columns: 13,
+					rows: 15,
+					widthPx: 400,
+					heightPx: 900,
+				});
+				assert.strictEqual(
+					getKittyImagePlacement(cropKittyImageLine(lines[0], 1, 2))
+						?.sequence,
+					"\x1b_Ga=p,q=2,C=1,c=13,i=8938,y=60,h=120,r=2\x1b\\",
+				);
+				const narrowerLines = image.render(22);
+				assert.strictEqual(narrowerLines.length, 10);
+				assert.ok(narrowerLines[0].includes(",c=9,r=10,i=8938;"));
+			},
+		);
+
+		it(
+			"chooses thin Kitty widths by proportions while keeping at least one " +
+				"column",
+			() => {
+				setCellDimensions({ widthPx: 1, heightPx: 1 });
+				for (const [widthPx, columns] of [
+					[1, 1],
+					[140, 1],
+					[149, 2],
+				]) {
+					const result = renderImage(
+						"AAAA",
+						{ widthPx, heightPx: 1000 },
+						{ maxWidthCells: 30, maxHeightCells: 10 },
+					);
+					assert.ok(result);
+					assert.strictEqual(result.columns, columns);
+					assert.strictEqual(result.rows, 10);
+					assert.ok(result.sequence.includes(`,c=${columns},r=10;`));
+				}
+			},
+		);
 	});
 
 	describe("iTerm2", () => {
 		beforeEach(() => {
-			setCapabilities({ images: "iterm2", trueColor: true, hyperlinks: true });
+			setCapabilities({
+				images: "iterm2",
+				trueColor: true,
+				hyperlinks: true,
+			});
 		});
 
 		it("keeps iTerm2's ceiling width when height-limited", () => {
@@ -798,23 +944,26 @@ describe("image cell sizing", () => {
 			);
 		});
 
-		it("keeps iTerm2's ceiling-based reserved lines and cursor offset", () => {
-			setCellDimensions({ widthPx: 9, heightPx: 18 });
-			const image = new Image(
-				"AAAA",
-				"image/png",
-				{ fallbackColor: (value) => value },
-				{ maxWidthCells: 60 },
-				{ widthPx: 615, heightPx: 86 },
-			);
-			assert.deepStrictEqual(image.render(62), [
-				"",
-				"",
-				"",
-				"",
-				"\x1b[4A\x1b]1337;File=inline=1;size=3;width=60;height=auto:AAAA\x07",
-			]);
-		});
+		it(
+			"keeps iTerm2's ceiling-based " + "reserved lines and cursor offset",
+			() => {
+				setCellDimensions({ widthPx: 9, heightPx: 18 });
+				const image = new Image(
+					"AAAA",
+					"image/png",
+					{ fallbackColor: (value) => value },
+					{ maxWidthCells: 60 },
+					{ widthPx: 615, heightPx: 86 },
+				);
+				assert.deepStrictEqual(image.render(62), [
+					"",
+					"",
+					"",
+					"",
+					"\x1b[4A\x1b]1337;File=inline=1;size=3;width=60;height=auto:AAAA\x07",
+				]);
+			},
+		);
 	});
 });
 
@@ -823,36 +972,65 @@ describe("imageFallback", () => {
 		setCapabilities({ images: null, trueColor: false, hyperlinks: false });
 		try {
 			const abs = join(homedir(), ".gama", "agent", "shot.png");
-			const result = imageFallback("image/png", { widthPx: 1280, heightPx: 720 }, abs);
-			assert.strictEqual(result, "[Image: ~/.gama/agent/shot.png [image/png] 1280x720]");
+			const result = imageFallback(
+				"image/png",
+				{ widthPx: 1280, heightPx: 720 },
+				abs,
+			);
+			assert.strictEqual(
+				result,
+				"[Image: ~/.gama/agent/shot.png [image/png] 1280x720]",
+			);
 		} finally {
 			resetCapabilitiesCache();
 		}
 	});
 
-	it("wraps shortened absolute paths in OSC 8 file links when hyperlinks are enabled", () => {
-		setCapabilities({ images: null, trueColor: false, hyperlinks: true });
-		try {
-			const abs = join(homedir(), ".gama", "agent", "shot.png");
-			const result = imageFallback("image/png", { widthPx: 10, heightPx: 10 }, abs);
-			assert.ok(result.includes("\x1b]8;;file://"), "expected OSC 8 file link");
-			assert.ok(
-				result.includes(abs.replaceAll("\\", "/")) || result.includes(abs),
-				"file URL should target absolute path",
-			);
-			const visible = result.replace(/\x1b\]8;;.*?\x1b\\/g, "");
-			assert.strictEqual(visible, "[Image: ~/.gama/agent/shot.png [image/png] 10x10]");
-		} finally {
-			resetCapabilitiesCache();
-		}
-	});
+	it(
+		"wraps shortened absolute paths in OSC 8 file links when hyperlinks are " +
+			"enabled",
+		() => {
+			setCapabilities({ images: null, trueColor: false, hyperlinks: true });
+			try {
+				const abs = join(homedir(), ".gama", "agent", "shot.png");
+				const result = imageFallback(
+					"image/png",
+					{ widthPx: 10, heightPx: 10 },
+					abs,
+				);
+				assert.ok(
+					result.includes("\x1b]8;;file://"),
+					"expected OSC 8 file link",
+				);
+				assert.ok(
+					result.includes(abs.replaceAll("\\", "/")) ||
+						result.includes(abs),
+					"file URL should target absolute path",
+				);
+				const visible = result.replace(/\x1b\]8;;.*?\x1b\\/g, "");
+				assert.strictEqual(
+					visible,
+					"[Image: ~/.gama/agent/shot.png [image/png] 10x10]",
+				);
+			} finally {
+				resetCapabilitiesCache();
+			}
+		},
+	);
 
 	it("leaves bare basenames unchanged and does not hyperlink them", () => {
 		setCapabilities({ images: null, trueColor: false, hyperlinks: true });
 		try {
-			const result = imageFallback("image/png", { widthPx: 1, heightPx: 1 }, "screenshot.png");
+			const result = imageFallback(
+				"image/png",
+				{ widthPx: 1, heightPx: 1 },
+				"screenshot.png",
+			);
 			assert.strictEqual(result, "[Image: screenshot.png [image/png] 1x1]");
-			assert.ok(!result.includes("\x1b]8;"), "basename must not be hyperlinked");
+			assert.ok(
+				!result.includes("\x1b]8;"),
+				"basename must not be hyperlinked",
+			);
 		} finally {
 			resetCapabilitiesCache();
 		}
@@ -873,9 +1051,10 @@ describe("imageFallback", () => {
 
 describe("Image transcoding", () => {
 	const jpeg = Buffer.from("jpeg").toString("base64");
-	const png = Buffer.from("89504e470d0a1a0a0000000d49484452000000280000000a", "hex").toString(
-		"base64",
-	);
+	const png = Buffer.from(
+		"89504e470d0a1a0a0000000d49484452000000280000000a",
+		"hex",
+	).toString("base64");
 	let calls: string[];
 	const render = (data: string, mimeType: string) =>
 		new Image(
@@ -905,24 +1084,33 @@ describe("Image transcoding", () => {
 	it("sends converted PNG data sized from the PNG", () => {
 		setImageTranscoder(transcode);
 		const lines = render(jpeg, "image/jpeg");
-		assert.ok(lines[0].includes("f=100") && lines[0].includes(`;${png}\x1b\\`));
+		assert.ok(
+			lines[0].includes("f=100") && lines[0].includes(`;${png}\x1b\\`),
+		);
 		assert.strictEqual(lines.length, 5);
 	});
 
-	it("renders a text fallback until a working transcoder is registered", () => {
-		const image = new Image(jpeg, "image/jpeg", { fallbackColor: (value) => value });
-		assert.match(image.render(80)[0], /^\[Image: \[image\/jpeg\]/);
-		setImageTranscoder(() => null);
-		image.invalidate();
-		assert.match(image.render(80)[0], /^\[Image: \[image\/jpeg\]/);
-		setImageTranscoder(transcode);
-		image.invalidate();
-		assert.ok(image.render(80)[0].includes("\x1b_G"));
-	});
+	it(
+		"renders a text fallback until a " + "working transcoder is registered",
+		() => {
+			const image = new Image(jpeg, "image/jpeg", {
+				fallbackColor: (value) => value,
+			});
+			assert.match(image.render(80)[0], /^\[Image: \[image\/jpeg\]/);
+			setImageTranscoder(() => null);
+			image.invalidate();
+			assert.match(image.render(80)[0], /^\[Image: \[image\/jpeg\]/);
+			setImageTranscoder(transcode);
+			image.invalidate();
+			assert.ok(image.render(80)[0].includes("\x1b_G"));
+		},
+	);
 
 	it("converts each image once", () => {
 		setImageTranscoder(transcode);
-		const image = new Image(jpeg, "image/jpeg", { fallbackColor: (value) => value });
+		const image = new Image(jpeg, "image/jpeg", {
+			fallbackColor: (value) => value,
+		});
 		image.render(80);
 		render(jpeg, "image/jpeg");
 		for (let i = 0; i < 40; i++) {
@@ -945,7 +1133,10 @@ describe("Image transcoding", () => {
 describe("hyperlink", () => {
 	it("wraps text in OSC 8 open and close sequences", () => {
 		const result = hyperlink("click me", "https://example.com");
-		assert.strictEqual(result, "\x1b]8;;https://example.com\x1b\\click me\x1b]8;;\x1b\\");
+		assert.strictEqual(
+			result,
+			"\x1b]8;;https://example.com\x1b\\click me\x1b]8;;\x1b\\",
+		);
 	});
 
 	it("preserves ANSI styling inside the hyperlink", () => {
@@ -958,7 +1149,10 @@ describe("hyperlink", () => {
 
 	it("works with empty text", () => {
 		const result = hyperlink("", "https://example.com");
-		assert.strictEqual(result, "\x1b]8;;https://example.com\x1b\\\x1b]8;;\x1b\\");
+		assert.strictEqual(
+			result,
+			"\x1b]8;;https://example.com\x1b\\\x1b]8;;\x1b\\",
+		);
 	});
 
 	it("works with file:// URIs", () => {

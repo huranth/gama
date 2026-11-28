@@ -1,3 +1,5 @@
+// TERMINAL COLORS -------------------------------------------------------------
+
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import {
@@ -9,6 +11,8 @@ import {
 	type TUI,
 } from "../src/index.ts";
 import { parseOscColorResponse } from "../src/terminal-colors.ts";
+
+// test terminal
 
 class TestTerminal implements Terminal {
 	private inputHandler?: (data: string) => void;
@@ -75,6 +79,8 @@ class TestTerminal implements Terminal {
 	}
 }
 
+// input recorder
+
 class InputRecorder implements Component {
 	readonly inputs: string[] = [];
 
@@ -89,12 +95,21 @@ class InputRecorder implements Component {
 	invalidate(): void {}
 }
 
-const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+// CONSTANTS -------------------------------------------------------------------
+
+const wait = (ms: number) =>
+	new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 describe("parseTerminalColorSchemeReport", () => {
 	it("parses color scheme reports", () => {
-		assert.strictEqual(parseTerminalColorSchemeReport("\x1b[?997;1n"), "dark");
-		assert.strictEqual(parseTerminalColorSchemeReport("\x1b[?997;2n"), "light");
+		assert.strictEqual(
+			parseTerminalColorSchemeReport("\x1b[?997;1n"),
+			"dark",
+		);
+		assert.strictEqual(
+			parseTerminalColorSchemeReport("\x1b[?997;2n"),
+			"light",
+		);
 		assert.strictEqual(
 			parseTerminalColorSchemeReport("\x1b[?997;2n\x1b[?997;1n\x1b[?997;1n"),
 			"dark",
@@ -103,18 +118,30 @@ describe("parseTerminalColorSchemeReport", () => {
 			parseTerminalColorSchemeReport("\x1b[?997;1n\x1b[?997;2n\x1b[?997;2n"),
 			"light",
 		);
-		assert.strictEqual(parseTerminalColorSchemeReport("\x1b[?997;3n"), undefined);
-		assert.strictEqual(parseTerminalColorSchemeReport("\x1b[?996n"), undefined);
-		assert.strictEqual(parseTerminalColorSchemeReport("x\x1b[?997;1n"), undefined);
+		assert.strictEqual(
+			parseTerminalColorSchemeReport("\x1b[?997;3n"),
+			undefined,
+		);
+		assert.strictEqual(
+			parseTerminalColorSchemeReport("\x1b[?996n"),
+			undefined,
+		);
+		assert.strictEqual(
+			parseTerminalColorSchemeReport("x\x1b[?997;1n"),
+			undefined,
+		);
 	});
 });
 
 describe("parseOscColorResponse", () => {
 	it("parses OSC 10, 11, and 4 replies", () => {
-		assert.deepStrictEqual(parseOscColorResponse("\x1b]10;rgb:ffff/ffff/ffff\x07"), {
-			target: "foreground",
-			rgb: { r: 255, g: 255, b: 255 },
-		});
+		assert.deepStrictEqual(
+			parseOscColorResponse("\x1b]10;rgb:ffff/ffff/ffff\x07"),
+			{
+				target: "foreground",
+				rgb: { r: 255, g: 255, b: 255 },
+			},
+		);
 		assert.deepStrictEqual(parseOscColorResponse("\x1b]4;13;#ff0080\x1b\\"), {
 			target: 13,
 			rgb: { r: 255, g: 0, b: 128 },
@@ -123,16 +150,28 @@ describe("parseOscColorResponse", () => {
 			target: 1,
 			rgb: undefined,
 		});
-		assert.strictEqual(parseOscColorResponse("\x1b]12;#ffffff\x07"), undefined);
+		assert.strictEqual(
+			parseOscColorResponse("\x1b]12;#ffffff\x07"),
+			undefined,
+		);
 	});
 });
 
-const PALETTE_REPLIES = Array.from({ length: 16 }, (_, index) => `\x1b]4;${index};#000000\x07`);
+const PALETTE_REPLIES = Array.from(
+	{ length: 16 },
+	(_, index) => `\x1b]4;${index};#000000\x07`,
+);
 const DA1 = "\x1b[?62;22c";
 const BLACK = { r: 0, g: 0, b: 0 };
 const WHITE = { r: 255, g: 255, b: 255 };
 
-function setup(): { terminal: TestTerminal; tui: TUI; component: InputRecorder } {
+// setup
+
+function setup(): {
+	terminal: TestTerminal;
+	tui: TUI;
+	component: InputRecorder;
+} {
 	const terminal = new TestTerminal();
 	const tui: TUI = new MainScreen(terminal);
 	const component = new InputRecorder();
@@ -171,87 +210,104 @@ describe("TUI.queryTerminalColors", () => {
 		}
 	});
 
-	it("resolves on DA1 with the replies that arrived, in query order", async () => {
-		const { terminal, tui } = setup();
-		try {
-			const first = tui.queryTerminalColors({ timeoutMs: 1000 });
-			const second = tui.queryTerminalColors({ timeoutMs: 1000 });
-			terminal.sendInput("\x1b]11;#000000\x07");
-			for (const reply of PALETTE_REPLIES.slice(0, 8)) {
-				terminal.sendInput(reply);
+	it(
+		"resolves on DA1 with the replies " + "that arrived, in query order",
+		async () => {
+			const { terminal, tui } = setup();
+			try {
+				const first = tui.queryTerminalColors({ timeoutMs: 1000 });
+				const second = tui.queryTerminalColors({ timeoutMs: 1000 });
+				terminal.sendInput("\x1b]11;#000000\x07");
+				for (const reply of PALETTE_REPLIES.slice(0, 8)) {
+					terminal.sendInput(reply);
+				}
+				terminal.sendInput(DA1);
+				terminal.sendInput(DA1);
+
+				assert.deepStrictEqual(await first, {
+					foreground: undefined,
+					background: BLACK,
+					palette: undefined,
+				});
+				assert.deepStrictEqual(await second, {
+					foreground: undefined,
+					background: undefined,
+					palette: undefined,
+				});
+			} finally {
+				tui.stop();
 			}
-			terminal.sendInput(DA1);
-			terminal.sendInput(DA1);
+		},
+	);
 
-			assert.deepStrictEqual(await first, {
-				foreground: undefined,
-				background: BLACK,
-				palette: undefined,
-			});
-			assert.deepStrictEqual(await second, {
-				foreground: undefined,
-				background: undefined,
-				palette: undefined,
-			});
-		} finally {
-			tui.stop();
-		}
-	});
+	it(
+		"reports late replies after a " + "timeout and consumes them until DA1",
+		async () => {
+			const { terminal, tui, component } = setup();
+			try {
+				const late: TerminalColors[] = [];
+				const query = tui.queryTerminalColors({
+					timeoutMs: 1,
+					onLateReply: (colors) => late.push(colors),
+				});
+				await wait(5);
+				assert.strictEqual((await query).background, undefined);
 
-	it("reports late replies after a timeout and consumes them until DA1", async () => {
-		const { terminal, tui, component } = setup();
-		try {
-			const late: TerminalColors[] = [];
-			const query = tui.queryTerminalColors({
-				timeoutMs: 1,
-				onLateReply: (colors) => late.push(colors),
-			});
-			await wait(5);
-			assert.strictEqual((await query).background, undefined);
+				terminal.sendInput("\x1b]11;#ffffff\x07");
+				terminal.sendInput(DA1);
+				assert.deepStrictEqual(late, [
+					{ foreground: undefined, background: WHITE, palette: undefined },
+				]);
+				assert.deepStrictEqual(component.inputs, []);
 
-			terminal.sendInput("\x1b]11;#ffffff\x07");
-			terminal.sendInput(DA1);
-			assert.deepStrictEqual(late, [
-				{ foreground: undefined, background: WHITE, palette: undefined },
-			]);
-			assert.deepStrictEqual(component.inputs, []);
-
-			terminal.sendInput("\x1b]11;#ffffff\x07");
-			assert.deepStrictEqual(component.inputs, ["\x1b]11;#ffffff\x07"]);
-		} finally {
-			tui.stop();
-		}
-	});
-
-	it("settles a timed-out query's late handler when another query starts", async () => {
-		const { terminal, tui, component } = setup();
-		try {
-			const late: TerminalColors[] = [];
-			const first = tui.queryTerminalColors({
-				timeoutMs: 1,
-				onLateReply: (colors) => late.push(colors),
-			});
-			await wait(5);
-			await first;
-
-			const second = tui.queryTerminalColors({ timeoutMs: 1000 });
-			assert.deepStrictEqual(late, [
-				{ foreground: undefined, background: undefined, palette: undefined },
-			]);
-
-			for (const reply of ["\x1b]10;#ffffff\x07", "\x1b]11;#000000\x07", ...PALETTE_REPLIES]) {
-				terminal.sendInput(reply);
+				terminal.sendInput("\x1b]11;#ffffff\x07");
+				assert.deepStrictEqual(component.inputs, ["\x1b]11;#ffffff\x07"]);
+			} finally {
+				tui.stop();
 			}
+		},
+	);
 
-			assert.deepStrictEqual(await second, {
-				foreground: WHITE,
-				background: BLACK,
-				palette: Array.from({ length: 16 }, () => BLACK),
-			});
-			assert.strictEqual(late.length, 1);
-			assert.deepStrictEqual(component.inputs, []);
-		} finally {
-			tui.stop();
-		}
-	});
+	it(
+		"settles a timed-out query's late " + "handler when another query starts",
+		async () => {
+			const { terminal, tui, component } = setup();
+			try {
+				const late: TerminalColors[] = [];
+				const first = tui.queryTerminalColors({
+					timeoutMs: 1,
+					onLateReply: (colors) => late.push(colors),
+				});
+				await wait(5);
+				await first;
+
+				const second = tui.queryTerminalColors({ timeoutMs: 1000 });
+				assert.deepStrictEqual(late, [
+					{
+						foreground: undefined,
+						background: undefined,
+						palette: undefined,
+					},
+				]);
+
+				for (const reply of [
+					"\x1b]10;#ffffff\x07",
+					"\x1b]11;#000000\x07",
+					...PALETTE_REPLIES,
+				]) {
+					terminal.sendInput(reply);
+				}
+
+				assert.deepStrictEqual(await second, {
+					foreground: WHITE,
+					background: BLACK,
+					palette: Array.from({ length: 16 }, () => BLACK),
+				});
+				assert.strictEqual(late.length, 1);
+				assert.deepStrictEqual(component.inputs, []);
+			} finally {
+				tui.stop();
+			}
+		},
+	);
 });

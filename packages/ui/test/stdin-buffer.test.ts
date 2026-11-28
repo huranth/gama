@@ -1,3 +1,5 @@
+// STDIN BUFFER ----------------------------------------------------------------
+
 import assert from "node:assert";
 import { beforeEach, describe, it } from "node:test";
 import { matchesKey } from "../src/keys.ts";
@@ -37,7 +39,16 @@ describe("StdinBuffer", () => {
 
 		it("handle unicode characters", () => {
 			processInput("hello 世界");
-			assert.deepStrictEqual(emittedSequences, ["h", "e", "l", "l", "o", " ", "世", "界"]);
+			assert.deepStrictEqual(emittedSequences, [
+				"h",
+				"e",
+				"l",
+				"l",
+				"o",
+				" ",
+				"世",
+				"界",
+			]);
 		});
 
 		it("keeps surrogate pairs together", () => {
@@ -129,29 +140,38 @@ describe("StdinBuffer", () => {
 			assert.deepStrictEqual(emittedSequences, ["\x1b[<35"]);
 		});
 
-		it("flush a lone ESC as Escape when CR arrives after the timeout", async () => {
-			processInput("\x1b");
-			await wait(20);
-			processInput("\r");
+		it(
+			"flush a lone ESC as Escape when " + "CR arrives after the timeout",
+			async () => {
+				processInput("\x1b");
+				await wait(20);
+				processInput("\r");
 
-			assert.deepStrictEqual(emittedSequences, ["\x1b", "\r"]);
-			assert.equal(matchesKey(emittedSequences[0] ?? "", "escape"), true);
-		});
+				assert.deepStrictEqual(emittedSequences, ["\x1b", "\r"]);
+				assert.equal(matchesKey(emittedSequences[0] ?? "", "escape"), true);
+			},
+		);
 
-		it("merge ESC + CR split across chunks within a larger timeout", async () => {
-			buffer = new StdinBuffer({ escapeTimeout: 100 });
-			emittedSequences = [];
-			buffer.on("data", (sequence) => {
-				emittedSequences.push(sequence);
-			});
+		it(
+			"merge ESC + CR split across " + "chunks within a larger timeout",
+			async () => {
+				buffer = new StdinBuffer({ escapeTimeout: 100 });
+				emittedSequences = [];
+				buffer.on("data", (sequence) => {
+					emittedSequences.push(sequence);
+				});
 
-			processInput("\x1b");
-			await wait(20);
-			processInput("\r");
+				processInput("\x1b");
+				await wait(20);
+				processInput("\r");
 
-			assert.deepStrictEqual(emittedSequences, ["\x1b\r"]);
-			assert.equal(matchesKey(emittedSequences[0] ?? "", "alt+enter"), true);
-		});
+				assert.deepStrictEqual(emittedSequences, ["\x1b\r"]);
+				assert.equal(
+					matchesKey(emittedSequences[0] ?? "", "alt+enter"),
+					true,
+				);
+			},
+		);
 
 		it("does not apply the sequence timeout to a lone ESC", async () => {
 			buffer = new StdinBuffer({ timeout: 100 });
@@ -168,18 +188,24 @@ describe("StdinBuffer", () => {
 			assert.equal(matchesKey(emittedSequences[0] ?? "", "escape"), true);
 		});
 
-		it("keeps fragmented mouse sequences buffered across delayed chunks by default", async () => {
-			const delayedBuffer = new StdinBuffer();
-			const delayedSequences: string[] = [];
-			delayedBuffer.on("data", (sequence) => delayedSequences.push(sequence));
+		it(
+			"keeps fragmented mouse sequences buffered across delayed chunks by " +
+				"default",
+			async () => {
+				const delayedBuffer = new StdinBuffer();
+				const delayedSequences: string[] = [];
+				delayedBuffer.on("data", (sequence) =>
+					delayedSequences.push(sequence),
+				);
 
-			delayedBuffer.process("\x1b[");
-			await wait(20);
-			assert.deepStrictEqual(delayedSequences, []);
-			delayedBuffer.process("<65;48;39M");
-			assert.deepStrictEqual(delayedSequences, ["\x1b[<65;48;39M"]);
-			delayedBuffer.destroy();
-		});
+				delayedBuffer.process("\x1b[");
+				await wait(20);
+				assert.deepStrictEqual(delayedSequences, []);
+				delayedBuffer.process("<65;48;39M");
+				assert.deepStrictEqual(delayedSequences, ["\x1b[<65;48;39M"]);
+				delayedBuffer.destroy();
+			},
+		);
 	});
 
 	describe("Mixed Content", () => {
@@ -195,7 +221,11 @@ describe("StdinBuffer", () => {
 
 		it("handle multiple complete sequences", () => {
 			processInput("\x1b[A\x1b[B\x1b[C");
-			assert.deepStrictEqual(emittedSequences, ["\x1b[A", "\x1b[B", "\x1b[C"]);
+			assert.deepStrictEqual(emittedSequences, [
+				"\x1b[A",
+				"\x1b[B",
+				"\x1b[C",
+			]);
 		});
 
 		it("handle partial sequence with preceding characters", () => {
@@ -204,7 +234,12 @@ describe("StdinBuffer", () => {
 			assert.strictEqual(buffer.getBuffer(), "\x1b[<35");
 
 			processInput(";20;5m");
-			assert.deepStrictEqual(emittedSequences, ["a", "b", "c", "\x1b[<35;20;5m"]);
+			assert.deepStrictEqual(emittedSequences, [
+				"a",
+				"b",
+				"c",
+				"\x1b[<35;20;5m",
+			]);
 		});
 	});
 
@@ -249,7 +284,10 @@ describe("StdinBuffer", () => {
 				"(WezTerm Escape key regression)",
 			() => {
 				processInput("\x1b\x1b[27;129:3u");
-				assert.deepStrictEqual(emittedSequences, ["\x1b", "\x1b[27;129:3u"]);
+				assert.deepStrictEqual(emittedSequences, [
+					"\x1b",
+					"\x1b[27;129:3u",
+				]);
 			},
 		);
 
@@ -258,31 +296,47 @@ describe("StdinBuffer", () => {
 			assert.deepStrictEqual(emittedSequences, ["\x1b", "\x1b[27;1:3u"]);
 		});
 
-		it("still emit ESC+ESC as a single sequence when not followed by a new escape", () => {
-			processInput("\x1b\x1b");
-			assert.deepStrictEqual(emittedSequences, ["\x1b\x1b"]);
-		});
+		it(
+			"still emit ESC+ESC as a single sequence when not followed by a new " +
+				"escape",
+			() => {
+				processInput("\x1b\x1b");
+				assert.deepStrictEqual(emittedSequences, ["\x1b\x1b"]);
+			},
+		);
 
 		it("handle plain characters mixed with Kitty sequences", () => {
 			processInput("a\x1b[97;1:3u");
 			assert.deepStrictEqual(emittedSequences, ["a", "\x1b[97;1:3u"]);
 		});
 
-		it("drop raw duplicate character after matching Kitty printable sequence", () => {
-			processInput("\x1b[224uà");
-			assert.deepStrictEqual(emittedSequences, ["\x1b[224u"]);
-		});
+		it(
+			"drop raw duplicate character after matching Kitty printable " +
+				"sequence",
+			() => {
+				processInput("\x1b[224uà");
+				assert.deepStrictEqual(emittedSequences, ["\x1b[224u"]);
+			},
+		);
 
-		it("drop raw duplicate character after matching Kitty printable sequence across chunks", () => {
-			processInput("\x1b[64u");
-			processInput("@");
-			assert.deepStrictEqual(emittedSequences, ["\x1b[64u"]);
-		});
+		it(
+			"drop raw duplicate character after matching Kitty printable " +
+				"sequence across chunks",
+			() => {
+				processInput("\x1b[64u");
+				processInput("@");
+				assert.deepStrictEqual(emittedSequences, ["\x1b[64u"]);
+			},
+		);
 
-		it("keep non-matching plain character after Kitty printable sequence", () => {
-			processInput("\x1b[97ub");
-			assert.deepStrictEqual(emittedSequences, ["\x1b[97u", "b"]);
-		});
+		it(
+			"keep non-matching plain character " +
+				"after Kitty printable sequence",
+			() => {
+				processInput("\x1b[97ub");
+				assert.deepStrictEqual(emittedSequences, ["\x1b[97u", "b"]);
+			},
+		);
 
 		it("keep raw character after modified Kitty printable sequence", () => {
 			processInput("\x1b[64;3u@");
@@ -364,16 +418,22 @@ describe("StdinBuffer", () => {
 			assert.deepStrictEqual(emittedSequences, ["\x1b"]);
 		});
 
-		it("flushes a lone escape promptly with the longer default sequence timeout", async () => {
-			const defaultBuffer = new StdinBuffer();
-			const defaultSequences: string[] = [];
-			defaultBuffer.on("data", (sequence) => defaultSequences.push(sequence));
+		it(
+			"flushes a lone escape promptly with the longer default sequence " +
+				"timeout",
+			async () => {
+				const defaultBuffer = new StdinBuffer();
+				const defaultSequences: string[] = [];
+				defaultBuffer.on("data", (sequence) =>
+					defaultSequences.push(sequence),
+				);
 
-			defaultBuffer.process("\x1b");
-			await wait(20);
-			assert.deepStrictEqual(defaultSequences, ["\x1b"]);
-			defaultBuffer.destroy();
-		});
+				defaultBuffer.process("\x1b");
+				await wait(20);
+				assert.deepStrictEqual(defaultSequences, ["\x1b"]);
+				defaultBuffer.destroy();
+			},
+		);
 
 		it("handle lone escape character with explicit flush", () => {
 			processInput("\x1b");
@@ -501,14 +561,18 @@ describe("StdinBuffer", () => {
 			assert.deepStrictEqual(emittedSequences, []);
 		});
 
-		it("keeps the end marker out of a capped paste and queues its suffix", () => {
-			const pasted = "a".repeat(1_000_001);
+		it(
+			"keeps the end marker out of a " +
+				"capped paste and queues its suffix",
+			() => {
+				const pasted = "a".repeat(1_000_001);
 
-			processInput(`\x1b[200~${pasted}\x1b[201~x`);
+				processInput(`\x1b[200~${pasted}\x1b[201~x`);
 
-			assert.deepStrictEqual(emittedPaste, [pasted]);
-			assert.deepStrictEqual(emittedSequences, ["x"]);
-		});
+				assert.deepStrictEqual(emittedPaste, [pasted]);
+				assert.deepStrictEqual(emittedSequences, ["x"]);
+			},
+		);
 
 		function feedChunks(chunk: string, count: number): void {
 			for (let index = 0; index < count; index++) processInput(chunk);
@@ -525,16 +589,20 @@ describe("StdinBuffer", () => {
 			assert.deepStrictEqual(emittedSequences, ["x"]);
 		});
 
-		it("drops a capped paste tail whose end marker is split across chunks", () => {
-			processInput(`\x1b[200~${"a".repeat(1_000_001)}`);
+		it(
+			"drops a capped paste tail whose " +
+				"end marker is split across chunks",
+			() => {
+				processInput(`\x1b[200~${"a".repeat(1_000_001)}`);
 
-			processInput("\x1b[20");
-			assert.deepStrictEqual(emittedSequences, []);
+				processInput("\x1b[20");
+				assert.deepStrictEqual(emittedSequences, []);
 
-			processInput("1~");
-			processInput("y");
-			assert.deepStrictEqual(emittedSequences, ["y"]);
-		});
+				processInput("1~");
+				processInput("y");
+				assert.deepStrictEqual(emittedSequences, ["y"]);
+			},
+		);
 
 		it("resumes normal input after a dropped paste tail", () => {
 			processInput(`\x1b[200~${"a".repeat(1_000_001)}`);

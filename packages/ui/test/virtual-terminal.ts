@@ -1,8 +1,27 @@
+// VIRTUAL TERMINAL ------------------------------------------------------------
+
+import assert from "node:assert";
 import type { Terminal as XtermTerminalType } from "@xterm/headless";
 import xterm from "@xterm/headless";
+import type { TUI } from "../src/screen.ts";
 import type { Terminal } from "../src/terminal.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const XtermTerminal = xterm.Terminal;
+
+// render flush
+
+export async function renderAndFlush(
+	tui: TUI,
+	terminal: VirtualTerminal,
+): Promise<void> {
+	await terminal.waitForRender();
+	tui.renderNow(true);
+	await terminal.flush();
+}
+
+// virtual terminal
 
 export class VirtualTerminal implements Terminal {
 	private xterm: XtermTerminalType;
@@ -170,4 +189,26 @@ export class VirtualTerminal implements Terminal {
 		await new Promise<void>((resolve) => setTimeout(resolve, 20));
 		await this.flush();
 	}
+}
+
+// CELLS -----------------------------------------------------------------------
+
+// italic
+
+export function getCellItalic(
+	terminal: VirtualTerminal,
+	row: number,
+	col: number,
+): number {
+	const xterm = (terminal as unknown as { xterm: XtermTerminalType }).xterm;
+	const buffer = xterm.buffer.active;
+	const line = buffer.getLine(buffer.viewportY + row);
+
+	assert.ok(line, `Missing buffer line at row ${row}`);
+
+	const cell = line.getCell(col);
+
+	assert.ok(cell, `Missing cell at row ${row} col ${col}`);
+
+	return cell.isItalic();
 }

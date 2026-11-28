@@ -1,3 +1,5 @@
+// TERMINAL --------------------------------------------------------------------
+
 import assert from "node:assert";
 import { describe, it, mock } from "node:test";
 import { setKittyProtocolActive } from "../src/keys.ts";
@@ -11,7 +13,10 @@ describe("resolveEscapeTimeoutMs", () => {
 	it("uses GAMA_TUI_ESC_TIMEOUT when configured", () => {
 		assert.equal(resolveEscapeTimeoutMs({ GAMA_TUI_ESC_TIMEOUT: "80" }), 80);
 		assert.equal(
-			resolveEscapeTimeoutMs({ GAMA_TUI_ESC_TIMEOUT: "80", SSH_TTY: "/dev/pts/1" }),
+			resolveEscapeTimeoutMs({
+				GAMA_TUI_ESC_TIMEOUT: "80",
+				SSH_TTY: "/dev/pts/1",
+			}),
 			80,
 		);
 	});
@@ -24,7 +29,10 @@ describe("resolveEscapeTimeoutMs", () => {
 	});
 
 	it("defaults to 100ms over SSH", () => {
-		assert.equal(resolveEscapeTimeoutMs({ SSH_CONNECTION: "10.0.0.1 22" }), 100);
+		assert.equal(
+			resolveEscapeTimeoutMs({ SSH_CONNECTION: "10.0.0.1 22" }),
+			100,
+		);
 		assert.equal(resolveEscapeTimeoutMs({ SSH_TTY: "/dev/pts/1" }), 100);
 	});
 
@@ -35,10 +43,14 @@ describe("resolveEscapeTimeoutMs", () => {
 
 describe("normalizeNativeShiftEnterInput", () => {
 	it(
-		"rewrites Return to CSI-u Shift+Enter when native Shift detection is enabled " +
+		"rewrites Return to CSI-u Shift+Enter when native Shift detection is " +
+			"enabled " +
 			"and Shift is pressed",
 		() => {
-			assert.equal(normalizeNativeShiftEnterInput("\r", true, true), "\x1b[13;2u");
+			assert.equal(
+				normalizeNativeShiftEnterInput("\r", true, true),
+				"\x1b[13;2u",
+			);
 		},
 	);
 
@@ -51,7 +63,10 @@ describe("normalizeNativeShiftEnterInput", () => {
 	});
 
 	it("leaves non-Return input unchanged", () => {
-		assert.equal(normalizeNativeShiftEnterInput("\x1b[13;2u", true, true), "\x1b[13;2u");
+		assert.equal(
+			normalizeNativeShiftEnterInput("\x1b[13;2u", true, true),
+			"\x1b[13;2u",
+		);
 		assert.equal(normalizeNativeShiftEnterInput("a", true, true), "a");
 	});
 });
@@ -78,7 +93,10 @@ describe("ProcessTerminal Kitty keyboard protocol negotiation", () => {
 			writes.push(String(chunk));
 			return true;
 		}) as typeof process.stdout.write;
-		process.stdin.on = ((event: string | symbol, listener: (...args: unknown[]) => void) => {
+		process.stdin.on = ((
+			event: string | symbol,
+			listener: (...args: unknown[]) => void,
+		) => {
 			if (event === "data") dataHandler = listener as (data: string) => void;
 			return process.stdin;
 		}) as typeof process.stdin.on;
@@ -140,7 +158,10 @@ describe("ProcessTerminal Kitty keyboard protocol negotiation", () => {
 			assert.equal(harness.writes.includes("\x1b[>4;0m"), false);
 
 			harness.cleanup();
-			assert.equal(harness.writes.filter((write) => write === "\x1b[<u").length, 1);
+			assert.equal(
+				harness.writes.filter((write) => write === "\x1b[<u").length,
+				1,
+			);
 			assert.equal(harness.writes.includes("\x1b[>4;0m"), false);
 		} finally {
 			harness.cleanup();
@@ -154,27 +175,40 @@ describe("ProcessTerminal Kitty keyboard protocol negotiation", () => {
 
 			assert.equal(harness.getInput(), undefined);
 			assert.equal(harness.terminal.kittyProtocolActive, false);
-			assert.equal(harness.writes.filter((write) => write === "\x1b[>4;2m").length, 1);
+			assert.equal(
+				harness.writes.filter((write) => write === "\x1b[>4;2m").length,
+				1,
+			);
 
 			harness.cleanup();
-			assert.equal(harness.writes.filter((write) => write === "\x1b[>4;0m").length, 1);
+			assert.equal(
+				harness.writes.filter((write) => write === "\x1b[>4;0m").length,
+				1,
+			);
 		} finally {
 			harness.cleanup();
 		}
 	});
 
-	it("falls back to modifyOtherKeys for device attributes without Kitty flags", () => {
-		const harness = setupNegotiation();
-		try {
-			harness.send("\x1b[?62;4;52c");
+	it(
+		"falls back to modifyOtherKeys for device attributes without Kitty " +
+			"flags",
+		() => {
+			const harness = setupNegotiation();
+			try {
+				harness.send("\x1b[?62;4;52c");
 
-			assert.equal(harness.getInput(), undefined);
-			assert.equal(harness.terminal.kittyProtocolActive, false);
-			assert.equal(harness.writes.filter((write) => write === "\x1b[>4;2m").length, 1);
-		} finally {
-			harness.cleanup();
-		}
-	});
+				assert.equal(harness.getInput(), undefined);
+				assert.equal(harness.terminal.kittyProtocolActive, false);
+				assert.equal(
+					harness.writes.filter((write) => write === "\x1b[>4;2m").length,
+					1,
+				);
+			} finally {
+				harness.cleanup();
+			}
+		},
+	);
 
 	it("forwards device attributes replies that answer other queries", () => {
 		const harness = setupNegotiation();
@@ -221,23 +255,26 @@ describe("ProcessTerminal Kitty keyboard protocol negotiation", () => {
 		}
 	});
 
-	it("replays buffered CSI-prefix input when it is not a Kitty response", () => {
-		mock.timers.enable({ apis: ["setTimeout"] });
-		const harness = setupNegotiation();
-		try {
-			harness.send("\x1b[");
-			mock.timers.tick(50);
+	it(
+		"replays buffered CSI-prefix input " + "when it is not a Kitty response",
+		() => {
+			mock.timers.enable({ apis: ["setTimeout"] });
+			const harness = setupNegotiation();
+			try {
+				harness.send("\x1b[");
+				mock.timers.tick(50);
 
-			assert.equal(harness.getInput(), undefined);
+				assert.equal(harness.getInput(), undefined);
 
-			mock.timers.tick(150);
+				mock.timers.tick(150);
 
-			assert.equal(harness.getInput(), "\x1b[");
-		} finally {
-			harness.cleanup();
-			mock.timers.reset();
-		}
-	});
+				assert.equal(harness.getInput(), "\x1b[");
+			} finally {
+				harness.cleanup();
+				mock.timers.reset();
+			}
+		},
+	);
 });
 
 describe("ProcessTerminal progress", () => {
@@ -262,11 +299,23 @@ describe("ProcessTerminal progress", () => {
 
 describe("ProcessTerminal dimensions", () => {
 	function overrideDimensions(columns: number, rows: number): () => void {
-		const previousColumns = Object.getOwnPropertyDescriptor(process.stdout, "columns");
-		const previousRows = Object.getOwnPropertyDescriptor(process.stdout, "rows");
+		const previousColumns = Object.getOwnPropertyDescriptor(
+			process.stdout,
+			"columns",
+		);
+		const previousRows = Object.getOwnPropertyDescriptor(
+			process.stdout,
+			"rows",
+		);
 
-		Object.defineProperty(process.stdout, "columns", { value: columns, configurable: true });
-		Object.defineProperty(process.stdout, "rows", { value: rows, configurable: true });
+		Object.defineProperty(process.stdout, "columns", {
+			value: columns,
+			configurable: true,
+		});
+		Object.defineProperty(process.stdout, "rows", {
+			value: rows,
+			configurable: true,
+		});
 
 		return () => {
 			if (previousColumns) {
@@ -282,43 +331,59 @@ describe("ProcessTerminal dimensions", () => {
 		};
 	}
 
-	it("ignores non-positive or non-finite reported and environment dimensions", () => {
-		const previousColumns = process.env.COLUMNS;
-		const previousLines = process.env.LINES;
-		const restoreDimensions = overrideDimensions(-5, Number.NaN);
+	it(
+		"ignores non-positive or non-finite " +
+			"reported and environment dimensions",
+		() => {
+			const previousColumns = process.env.COLUMNS;
+			const previousLines = process.env.LINES;
+			const restoreDimensions = overrideDimensions(-5, Number.NaN);
 
-		try {
-			process.env.COLUMNS = "0";
-			process.env.LINES = "not-a-number";
+			try {
+				process.env.COLUMNS = "0";
+				process.env.LINES = "not-a-number";
 
-			const terminal = new ProcessTerminal();
+				const terminal = new ProcessTerminal();
 
-			assert.equal(terminal.columns, 80);
-			assert.equal(terminal.rows, 24);
-		} finally {
-			restoreDimensions();
-			if (previousColumns === undefined) {
-				delete process.env.COLUMNS;
-			} else {
-				process.env.COLUMNS = previousColumns;
+				assert.equal(terminal.columns, 80);
+				assert.equal(terminal.rows, 24);
+			} finally {
+				restoreDimensions();
+				if (previousColumns === undefined) {
+					delete process.env.COLUMNS;
+				} else {
+					process.env.COLUMNS = previousColumns;
+				}
+				if (previousLines === undefined) {
+					delete process.env.LINES;
+				} else {
+					process.env.LINES = previousLines;
+				}
 			}
-			if (previousLines === undefined) {
-				delete process.env.LINES;
-			} else {
-				process.env.LINES = previousLines;
-			}
-		}
-	});
+		},
+	);
 
 	it("falls back to COLUMNS and LINES before default dimensions", () => {
-		const previousColumnsDescriptor = Object.getOwnPropertyDescriptor(process.stdout, "columns");
-		const previousRowsDescriptor = Object.getOwnPropertyDescriptor(process.stdout, "rows");
+		const previousColumnsDescriptor = Object.getOwnPropertyDescriptor(
+			process.stdout,
+			"columns",
+		);
+		const previousRowsDescriptor = Object.getOwnPropertyDescriptor(
+			process.stdout,
+			"rows",
+		);
 		const previousColumns = process.env.COLUMNS;
 		const previousLines = process.env.LINES;
 
 		try {
-			Object.defineProperty(process.stdout, "columns", { value: undefined, configurable: true });
-			Object.defineProperty(process.stdout, "rows", { value: undefined, configurable: true });
+			Object.defineProperty(process.stdout, "columns", {
+				value: undefined,
+				configurable: true,
+			});
+			Object.defineProperty(process.stdout, "rows", {
+				value: undefined,
+				configurable: true,
+			});
 			process.env.COLUMNS = "123";
 			process.env.LINES = "45";
 
@@ -328,12 +393,20 @@ describe("ProcessTerminal dimensions", () => {
 			assert.equal(terminal.rows, 45);
 		} finally {
 			if (previousColumnsDescriptor) {
-				Object.defineProperty(process.stdout, "columns", previousColumnsDescriptor);
+				Object.defineProperty(
+					process.stdout,
+					"columns",
+					previousColumnsDescriptor,
+				);
 			} else {
 				Reflect.deleteProperty(process.stdout, "columns");
 			}
 			if (previousRowsDescriptor) {
-				Object.defineProperty(process.stdout, "rows", previousRowsDescriptor);
+				Object.defineProperty(
+					process.stdout,
+					"rows",
+					previousRowsDescriptor,
+				);
 			} else {
 				Reflect.deleteProperty(process.stdout, "rows");
 			}
