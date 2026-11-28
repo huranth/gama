@@ -1,4 +1,8 @@
+// BEDROCK REDACTED ------------------------------------------------------------
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const bedrockMock = vi.hoisted(() => {
 	const redactedBase64 = "cnNuXzVaVnJpZjRKMGJYSXFtV2RsZWRqN1FJRmVOaWtSUWJF";
@@ -80,13 +84,17 @@ const emptyUsage = {
 	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 };
 
+// reasoning events
+
 function redactedReasoningEvents(): unknown[] {
 	return [
 		{ messageStart: { role: "assistant" } },
 		{
 			contentBlockDelta: {
 				contentBlockIndex: 0,
-				delta: { reasoningContent: { redactedContent: bedrockMock.redactedBytes } },
+				delta: {
+					reasoningContent: { redactedContent: bedrockMock.redactedBytes },
+				},
 			},
 		},
 		{ contentBlockStop: { contentBlockIndex: 0 } },
@@ -100,11 +108,17 @@ const helloContext = normalizeContext({
 	messages: [{ role: "user", content: "hello", timestamp: Date.now() }],
 });
 
+// TYPES -----------------------------------------------------------------------
+
 interface BedrockRequestPayload {
 	messages: Array<{ role: string; content: Array<Record<string, unknown>> }>;
 }
 
-async function capturePayload(context: Context): Promise<BedrockRequestPayload> {
+// capture payload
+
+async function capturePayload(
+	context: Context,
+): Promise<BedrockRequestPayload> {
 	let capturedPayload: BedrockRequestPayload | undefined;
 	const s = streamBedrock(gptModel, normalizeContext(context), {
 		cacheRetention: "none",
@@ -118,7 +132,9 @@ async function capturePayload(context: Context): Promise<BedrockRequestPayload> 
 		if (event.type === "error") break;
 	}
 	if (!capturedPayload) {
-		throw new Error("Expected Bedrock payload to be captured before request abort");
+		throw new Error(
+			"Expected Bedrock payload to be captured before request abort",
+		);
 	}
 	return capturedPayload;
 }
@@ -128,47 +144,67 @@ describe("Bedrock redacted reasoning", () => {
 		bedrockMock.streamEvents = undefined;
 	});
 
-	it("does not fail the stream when reasoning arrives as redactedContent", async () => {
-		bedrockMock.streamEvents = redactedReasoningEvents();
+	it(
+		"does not fail the stream when " + "reasoning arrives as redactedContent",
+		async () => {
+			bedrockMock.streamEvents = redactedReasoningEvents();
 
-		const response = await streamBedrock(gptModel, helloContext).result();
+			const response = await streamBedrock(gptModel, helloContext).result();
 
-		expect(response.stopReason, response.errorMessage).not.toBe("error");
-		expect(response.content.map((c) => c.type)).toEqual(["thinking", "text"]);
-		expect(response.content[1]).toEqual({ type: "text", text: "done" });
-	});
+			expect(response.stopReason, response.errorMessage).not.toBe("error");
+			expect(response.content.map((c) => c.type)).toEqual([
+				"thinking",
+				"text",
+			]);
+			expect(response.content[1]).toEqual({ type: "text", text: "done" });
+		},
+	);
 
-	it("preserves the encrypted reasoning payload on the assistant message", async () => {
-		bedrockMock.streamEvents = redactedReasoningEvents();
+	it(
+		"preserves the encrypted reasoning " + "payload on the assistant message",
+		async () => {
+			bedrockMock.streamEvents = redactedReasoningEvents();
 
-		const response = await streamBedrock(gptModel, helloContext).result();
+			const response = await streamBedrock(gptModel, helloContext).result();
 
-		const thinking = response.content.find((c): c is ThinkingContent => c.type === "thinking");
-		expect(thinking).toBeDefined();
-		expect(thinking?.redacted).toBe(true);
-		expect(thinking?.thinkingSignature).toBe(bedrockMock.redactedBase64);
-		expect("redactedChunks" in thinking!).toBe(false);
-	});
+			const thinking = response.content.find(
+				(c): c is ThinkingContent => c.type === "thinking",
+			);
+			expect(thinking).toBeDefined();
+			expect(thinking?.redacted).toBe(true);
+			expect(thinking?.thinkingSignature).toBe(bedrockMock.redactedBase64);
+			expect("redactedChunks" in thinking!).toBe(false);
+		},
+	);
 
-	it("encodes the payload when the stream never sends contentBlockStop", async () => {
-		bedrockMock.streamEvents = [
-			{ messageStart: { role: "assistant" } },
-			{
-				contentBlockDelta: {
-					contentBlockIndex: 0,
-					delta: { reasoningContent: { redactedContent: bedrockMock.redactedBytes } },
+	it(
+		"encodes the payload when the stream " + "never sends contentBlockStop",
+		async () => {
+			bedrockMock.streamEvents = [
+				{ messageStart: { role: "assistant" } },
+				{
+					contentBlockDelta: {
+						contentBlockIndex: 0,
+						delta: {
+							reasoningContent: {
+								redactedContent: bedrockMock.redactedBytes,
+							},
+						},
+					},
 				},
-			},
-			{ messageStop: { stopReason: "end_turn" } },
-		];
+				{ messageStop: { stopReason: "end_turn" } },
+			];
 
-		const response = await streamBedrock(gptModel, helloContext).result();
+			const response = await streamBedrock(gptModel, helloContext).result();
 
-		const thinking = response.content.find((c): c is ThinkingContent => c.type === "thinking");
-		expect(thinking?.thinkingSignature).toBe(bedrockMock.redactedBase64);
-		expect("redactedChunks" in thinking!).toBe(false);
-		expect("index" in thinking!).toBe(false);
-	});
+			const thinking = response.content.find(
+				(c): c is ThinkingContent => c.type === "thinking",
+			);
+			expect(thinking?.thinkingSignature).toBe(bedrockMock.redactedBase64);
+			expect("redactedChunks" in thinking!).toBe(false);
+			expect("index" in thinking!).toBe(false);
+		},
+	);
 
 	it("joins encrypted reasoning split across deltas", async () => {
 		const [head, tail] = [
@@ -195,83 +231,110 @@ describe("Bedrock redacted reasoning", () => {
 
 		const response = await streamBedrock(gptModel, helloContext).result();
 
-		const thinking = response.content.find((c): c is ThinkingContent => c.type === "thinking");
+		const thinking = response.content.find(
+			(c): c is ThinkingContent => c.type === "thinking",
+		);
 		expect(thinking?.thinkingSignature).toBe(bedrockMock.redactedBase64);
 		expect(thinking?.thinking).toBe("[Reasoning redacted]");
 	});
 
-	it("replays redacted reasoning as reasoningContent.redactedContent", async () => {
-		const messages: Message[] = [
-			{ role: "user", content: "hello", timestamp: Date.now() },
-			{
-				role: "assistant",
-				content: [
-					{
-						type: "thinking",
-						thinking: "",
-						thinkingSignature: bedrockMock.redactedBase64,
-						redacted: true,
+	it(
+		"replays redacted reasoning as " + "reasoningContent.redactedContent",
+		async () => {
+			const messages: Message[] = [
+				{ role: "user", content: "hello", timestamp: Date.now() },
+				{
+					role: "assistant",
+					content: [
+						{
+							type: "thinking",
+							thinking: "",
+							thinkingSignature: bedrockMock.redactedBase64,
+							redacted: true,
+						},
+						{ type: "text", text: "done" },
+					],
+					api: "bedrock-converse-stream",
+					provider: "amazon-bedrock",
+					model: gptModel.id,
+					usage: emptyUsage,
+					stopReason: "stop",
+					timestamp: Date.now(),
+				},
+				{ role: "user", content: "continue", timestamp: Date.now() },
+			];
+
+			const payload = await capturePayload({ messages });
+
+			const assistant = payload.messages.find(
+				(m: any) => m.role === "assistant",
+			);
+			expect(assistant).toBeDefined();
+			expect(assistant!.content).toEqual([
+				{
+					reasoningContent: { redactedContent: bedrockMock.redactedBytes },
+				},
+				{ text: "done" },
+			]);
+		},
+	);
+
+	it(
+		"replays redacted reasoning before " + "the toolUse block it belongs to",
+		async () => {
+			const messages: Message[] = [
+				{ role: "user", content: "read the file", timestamp: Date.now() },
+				{
+					role: "assistant",
+					content: [
+						{
+							type: "thinking",
+							thinking: "",
+							thinkingSignature: bedrockMock.redactedBase64,
+							redacted: true,
+						},
+						{
+							type: "toolCall",
+							id: "tool-1",
+							name: "read",
+							arguments: { path: "/tmp/a.txt" },
+						},
+					],
+					api: "bedrock-converse-stream",
+					provider: "amazon-bedrock",
+					model: gptModel.id,
+					usage: emptyUsage,
+					stopReason: "toolUse",
+					timestamp: Date.now(),
+				},
+				{
+					role: "toolResult",
+					toolCallId: "tool-1",
+					toolName: "read",
+					content: [{ type: "text", text: "file body" }],
+					isError: false,
+					timestamp: Date.now(),
+				},
+			];
+
+			const payload = await capturePayload({ messages });
+
+			const assistant = payload.messages.find(
+				(m: any) => m.role === "assistant",
+			);
+			expect(assistant).toBeDefined();
+			expect(assistant!.content).toEqual([
+				{
+					reasoningContent: { redactedContent: bedrockMock.redactedBytes },
+				},
+				{
+					toolUse: {
+						toolUseId: "tool-1",
+						name: "read",
+						input: { path: "/tmp/a.txt" },
 					},
-					{ type: "text", text: "done" },
-				],
-				api: "bedrock-converse-stream",
-				provider: "amazon-bedrock",
-				model: gptModel.id,
-				usage: emptyUsage,
-				stopReason: "stop",
-				timestamp: Date.now(),
-			},
-			{ role: "user", content: "continue", timestamp: Date.now() },
-		];
-
-		const payload = await capturePayload({ messages });
-
-		const assistant = payload.messages.find((m: any) => m.role === "assistant");
-		expect(assistant).toBeDefined();
-		expect(assistant!.content).toEqual([
-			{ reasoningContent: { redactedContent: bedrockMock.redactedBytes } },
-			{ text: "done" },
-		]);
-	});
-
-	it("replays redacted reasoning before the toolUse block it belongs to", async () => {
-		const messages: Message[] = [
-			{ role: "user", content: "read the file", timestamp: Date.now() },
-			{
-				role: "assistant",
-				content: [
-					{
-						type: "thinking",
-						thinking: "",
-						thinkingSignature: bedrockMock.redactedBase64,
-						redacted: true,
-					},
-					{ type: "toolCall", id: "tool-1", name: "read", arguments: { path: "/tmp/a.txt" } },
-				],
-				api: "bedrock-converse-stream",
-				provider: "amazon-bedrock",
-				model: gptModel.id,
-				usage: emptyUsage,
-				stopReason: "toolUse",
-				timestamp: Date.now(),
-			},
-			{
-				role: "toolResult",
-				toolCallId: "tool-1",
-				toolName: "read",
-				content: [{ type: "text", text: "file body" }],
-				isError: false,
-				timestamp: Date.now(),
-			},
-		];
-
-		const payload = await capturePayload({ messages });
-
-		const assistant = payload.messages.find((m: any) => m.role === "assistant");
-		expect(assistant).toBeDefined();
-		expect(assistant!.content).toEqual([
-			{ reasoningContent: { redactedContent: bedrockMock.redactedBytes } },
-			{ toolUse: { toolUseId: "tool-1", name: "read", input: { path: "/tmp/a.txt" } } },
-		]);
-	});
+				},
+			]);
+		},
+	);
 });

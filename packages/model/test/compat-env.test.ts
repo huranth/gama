@@ -1,9 +1,17 @@
+// COMPAT ENV ------------------------------------------------------------------
+
 import { afterEach, describe, expect, it } from "vitest";
-import { complete, registerApiProvider, resetApiProviders } from "../src/compat.ts";
+import {
+	complete,
+	registerApiProvider,
+	resetApiProviders,
+} from "../src/compat.ts";
 import type { AssistantMessage, Context, Model } from "../src/types.ts";
 import { ReplyStream } from "../src/utils/event-stream.ts";
 
-const context: Context = { messages: [{ role: "user", content: "hi", timestamp: Date.now() }] };
+const context: Context = {
+	messages: [{ role: "user", content: "hi", timestamp: Date.now() }],
+};
 
 const model: Model<"openai-responses"> = {
 	id: "test-model",
@@ -17,6 +25,8 @@ const model: Model<"openai-responses"> = {
 	contextWindow: 128000,
 	maxTokens: 4096,
 };
+
+// message
 
 function message(): AssistantMessage {
 	return {
@@ -43,32 +53,35 @@ describe("compat legacy API fallback", () => {
 		resetApiProviders();
 	});
 
-	it("dispatches unknown providers through the legacy API registry", async () => {
-		let capturedApiKey: string | undefined;
-		registerApiProvider({
-			api: "openai-responses",
-			stream: (_model, _context, options) => {
-				capturedApiKey = options?.apiKey;
-				const stream = new ReplyStream();
-				const output = message();
-				stream.push({ type: "start", partial: output });
-				stream.push({ type: "done", reason: "stop", message: output });
-				stream.end(output);
-				return stream;
-			},
-			streamSimple: (_model, _context, options) => {
-				capturedApiKey = options?.apiKey;
-				const stream = new ReplyStream();
-				const output = message();
-				stream.push({ type: "start", partial: output });
-				stream.push({ type: "done", reason: "stop", message: output });
-				stream.end(output);
-				return stream;
-			},
-		});
+	it(
+		"dispatches unknown providers " + "through the legacy API registry",
+		async () => {
+			let capturedApiKey: string | undefined;
+			registerApiProvider({
+				api: "openai-responses",
+				stream: (_model, _context, options) => {
+					capturedApiKey = options?.apiKey;
+					const stream = new ReplyStream();
+					const output = message();
+					stream.push({ type: "start", partial: output });
+					stream.push({ type: "done", reason: "stop", message: output });
+					stream.end(output);
+					return stream;
+				},
+				streamSimple: (_model, _context, options) => {
+					capturedApiKey = options?.apiKey;
+					const stream = new ReplyStream();
+					const output = message();
+					stream.push({ type: "start", partial: output });
+					stream.push({ type: "done", reason: "stop", message: output });
+					stream.end(output);
+					return stream;
+				},
+			});
 
-		await complete(model, context, { apiKey: "request-key" });
+			await complete(model, context, { apiKey: "request-key" });
 
-		expect(capturedApiKey).toBe("request-key");
-	});
+			expect(capturedApiKey).toBe("request-key");
+		},
+	);
 });

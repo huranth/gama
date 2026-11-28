@@ -1,3 +1,5 @@
+// BEDROCK RESPONSE ------------------------------------------------------------
+
 import { createServer, type Server } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Model, ProviderResponse } from "../src/types.ts";
@@ -16,6 +18,8 @@ afterEach(async () => {
 	server = undefined;
 });
 
+// response server
+
 async function startBedrockResponseServer(): Promise<string> {
 	server = createServer((_req, res) => {
 		res.writeHead(200, {
@@ -27,9 +31,12 @@ async function startBedrockResponseServer(): Promise<string> {
 		res.end();
 	});
 
-	await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", resolve));
+	await new Promise<void>((resolve) =>
+		server?.listen(0, "127.0.0.1", resolve),
+	);
 	const address = server.address();
-	if (!address || typeof address === "string") throw new Error("Expected TCP test server address");
+	if (!address || typeof address === "string")
+		throw new Error("Expected TCP test server address");
 	return `http://127.0.0.1:${address.port}`;
 }
 
@@ -52,7 +59,9 @@ describe("bedrock response headers", () => {
 		const result = await streamBedrock(
 			model,
 			normalizeContext({
-				messages: [{ role: "user", content: "hello", timestamp: Date.now() }],
+				messages: [
+					{ role: "user", content: "hello", timestamp: Date.now() },
+				],
 			}),
 			{
 				cacheRetention: "none",

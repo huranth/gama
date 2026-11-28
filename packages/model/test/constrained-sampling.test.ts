@@ -1,7 +1,15 @@
+// CONSTRAINED SAMPLING --------------------------------------------------------
+
 import type { ResponseStreamEvent } from "openai/resources/responses/responses.js";
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
-import type { AssistantMessage, Model, Tool, ToolCall } from "../src/types.ts";
+import {
+	type AssistantMessage,
+	createEmptyUsage,
+	type Model,
+	type Tool,
+	type ToolCall,
+} from "../src/types.ts";
 import { ReplyStream } from "../src/utils/event-stream.ts";
 import { normalizeContext } from "../src/utils/transcript.ts";
 import {
@@ -14,6 +22,8 @@ import {
 	convertResponsesTools,
 	processResponsesStream,
 } from "../src/wire/openai-responses-shared.ts";
+
+// make model
 
 function makeModel(): Model<"openai-responses"> {
 	return {
@@ -30,16 +40,7 @@ function makeModel(): Model<"openai-responses"> {
 	};
 }
 
-function makeUsage(): AssistantMessage["usage"] {
-	return {
-		input: 0,
-		output: 0,
-		cacheRead: 0,
-		cacheWrite: 0,
-		totalTokens: 0,
-		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-	};
-}
+// make output
 
 function makeOutput(): AssistantMessage {
 	return {
@@ -48,24 +49,33 @@ function makeOutput(): AssistantMessage {
 		api: "openai-responses",
 		provider: "openai",
 		model: "gpt-test",
-		usage: makeUsage(),
+		usage: createEmptyUsage(),
 		stopReason: "pending",
 		timestamp: Date.now(),
 	};
 }
 
-async function* iterateEvents(events: ResponseStreamEvent[]): AsyncGenerator<ResponseStreamEvent> {
+async function* iterateEvents(
+	events: ResponseStreamEvent[],
+): AsyncGenerator<ResponseStreamEvent> {
 	yield* events;
 }
+
+// make tool
 
 function makeTool(overrides: Partial<Tool> = {}): Tool {
 	return {
 		name: "sample_tool",
 		description: "Sample tool",
-		parameters: Type.Object({ payload: Type.String() }, { additionalProperties: false }),
+		parameters: Type.Object(
+			{ payload: Type.String() },
+			{ additionalProperties: false },
+		),
 		...overrides,
 	};
 }
+
+// call events
 
 function captureToolCallEvents(stream: ReplyStream): {
 	starts: ToolCall["arguments"][];
@@ -77,7 +87,8 @@ function captureToolCallEvents(stream: ReplyStream): {
 	stream.push = (event) => {
 		if (event.type === "toolcall_start") {
 			const block = event.partial.content[event.contentIndex];
-			if (block?.type === "toolCall") starts.push(structuredClone(block.arguments));
+			if (block?.type === "toolCall")
+				starts.push(structuredClone(block.arguments));
 		} else if (event.type === "toolcall_delta") {
 			deltas.push(event.delta);
 		}
@@ -90,13 +101,22 @@ describe("constrained tool sampling", () => {
 	it("converts supported constraints and falls back when unsupported", () => {
 		expect(
 			convertResponsesTools([
-				makeTool({ constrainedSampling: { type: "json_schema", strict: "prefer" } }),
+				makeTool({
+					constrainedSampling: { type: "json_schema", strict: "prefer" },
+				}),
 			])[0],
 		).toMatchObject({ type: "function", name: "sample_tool", strict: true });
 
 		expect(() =>
 			convertResponsesTools(
-				[makeTool({ constrainedSampling: { type: "json_schema", strict: "require" } })],
+				[
+					makeTool({
+						constrainedSampling: {
+							type: "json_schema",
+							strict: "require",
+						},
+					}),
+				],
 				{
 					supportsStrictMode: false,
 				},
@@ -104,18 +124,31 @@ describe("constrained tool sampling", () => {
 		).toThrow("Strict unsupported: sample_tool");
 
 		const grammarTool = makeTool({
-			constrainedSampling: { type: "grammar", variants: { openai_lark: "start: /[a-z]+/" } },
+			constrainedSampling: {
+				type: "grammar",
+				variants: { openai_lark: "start: /[a-z]+/" },
+			},
 		});
 		expect(
-			convertResponsesTools([grammarTool], { supportsOpenAIGrammarTools: true })[0],
+			convertResponsesTools([grammarTool], {
+				supportsOpenAIGrammarTools: true,
+			})[0],
 		).toMatchObject({
 			type: "custom",
 			name: "sample_tool",
-			format: { type: "grammar", syntax: "lark", definition: "start: /[a-z]+/" },
+			format: {
+				type: "grammar",
+				syntax: "lark",
+				definition: "start: /[a-z]+/",
+			},
 		});
 		expect(() =>
 			convertResponsesTools(
-				[makeTool({ constrainedSampling: { type: "grammar", variants: {} } })],
+				[
+					makeTool({
+						constrainedSampling: { type: "grammar", variants: {} },
+					}),
+				],
 				{
 					supportsOpenAIGrammarTools: true,
 				},
@@ -129,43 +162,53 @@ describe("constrained tool sampling", () => {
 		expect(fallback).toMatchObject({ type: "function", name: "sample_tool" });
 		expect("strict" in (fallback as object)).toBe(false);
 
-		expect(convertResponsesTools([makeTool({ constrainedSampling: false })])).toEqual(
-			convertResponsesTools([makeTool()]),
-		);
+		expect(
+			convertResponsesTools([makeTool({ constrainedSampling: false })]),
+		).toEqual(convertResponsesTools([makeTool()]));
 	});
 
-	it("derives strict provider schemas without changing tool definitions", () => {
-		const parameters = Type.Object({
-			path: Type.String(),
-			offset: Type.Optional(Type.Number()),
-			metadata: Type.Object({ enabled: Type.Optional(Type.Boolean()) }),
-			nullable: Type.Optional(Type.Union([Type.String(), Type.Null()])),
-		});
+	it(
+		"derives strict provider schemas " + "without changing tool definitions",
+		() => {
+			const parameters = Type.Object({
+				path: Type.String(),
+				offset: Type.Optional(Type.Number()),
+				metadata: Type.Object({ enabled: Type.Optional(Type.Boolean()) }),
+				nullable: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+			});
 
-		const strict = makeStrictJsonSchema(parameters);
+			const strict = makeStrictJsonSchema(parameters);
 
-		expect(parameters).not.toHaveProperty("additionalProperties");
-		expect(parameters.required).toEqual(["path", "metadata"]);
-		expect(strict).toMatchObject({
-			additionalProperties: false,
-			required: ["path", "offset", "metadata", "nullable"],
-			properties: {
-				offset: { anyOf: [{ type: "number" }, { type: "null" }] },
-				metadata: {
-					additionalProperties: false,
-					required: ["enabled"],
-					properties: { enabled: { anyOf: [{ type: "boolean" }, { type: "null" }] } },
+			expect(parameters).not.toHaveProperty("additionalProperties");
+			expect(parameters.required).toEqual(["path", "metadata"]);
+			expect(strict).toMatchObject({
+				additionalProperties: false,
+				required: ["path", "offset", "metadata", "nullable"],
+				properties: {
+					offset: { anyOf: [{ type: "number" }, { type: "null" }] },
+					metadata: {
+						additionalProperties: false,
+						required: ["enabled"],
+						properties: {
+							enabled: {
+								anyOf: [{ type: "boolean" }, { type: "null" }],
+							},
+						},
+					},
+					nullable: { anyOf: [{ type: "string" }, { type: "null" }] },
 				},
-				nullable: { anyOf: [{ type: "string" }, { type: "null" }] },
-			},
-		});
-	});
+			});
+		},
+	);
 
 	it("falls back or rejects schemas that cannot be safely converted", () => {
 		const cases: Array<{ parameters: Tool["parameters"]; error: string }> = [
 			{
 				parameters: Type.Object({
-					metadata: Type.Object({}, { additionalProperties: Type.String() }),
+					metadata: Type.Object(
+						{},
+						{ additionalProperties: Type.String() },
+					),
 				}),
 				error: "additionalProperties is unsupported",
 			},
@@ -178,14 +221,19 @@ describe("constrained tool sampling", () => {
 			},
 			{
 				parameters: Type.Object({
-					value: Type.Union([Type.Object({ nested: Type.String() }), Type.Null()]),
+					value: Type.Union([
+						Type.Object({ nested: Type.String() }),
+						Type.Null(),
+					]),
 				}),
 				error: "object and array unions are unsupported",
 			},
 			{
 				parameters: {
 					type: "object",
-					properties: { child: { $ref: "https://example.com/child.json" } },
+					properties: {
+						child: { $ref: "https://example.com/child.json" },
+					},
 					required: ["child"],
 				} as Tool["parameters"],
 				error: "$ref schemas are unsupported",
@@ -201,13 +249,17 @@ describe("constrained tool sampling", () => {
 
 			expect(() => makeStrictJsonSchema(parameters)).toThrow(error);
 			expect(resolveJsonSchemaStrictSampling(tool, true)).toBeUndefined();
-			expect(convertResponsesTools([tool], { supportsStrictMode: true })[0]).toMatchObject({
+			expect(
+				convertResponsesTools([tool], { supportsStrictMode: true })[0],
+			).toMatchObject({
 				strict: false,
 				parameters,
 			});
 
 			tool.constrainedSampling = { type: "json_schema", strict: "require" };
-			expect(() => resolveJsonSchemaStrictSampling(tool, true)).toThrow(error);
+			expect(() => resolveJsonSchemaStrictSampling(tool, true)).toThrow(
+				error,
+			);
 		}
 	});
 
@@ -226,7 +278,7 @@ describe("constrained tool sampling", () => {
 					provider: "openai",
 					model: "gpt-test",
 					content: [replayedToolCall],
-					usage: makeUsage(),
+					usage: createEmptyUsage(),
 					stopReason: "toolUse",
 					timestamp: Date.now(),
 				},
@@ -240,20 +292,35 @@ describe("constrained tool sampling", () => {
 				},
 			],
 		});
-		const invalidArgumentsList: ToolCall["arguments"][] = [{}, { payload: 42 }];
+		const invalidArgumentsList: ToolCall["arguments"][] = [
+			{},
+			{ payload: 42 },
+		];
 		for (const invalidArguments of invalidArgumentsList) {
 			replayedToolCall.arguments = invalidArguments;
 			expect(() =>
-				convertResponsesMessages(makeModel(), context, new Set(["openai"]), {
-					grammarToolInputProperties: new Map([["sample_tool", "payload"]]),
-				}),
+				convertResponsesMessages(
+					makeModel(),
+					context,
+					new Set(["openai"]),
+					{
+						grammarToolInputProperties: new Map([
+							["sample_tool", "payload"],
+						]),
+					},
+				),
 			).toThrow("Grammar argument: payload (sample_tool)");
 		}
 
 		replayedToolCall.arguments = { payload: "abc" };
-		const messages = convertResponsesMessages(makeModel(), context, new Set(["openai"]), {
-			grammarToolInputProperties: new Map([["sample_tool", "payload"]]),
-		});
+		const messages = convertResponsesMessages(
+			makeModel(),
+			context,
+			new Set(["openai"]),
+			{
+				grammarToolInputProperties: new Map([["sample_tool", "payload"]]),
+			},
+		);
 
 		expect(messages).toContainEqual({
 			type: "custom_tool_call",
@@ -269,120 +336,160 @@ describe("constrained tool sampling", () => {
 		});
 	});
 
-	it("drops foreign item ids when replaying grammar calls as custom Responses items", () => {
-		const context = normalizeContext({
-			messages: [
-				{
-					role: "assistant",
-					api: "gama-messages",
-					provider: "radius",
-					model: "gpt-other",
-					content: [
-						{
-							type: "toolCall",
-							id: "call_1|ctc_1",
-							name: "sample_tool",
-							arguments: { payload: "abc" },
-						},
-					],
-					usage: makeUsage(),
-					stopReason: "toolUse",
-					timestamp: Date.now(),
-				},
-				{
-					role: "toolResult",
-					toolCallId: "call_1|ctc_1",
-					toolName: "sample_tool",
-					content: [{ type: "text", text: "done" }],
-					isError: false,
-					timestamp: Date.now(),
-				},
-			],
-		});
+	it(
+		"drops foreign item ids when replaying grammar calls as custom " +
+			"Responses items",
+		() => {
+			const context = normalizeContext({
+				messages: [
+					{
+						role: "assistant",
+						api: "gama-messages",
+						provider: "radius",
+						model: "gpt-other",
+						content: [
+							{
+								type: "toolCall",
+								id: "call_1|ctc_1",
+								name: "sample_tool",
+								arguments: { payload: "abc" },
+							},
+						],
+						usage: createEmptyUsage(),
+						stopReason: "toolUse",
+						timestamp: Date.now(),
+					},
+					{
+						role: "toolResult",
+						toolCallId: "call_1|ctc_1",
+						toolName: "sample_tool",
+						content: [{ type: "text", text: "done" }],
+						isError: false,
+						timestamp: Date.now(),
+					},
+				],
+			});
 
-		const messages = convertResponsesMessages(makeModel(), context, new Set(["openai"]), {
-			grammarToolInputProperties: new Map([["sample_tool", "payload"]]),
-		});
+			const messages = convertResponsesMessages(
+				makeModel(),
+				context,
+				new Set(["openai"]),
+				{
+					grammarToolInputProperties: new Map([
+						["sample_tool", "payload"],
+					]),
+				},
+			);
 
-		const call = messages.find((item) => "type" in item && item.type === "custom_tool_call");
-		expect(call).toMatchObject({ type: "custom_tool_call", call_id: "call_1", input: "abc" });
-		expect(call && "id" in call ? call.id : undefined).toBeUndefined();
-	});
+			const call = messages.find(
+				(item) => "type" in item && item.type === "custom_tool_call",
+			);
+			expect(call).toMatchObject({
+				type: "custom_tool_call",
+				call_id: "call_1",
+				input: "abc",
+			});
+			expect(call && "id" in call ? call.id : undefined).toBeUndefined();
+		},
+	);
 
 	it("keeps grammar input JSON deltas append-only", () => {
 		const buffer = { input: "", started: false, closed: false };
-		const first = appendGrammarToolInputJsonDelta(buffer, "payload", 'a"', false);
-		const second = appendGrammarToolInputJsonDelta(buffer, "payload", 'a"\nb', true);
+		const first = appendGrammarToolInputJsonDelta(
+			buffer,
+			"payload",
+			'a"',
+			false,
+		);
+		const second = appendGrammarToolInputJsonDelta(
+			buffer,
+			"payload",
+			'a"\nb',
+			true,
+		);
 
 		expect(JSON.parse(`${first}${second}`)).toEqual({ payload: 'a"\nb' });
-		expect(appendGrammarToolInputJsonDelta(buffer, "payload", 'a"\nb', true)).toBeUndefined();
-		expect(() => appendGrammarToolInputJsonDelta(buffer, "payload", "changed", true)).toThrow(
-			"Late input change: payload",
-		);
+		expect(
+			appendGrammarToolInputJsonDelta(buffer, "payload", 'a"\nb', true),
+		).toBeUndefined();
+		expect(() =>
+			appendGrammarToolInputJsonDelta(buffer, "payload", "changed", true),
+		).toThrow("Late input change: payload");
 	});
 
-	it("starts custom Responses tool calls with their initial input", async () => {
-		const output = makeOutput();
-		const stream = new ReplyStream();
-		const { starts, deltas } = captureToolCallEvents(stream);
-		const events = [
-			{
-				type: "response.output_item.added",
-				output_index: 0,
-				item: {
-					type: "custom_tool_call",
-					call_id: "call_1",
-					id: "ctc_1",
-					name: "sample_tool",
-					input: "a",
+	it(
+		"starts custom Responses tool " + "calls with their initial input",
+		async () => {
+			const output = makeOutput();
+			const stream = new ReplyStream();
+			const { starts, deltas } = captureToolCallEvents(stream);
+			const events = [
+				{
+					type: "response.output_item.added",
+					output_index: 0,
+					item: {
+						type: "custom_tool_call",
+						call_id: "call_1",
+						id: "ctc_1",
+						name: "sample_tool",
+						input: "a",
+					},
 				},
-			},
-			{
-				type: "response.custom_tool_call_input.delta",
-				output_index: 0,
-				item_id: "ctc_1",
-				delta: "b",
-			},
-			{
-				type: "response.custom_tool_call_input.done",
-				output_index: 0,
-				item_id: "ctc_1",
-				input: "abc",
-			},
-			{
-				type: "response.output_item.done",
-				output_index: 0,
-				item: {
-					type: "custom_tool_call",
-					call_id: "call_1",
-					id: "ctc_1",
-					name: "sample_tool",
+				{
+					type: "response.custom_tool_call_input.delta",
+					output_index: 0,
+					item_id: "ctc_1",
+					delta: "b",
+				},
+				{
+					type: "response.custom_tool_call_input.done",
+					output_index: 0,
+					item_id: "ctc_1",
 					input: "abc",
 				},
-			},
-			{
-				type: "response.completed",
-				response: {
-					status: "completed",
-					usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
+				{
+					type: "response.output_item.done",
+					output_index: 0,
+					item: {
+						type: "custom_tool_call",
+						call_id: "call_1",
+						id: "ctc_1",
+						name: "sample_tool",
+						input: "abc",
+					},
 				},
-			},
-		] as ResponseStreamEvent[];
+				{
+					type: "response.completed",
+					response: {
+						status: "completed",
+						usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
+					},
+				},
+			] as ResponseStreamEvent[];
 
-		await processResponsesStream(iterateEvents(events), output, stream, makeModel(), {
-			grammarToolInputProperties: new Map([["sample_tool", "payload"]]),
-		});
+			await processResponsesStream(
+				iterateEvents(events),
+				output,
+				stream,
+				makeModel(),
+				{
+					grammarToolInputProperties: new Map([
+						["sample_tool", "payload"],
+					]),
+				},
+			);
 
-		expect(output.stopReason).toBe("toolUse");
-		expect(starts).toEqual([{ payload: "a" }]);
-		expect(output.content).toEqual([
-			{
-				type: "toolCall",
-				id: "call_1|ctc_1",
-				name: "sample_tool",
-				arguments: { payload: "abc" },
-			},
-		]);
-		expect(JSON.parse(deltas.join(""))).toEqual({ payload: "abc" });
-	});
+			expect(output.stopReason).toBe("toolUse");
+			expect(starts).toEqual([{ payload: "a" }]);
+			expect(output.content).toEqual([
+				{
+					type: "toolCall",
+					id: "call_1|ctc_1",
+					name: "sample_tool",
+					arguments: { payload: "abc" },
+				},
+			]);
+			expect(JSON.parse(deltas.join(""))).toEqual({ payload: "abc" });
+		},
+	);
 });

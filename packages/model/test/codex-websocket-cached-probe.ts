@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Manual probe
+
+// CODEX WEBSOCKET -------------------------------------------------------------
 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -22,7 +23,11 @@ import {
 	stream as streamOpenAICodexResponses,
 } from "../src/wire/openai-codex-responses.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 type ThinkingLevel = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
+// args
 
 interface Args {
 	turns: number;
@@ -32,8 +37,12 @@ interface Args {
 	sessionId: string;
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 const DEFAULT_TURNS = 20;
 const DEFAULT_MAX_TOKENS = 64;
+
+// parse args
 
 function parseArgs(argv: string[]): Args {
 	let turns = DEFAULT_TURNS;
@@ -94,10 +103,14 @@ function parseArgs(argv: string[]): Args {
 	return { turns, transport, maxTokens, reasoning, sessionId };
 }
 
+// required
+
 function required(value: string | undefined, flag: string): string {
 	if (!value) throw new Error(`Missing value for ${flag}`);
 	return value;
 }
+
+// print help
 
 function printHelp(): void {
 	console.log(`Usage: node test/codex-websocket-cached-probe.ts [options]
@@ -111,11 +124,14 @@ Options:
 `);
 }
 
+// build prompt
+
 function buildPrompt(turn: number): string {
 	const marker = `TURN-${String(turn).padStart(2, "0")}-MARKER-${(turn * 17 + 13) % 97}`;
 	const lines = [
 		"This is an automated OpenAI Codex Responses websocket cache probe.",
-		`Task for turn ${turn}: call deterministic_probe exactly once before your final answer.`,
+		`Task for turn ${turn}: call deterministic_probe exactly once before ` +
+			`your final answer.`,
 		`Use tool arguments: turn=${turn}, marker=${marker}`,
 		`After the tool result arrives, reply exactly: TURN ${turn} OK ${marker}`,
 		"The following repeated block is intentional benchmark padding.",
@@ -123,24 +139,30 @@ function buildPrompt(turn: number): string {
 	for (let i = 1; i <= 180; i++) {
 		lines.push(
 			`Turn ${turn} synthetic record ${String(i).padStart(3, "0")}: ` +
-				"alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi " +
+				"alpha beta gamma delta epsilon zeta eta theta iota kappa lambda " +
+				"mu nu xi " +
 				"omicron gama rho sigma tau upsilon phi chi psi omega.",
 		);
 	}
 	return lines.join("\n");
 }
 
+// probe tool
+
 function deterministicProbeTool(): Tool {
 	return {
 		name: "deterministic_probe",
 		description:
-			"Mandatory benchmark tool. Call exactly once with the turn and marker from the user prompt.",
+			"Mandatory benchmark tool. Call exactly once with the turn and " +
+			"marker from the user prompt.",
 		parameters: Type.Object({
 			turn: Type.Number(),
 			marker: Type.String(),
 		}),
 	};
 }
+
+// execute tool
 
 function executeTool(
 	call: Extract<AssistantMessage["content"][number], { type: "toolCall" }>,
@@ -152,7 +174,9 @@ function executeTool(
 		content: [
 			{
 				type: "text",
-				text: `deterministic_probe_result ${JSON.stringify(call.arguments)} fixed=OK`,
+				text:
+					`deterministic_probe_result ` +
+					`${JSON.stringify(call.arguments)} fixed=OK`,
 			},
 		],
 		details: { fixed: "OK" },
@@ -161,32 +185,51 @@ function executeTool(
 	};
 }
 
+// text of
+
 function textOf(message: AssistantMessage): string {
 	return message.content
 		.filter(
-			(block): block is Extract<AssistantMessage["content"][number], { type: "text" }> =>
-				block.type === "text",
+			(
+				block,
+			): block is Extract<
+				AssistantMessage["content"][number],
+				{ type: "text" }
+			> => block.type === "text",
 		)
 		.map((block) => block.text)
 		.join("\n")
 		.trim();
 }
 
+// average
+
 function average(values: number[]): number {
-	return values.reduce((sum, value) => sum + value, 0) / Math.max(1, values.length);
+	return (
+		values.reduce((sum, value) => sum + value, 0) / Math.max(1, values.length)
+	);
 }
+
+// percentile
 
 function percentile(values: number[], p: number): number {
 	if (values.length === 0) return 0;
 	const sorted = [...values].sort((a, b) => a - b);
 	return sorted[
-		Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1))
+		Math.min(
+			sorted.length - 1,
+			Math.max(0, Math.ceil((p / 100) * sorted.length) - 1),
+		)
 	];
 }
 
+// main
+
 async function main(): Promise<void> {
 	const args = parseArgs(process.argv.slice(2));
-	const model = getModel("openai-codex", "gpt-5.5") as Model<"openai-codex-responses"> | undefined;
+	const model = getModel("openai-codex", "gpt-5.5") as
+		| Model<"openai-codex-responses">
+		| undefined;
 	if (!model) throw new Error("Model openai-codex/gpt-5.5 not found");
 	const modelWithMaxTokens = { ...model, maxTokens: args.maxTokens };
 	const modelRuntime = await ModelHub.create();
@@ -194,12 +237,16 @@ async function main(): Promise<void> {
 		(await modelRuntime.getAuth("openai-codex"))?.auth.apiKey ??
 		(await modelRuntime.getAuth("openai"))?.auth.apiKey;
 	if (!apiKey) {
-		throw new Error("No OpenAI Codex API key found in coding-agent auth storage.");
+		throw new Error(
+			"No OpenAI Codex API key found in coding-agent auth storage.",
+		);
 	}
 	const context = normalizeContext({
 		systemPrompt:
 			"You are participating in a benchmark. For each benchmark turn, call " +
-			"deterministic_probe exactly once before the final answer. Keep final answers minimal.",
+			"" +
+			"deterministic_probe exactly once before the final answer. Keep " +
+			"final answers minimal.",
 		messages: [],
 		tools: [deterministicProbeTool()],
 	});
@@ -209,14 +256,19 @@ async function main(): Promise<void> {
 	console.log(`provider openai-codex, model gpt-5.5`);
 	console.log(`sessionId ${args.sessionId}`);
 	console.log(
-		`turns ${args.turns}, transport ${args.transport}, reasoning ${args.reasoning}, ` +
+		`turns ${args.turns}, transport ${args.transport}, reasoning ` +
+			`${args.reasoning}, ` +
 			`maxTokens ${args.maxTokens}`,
 	);
 	console.log(`scratch ${resolve(join(tmpdir(), args.sessionId))}`);
 	console.log("");
 
 	for (let turn = 1; turn <= args.turns; turn++) {
-		context.messages.push({ role: "user", content: buildPrompt(turn), timestamp: Date.now() });
+		context.messages.push({
+			role: "user",
+			content: buildPrompt(turn),
+			timestamp: Date.now(),
+		});
 		const beforeStats = getOpenAICodexWebSocketDebugStats(args.sessionId);
 		const started = Date.now();
 		let requests = 0;
@@ -230,13 +282,17 @@ async function main(): Promise<void> {
 
 		while (true) {
 			requests++;
-			const message = await streamOpenAICodexResponses(modelWithMaxTokens, context, {
-				apiKey,
-				sessionId: args.sessionId,
-				transport: args.transport,
-				reasoningEffort: args.reasoning,
-				maxTokens: args.maxTokens,
-			}).result();
+			const message = await streamOpenAICodexResponses(
+				modelWithMaxTokens,
+				context,
+				{
+					apiKey,
+					sessionId: args.sessionId,
+					transport: args.transport,
+					reasoningEffort: args.reasoning,
+					maxTokens: args.maxTokens,
+				},
+			).result();
 			assistantCount++;
 			context.messages.push(message);
 			turnInput += message.usage.input;
@@ -244,8 +300,12 @@ async function main(): Promise<void> {
 			turnCacheRead += message.usage.cacheRead;
 			turnCacheWrite += message.usage.cacheWrite;
 			const toolCalls = message.content.filter(
-				(block): block is Extract<AssistantMessage["content"][number], { type: "toolCall" }> =>
-					block.type === "toolCall",
+				(
+					block,
+				): block is Extract<
+					AssistantMessage["content"][number],
+					{ type: "toolCall" }
+				> => block.type === "toolCall",
 			);
 			console.log(
 				[
@@ -257,8 +317,14 @@ async function main(): Promise<void> {
 					`tools ${toolCalls.length}`,
 				].join(" | "),
 			);
-			if (message.stopReason === "error" || message.stopReason === "aborted") {
-				throw new Error(message.errorMessage ?? `request failed on turn ${turn}.${requests}`);
+			if (
+				message.stopReason === "error" ||
+				message.stopReason === "aborted"
+			) {
+				throw new Error(
+					message.errorMessage ??
+						`request failed on turn ${turn}.${requests}`,
+				);
 			}
 			if (toolCalls.length === 0) {
 				finalText = textOf(message);
@@ -268,21 +334,30 @@ async function main(): Promise<void> {
 				context.messages.push(executeTool(call) as Message);
 				toolResults++;
 			}
-			if (requests > 4) throw new Error(`Too many requests for turn ${turn}`);
+			if (requests > 4)
+				throw new Error(`Too many requests for turn ${turn}`);
 		}
 
 		const elapsedMs = Date.now() - started;
 		elapsed.push(elapsedMs);
 		const afterStats = getOpenAICodexWebSocketDebugStats(args.sessionId);
 		const before = beforeStats;
-		const delta = (current: number, prior: number | undefined) => current - (prior ?? 0);
+		const delta = (current: number, prior: number | undefined) =>
+			current - (prior ?? 0);
 		const statLine = afterStats
 			? `ws requests ${delta(afterStats.requests, before?.requests)} | ` +
-				`new/reused ${delta(afterStats.connectionsCreated, before?.connectionsCreated)}/` +
-				`${delta(afterStats.connectionsReused, before?.connectionsReused)} | ` +
-				`cached ${delta(afterStats.cachedContextRequests, before?.cachedContextRequests)} | ` +
-				`store ${delta(afterStats.storeTrueRequests, before?.storeTrueRequests)} | ` +
-				`full/delta ${delta(afterStats.fullContextRequests, before?.fullContextRequests)}/` +
+				`new/reused ` +
+				`${delta(afterStats.connectionsCreated, before?.connectionsCreated)}/` +
+				`${delta(afterStats.connectionsReused, before?.connectionsReused)} ` +
+				`| ` +
+				`cached ` +
+				`${delta(afterStats.cachedContextRequests, before?.cachedContextRequests)} ` +
+				`| ` +
+				`store ` +
+				`${delta(afterStats.storeTrueRequests, before?.storeTrueRequests)} ` +
+				`| ` +
+				`full/delta ` +
+				`${delta(afterStats.fullContextRequests, before?.fullContextRequests)}/` +
 				`${delta(afterStats.deltaRequests, before?.deltaRequests)}`
 			: "ws none";
 		console.log(
@@ -306,7 +381,8 @@ async function main(): Promise<void> {
 		[
 			"timing",
 			`turns ${elapsed.length}`,
-			`total ${(elapsed.reduce((sum, value) => sum + value, 0) / 1000).toFixed(1)}s`,
+			`total ` +
+				`${(elapsed.reduce((sum, value) => sum + value, 0) / 1000).toFixed(1)}s`,
 			`avg ${(average(elapsed) / 1000).toFixed(2)}s`,
 			`p50 ${(percentile(elapsed, 50) / 1000).toFixed(2)}s`,
 			`p95 ${(percentile(elapsed, 95) / 1000).toFixed(2)}s`,
@@ -317,10 +393,14 @@ async function main(): Promise<void> {
 		[
 			"transport summary",
 			`requested ${args.transport}`,
-			`observed ${stats && stats.requests > 0 ? "websocket" : "sse/no-websocket"}`,
-			`storeTrue ${stats ? `${stats.storeTrueRequests}/${stats.requests}` : "0/0"}`,
-			`full/delta ${stats ? `${stats.fullContextRequests}/${stats.deltaRequests}` : "0/0"}`,
-			`connections ${stats ? `${stats.connectionsCreated}/${stats.connectionsReused}` : "0/0"}`,
+			`observed ` +
+				`${stats && stats.requests > 0 ? "websocket" : "sse/no-websocket"}`,
+			`storeTrue ` +
+				`${stats ? `${stats.storeTrueRequests}/${stats.requests}` : "0/0"}`,
+			`full/delta ` +
+				`${stats ? `${stats.fullContextRequests}/${stats.deltaRequests}` : "0/0"}`,
+			`connections ` +
+				`${stats ? `${stats.connectionsCreated}/${stats.connectionsReused}` : "0/0"}`,
 			`lastPreviousResponseId ${stats?.lastPreviousResponseId ?? "n/a"}`,
 		].join(" | "),
 	);
@@ -328,7 +408,8 @@ async function main(): Promise<void> {
 }
 
 const entry = process.argv[1];
-const direct = entry !== undefined && resolve(entry) === fileURLToPath(import.meta.url);
+const direct =
+	entry !== undefined && resolve(entry) === fileURLToPath(import.meta.url);
 
 if (direct) {
 	main().catch((error: unknown) => {

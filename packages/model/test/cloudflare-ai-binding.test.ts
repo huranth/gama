@@ -1,3 +1,5 @@
+// CLOUDFLARE AI ---------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import type { Model } from "../src/types.ts";
 import { normalizeContext } from "../src/utils/transcript.ts";
@@ -8,14 +10,19 @@ import {
 } from "../src/wire/cloudflare-ai-binding.ts";
 import { streamSimple as streamOpenAICompletions } from "../src/wire/openai-completions.ts";
 
-const BINDING_PREFIX = "https://workers-binding.ai/ai-gateway/gateways/my-gateway";
+const BINDING_PREFIX =
+	"https://workers-binding.ai/ai-gateway/gateways/my-gateway";
+
+// fake binding
 
 function fakeBinding(response?: Response) {
 	const requests: Request[] = [];
 	const binding: AiBinding = {
 		aiGatewayLogId: null,
 		fetch: (input: Request | string | URL, init?: RequestInit) => {
-			requests.push(input instanceof Request ? input : new Request(input, init));
+			requests.push(
+				input instanceof Request ? input : new Request(input, init),
+			);
 			return Promise.resolve(response ?? new Response("{}"));
 		},
 	};
@@ -31,23 +38,34 @@ describe("createAiBindingFetch", () => {
 			},
 		});
 		const bindingResponse = new Response(stream, {
-			headers: { "content-type": "text/event-stream", "cf-aig-log-id": "log-1" },
+			headers: {
+				"content-type": "text/event-stream",
+				"cf-aig-log-id": "log-1",
+			},
 		});
 		const { binding, requests } = fakeBinding(bindingResponse);
 		const fetchFn = createAiBindingFetch(binding);
-		const body = JSON.stringify({ model: "claude", messages: [{ role: "user", content: "hi" }] });
-
-		const response = await fetchFn(`${BINDING_PREFIX}/anthropic/v1/messages?beta=true`, {
-			method: "POST",
-			headers: {
-				"content-type": "application/json",
-				"cf-aig-authorization": `Bearer ${CLOUDFLARE_GATEWAY_BINDING_AUTH_SENTINEL}`,
-				"anthropic-version": "2023-06-01",
-			},
-			body,
+		const body = JSON.stringify({
+			model: "claude",
+			messages: [{ role: "user", content: "hi" }],
 		});
 
-		expect(requests[0].url).toBe(`${BINDING_PREFIX}/anthropic/v1/messages?beta=true`);
+		const response = await fetchFn(
+			`${BINDING_PREFIX}/anthropic/v1/messages?beta=true`,
+			{
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					"cf-aig-authorization": `Bearer ${CLOUDFLARE_GATEWAY_BINDING_AUTH_SENTINEL}`,
+					"anthropic-version": "2023-06-01",
+				},
+				body,
+			},
+		);
+
+		expect(requests[0].url).toBe(
+			`${BINDING_PREFIX}/anthropic/v1/messages?beta=true`,
+		);
 		expect(requests[0].method).toBe("POST");
 		expect(Object.fromEntries(requests[0].headers)).toEqual({
 			"content-type": "application/json",
@@ -59,48 +77,65 @@ describe("createAiBindingFetch", () => {
 		expect(await response.text()).toBe("data: {}\n\n");
 	});
 
-	it("rejects a binding with no fetch() at construction, not on first request", () => {
-		expect(() => createAiBindingFetch({ aiGatewayLogId: null })).toThrow(
-			"does not expose fetch()",
-		);
-	});
+	it(
+		"rejects a binding with no fetch() at construction, not on first " +
+			"request",
+		() => {
+			expect(() => createAiBindingFetch({ aiGatewayLogId: null })).toThrow(
+				"does not expose fetch()",
+			);
+		},
+	);
 
-	it("keeps SDK placeholder auth off the wire when paired with null auth headers", async () => {
-		const { binding, requests } = fakeBinding(
-			Response.json({ error: { type: "bad_request", message: "stubbed" } }, { status: 400 }),
-		);
-		const model: Model<"openai-completions"> = {
-			id: "test-model",
-			name: "Test Model",
-			api: "openai-completions",
-			provider: "openai",
-			baseUrl: `${BINDING_PREFIX}/openai`,
-			reasoning: false,
-			input: ["text"],
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-			contextWindow: 10_000,
-			maxTokens: 1_000,
-		};
+	it(
+		"keeps SDK placeholder auth off the wire when paired with null auth " +
+			"headers",
+		async () => {
+			const { binding, requests } = fakeBinding(
+				Response.json(
+					{ error: { type: "bad_request", message: "stubbed" } },
+					{ status: 400 },
+				),
+			);
+			const model: Model<"openai-completions"> = {
+				id: "test-model",
+				name: "Test Model",
+				api: "openai-completions",
+				provider: "openai",
+				baseUrl: `${BINDING_PREFIX}/openai`,
+				reasoning: false,
+				input: ["text"],
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+				contextWindow: 10_000,
+				maxTokens: 1_000,
+			};
 
-		const result = await streamOpenAICompletions(
-			model,
-			normalizeContext({ messages: [{ role: "user", content: "hello", timestamp: 1 }] }),
-			{
-				headers: {
-					"cf-aig-authorization": `Bearer ${CLOUDFLARE_GATEWAY_BINDING_AUTH_SENTINEL}`,
-					Authorization: null,
-					"x-api-key": null,
+			const result = await streamOpenAICompletions(
+				model,
+				normalizeContext({
+					messages: [{ role: "user", content: "hello", timestamp: 1 }],
+				}),
+				{
+					headers: {
+						"cf-aig-authorization": `Bearer ${CLOUDFLARE_GATEWAY_BINDING_AUTH_SENTINEL}`,
+						Authorization: null,
+						"x-api-key": null,
+					},
+					fetch: createAiBindingFetch(binding),
+					maxRetries: 0,
 				},
-				fetch: createAiBindingFetch(binding),
-				maxRetries: 0,
-			},
-		).result();
+			).result();
 
-		expect(result.stopReason).toBe("error");
-		expect(requests).toHaveLength(1);
-		expect(requests[0].url).toBe(`${BINDING_PREFIX}/openai/chat/completions`);
-		const headerNames = Object.keys(Object.fromEntries(requests[0].headers));
-		expect(headerNames).not.toContain("authorization");
-		expect(headerNames).not.toContain("x-api-key");
-	});
+			expect(result.stopReason).toBe("error");
+			expect(requests).toHaveLength(1);
+			expect(requests[0].url).toBe(
+				`${BINDING_PREFIX}/openai/chat/completions`,
+			);
+			const headerNames = Object.keys(
+				Object.fromEntries(requests[0].headers),
+			);
+			expect(headerNames).not.toContain("authorization");
+			expect(headerNames).not.toContain("x-api-key");
+		},
+	);
 });

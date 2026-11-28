@@ -1,3 +1,5 @@
+// ENV API ---------------------------------------------------------------------
+
 import { afterEach, describe, expect, it } from "vitest";
 import { findEnvKeys, getEnvApiKey } from "../src/env-api-keys.ts";
 
@@ -26,18 +28,22 @@ afterEach(() => {
 });
 
 describe("environment API keys", () => {
-	it("reports ANTHROPIC_AUTH_TOKEN but preserves OAuth token API key lookup", () => {
-		process.env.ANTHROPIC_AUTH_TOKEN = "auth-token";
-		process.env.ANTHROPIC_OAUTH_TOKEN = "oauth-token";
-		process.env.ANTHROPIC_API_KEY = "api-key";
+	it(
+		"reports ANTHROPIC_AUTH_TOKEN but " +
+			"preserves OAuth token API key lookup",
+		() => {
+			process.env.ANTHROPIC_AUTH_TOKEN = "auth-token";
+			process.env.ANTHROPIC_OAUTH_TOKEN = "oauth-token";
+			process.env.ANTHROPIC_API_KEY = "api-key";
 
-		expect(findEnvKeys("anthropic")).toEqual([
-			"ANTHROPIC_AUTH_TOKEN",
-			"ANTHROPIC_OAUTH_TOKEN",
-			"ANTHROPIC_API_KEY",
-		]);
-		expect(getEnvApiKey("anthropic")).toBe("oauth-token");
-	});
+			expect(findEnvKeys("anthropic")).toEqual([
+				"ANTHROPIC_AUTH_TOKEN",
+				"ANTHROPIC_OAUTH_TOKEN",
+				"ANTHROPIC_API_KEY",
+			]);
+			expect(getEnvApiKey("anthropic")).toBe("oauth-token");
+		},
+	);
 
 	it("does not return ANTHROPIC_AUTH_TOKEN as an API key", () => {
 		process.env.ANTHROPIC_AUTH_TOKEN = "auth-token";

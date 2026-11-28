@@ -1,8 +1,12 @@
+// CONTEXT ESTIMATE ------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import type { AssistantMessage, Model, Usage } from "../src/types.ts";
 import { estimateContextTokens } from "../src/utils/estimate.ts";
 import { normalizeContext } from "../src/utils/transcript.ts";
 import { buildBaseOptions } from "../src/wire/simple-options.ts";
+
+// create usage
 
 function createUsage(totalTokens: number): Usage {
 	return {
@@ -15,7 +19,12 @@ function createUsage(totalTokens: number): Usage {
 	};
 }
 
-function createAssistant(timestamp: number, totalTokens: number): AssistantMessage {
+// create assistant
+
+function createAssistant(
+	timestamp: number,
+	totalTokens: number,
+): AssistantMessage {
 	return {
 		role: "assistant",
 		content: [{ type: "text", text: "kept" }],
@@ -42,41 +51,69 @@ const model: Model<"openai-responses"> = {
 };
 
 describe("context token estimation", () => {
-	it("ignores stale assistant usage after a newer message is inserted before it", () => {
+	it(
+		"ignores stale assistant usage after a newer message is inserted before " +
+			"it",
+		() => {
+			const context = normalizeContext({
+				systemPrompt: "system",
+				messages: [
+					{ role: "user", content: "summary", timestamp: 200 },
+					createAssistant(100, 9_500),
+					{ role: "user", content: "x".repeat(4_000), timestamp: 300 },
+				],
+			});
+
+			expect(estimateContextTokens(context)).toEqual({
+				tokens: 1_005,
+				usageTokens: 0,
+				trailingTokens: 1_005,
+				lastUsageIndex: null,
+			});
+			expect(buildBaseOptions(model, context).maxTokens).toBe(4_899);
+		},
+	);
+
+	it(
+		"uses assistant usage again after " +
+			"a response to the inserted context",
+		() => {
+			const context = normalizeContext({
+				messages: [
+					{ role: "user", content: "summary", timestamp: 200 },
+					createAssistant(100, 9_500),
+					{ role: "user", content: "new prompt", timestamp: 300 },
+					createAssistant(400, 2_000),
+					{ role: "user", content: "tail", timestamp: 500 },
+				],
+			});
+
+			expect(estimateContextTokens(context)).toEqual({
+				tokens: 2_001,
+				usageTokens: 2_000,
+				trailingTokens: 1,
+				lastUsageIndex: 3,
+			});
+		},
+	);
+
+	it("uses the model token estimate when the catalog provides one", () => {
 		const context = normalizeContext({
-			systemPrompt: "system",
 			messages: [
-				{ role: "user", content: "summary", timestamp: 200 },
-				createAssistant(100, 9_500),
-				{ role: "user", content: "x".repeat(4_000), timestamp: 300 },
+				{
+					role: "user",
+					content: [
+						{ type: "text", text: "x".repeat(4_000) },
+						{ type: "image", data: "abc", mimeType: "image/png" },
+					],
+					timestamp: 100,
+				},
 			],
 		});
 
-		expect(estimateContextTokens(context)).toEqual({
-			tokens: 1_005,
-			usageTokens: 0,
-			trailingTokens: 1_005,
-			lastUsageIndex: null,
-		});
-		expect(buildBaseOptions(model, context).maxTokens).toBe(4_899);
-	});
-
-	it("uses assistant usage again after a response to the inserted context", () => {
-		const context = normalizeContext({
-			messages: [
-				{ role: "user", content: "summary", timestamp: 200 },
-				createAssistant(100, 9_500),
-				{ role: "user", content: "new prompt", timestamp: 300 },
-				createAssistant(400, 2_000),
-				{ role: "user", content: "tail", timestamp: 500 },
-			],
-		});
-
-		expect(estimateContextTokens(context)).toEqual({
-			tokens: 2_001,
-			usageTokens: 2_000,
-			trailingTokens: 1,
-			lastUsageIndex: 3,
-		});
+		expect(
+			estimateContextTokens(context, { charsPerToken: 2, imageTokens: 30 })
+				.tokens,
+		).toBe(2_030);
 	});
 });
