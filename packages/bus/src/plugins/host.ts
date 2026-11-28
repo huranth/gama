@@ -1,9 +1,22 @@
+// HOST ------------------------------------------------------------------------
+
 import { RemoteServiceBindingImpl } from "../peers/consumer.ts";
-import { toError } from "../peers/errors.ts";
+import {
+	reportSafely,
+	throwCollectedErrors,
+	toError,
+} from "../peers/errors.ts";
 import { ServiceSlot } from "../peers/handle.ts";
-import { InstanceDirectory, type InstanceDirectoryEntry } from "../peers/instances.ts";
+import {
+	InstanceDirectory,
+	type InstanceDirectoryEntry,
+} from "../peers/instances.ts";
 import { createLoopbackServiceTransport } from "../peers/loopback.ts";
-import { RemoteServiceProvider, validateRemoteServiceImplementation } from "../peers/provider.ts";
+import {
+	assertServiceObject,
+	RemoteServiceProvider,
+	validateRemoteServiceImplementation,
+} from "../peers/provider.ts";
 import { MutableReplicatedStateImpl } from "../peers/state.ts";
 import { BACKGROUND_CONTEXT } from "../scope/index.ts";
 import type {
@@ -19,11 +32,15 @@ import type {
 	ServiceSpawner,
 } from "../types.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 interface FacetServiceReference {
 	readonly serviceId: string;
 	readonly service: Service<unknown>;
 	readonly mode: ServiceMode;
 }
+
+// external service
 
 interface ExternalService {
 	readonly service: Service<unknown>;
@@ -31,11 +48,15 @@ interface ExternalService {
 	readonly source: RemoteServiceSource;
 }
 
+// facet shape
+
 interface FacetShape {
 	facetId: string;
 	requires: readonly FacetServiceReference[];
 	provides: readonly FacetServiceReference[];
 }
+
+// facet runtime
 
 interface FacetRuntime extends FacetShape {
 	requires: FacetServiceReference[];
@@ -45,7 +66,16 @@ interface FacetRuntime extends FacetShape {
 	readonly singletonViews: Map<string, unknown>;
 }
 
-type LifecycleState = "setting_up" | "prepared" | "active" | "disposing" | "dead";
+// lifecycle state
+
+type LifecycleState =
+	| "setting_up"
+	| "prepared"
+	| "active"
+	| "disposing"
+	| "dead";
+
+// generation phase
 
 type GenerationPhase =
 	| "setup"
@@ -57,7 +87,11 @@ type GenerationPhase =
 	| "disposing"
 	| "dead";
 
+// disposal
+
 type Disposal = () => void | Promise<void>;
+
+// service source
 
 interface KeyedServiceSource {
 	observe<T>(
@@ -66,18 +100,29 @@ interface KeyedServiceSource {
 	): () => void;
 }
 
+// keyed registration
+
 interface LocalKeyedRegistration {
 	readonly generations: Map<string, number>;
 	readonly directory: InstanceDirectory<InstanceDirectoryEntry>;
 }
 
-type ServiceInstanceInstaller<T> = (key: string, implementation: T) => () => void;
+// instance installer
+
+type ServiceInstanceInstaller<T> = (
+	key: string,
+	implementation: T,
+) => () => void;
+
+// service instance
 
 interface StagedServiceInstance<T> {
 	readonly key: string;
 	readonly implementation: T;
 	release?: () => void;
 }
+
+// facet provision
 
 type FacetProvision =
 	| {
@@ -94,6 +139,8 @@ type FacetProvision =
 			connectLocal(registry: LocalKeyedServiceRegistry): void;
 			connectRemote(provider: RemoteServiceProvider): void;
 	  };
+
+// LIFECYCLE -------------------------------------------------------------------
 
 class FacetLifecycle {
 	readonly id: string;
@@ -187,16 +234,20 @@ class FacetLifecycle {
 		this.#activate.length = 0;
 		this.#serviceAccess = false;
 		this.#state = "dead";
-		if (errors.length === 1) throw errors[0];
-		if (errors.length > 1) throw new AggregateError(errors, `Failed to dispose facet ${this.id}`);
+		throwCollectedErrors(errors, `Failed to dispose facet ${this.id}`);
 	}
 }
+
+// KEYED REGISTRY --------------------------------------------------------------
 
 class LocalKeyedServiceRegistry implements KeyedServiceSource {
 	readonly #registrations = new Map<string, LocalKeyedRegistration>();
 	#disposed = false;
 
-	constructor(services: readonly { readonly id: string }[], onError: (error: Error) => void) {
+	constructor(
+		services: readonly { readonly id: string }[],
+		onError: (error: Error) => void,
+	) {
 		const ids = services.map(({ id }) => id);
 		if (new Set(ids).size !== ids.length) {
 			throw new TypeError("Local keyed service registry has duplicate IDs");
@@ -217,13 +268,10 @@ class LocalKeyedServiceRegistry implements KeyedServiceSource {
 			throw new TypeError("Local service instance key must not be empty");
 		}
 
-		if (
-			typeof implementation !== "object" ||
-			implementation === null ||
-			Array.isArray(implementation)
-		) {
-			throw new TypeError(`Local service ${service.id} implementation must be an object`);
-		}
+		assertServiceObject(
+			implementation,
+			`Local service ${service.id} implementation`,
+		);
 		const registration = this.#registration(service.id);
 		if (registration.directory.get(key) !== undefined) {
 			throw new Error(`Duplicate instance: ${key}`);
@@ -276,6 +324,8 @@ class LocalKeyedServiceRegistry implements KeyedServiceSource {
 	}
 }
 
+// SERVICE SLOTS ---------------------------------------------------------------
+
 class HostServiceSlots {
 	readonly #singletons = new Map<string, ServiceSlot>();
 	readonly #keyedSources = new Map<string, KeyedServiceSource>();
@@ -299,7 +349,8 @@ class HostServiceSlots {
 		handler: (service: T, context: Context) => void | Promise<void>,
 	): Disposal {
 		const source = this.#keyedSources.get(service.id);
-		if (source === undefined) throw new Error(`Service disconnected: ${service.id}`);
+		if (source === undefined)
+			throw new Error(`Service disconnected: ${service.id}`);
 		let stopped = false;
 		const stop = source.observe(service, (target, context) => {
 			const slot = new ServiceSlot(service.id, !service.local);
@@ -338,13 +389,18 @@ class HostServiceSlots {
 	}
 }
 
+// SPAWNER ---------------------------------------------------------------------
+
 class StagedServiceSpawner<T> implements ServiceSpawner<T> {
 	readonly #lifecycle: FacetLifecycle;
 	readonly #validate: (key: string, implementation: T) => void;
 	readonly #instances = new Map<string, StagedServiceInstance<T>>();
 	#installer: ServiceInstanceInstaller<T> | undefined;
 
-	constructor(lifecycle: FacetLifecycle, validate: (key: string, implementation: T) => void) {
+	constructor(
+		lifecycle: FacetLifecycle,
+		validate: (key: string, implementation: T) => void,
+	) {
 		this.#lifecycle = lifecycle;
 		this.#validate = validate;
 	}
@@ -372,7 +428,8 @@ class StagedServiceSpawner<T> implements ServiceSpawner<T> {
 		const instance: StagedServiceInstance<T> = { key, implementation };
 		this.#instances.set(key, instance);
 		try {
-			if (this.#installer !== undefined) instance.release = this.#installer(key, implementation);
+			if (this.#installer !== undefined)
+				instance.release = this.#installer(key, implementation);
 			const close = (): void => {
 				if (this.#instances.get(key) !== instance) return;
 				this.#instances.delete(key);
@@ -385,12 +442,14 @@ class StagedServiceSpawner<T> implements ServiceSpawner<T> {
 			try {
 				instance.release?.();
 			} catch {
-				// Keep original
+				// cleanup
 			}
 			throw error;
 		}
 	}
 }
+
+// FACET KERNEL ----------------------------------------------------------------
 
 export class FacetKernel {
 	readonly #initialFacets: readonly Facet[];
@@ -454,13 +513,7 @@ export class FacetKernel {
 	}
 
 	#reportError(error: unknown): void {
-		try {
-			this.#onError(toError(error));
-		} catch (reportError) {
-			queueMicrotask(() => {
-				throw toError(reportError);
-			});
-		}
+		reportSafely(this.#onError, error);
 	}
 
 	async activate(): Promise<void> {
@@ -481,9 +534,10 @@ export class FacetKernel {
 
 			this.#phase = "connecting";
 			await Promise.all(
-				[...this.#sourceBindings.values(), this.#internalServiceBinding].map((services) =>
-					services.ready(BACKGROUND_CONTEXT),
-				),
+				[
+					...this.#sourceBindings.values(),
+					this.#internalServiceBinding,
+				].map((services) => services.ready(BACKGROUND_CONTEXT)),
 			);
 
 			this.#phase = "activating";
@@ -540,7 +594,7 @@ export class FacetKernel {
 			const cleanupErrors = await disposeFacetRecords(staged.reverse());
 			if (cleanupErrors.length > 0) {
 				const abortErrors = await this.#abort();
-				throw new AggregateError(
+				throwCollectedErrors(
 					[error, ...cleanupErrors, ...abortErrors],
 					"Facet reload setup and cleanup failed",
 				);
@@ -549,7 +603,9 @@ export class FacetKernel {
 			throw error;
 		}
 
-		const replacements = new Map(candidates.map((record) => [record.facetId, record]));
+		const replacements = new Map(
+			candidates.map((record) => [record.facetId, record]),
+		);
 		const candidateOrder = this.#activationOrder.flatMap((id) => {
 			const candidate = replacements.get(id);
 			return candidate === undefined ? [] : [candidate];
@@ -561,10 +617,12 @@ export class FacetKernel {
 			for (const candidate of candidateOrder)
 				this.#validateReplacementProvisions(candidate.provisions);
 		} catch (error) {
-			const cleanupErrors = await disposeFacetRecords([...candidateOrder].reverse());
+			const cleanupErrors = await disposeFacetRecords(
+				[...candidateOrder].reverse(),
+			);
 			if (cleanupErrors.length > 0) {
 				const abortErrors = await this.#abort();
-				throw new AggregateError(
+				throwCollectedErrors(
 					[error, ...cleanupErrors, ...abortErrors],
 					"Facet reload activation and cleanup failed",
 				);
@@ -573,7 +631,9 @@ export class FacetKernel {
 			throw error;
 		}
 
-		const previous = candidateOrder.map(({ facetId }) => this.#facets.get(facetId)!);
+		const previous = candidateOrder.map(
+			({ facetId }) => this.#facets.get(facetId)!,
+		);
 		for (const candidate of candidateOrder) {
 			this.#facets.set(candidate.facetId, candidate);
 		}
@@ -582,27 +642,34 @@ export class FacetKernel {
 				for (const provision of candidate.provisions) {
 					if (provision.kind !== "singleton") continue;
 					if (provision.service.local) {
-						this.#serviceSlots.bindSingleton(provision.service.id, provision.implementation);
+						this.#serviceSlots.bindSingleton(
+							provision.service.id,
+							provision.implementation,
+						);
 					} else {
 						provision.replace(this.provider);
 					}
 				}
 			}
 			const retirementErrors = await disposeFacetRecords(previous.reverse());
-			if (retirementErrors.length === 1) throw retirementErrors[0];
-			if (retirementErrors.length > 1) {
-				throw new AggregateError(retirementErrors, "Failed to retire replaced facets");
-			}
+			throwCollectedErrors(
+				retirementErrors,
+				"Failed to retire replaced facets",
+			);
 			for (const candidate of candidateOrder) {
 				for (const provision of candidate.provisions) {
 					if (provision.kind !== "keyed") continue;
-					if (provision.service.local) provision.connectLocal(this.#localKeyedRegistry);
+					if (provision.service.local)
+						provision.connectLocal(this.#localKeyedRegistry);
 					else provision.connectRemote(this.provider);
 				}
 			}
 		} catch (error) {
 			const abortErrors = await this.#abort(previous);
-			throw new AggregateError([error, ...abortErrors], "Facet reload failed after cutover");
+			throw new AggregateError(
+				[error, ...abortErrors],
+				"Facet reload failed after cutover",
+			);
 		}
 		this.#phase = "active";
 	}
@@ -615,13 +682,13 @@ export class FacetKernel {
 		}
 
 		const errors = await this.#terminate();
-		if (errors.length === 1) throw errors[0];
-		if (errors.length > 1) throw new AggregateError(errors, "Failed to dispose facet generation");
+		throwCollectedErrors(errors, "Failed to dispose facet generation");
 	}
 
 	#validateReplacementProvisions(provisions: readonly FacetProvision[]): void {
 		for (const provision of provisions) {
-			if (provision.kind !== "singleton" || provision.service.local) continue;
+			if (provision.kind !== "singleton" || provision.service.local)
+				continue;
 			provision.validateReplacement(this.provider);
 		}
 	}
@@ -629,48 +696,58 @@ export class FacetKernel {
 	#environment(runtime: FacetRuntime): FacetEnvironment {
 		const { lifecycle, provisions } = runtime;
 		return {
-			provide: <T>(service: Service<T>, implementation: NoInfer<T>): void => {
+			provide: <T>(
+				service: Service<T>,
+				implementation: NoInfer<T>,
+			): void => {
 				lifecycle.assertSettingUp("provide services");
-				if (
-					typeof implementation !== "object" ||
-					implementation === null ||
-					Array.isArray(implementation)
-				) {
-					throw new TypeError(`Service ${service.id} implementation must be an object`);
-				}
+				assertServiceObject(
+					implementation,
+					`Service ${service.id} implementation`,
+				);
 				recordServiceReference(runtime.provides, service, "singleton");
 				provisions.push({
 					kind: "singleton",
 					service,
 					implementation,
 					install: (provider) =>
-						provider.provide(service, implementation as NoInfer<RemoteServiceContract<T>>),
+						provider.provide(
+							service,
+							implementation as NoInfer<RemoteServiceContract<T>>,
+						),
 					validateReplacement: (provider) =>
 						provider.validateReplacement(
 							service,
 							implementation as NoInfer<RemoteServiceContract<T>>,
 						),
 					replace: (provider) =>
-						provider.replace(service, implementation as NoInfer<RemoteServiceContract<T>>),
+						provider.replace(
+							service,
+							implementation as NoInfer<RemoteServiceContract<T>>,
+						),
 				});
 			},
 			provideMany: <T>(service: Service<T>): ServiceSpawner<T> => {
 				lifecycle.assertSettingUp("provide service instances");
 				recordServiceReference(runtime.provides, service, "keyed");
-				const instances = new StagedServiceSpawner<T>(lifecycle, (key, implementation) => {
-					if (key.length === 0)
-						throw new TypeError("Facet service instance key must not be empty");
-					if (
-						typeof implementation !== "object" ||
-						implementation === null ||
-						Array.isArray(implementation)
-					) {
-						throw new TypeError(
-							`Facet service ${service.id} implementation must be an object`,
+				const instances = new StagedServiceSpawner<T>(
+					lifecycle,
+					(key, implementation) => {
+						if (key.length === 0)
+							throw new TypeError(
+								"Facet service instance key must not be empty",
+							);
+						assertServiceObject(
+							implementation,
+							`Facet service ${service.id} implementation`,
 						);
-					}
-					if (!service.local) validateRemoteServiceImplementation(service.id, implementation);
-				});
+						if (!service.local)
+							validateRemoteServiceImplementation(
+								service.id,
+								implementation,
+							);
+					},
+				);
 				provisions.push({
 					kind: "keyed",
 					service,
@@ -708,7 +785,11 @@ export class FacetKernel {
 				lifecycle.assertSettingUp("observe services");
 				recordServiceReference(runtime.requires, service, "keyed");
 				lifecycle.observe(() =>
-					this.#serviceSlots.observe(service, () => lifecycle.assertServiceAccess(), handler),
+					this.#serviceSlots.observe(
+						service,
+						() => lifecycle.assertServiceAccess(),
+						handler,
+					),
 				);
 			},
 			replicatedState: <T extends object>(initial: T) => {
@@ -744,24 +825,35 @@ export class FacetKernel {
 		}
 
 		const local = new Set(
-			records.flatMap(({ provides }) => provides.map(({ serviceId }) => serviceId)),
+			records.flatMap(({ provides }) =>
+				provides.map(({ serviceId }) => serviceId),
+			),
 		);
 		const external = new Map<string, ExternalService>();
 		for (const { requires } of records) {
 			for (const requirement of requires) {
-				if (local.has(requirement.serviceId) || external.has(requirement.serviceId)) continue;
+				if (
+					local.has(requirement.serviceId) ||
+					external.has(requirement.serviceId)
+				)
+					continue;
 				let source = offered.get(requirement.serviceId);
 				if (source === undefined) {
 					const deferred = this.#serviceSources.filter(
-						({ acceptsUnavailableServices }) => acceptsUnavailableServices,
+						({ acceptsUnavailableServices }) =>
+							acceptsUnavailableServices,
 					);
 					if (deferred.length > 1) {
 						throw new Error(`Duplicate source: ${requirement.serviceId}`);
 					}
-					if (deferred.length === 1) source = { mode: requirement.mode, source: deferred[0]! };
+					if (deferred.length === 1)
+						source = { mode: requirement.mode, source: deferred[0]! };
 				}
 				if (source !== undefined) {
-					external.set(requirement.serviceId, { ...source, service: requirement.service });
+					external.set(requirement.serviceId, {
+						...source,
+						service: requirement.service,
+					});
 				}
 			}
 		}
@@ -789,7 +881,9 @@ export class FacetKernel {
 
 	#assembleProviders(): void {
 		const provisions = this.#provisions();
-		const remoteProvisions = provisions.filter(({ service }) => !service.local);
+		const remoteProvisions = provisions.filter(
+			({ service }) => !service.local,
+		);
 		const provider = new RemoteServiceProvider(
 			remoteProvisions.map(({ service, kind }) => ({ service, mode: kind })),
 		);
@@ -801,7 +895,9 @@ export class FacetKernel {
 		});
 		const localKeyedServices = new LocalKeyedServiceRegistry(
 			provisions.flatMap((provision) =>
-				provision.kind === "keyed" && provision.service.local ? [provision.service] : [],
+				provision.kind === "keyed" && provision.service.local
+					? [provision.service]
+					: [],
 			),
 			this.#onError,
 		);
@@ -822,23 +918,32 @@ export class FacetKernel {
 	#bindServices(externalServices: ReadonlyMap<string, ExternalService>): void {
 		for (const provision of this.#provisions()) {
 			if (provision.kind === "singleton") {
-				if (!this.#serviceSlots.hasSingleton(provision.service.id)) continue;
+				if (!this.#serviceSlots.hasSingleton(provision.service.id))
+					continue;
 				const target = provision.service.local
 					? provision.implementation
-					: (this.#internalServiceBinding.use(provision.service) as object);
+					: (this.#internalServiceBinding.use(
+							provision.service,
+						) as object);
 				this.#serviceSlots.bindSingleton(provision.service.id, target);
 			} else {
 				this.#serviceSlots.bindKeyed(
 					provision.service.id,
-					provision.service.local ? this.#localKeyedRegistry : this.#internalServiceBinding,
+					provision.service.local
+						? this.#localKeyedRegistry
+						: this.#internalServiceBinding,
 				);
 			}
 		}
 		for (const [serviceId, { service, mode, source }] of externalServices) {
 			const services = this.#sourceBindings.get(source);
-			if (services === undefined) throw new Error(`Source closed: ${serviceId}`);
+			if (services === undefined)
+				throw new Error(`Source closed: ${serviceId}`);
 			if (mode === "singleton") {
-				this.#serviceSlots.bindSingleton(serviceId, services.use(service) as object);
+				this.#serviceSlots.bindSingleton(
+					serviceId,
+					services.use(service) as object,
+				);
 			} else {
 				this.#serviceSlots.bindKeyed(serviceId, services);
 			}
@@ -868,12 +973,15 @@ export class FacetKernel {
 	async #disposeServiceBindings(): Promise<unknown[]> {
 		const bindings = [...this.#sourceBindings.values()];
 		this.#sourceBindings.clear();
-		if (this.#internalServices !== undefined) bindings.push(this.#internalServices);
+		if (this.#internalServices !== undefined)
+			bindings.push(this.#internalServices);
 		this.#internalServices = undefined;
 		const results = await Promise.allSettled(
 			bindings.map((services) => services.dispose(BACKGROUND_CONTEXT)),
 		);
-		return results.flatMap((result) => (result.status === "rejected" ? [result.reason] : []));
+		return results.flatMap((result) =>
+			result.status === "rejected" ? [result.reason] : [],
+		);
 	}
 
 	#assertServiceTargetAccess(): void {
@@ -887,7 +995,9 @@ export class FacetKernel {
 		}
 	}
 
-	async #abort(extraRecords: readonly FacetRuntime[] = []): Promise<unknown[]> {
+	async #abort(
+		extraRecords: readonly FacetRuntime[] = [],
+	): Promise<unknown[]> {
 		for (const record of this.#facets.values()) {
 			record.lifecycle.revoke();
 		}
@@ -898,7 +1008,9 @@ export class FacetKernel {
 		return this.#terminate(extraRecords);
 	}
 
-	async #terminate(extraRecords: readonly FacetRuntime[] = []): Promise<unknown[]> {
+	async #terminate(
+		extraRecords: readonly FacetRuntime[] = [],
+	): Promise<unknown[]> {
 		this.#phase = "disposing";
 		const errors = await this.#disposeLifecycles();
 		errors.push(...(await disposeFacetRecords([...extraRecords].reverse())));
@@ -943,7 +1055,11 @@ export class FacetKernel {
 	}
 }
 
-async function disposeFacetRecords(records: readonly FacetRuntime[]): Promise<unknown[]> {
+// CLEANUP ---------------------------------------------------------------------
+
+async function disposeFacetRecords(
+	records: readonly FacetRuntime[],
+): Promise<unknown[]> {
 	const errors: unknown[] = [];
 	for (const record of records) {
 		try {
@@ -955,13 +1071,18 @@ async function disposeFacetRecords(records: readonly FacetRuntime[]): Promise<un
 	return errors;
 }
 
+// VALIDATION ------------------------------------------------------------------
+
 function validateFacets(
 	records: readonly FacetShape[],
 	externalServices: ReadonlyMap<string, { readonly mode: ServiceMode }>,
 ): string[] {
 	const providers = new Map<
 		string,
-		{ readonly facetId: string | undefined; readonly mode: ServiceMode | undefined }
+		{
+			readonly facetId: string | undefined;
+			readonly mode: ServiceMode | undefined;
+		}
 	>();
 	for (const [serviceId, { mode }] of externalServices)
 		providers.set(serviceId, { facetId: undefined, mode });
@@ -969,17 +1090,27 @@ function validateFacets(
 		for (const provision of record.provides) {
 			const existing = providers.get(provision.serviceId);
 			if (existing !== undefined) {
-				if (existing.mode !== undefined && existing.mode !== provision.mode) {
+				if (
+					existing.mode !== undefined &&
+					existing.mode !== provision.mode
+				) {
 					throw new Error(`Service mode: ${provision.serviceId}`);
 				}
 				throw new Error(`Duplicate service: ${provision.serviceId}`);
 			}
-			providers.set(provision.serviceId, { facetId: record.facetId, mode: provision.mode });
+			providers.set(provision.serviceId, {
+				facetId: record.facetId,
+				mode: provision.mode,
+			});
 		}
 	}
 
-	const dependencies = new Map(records.map((record) => [record.facetId, new Set<string>()]));
-	const dependents = new Map(records.map((record) => [record.facetId, new Set<string>()]));
+	const dependencies = new Map(
+		records.map((record) => [record.facetId, new Set<string>()]),
+	);
+	const dependents = new Map(
+		records.map((record) => [record.facetId, new Set<string>()]),
+	);
 	for (const record of records) {
 		for (const requirement of record.requires) {
 			const provider = providers.get(requirement.serviceId);
@@ -987,11 +1118,18 @@ function validateFacets(
 				const missing = `local/${requirement.serviceId}/${requirement.mode}`;
 				throw new Error(`Missing service: ${missing}`);
 			}
-			if (provider.mode !== undefined && provider.mode !== requirement.mode) {
+			if (
+				provider.mode !== undefined &&
+				provider.mode !== requirement.mode
+			) {
 				const detail = `${requirement.serviceId} as ${requirement.mode}`;
 				throw new Error(`Service mismatch: ${detail}`);
 			}
-			if (provider.facetId === undefined || provider.facetId === record.facetId) continue;
+			if (
+				provider.facetId === undefined ||
+				provider.facetId === record.facetId
+			)
+				continue;
 			dependencies.get(record.facetId)!.add(provider.facetId);
 			dependents.get(provider.facetId)!.add(record.facetId);
 		}
@@ -999,13 +1137,19 @@ function validateFacets(
 	return topologicalOrder(records, dependencies, dependents);
 }
 
+// ORDERING --------------------------------------------------------------------
+
 function topologicalOrder(
 	records: readonly FacetShape[],
 	dependencies: ReadonlyMap<string, ReadonlySet<string>>,
 	dependents: ReadonlyMap<string, ReadonlySet<string>>,
 ): string[] {
-	const remaining = new Map([...dependencies].map(([id, values]) => [id, values.size]));
-	const ready = records.map((record) => record.facetId).filter((id) => remaining.get(id) === 0);
+	const remaining = new Map(
+		[...dependencies].map(([id, values]) => [id, values.size]),
+	);
+	const ready = records
+		.map((record) => record.facetId)
+		.filter((id) => remaining.get(id) === 0);
 	const order: string[] = [];
 	while (ready.length > 0) {
 		const id = ready.shift()!;
@@ -1022,21 +1166,37 @@ function topologicalOrder(
 	return order;
 }
 
+// REFERENCES ------------------------------------------------------------------
+
 function recordServiceReference(
 	target: FacetServiceReference[],
 	service: { readonly id: string },
 	mode: ServiceMode,
 ): void {
-	if (target.some((reference) => reference.serviceId === service.id && reference.mode === mode))
+	if (
+		target.some(
+			(reference) =>
+				reference.serviceId === service.id && reference.mode === mode,
+		)
+	)
 		return;
-	target.push({ serviceId: service.id, service: service as Service<unknown>, mode });
+	target.push({
+		serviceId: service.id,
+		service: service as Service<unknown>,
+		mode,
+	});
 }
+
+// facet shape
 
 function sameFacetShape(left: FacetShape, right: FacetShape): boolean {
 	return (
-		sameReferences(left.requires, right.requires) && sameReferences(left.provides, right.provides)
+		sameReferences(left.requires, right.requires) &&
+		sameReferences(left.provides, right.provides)
 	);
 }
+
+// same references
 
 function sameReferences(
 	left: readonly FacetServiceReference[],
@@ -1046,11 +1206,15 @@ function sameReferences(
 		left.length === right.length &&
 		left.every((reference) =>
 			right.some(
-				(other) => other.serviceId === reference.serviceId && other.mode === reference.mode,
+				(other) =>
+					other.serviceId === reference.serviceId &&
+					other.mode === reference.mode,
 			),
 		)
 	);
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
 	return (

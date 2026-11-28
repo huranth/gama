@@ -1,8 +1,12 @@
+// PACKAGE ---------------------------------------------------------------------
+
 import { readFile, realpath, stat } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { type BundleFacetsResult, bundleFacets } from "./bundle.ts";
 import { isReservedEntryName } from "./manifest.ts";
-import { isMissingPath, isRecord } from "./value.ts";
+import { isMissingPath, isOutside, isRecord } from "./value.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 export interface BundleFacetPackageOptions {
 	readonly packagePath: string;
@@ -10,10 +14,14 @@ export interface BundleFacetPackageOptions {
 	readonly defaultFacets?: Readonly<Record<string, string>>;
 }
 
+// package result
+
 export interface BundleFacetPackageResult extends BundleFacetsResult {
 	readonly packageDirectory: string;
 	readonly packageJsonPath: string;
 }
+
+// package metadata
 
 interface FacetPackageMetadata {
 	readonly packageDirectory: string;
@@ -26,11 +34,16 @@ interface FacetPackageMetadata {
 	readonly sourceMap: boolean;
 }
 
+// PACKAGE BUNDLER -------------------------------------------------------------
+
 export async function bundleFacetPackage(
 	options: BundleFacetPackageOptions,
 ): Promise<BundleFacetPackageResult> {
 	const metadata = await readFacetPackageMetadata(options.packagePath);
-	const entries = await resolveFacetEntries(metadata, options.defaultFacets ?? {});
+	const entries = await resolveFacetEntries(
+		metadata,
+		options.defaultFacets ?? {},
+	);
 	const peerExternal = metadata.peerDependencies;
 	const extraExternal = metadata.external;
 	const external = [...peerExternal, ...extraExternal].flatMap((specifier) => [
@@ -54,20 +67,32 @@ export async function bundleFacetPackage(
 	});
 }
 
-function validateFacetMapping(name: string, source: string, _kind: string): void {
+// GUARDS ----------------------------------------------------------------------
+
+function validateFacetMapping(name: string, source: string): void {
 	if (name.length === 0) throw new Error("Empty entry name");
 	if (isReservedEntryName(name)) throw new Error(`Reserved entry: ${name}`);
 	if (source.length === 0) throw new Error(`Missing source: ${name}`);
 }
 
-function validateCanonicalPackageEntry(packageDirectory: string, path: string, name: string): void {
-	const relativePath = relative(packageDirectory, path);
-	if (relativePath === ".." || relativePath.startsWith(`..${sep}`) || isAbsolute(relativePath)) {
+// package entry
+
+function validateCanonicalPackageEntry(
+	packageDirectory: string,
+	path: string,
+	name: string,
+): void {
+	if (isOutside(packageDirectory, path, true)) {
 		throw new Error(`Outside package: ${name}`);
 	}
 }
 
-function parsePeerDependencies(value: unknown, packageJsonPath: string): readonly string[] {
+// PARSE -----------------------------------------------------------------------
+
+function parsePeerDependencies(
+	value: unknown,
+	packageJsonPath: string,
+): readonly string[] {
 	if (value === undefined) return [];
 	if (
 		!isRecord(value) ||
@@ -80,20 +105,22 @@ function parsePeerDependencies(value: unknown, packageJsonPath: string): readonl
 	return Object.freeze(Object.keys(value).sort());
 }
 
-function resolvePackageEntry(packageDirectory: string, source: string, name: string): string {
+// PATHS -----------------------------------------------------------------------
+
+function resolvePackageEntry(
+	packageDirectory: string,
+	source: string,
+	name: string,
+): string {
 	if (isAbsolute(source)) throw new Error(`Absolute entry: ${name}`);
 	const path = resolve(packageDirectory, source);
-	const relativePath = relative(packageDirectory, path);
-	if (
-		relativePath.length === 0 ||
-		relativePath === ".." ||
-		relativePath.startsWith(`..${sep}`) ||
-		isAbsolute(relativePath)
-	) {
+	if (isOutside(packageDirectory, path)) {
 		throw new Error(`Escaping entry: ${name}`);
 	}
 	return path;
 }
+
+// ENTRIES ---------------------------------------------------------------------
 
 async function resolveFacetEntries(
 	metadata: FacetPackageMetadata,
@@ -101,13 +128,17 @@ async function resolveFacetEntries(
 ): Promise<Readonly<Record<string, string>>> {
 	const entries: Record<string, string> = Object.create(null);
 	for (const [name, source] of Object.entries(defaultFacets)) {
-		validateFacetMapping(name, source, "default");
+		validateFacetMapping(name, source);
 		const path = resolvePackageEntry(metadata.packageDirectory, source, name);
 		try {
 			const entryStats = await stat(path);
 			if (!entryStats.isFile()) throw new Error(`Invalid entry: ${name}`);
 			const canonicalPath = await realpath(path);
-			validateCanonicalPackageEntry(metadata.packageDirectory, canonicalPath, name);
+			validateCanonicalPackageEntry(
+				metadata.packageDirectory,
+				canonicalPath,
+				name,
+			);
 			entries[name] = canonicalPath;
 		} catch (error) {
 			if (isMissingPath(error)) continue;
@@ -120,7 +151,7 @@ async function resolveFacetEntries(
 			delete entries[name];
 			continue;
 		}
-		validateFacetMapping(name, source, "configured");
+		validateFacetMapping(name, source);
 		const path = resolvePackageEntry(metadata.packageDirectory, source, name);
 		let entryStats: Awaited<ReturnType<typeof stat>>;
 		try {
@@ -132,7 +163,11 @@ async function resolveFacetEntries(
 		}
 		if (!entryStats.isFile()) throw new Error(`Invalid entry: ${name}`);
 		const canonicalPath = await realpath(path);
-		validateCanonicalPackageEntry(metadata.packageDirectory, canonicalPath, name);
+		validateCanonicalPackageEntry(
+			metadata.packageDirectory,
+			canonicalPath,
+			name,
+		);
 		entries[name] = canonicalPath;
 	}
 	if (Object.keys(entries).length === 0) {
@@ -142,8 +177,13 @@ async function resolveFacetEntries(
 	return Object.freeze(entries);
 }
 
-async function readFacetPackageMetadata(packagePath: string): Promise<FacetPackageMetadata> {
-	if (packagePath.length === 0) throw new TypeError("Facet package path must not be empty");
+// METADATA --------------------------------------------------------------------
+
+async function readFacetPackageMetadata(
+	packagePath: string,
+): Promise<FacetPackageMetadata> {
+	if (packagePath.length === 0)
+		throw new TypeError("Facet package path must not be empty");
 	const candidate = resolve(packagePath);
 	let packageDirectory: string;
 	let packageJsonPath: string;
@@ -156,7 +196,10 @@ async function readFacetPackageMetadata(packagePath: string): Promise<FacetPacka
 	if (candidateStats.isDirectory()) {
 		packageDirectory = await realpath(candidate);
 		packageJsonPath = join(packageDirectory, "package.json");
-	} else if (candidateStats.isFile() && basename(candidate) === "package.json") {
+	} else if (
+		candidateStats.isFile() &&
+		basename(candidate) === "package.json"
+	) {
 		packageJsonPath = await realpath(candidate);
 		packageDirectory = dirname(packageJsonPath);
 	} else {
@@ -167,9 +210,12 @@ async function readFacetPackageMetadata(packagePath: string): Promise<FacetPacka
 	try {
 		parsed = JSON.parse(await readFile(packageJsonPath, "utf8"));
 	} catch (error) {
-		throw new Error(`Unreadable metadata: ${packageJsonPath}`, { cause: error });
+		throw new Error(`Unreadable metadata: ${packageJsonPath}`, {
+			cause: error,
+		});
 	}
-	if (!isRecord(parsed)) throw new Error(`Invalid metadata: ${packageJsonPath}`);
+	if (!isRecord(parsed))
+		throw new Error(`Invalid metadata: ${packageJsonPath}`);
 
 	if (typeof parsed.name !== "string" || parsed.name.length === 0) {
 		throw new Error("Missing package name");
@@ -177,7 +223,10 @@ async function readFacetPackageMetadata(packagePath: string): Promise<FacetPacka
 	if (typeof parsed.version !== "string" || parsed.version.length === 0) {
 		throw new Error("Missing package version");
 	}
-	const peerDependencies = parsePeerDependencies(parsed.peerDependencies, packageJsonPath);
+	const peerDependencies = parsePeerDependencies(
+		parsed.peerDependencies,
+		packageJsonPath,
+	);
 	const chord = parseChordConfiguration(parsed.chord, packageJsonPath);
 
 	return {
@@ -192,6 +241,8 @@ async function readFacetPackageMetadata(packagePath: string): Promise<FacetPacka
 	};
 }
 
+// CONFIGURATION ---------------------------------------------------------------
+
 function parseChordConfiguration(
 	value: unknown,
 	packageJsonPath: string,
@@ -201,7 +252,11 @@ function parseChordConfiguration(
 	readonly sourceMap: boolean;
 } {
 	if (value === undefined)
-		return { facets: Object.freeze({}), external: Object.freeze([]), sourceMap: true };
+		return {
+			facets: Object.freeze({}),
+			external: Object.freeze([]),
+			sourceMap: true,
+		};
 	if (!isRecord(value)) throw new Error(`Invalid config: ${packageJsonPath}`);
 	if (
 		Object.keys(value).some(
@@ -232,11 +287,16 @@ function parseChordConfiguration(
 	if (value.external !== undefined) {
 		if (
 			!Array.isArray(value.external) ||
-			value.external.some((specifier) => typeof specifier !== "string" || specifier.length === 0)
+			value.external.some(
+				(specifier) =>
+					typeof specifier !== "string" || specifier.length === 0,
+			)
 		) {
 			throw new Error(`Invalid externals: ${packageJsonPath}`);
 		}
-		external = Object.freeze([...new Set(value.external as readonly string[])].sort());
+		external = Object.freeze(
+			[...new Set(value.external as readonly string[])].sort(),
+		);
 	}
 
 	if (value.sourceMap !== undefined && typeof value.sourceMap !== "boolean") {

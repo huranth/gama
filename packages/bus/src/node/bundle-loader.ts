@@ -1,10 +1,20 @@
+// BUNDLE LOADER ---------------------------------------------------------------
+
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import {
+	mkdir,
+	mkdtemp,
+	readFile,
+	realpath,
+	rm,
+	writeFile,
+} from "node:fs/promises";
 import { createRequire, isBuiltin } from "node:module";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compileFunction } from "node:vm";
+import { throwCollectedErrors } from "../peers/errors.ts";
 import type { Facet, FacetLoader, LoadedFacets } from "../types.ts";
 import {
 	FACET_BUNDLE_ARTIFACT_FORMAT,
@@ -17,9 +27,15 @@ import {
 	type FacetBundleManifest,
 	isReservedEntryName,
 } from "./manifest.ts";
-import { isRecord } from "./value.ts";
+import { isOutside, isRecord } from "./value.ts";
 
-export type FacetBundleExternalResolver = (specifier: string) => string | URL | undefined;
+// OPTIONS ---------------------------------------------------------------------
+
+export type FacetBundleExternalResolver = (
+	specifier: string,
+) => string | URL | undefined;
+
+// loader options
 
 export interface FacetBundleLoaderOptions {
 	readonly manifestPath: string | URL;
@@ -28,17 +44,25 @@ export interface FacetBundleLoaderOptions {
 	readonly resolveExternal?: FacetBundleExternalResolver;
 }
 
+// artifact options
+
 export interface FacetBundleArtifactLoaderOptions {
 	readonly artifact: unknown;
 	readonly resolveExternal?: FacetBundleExternalResolver;
 	readonly temporaryDirectory?: string;
 }
 
+// js module
+
 interface CommonJsModule {
 	exports: unknown;
 }
 
-export async function readFacetBundleManifest(path: string | URL): Promise<FacetBundleManifest> {
+// EXPORTS ---------------------------------------------------------------------
+
+export async function readFacetBundleManifest(
+	path: string | URL,
+): Promise<FacetBundleManifest> {
 	const manifestPath = toFilePath(path);
 	let parsed: unknown;
 	try {
@@ -48,6 +72,8 @@ export async function readFacetBundleManifest(path: string | URL): Promise<Facet
 	}
 	return validateManifest(parsed, manifestPath);
 }
+
+// bundle artifact
 
 export async function readFacetBundleArtifact(options: {
 	readonly manifestPath: string | URL;
@@ -65,7 +91,11 @@ export async function readFacetBundleArtifact(options: {
 		entry.sourceMap === undefined
 			? undefined
 			: await readFile(
-					await readBundleFile(manifestPath, entry.sourceMap, "source map"),
+					await readBundleFile(
+						manifestPath,
+						entry.sourceMap,
+						"source map",
+					),
 					"utf8",
 				);
 	return Object.freeze({
@@ -78,6 +108,8 @@ export async function readFacetBundleArtifact(options: {
 		...(sourceMapContents === undefined ? {} : { sourceMapContents }),
 	});
 }
+
+// LOADERS ---------------------------------------------------------------------
 
 export function createFacetBundleArtifactLoader(
 	options: FacetBundleArtifactLoaderOptions,
@@ -114,9 +146,10 @@ export function createFacetBundleArtifactLoader(
 						} catch (error) {
 							errors.push(error);
 						}
-						if (errors.length === 1) throw errors[0];
-						if (errors.length > 1)
-							throw new AggregateError(errors, "Failed to dispose facet bundle artifact");
+						throwCollectedErrors(
+							errors,
+							"Failed to dispose facet bundle artifact",
+						);
 					},
 				};
 			} catch (error) {
@@ -134,7 +167,11 @@ export function createFacetBundleArtifactLoader(
 	};
 }
 
-export function createFacetBundleLoader(options: FacetBundleLoaderOptions): FacetLoader {
+// bundle loader
+
+export function createFacetBundleLoader(
+	options: FacetBundleLoaderOptions,
+): FacetLoader {
 	assertEntryName(options.entry);
 	const manifestPath = toFilePath(options.manifestPath);
 	return {
@@ -144,7 +181,11 @@ export function createFacetBundleLoader(options: FacetBundleLoaderOptions): Face
 			if (entry === undefined) {
 				throw new Error(`Missing entry: ${options.entry}`);
 			}
-			const modulePath = await readBundleFile(manifestPath, entry.file, "entry");
+			const modulePath = await readBundleFile(
+				manifestPath,
+				entry.file,
+				"entry",
+			);
 			try {
 				const source = await readFile(modulePath, "utf8");
 				if (options.verifyIntegrity !== false) verifySource(source, entry);
@@ -154,7 +195,7 @@ export function createFacetBundleLoader(options: FacetBundleLoaderOptions): Face
 					entry.externalImports,
 					options.resolveExternal,
 				);
-				let facets = facetsFromModule(exported, manifest.plugin.id, options.entry);
+				let facets = facetsFromModule(exported, options.entry);
 				let disposed = false;
 				return {
 					get facets() {
@@ -175,6 +216,8 @@ export function createFacetBundleLoader(options: FacetBundleLoaderOptions): Face
 	};
 }
 
+// MODULE EXECUTION ------------------------------------------------------------
+
 function executeCommonJsModule(
 	source: string,
 	modulePath: string,
@@ -192,13 +235,15 @@ function executeCommonJsModule(
 	}
 	const targetFor = (specifier: string): string => {
 		const target = externalTargets.get(specifier);
-		if (target === undefined) throw new Error(`Undeclared import: ${specifier}`);
+		if (target === undefined)
+			throw new Error(`Undeclared import: ${specifier}`);
 		return target;
 	};
 	const requireExternal = Object.assign(
 		(specifier: string): unknown => requireFromModule(targetFor(specifier)),
 		{
-			resolve: (specifier: string): string => requireFromModule.resolve(targetFor(specifier)),
+			resolve: (specifier: string): string =>
+				requireFromModule.resolve(targetFor(specifier)),
 		},
 	);
 	const commonJsModule: CommonJsModule = { exports: Object.create(null) };
@@ -219,6 +264,8 @@ function executeCommonJsModule(
 	return commonJsModule.exports;
 }
 
+// SPECIFIERS ------------------------------------------------------------------
+
 function toRequireSpecifier(target: string): string {
 	if (isAbsolute(target) || isBuiltin(target)) return target;
 	let url: URL;
@@ -232,21 +279,34 @@ function toRequireSpecifier(target: string): string {
 	throw new Error(`Invalid target: ${target}`);
 }
 
+// PATHS -----------------------------------------------------------------------
+
 function toFilePath(path: string | URL): string {
 	if (typeof path === "string") return resolve(path);
 	if (path.protocol !== "file:")
-		throw new TypeError(`Facet bundle manifest must be a file URL, not ${path.protocol}`);
+		throw new TypeError(
+			`Facet bundle manifest must be a file URL, not ${path.protocol}`,
+		);
 	return fileURLToPath(path);
 }
 
+// GUARDS ----------------------------------------------------------------------
+
 function assertEntryName(name: string): void {
-	if (name.length === 0) throw new TypeError("Facet bundle entry name must not be empty");
+	if (name.length === 0)
+		throw new TypeError("Facet bundle entry name must not be empty");
 	if (isReservedEntryName(name)) {
 		throw new TypeError(`Facet bundle entry name ${name} is reserved`);
 	}
 }
 
-function resolveBundleFile(manifestPath: string, file: string, label: string): string {
+// FILE READING ----------------------------------------------------------------
+
+function resolveBundleFile(
+	manifestPath: string,
+	file: string,
+	label: string,
+): string {
 	if (
 		file.length === 0 ||
 		isAbsolute(file) ||
@@ -259,7 +319,13 @@ function resolveBundleFile(manifestPath: string, file: string, label: string): s
 	return resolve(dirname(manifestPath), file);
 }
 
-async function readBundleFile(manifestPath: string, file: string, label: string): Promise<string> {
+// bundle file
+
+async function readBundleFile(
+	manifestPath: string,
+	file: string,
+	label: string,
+): Promise<string> {
 	const candidate = resolveBundleFile(manifestPath, file, label);
 	const root = await realpath(dirname(manifestPath));
 	let resolved: string;
@@ -268,18 +334,21 @@ async function readBundleFile(manifestPath: string, file: string, label: string)
 	} catch (error) {
 		throw new Error(`Unreadable bundle: ${label}`, { cause: error });
 	}
-	const inside = relative(root, resolved);
-	if (inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
+	if (isOutside(root, resolved, true)) {
 		throw new Error(`Invalid path: ${label}`);
 	}
 	return resolved;
 }
+
+// INTEGRITY -------------------------------------------------------------------
 
 function verifySource(source: string, entry: FacetBundleEntry): void {
 	const expected = parseIntegrity(entry.integrity);
 	const actual = createHash("sha256").update(source, "utf8").digest("base64");
 	if (actual !== expected) throw new Error(`Integrity failed: ${entry.file}`);
 }
+
+// parse integrity
 
 function parseIntegrity(integrity: string): string {
 	const prefix = "sha256-";
@@ -289,9 +358,10 @@ function parseIntegrity(integrity: string): string {
 	return integrity.slice(prefix.length);
 }
 
+// facets module
+
 function facetsFromModule(
 	imported: unknown,
-	_pluginId: string,
 	entryName: string,
 ): readonly Facet[] {
 	if (!isRecord(imported)) throw new Error(`Missing module: ${entryName}`);
@@ -304,7 +374,11 @@ function facetsFromModule(
 	}
 	const facets: Facet[] = [];
 	for (const candidate of candidates) {
-		if (!isRecord(candidate) || typeof candidate.id !== "string" || candidate.id.length === 0) {
+		if (
+			!isRecord(candidate) ||
+			typeof candidate.id !== "string" ||
+			candidate.id.length === 0
+		) {
 			throw new Error("Invalid facet ID");
 		}
 		if (typeof candidate.setup !== "function") {
@@ -318,6 +392,8 @@ function facetsFromModule(
 	}
 	return Object.freeze(facets);
 }
+
+// VALIDATION ------------------------------------------------------------------
 
 function validateArtifact(value: unknown): FacetBundleArtifact {
 	if (
@@ -361,6 +437,8 @@ function validateArtifact(value: unknown): FacetBundleArtifact {
 	});
 }
 
+// MATERIALIZE -----------------------------------------------------------------
+
 async function materializeArtifact(
 	directory: string,
 	artifact: FacetBundleArtifact,
@@ -390,9 +468,15 @@ async function materializeArtifact(
 	]);
 }
 
-function resolveExternalTarget(specifier: string, resolver?: FacetBundleExternalResolver): string {
+// EXTERNALS -------------------------------------------------------------------
+
+function resolveExternalTarget(
+	specifier: string,
+	resolver?: FacetBundleExternalResolver,
+): string {
 	const resolved = resolver?.(specifier);
-	if (resolved !== undefined) return typeof resolved === "string" ? resolved : resolved.href;
+	if (resolved !== undefined)
+		return typeof resolved === "string" ? resolved : resolved.href;
 	const extension = import.meta.url.endsWith(".ts") ? "ts" : "js";
 	if (specifier === "@huranth/gama-bus")
 		return new URL(`../index.${extension}`, import.meta.url).href;
@@ -404,6 +488,8 @@ function resolveExternalTarget(specifier: string, resolver?: FacetBundleExternal
 	return import.meta.resolve(specifier);
 }
 
+// package specifier
+
 function validatePackageSpecifier(specifier: string): void {
 	const segments = specifier.split("/");
 	const packageParts = specifier.startsWith("@") ? 2 : 1;
@@ -414,11 +500,15 @@ function validatePackageSpecifier(specifier: string): void {
 		specifier.includes(":") ||
 		specifier.includes("\\") ||
 		segments.length < packageParts ||
-		segments.some((part) => part.length === 0 || part === "." || part === "..")
+		segments.some(
+			(part) => part.length === 0 || part === "." || part === "..",
+		)
 	) {
 		throw new Error(`Unsupported import: ${specifier}`);
 	}
 }
+
+// validate manifest
 
 function validateManifest(value: unknown, path: string): FacetBundleManifest {
 	if (!isRecord(value) || value.format !== FACET_BUNDLE_FORMAT) {
@@ -436,7 +526,8 @@ function validateManifest(value: unknown, path: string): FacetBundleManifest {
 	}
 	if (
 		value.plugin.version !== undefined &&
-		(typeof value.plugin.version !== "string" || value.plugin.version.length === 0)
+		(typeof value.plugin.version !== "string" ||
+			value.plugin.version.length === 0)
 	) {
 		throw new Error(`Invalid version: ${path}`);
 	}
@@ -445,12 +536,18 @@ function validateManifest(value: unknown, path: string): FacetBundleManifest {
 	}
 	const entries: Record<string, FacetBundleEntry> = Object.create(null);
 	for (const [name, candidate] of Object.entries(value.entries)) {
-		if (name.length === 0 || isReservedEntryName(name) || !isRecord(candidate)) {
+		if (
+			name.length === 0 ||
+			isReservedEntryName(name) ||
+			!isRecord(candidate)
+		) {
 			throw new Error(`Invalid entry: ${path}`);
 		}
-		if (typeof candidate.file !== "string") throw new Error(`Missing file: ${name}`);
+		if (typeof candidate.file !== "string")
+			throw new Error(`Missing file: ${name}`);
 		resolveBundleFile(path, candidate.file, `entry ${name}`);
-		if (typeof candidate.integrity !== "string") throw new Error(`Missing integrity: ${name}`);
+		if (typeof candidate.integrity !== "string")
+			throw new Error(`Missing integrity: ${name}`);
 		parseIntegrity(candidate.integrity);
 		if (
 			!Array.isArray(candidate.externalImports) ||
@@ -458,19 +555,28 @@ function validateManifest(value: unknown, path: string): FacetBundleManifest {
 		) {
 			throw new Error(`Invalid imports: ${name}`);
 		}
-		const externalImports = Object.freeze([...(candidate.externalImports as readonly string[])]);
+		const externalImports = Object.freeze([
+			...(candidate.externalImports as readonly string[]),
+		]);
 		if (new Set(externalImports).size !== externalImports.length) {
 			throw new Error(`Duplicate imports: ${name}`);
 		}
 		if (candidate.sourceMap !== undefined) {
-			if (typeof candidate.sourceMap !== "string") throw new Error(`Invalid map: ${name}`);
-			resolveBundleFile(path, candidate.sourceMap, `entry ${name} source map`);
+			if (typeof candidate.sourceMap !== "string")
+				throw new Error(`Invalid map: ${name}`);
+			resolveBundleFile(
+				path,
+				candidate.sourceMap,
+				`entry ${name} source map`,
+			);
 		}
 		entries[name] = Object.freeze({
 			file: candidate.file,
 			integrity: candidate.integrity,
 			externalImports,
-			...(candidate.sourceMap === undefined ? {} : { sourceMap: candidate.sourceMap }),
+			...(candidate.sourceMap === undefined
+				? {}
+				: { sourceMap: candidate.sourceMap }),
 		});
 	}
 	return Object.freeze({
@@ -478,7 +584,9 @@ function validateManifest(value: unknown, path: string): FacetBundleManifest {
 		formatVersion: FACET_BUNDLE_FORMAT_VERSION,
 		plugin: Object.freeze({
 			id: value.plugin.id,
-			...(value.plugin.version === undefined ? {} : { version: value.plugin.version }),
+			...(value.plugin.version === undefined
+				? {}
+				: { version: value.plugin.version }),
 		}),
 		entries: Object.freeze(entries),
 	});

@@ -1,6 +1,16 @@
+// BUNDLE ----------------------------------------------------------------------
+
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+	basename,
+	dirname,
+	extname,
+	join,
+	relative,
+	resolve,
+	sep,
+} from "node:path";
 import { type BuildOptions, build } from "esbuild";
 import {
 	FACET_BUNDLE_FORMAT,
@@ -10,9 +20,13 @@ import {
 	type FacetBundleManifest,
 	isReservedEntryName,
 } from "./manifest.ts";
-import { isMissingPath } from "./value.ts";
+import { isMissingPath, isOutside } from "./value.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 export type FacetBundlePlatform = "node" | "browser" | "neutral";
+
+// facets options
 
 export interface BundleFacetsOptions {
 	readonly plugin: {
@@ -30,21 +44,30 @@ export interface BundleFacetsOptions {
 	readonly target?: string | readonly string[];
 }
 
+// facets result
+
 export interface BundleFacetsResult {
 	readonly manifest: FacetBundleManifest;
 	readonly manifestPath: string;
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function shortHash(value: string): string {
 	return createHash("sha256").update(value).digest("hex").slice(0, 12);
 }
+
+// GUARDS ----------------------------------------------------------------------
 
 function validateOptions(options: BundleFacetsOptions): void {
 	if (options.plugin.id.length === 0) {
 		throw new TypeError("Facet bundle plugin ID must not be empty");
 	}
 
-	if (options.plugin.version !== undefined && options.plugin.version.length === 0) {
+	if (
+		options.plugin.version !== undefined &&
+		options.plugin.version.length === 0
+	) {
 		throw new TypeError("Facet bundle plugin version must not be empty");
 	}
 
@@ -62,7 +85,9 @@ function validateOptions(options: BundleFacetsOptions): void {
 		}
 
 		if (source.length === 0) {
-			throw new TypeError(`Facet bundle entry ${name} must have a source path`);
+			throw new TypeError(
+				`Facet bundle entry ${name} must have a source path`,
+			);
 		}
 	}
 
@@ -73,7 +98,11 @@ function validateOptions(options: BundleFacetsOptions): void {
 	}
 }
 
-export async function bundleFacets(options: BundleFacetsOptions): Promise<BundleFacetsResult> {
+// FACET BUNDLER ---------------------------------------------------------------
+
+export async function bundleFacets(
+	options: BundleFacetsOptions,
+): Promise<BundleFacetsResult> {
 	validateOptions(options);
 
 	const workingDirectory = resolve(options.workingDirectory ?? process.cwd());
@@ -100,8 +129,8 @@ export async function bundleFacets(options: BundleFacetsOptions): Promise<Bundle
 
 	try {
 		const entries: Record<string, FacetBundleEntry> = Object.create(null);
-		for (const [entryName, source] of Object.entries(options.entries).sort(([left], [right]) =>
-			left.localeCompare(right),
+		for (const [entryName, source] of Object.entries(options.entries).sort(
+			([left], [right]) => left.localeCompare(right),
 		)) {
 			entries[entryName] = await bundleEntry({
 				entryName,
@@ -117,7 +146,9 @@ export async function bundleFacets(options: BundleFacetsOptions): Promise<Bundle
 			formatVersion: FACET_BUNDLE_FORMAT_VERSION,
 			plugin: Object.freeze({
 				id: options.plugin.id,
-				...(options.plugin.version === undefined ? {} : { version: options.plugin.version }),
+				...(options.plugin.version === undefined
+					? {}
+					: { version: options.plugin.version }),
 			}),
 			entries: Object.freeze(entries),
 		});
@@ -138,6 +169,8 @@ export async function bundleFacets(options: BundleFacetsOptions): Promise<Bundle
 	}
 }
 
+// FILESYSTEM ------------------------------------------------------------------
+
 async function replaceDirectory(
 	temporaryDirectory: string,
 	outputDirectory: string,
@@ -157,19 +190,26 @@ async function replaceDirectory(
 		throw error;
 	}
 	if (movedExisting) {
-		// Windows lock
 		try {
-			await rm(backupDirectory, { force: true, recursive: true, maxRetries: 5, retryDelay: 50 });
+			await rm(backupDirectory, {
+				force: true,
+				recursive: true,
+				maxRetries: 5,
+				retryDelay: 50,
+			});
 		} catch {
-			// Backup noise
+			// cleanup
 		}
 	}
 }
 
+// PATHS -----------------------------------------------------------------------
+
 function containsPath(parent: string, child: string): boolean {
-	const relativePath = relative(parent, child);
-	return relativePath === "" || (!relativePath.startsWith("..") && !isAbsolute(relativePath));
+	return !isOutside(parent, child, true);
 }
+
+// TARGETS ---------------------------------------------------------------------
 
 function resolveTarget(
 	target: string | readonly string[] | undefined,
@@ -179,6 +219,8 @@ function resolveTarget(
 	if (Array.isArray(target)) return [...target];
 	return platform === "node" ? "node22.19" : "es2022";
 }
+
+// ENTRY BUNDLING --------------------------------------------------------------
 
 async function bundleEntry(input: {
 	readonly entryName: string;
@@ -228,7 +270,8 @@ async function bundleEntry(input: {
 	}
 
 	const outputs = Object.entries(metafile.outputs).filter(
-		([path, output]) => output.entryPoint !== undefined && extname(path) === ".cjs",
+		([path, output]) =>
+			output.entryPoint !== undefined && extname(path) === ".cjs",
 	);
 	if (outputs.length !== 1) {
 		throw new Error(`Invalid output: ${input.entryName}`);
@@ -237,10 +280,15 @@ async function bundleEntry(input: {
 	const [outputPath, metadata] = outputs[0]!;
 	const absoluteOutputPath = resolve(input.workingDirectory, outputPath);
 	const file = relative(input.temporaryDirectory, absoluteOutputPath);
-	if (file.length === 0 || file.startsWith(`..${sep}`) || basename(file) !== file) {
+	if (
+		file.length === 0 ||
+		file.startsWith(`..${sep}`) ||
+		basename(file) !== file
+	) {
 		throw new Error(`Invalid path: ${input.entryName}`);
 	}
-	const sourceMap = input.options.sourceMap === true ? `${file}.map` : undefined;
+	const sourceMap =
+		input.options.sourceMap === true ? `${file}.map` : undefined;
 	const allowedOutputs = new Set([absoluteOutputPath]);
 	if (sourceMap !== undefined) {
 		allowedOutputs.add(join(input.temporaryDirectory, sourceMap));
@@ -261,7 +309,11 @@ async function bundleEntry(input: {
 		integrity: `sha256-${createHash("sha256").update(contents).digest("base64")}`,
 		externalImports: Object.freeze(
 			[
-				...new Set(metadata.imports.filter(({ external }) => external).map(({ path }) => path)),
+				...new Set(
+					metadata.imports
+						.filter(({ external }) => external)
+						.map(({ path }) => path),
+				),
 			].sort(),
 		),
 		...(sourceMap === undefined ? {} : { sourceMap }),

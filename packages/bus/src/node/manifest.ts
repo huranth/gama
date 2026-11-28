@@ -1,3 +1,7 @@
+// MANIFEST --------------------------------------------------------------------
+
+import { RESERVED_SEGMENTS } from "../patch/index.ts";
+
 export const FACET_BUNDLE_FORMAT = "chord.facet-bundle";
 
 export const FACET_BUNDLE_FORMAT_VERSION = 2;
@@ -8,11 +12,13 @@ export const FACET_BUNDLE_ARTIFACT_FORMAT = "chord.facet-bundle-artifact";
 
 export const FACET_BUNDLE_ARTIFACT_FORMAT_VERSION = 2;
 
-const RESERVED_ENTRY_NAMES = new Set(["__proto__", "constructor", "prototype"]);
+// entry name
 
 export function isReservedEntryName(name: string): boolean {
-	return RESERVED_ENTRY_NAMES.has(name);
+	return RESERVED_SEGMENTS.has(name);
 }
+
+// bundle entry
 
 export interface FacetBundleEntry {
 	readonly file: string;
@@ -21,6 +27,8 @@ export interface FacetBundleEntry {
 	readonly sourceMap?: string;
 }
 
+// bundle manifest
+
 export interface FacetBundleManifest {
 	readonly format: typeof FACET_BUNDLE_FORMAT;
 	readonly formatVersion: typeof FACET_BUNDLE_FORMAT_VERSION;
@@ -28,10 +36,14 @@ export interface FacetBundleManifest {
 	readonly entries: Readonly<Record<string, FacetBundleEntry>>;
 }
 
+// bundle plugin
+
 export interface FacetBundlePlugin {
 	readonly id: string;
 	readonly version?: string;
 }
+
+// bundle artifact
 
 export interface FacetBundleArtifact {
 	readonly format: typeof FACET_BUNDLE_ARTIFACT_FORMAT;
