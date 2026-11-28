@@ -1,3 +1,5 @@
+// SESSION COMPACTION ----------------------------------------------------------
+
 import type { AgentMessage, AgentTool } from "@huranth/gama-agent-core";
 import {
 	type AssistantMessage,
@@ -13,26 +15,24 @@ import {
 import { Type } from "typebox";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { estimateTokens } from "../../src/core/comp/index.ts";
+import { createUsage } from "../test-helpers.ts";
 import { createHarness, getUserTexts, type Harness } from "./harness.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 type SessionWithCompactionInternals = {
 	_checkCompaction: (
 		assistantMessage: AssistantMessage,
 		skipAbortedCheck?: boolean,
 	) => Promise<boolean>;
-	_runAutoCompaction: (reason: "overflow" | "threshold", willRetry: boolean) => Promise<boolean>;
+	_runAutoCompaction: (
+		reason: "overflow" | "threshold",
+		willRetry: boolean,
+	) => Promise<boolean>;
+	_summaryTrigger: (model: Model<any>) => number;
 };
 
-function createUsage(totalTokens: number) {
-	return {
-		input: totalTokens,
-		output: 0,
-		cacheRead: 0,
-		cacheWrite: 0,
-		totalTokens,
-		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-	};
-}
+// create assistant
 
 function createAssistant(
 	harness: Harness,
@@ -57,10 +57,21 @@ function createAssistant(
 	};
 }
 
+// summary reply
+
+function summaryReply(summary: string): string {
+	return `## Objective\n- ${summary}\n${"- detail\n".repeat(40)}`;
+}
+
+// stream fn
+
 function useSummaryStreamFn(
 	harness: Harness,
 	summary: string,
-	onRequest?: (context: TranscriptContext, options: SimpleStreamOptions | undefined) => void,
+	onRequest?: (
+		context: TranscriptContext,
+		options: SimpleStreamOptions | undefined,
+	) => void,
 ): () => number {
 	let callCount = 0;
 	harness.session.agent.streamFunction = (model, context, options) => {
@@ -69,7 +80,7 @@ function useSummaryStreamFn(
 		const stream = createReplyStream();
 		queueMicrotask(() => {
 			const message: AssistantMessage = {
-				...fauxAssistantMessage(summary),
+				...fauxAssistantMessage(summaryReply(summary)),
 				api: model.api,
 				provider: model.provider,
 				model: model.id,
@@ -82,8 +93,12 @@ function useSummaryStreamFn(
 	return () => callCount;
 }
 
+// compactable session
+
 function seedCompactableSession(harness: Harness): void {
-	harness.settingsManager.applyOverrides({ compaction: { keepRecentTokens: 1 } });
+	harness.settingsManager.applyOverrides({
+		compaction: { keepRecentTokens: 1 },
+	});
 	const now = Date.now();
 	harness.sessionManager.appendMessage({
 		role: "user",
@@ -95,10 +110,15 @@ function seedCompactableSession(harness: Harness): void {
 		totalTokens: 100,
 		timestamp: now - 500,
 	});
-	assistant.content = [{ type: "text", text: "assistant response to compact" }];
+	assistant.content = [
+		{ type: "text", text: "assistant response to compact" },
+	];
 	harness.sessionManager.appendMessage(assistant);
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages =
+		harness.sessionManager.buildSessionContext().messages;
 }
+
+// compaction harness
 
 async function createAbortableCompactionHarness(): Promise<{
 	harness: Harness;
@@ -114,9 +134,13 @@ async function createAbortableCompactionHarness(): Promise<{
 			(gama) => {
 				gama.on("session_before_compact", async (event) => {
 					return await new Promise<{ cancel: true }>((resolve) => {
-						event.signal.addEventListener("abort", () => resolve({ cancel: true }), {
-							once: true,
-						});
+						event.signal.addEventListener(
+							"abort",
+							() => resolve({ cancel: true }),
+							{
+								once: true,
+							},
+						);
 						markCompactionStarted();
 					});
 				});
@@ -138,6 +162,27 @@ describe("RunSession compaction characterization", () => {
 		}
 	});
 
+	it("uses the model window and 80% trigger for auto-compaction", async () => {
+		const harness = await createHarness({
+			models: [{ id: "faux-1", contextWindow: 1_000_000, maxTokens: 900 }],
+			settings: { compaction: { reserveTokens: 16_384 } },
+		});
+		harnesses.push(harness);
+		const sessionInternals =
+			harness.session as unknown as SessionWithCompactionInternals;
+
+		expect(sessionInternals._summaryTrigger(harness.getModel())).toBe(
+			800_000,
+		);
+
+		harness.settingsManager.applyOverrides({
+			compaction: { limitTokens: 700_000 },
+		});
+		expect(sessionInternals._summaryTrigger(harness.getModel())).toBe(
+			560_000,
+		);
+	});
+
 	it("manually compacts using an extension-provided summary", async () => {
 		const summaryUsage = {
 			input: 10,
@@ -145,7 +190,13 @@ describe("RunSession compaction characterization", () => {
 			cacheRead: 30,
 			cacheWrite: 40,
 			totalTokens: 100,
-			cost: { input: 0.1, output: 0.2, cacheRead: 0.3, cacheWrite: 0.4, total: 1 },
+			cost: {
+				input: 0.1,
+				output: 0.2,
+				cacheRead: 0.3,
+				cacheWrite: 0.4,
+				total: 1,
+			},
 		};
 		const harness = await createHarness({
 			settings: { compaction: { keepRecentTokens: 1 } },
@@ -187,8 +238,12 @@ describe("RunSession compaction characterization", () => {
 			expect(compactionEntry.usage).toEqual(summaryUsage);
 		}
 		const statsAfter = harness.session.getSessionStats();
-		expect(statsAfter.tokens.input).toBe(statsBefore.tokens.input + summaryUsage.input);
-		expect(statsAfter.tokens.output).toBe(statsBefore.tokens.output + summaryUsage.output);
+		expect(statsAfter.tokens.input).toBe(
+			statsBefore.tokens.input + summaryUsage.input,
+		);
+		expect(statsAfter.tokens.output).toBe(
+			statsBefore.tokens.output + summaryUsage.output,
+		);
 		expect(statsAfter.tokens.cacheRead).toBe(
 			statsBefore.tokens.cacheRead + summaryUsage.cacheRead,
 		);
@@ -209,7 +264,8 @@ describe("RunSession compaction characterization", () => {
 			harness.setResponses([fauxAssistantMessage("declared")]);
 			await harness.session.prompt("declare the prompt");
 			const declared = harness.session.messages[0];
-			if (declared?.role !== "system") throw new Error("expected declared system message");
+			if (declared?.role !== "system")
+				throw new Error("expected declared system message");
 
 			harness.sessionManager.appendMessage({
 				role: "system",
@@ -235,7 +291,11 @@ describe("RunSession compaction characterization", () => {
 				content: [{ type: "text", text: "kept after patch" }],
 				timestamp: Date.now(),
 			});
-			harness.sessionManager.appendCompaction("compacted", firstKeptEntryId, 100);
+			harness.sessionManager.appendCompaction(
+				"compacted",
+				firstKeptEntryId,
+				100,
+			);
 
 			const messages = harness.sessionManager.buildSessionContext().messages;
 			expect(messages.map((message) => message.role)).toEqual([
@@ -245,8 +305,11 @@ describe("RunSession compaction characterization", () => {
 				"user",
 			]);
 			const checkpoint = messages[0];
-			if (checkpoint?.role !== "system") throw new Error("expected checkpoint system message");
-			expect(checkpoint.content).toBe("summarized instruction\n\nretained instruction");
+			if (checkpoint?.role !== "system")
+				throw new Error("expected checkpoint system message");
+			expect(checkpoint.content).toBe(
+				"summarized instruction\n\nretained instruction",
+			);
 			expect(checkpoint.sections).toEqual({
 				...declared.sections,
 				early: "<early>1</early>",
@@ -260,48 +323,58 @@ describe("RunSession compaction characterization", () => {
 		},
 	);
 
-	it("allows a queued prompt to start when manual compaction ends", async () => {
-		const harness = await createHarness({
-			settings: { compaction: { keepRecentTokens: 1 } },
-			extensionFactories: [
-				(gama) => {
-					gama.on("session_before_compact", async (event) => ({
-						compaction: {
-							summary: "manual compacted",
-							firstKeptEntryId: event.preparation.firstKeptEntryId,
-							tokensBefore: event.preparation.tokensBefore,
-							details: {},
-						},
-					}));
-				},
-			],
-		});
-		harnesses.push(harness);
-		seedCompactableSession(harness);
-		harness.setResponses([fauxAssistantMessage("queued response")]);
+	it(
+		"allows a queued prompt to start " + "when manual compaction ends",
+		async () => {
+			const harness = await createHarness({
+				settings: { compaction: { keepRecentTokens: 1 } },
+				extensionFactories: [
+					(gama) => {
+						gama.on("session_before_compact", async (event) => ({
+							compaction: {
+								summary: "manual compacted",
+								firstKeptEntryId: event.preparation.firstKeptEntryId,
+								tokensBefore: event.preparation.tokensBefore,
+								details: {},
+							},
+						}));
+					},
+				],
+			});
+			harnesses.push(harness);
+			seedCompactableSession(harness);
+			harness.setResponses([fauxAssistantMessage("queued response")]);
 
-		let queuedPrompt: Promise<void> | undefined;
-		harness.session.subscribe((event) => {
-			if (event.type === "compaction_end" && event.reason === "manual" && event.result) {
-				expect(harness.session.isCompacting).toBe(false);
-				queuedPrompt = harness.session.prompt("queued after compaction");
-			}
-		});
+			let queuedPrompt: Promise<void> | undefined;
+			harness.session.subscribe((event) => {
+				if (
+					event.type === "compaction_end" &&
+					event.reason === "manual" &&
+					event.result
+				) {
+					expect(harness.session.isCompacting).toBe(false);
+					queuedPrompt = harness.session.prompt("queued after compaction");
+				}
+			});
 
-		await harness.session.compact();
-		if (!queuedPrompt) throw new Error("compaction_end did not start the queued prompt");
-		await queuedPrompt;
+			await harness.session.compact();
+			if (!queuedPrompt)
+				throw new Error("compaction_end did not start the queued prompt");
+			await queuedPrompt;
 
-		expect(getUserTexts(harness)).toContain("queued after compaction");
-		expect(harness.session.getLastAssistantText()).toBe("queued response");
-	});
+			expect(getUserTexts(harness)).toContain("queued after compaction");
+			expect(harness.session.getLastAssistantText()).toBe("queued response");
+		},
+	);
 
 	it("throws when compacting without a model", async () => {
 		const harness = await createHarness();
 		harnesses.push(harness);
 		harness.session.agent.state.model = undefined as unknown as Model<any>;
 
-		await expect(harness.session.compact()).rejects.toThrow("No model selected");
+		await expect(harness.session.compact()).rejects.toThrow(
+			"No model selected",
+		);
 	});
 
 	it("throws when compacting without configured auth", async () => {
@@ -310,21 +383,28 @@ describe("RunSession compaction characterization", () => {
 		seedCompactableSession(harness);
 
 		await expect(harness.session.compact()).rejects.toThrow(
-			`No API key found for ${harness.getModel().provider}.`,
+			`No API key for ${harness.getModel().provider}`,
 		);
 	});
 
-	it("manually compacts with a custom streamFn when registry auth is absent", async () => {
-		const harness = await createHarness({ withConfiguredAuth: false });
-		harnesses.push(harness);
-		seedCompactableSession(harness);
-		const getStreamCallCount = useSummaryStreamFn(harness, "summary from custom stream");
+	it(
+		"manually compacts with a custom " +
+			"streamFn when registry auth is absent",
+		async () => {
+			const harness = await createHarness({ withConfiguredAuth: false });
+			harnesses.push(harness);
+			seedCompactableSession(harness);
+			const getStreamCallCount = useSummaryStreamFn(
+				harness,
+				"summary from custom stream",
+			);
 
-		const result = await harness.session.compact();
+			const result = await harness.session.compact();
 
-		expect(result.summary).toContain("summary from custom stream");
-		expect(getStreamCallCount()).toBe(1);
-	});
+			expect(result.summary).toContain("summary from custom stream");
+			expect(getStreamCallCount()).toBe(1);
+		},
+	);
 
 	it("manually compacts with provider-resolved bearer auth", async () => {
 		const harness = await createHarness({ withConfiguredAuth: false });
@@ -352,8 +432,10 @@ describe("RunSession compaction characterization", () => {
 			options: SimpleStreamOptions | undefined,
 		) => {
 			expect(options?.apiKey).toBeUndefined();
-			expect(options?.headers).toEqual({ Authorization: "Bearer ambient-token" });
-			return fauxAssistantMessage("summary with bearer auth");
+			expect(options?.headers).toEqual({
+				Authorization: "Bearer ambient-token",
+			});
+			return fauxAssistantMessage(summaryReply("summary with bearer auth"));
 		};
 		harness.setResponses([summaryResponse]);
 
@@ -364,11 +446,15 @@ describe("RunSession compaction characterization", () => {
 	});
 
 	it("uses the standalone compaction request context", async () => {
-		const harness = await createHarness({ settings: { compaction: { keepRecentTokens: 1 } } });
+		const harness = await createHarness({
+			settings: { compaction: { keepRecentTokens: 1 } },
+		});
 		harnesses.push(harness);
 		seedCompactableSession(harness);
 
-		const transformContext = vi.fn(async (messages: AgentMessage[]) => messages);
+		const transformContext = vi.fn(
+			async (messages: AgentMessage[]) => messages,
+		);
 		harness.session.agent.transformContext = transformContext;
 		harness.session.agent.sessionId = "active-routing-session";
 		harness.session.agent.transport = "websocket";
@@ -383,14 +469,19 @@ describe("RunSession compaction characterization", () => {
 		await harness.session.compact();
 
 		expect(transformContext).not.toHaveBeenCalled();
-		expect(getCurrentSystemPrompt(requestContext?.messages ?? [])).not.toBe(
+		expect(getCurrentSystemPrompt(requestContext?.messages ?? [])).toBe(
 			harness.session.agent.state.systemPrompt,
 		);
-		expect(getCurrentTools(requestContext?.messages ?? [])).toEqual([]);
+		const summaryTools = getCurrentTools(requestContext?.messages ?? []);
+		expect(summaryTools.length).toBeGreaterThan(0);
+		expect(summaryTools.map((tool) => tool.name)).toContain("read");
 		expect(JSON.stringify(requestContext?.messages)).toContain(
-			"# Conversation\\n[User]: message to compact",
+			"message to compact",
 		);
-		expect(requestOptions).toMatchObject({ cacheRetention: "none" });
+		expect(JSON.stringify(requestContext?.messages)).toContain(
+			"assistant response to compact",
+		);
+		expect(requestOptions).toMatchObject({ cacheRetention: "short" });
 		expect(requestOptions?.sessionId).not.toBe("active-routing-session");
 		expect(requestOptions?.transport).toBeUndefined();
 	});
@@ -409,27 +500,36 @@ describe("RunSession compaction characterization", () => {
 		expect(result.usage).toEqual(createUsage(10));
 		expect(compactionEntries).toHaveLength(1);
 		expect(
-			compactionEntries[0]?.type === "compaction" ? compactionEntries[0].usage : undefined,
+			compactionEntries[0]?.type === "compaction"
+				? compactionEntries[0].usage
+				: undefined,
 		).toEqual(createUsage(10));
 	});
 
-	it("auto-compacts with a custom streamFn when registry auth is absent", async () => {
-		const harness = await createHarness({ withConfiguredAuth: false });
-		harnesses.push(harness);
-		seedCompactableSession(harness);
-		const getStreamCallCount = useSummaryStreamFn(harness, "auto summary from custom stream");
-		const sessionInternals = harness.session as unknown as SessionWithCompactionInternals;
+	it(
+		"auto-compacts with a custom streamFn " + "when registry auth is absent",
+		async () => {
+			const harness = await createHarness({ withConfiguredAuth: false });
+			harnesses.push(harness);
+			seedCompactableSession(harness);
+			const getStreamCallCount = useSummaryStreamFn(
+				harness,
+				"auto summary from custom stream",
+			);
+			const sessionInternals =
+				harness.session as unknown as SessionWithCompactionInternals;
 
-		await sessionInternals._runAutoCompaction("threshold", false);
+			await sessionInternals._runAutoCompaction("threshold", false);
 
-		const compactionEntries = harness.sessionManager
-			.getEntries()
-			.filter((entry) => entry.type === "compaction");
-		const compactionEnd = harness.eventsOfType("compaction_end").at(-1);
-		expect(compactionEntries).toHaveLength(1);
-		expect(compactionEnd?.result?.estimatedTokensAfter).toBeGreaterThan(0);
-		expect(getStreamCallCount()).toBe(1);
-	});
+			const compactionEntries = harness.sessionManager
+				.getEntries()
+				.filter((entry) => entry.type === "compaction");
+			const compactionEnd = harness.eventsOfType("compaction_end").at(-1);
+			expect(compactionEntries).toHaveLength(1);
+			expect(compactionEnd?.result?.estimatedTokensAfter).toBeGreaterThan(0);
+			expect(getStreamCallCount()).toBe(1);
+		},
+	);
 
 	it("notifies extensions when auto-compaction fails", async () => {
 		const failedEvents: Array<{
@@ -453,9 +553,12 @@ describe("RunSession compaction characterization", () => {
 		harness.session.agent.streamFunction = () => {
 			throw new Error("summary generator blew up");
 		};
-		const sessionInternals = harness.session as unknown as SessionWithCompactionInternals;
+		const sessionInternals =
+			harness.session as unknown as SessionWithCompactionInternals;
 
-		await expect(sessionInternals._runAutoCompaction("threshold", false)).resolves.toBe(false);
+		await expect(
+			sessionInternals._runAutoCompaction("threshold", false),
+		).resolves.toBe(false);
 
 		expect(harness.eventsOfType("compaction_end").at(-1)).toMatchObject({
 			reason: "threshold",
@@ -475,66 +578,86 @@ describe("RunSession compaction characterization", () => {
 		]);
 	});
 
-	it("compacts and resumes after a length stop below the desired output limit", async () => {
-		const harness = await createHarness({
-			models: [{ id: "faux-1", contextWindow: 1000, maxTokens: 100 }],
-			settings: { compaction: { keepRecentTokens: 1, reserveTokens: 0 } },
-			extensionFactories: [
-				(gama) => {
-					gama.on("session_before_compact", async (event) => ({
-						compaction: {
-							summary: "overflow compacted",
-							firstKeptEntryId: event.preparation.firstKeptEntryId,
-							tokensBefore: event.preparation.tokensBefore,
-							details: {},
-						},
-					}));
-				},
-			],
-		});
-		harnesses.push(harness);
-		harness.setResponses([
-			fauxAssistantMessage("partial response", { stopReason: "length" }),
-			fauxAssistantMessage("completed response"),
-		]);
+	it(
+		"compacts and resumes after a length stop below the desired output " +
+			"limit",
+		async () => {
+			const harness = await createHarness({
+				models: [{ id: "faux-1", contextWindow: 1000, maxTokens: 100 }],
+				settings: { compaction: { keepRecentTokens: 1, reserveTokens: 0 } },
+				extensionFactories: [
+					(gama) => {
+						gama.on("session_before_compact", async (event) => ({
+							compaction: {
+								summary: "overflow compacted",
+								firstKeptEntryId: event.preparation.firstKeptEntryId,
+								tokensBefore: event.preparation.tokensBefore,
+								details: {},
+							},
+						}));
+					},
+				],
+			});
+			harnesses.push(harness);
+			harness.setResponses([
+				fauxAssistantMessage("partial response", { stopReason: "length" }),
+				fauxAssistantMessage("completed response"),
+			]);
 
-		await harness.session.prompt("x".repeat(5000));
+			await harness.session.prompt("x".repeat(5000));
 
-		expect(harness.faux.state.callCount).toBe(2);
-		expect(harness.eventsOfType("compaction_end").at(-1)).toMatchObject({
-			reason: "overflow",
-			aborted: false,
-			willRetry: true,
-		});
-		expect(harness.session.getLastAssistantText()).toBe("completed response");
-	});
+			expect(harness.faux.state.callCount).toBe(2);
+			expect(harness.eventsOfType("compaction_end").at(-1)).toMatchObject({
+				reason: "overflow",
+				aborted: false,
+				willRetry: true,
+			});
+			expect(harness.session.getLastAssistantText()).toBe(
+				"completed response",
+			);
+		},
+	);
 
 	it.each([false, true])(
-		"compacts after an oversized tool result in the same run (model override: %s)",
+		"compacts after an oversized tool result in the same run (model " +
+			"override: %s)",
 		async (modelOverride) => {
 			const toolResult = `large-tool-result:${"x".repeat(8000)}`;
 			const largeTool: AgentTool = {
 				name: "large_result",
 				label: "Large result",
-				description: "Returns enough content to cross the compaction threshold",
+				description:
+					"Returns enough content to cross the compaction threshold",
 				parameters: Type.Object({}),
-				execute: async () => ({ content: [{ type: "text", text: toolResult }], details: {} }),
+				execute: async () => ({
+					content: [{ type: "text", text: toolResult }],
+					details: {},
+				}),
 			};
 			const order: string[] = [];
 			const observedSettings: unknown[] = [];
 			const harness = await createHarness({
-				models: [{ id: "faux-1", contextWindow: 3100, maxTokens: 100 }],
+				models: [{ id: "faux-1", contextWindow: 4000, maxTokens: 100 }],
 				settings: {
 					compaction: modelOverride
 						? {
 								enabled: true,
+								limitTokens: 3400,
 								reserveTokens: 0,
 								keepRecentTokens: 20000,
 								modelOverrides: {
-									"faux/faux-1": { reserveTokens: 400, keepRecentTokens: 1750 },
+									"faux/faux-1": {
+										reserveTokens: 400,
+										keepRecentTokens: 1750,
+									},
 								},
 							}
-						: { enabled: true, reserveTokens: 400, keepRecentTokens: 1750 },
+						: {
+								enabled: true,
+								limitTokens: 3400,
+								reserveTokens: 400,
+								keepRecentTokens: 1750,
+							},
 				},
 				tools: [largeTool],
 				extensionFactories: [
@@ -559,7 +682,9 @@ describe("RunSession compaction characterization", () => {
 			harness.setResponses([
 				fauxAssistantMessage(`old-history:${"a".repeat(800)}`),
 				fauxAssistantMessage(`recent-history:${"b".repeat(800)}`),
-				fauxAssistantMessage(fauxToolCall("large_result", {}), { stopReason: "toolUse" }),
+				fauxAssistantMessage(fauxToolCall("large_result", {}), {
+					stopReason: "toolUse",
+				}),
 				(context) => {
 					order.push("provider");
 					resumedRequest = JSON.stringify(context.messages);
@@ -575,100 +700,134 @@ describe("RunSession compaction characterization", () => {
 			expect(order.slice(0, 2)).toEqual(["compaction", "provider"]);
 			expect(observedSettings[0]).toEqual({
 				enabled: true,
+				limitTokens: 3400,
 				reserveTokens: 400,
 				keepRecentTokens: 1750,
 			});
-			expect(harness.eventsOfType("agent_start")).toHaveLength(agentStartsBefore + 1);
+			expect(harness.eventsOfType("agent_start")).toHaveLength(
+				agentStartsBefore + 1,
+			);
 			expect(harness.eventsOfType("compaction_start").at(-1)).toEqual({
 				type: "compaction_start",
 				reason: "threshold",
 			});
 			expect(resumedRequest).toContain("compacted history");
 			expect(resumedRequest).toContain("large-tool-result");
-			expect(harness.session.getLastAssistantText()).toBe("finished after compaction");
+			expect(harness.session.getLastAssistantText()).toBe(
+				"finished after compaction",
+			);
 		},
 	);
 
-	it("includes steering queued during compaction in the resumed assistant request", async () => {
-		const largeTool: AgentTool = {
-			name: "large_result",
-			label: "Large result",
-			description: "Returns enough content to cross the compaction threshold",
-			parameters: Type.Object({}),
-			execute: async () => ({
-				content: [{ type: "text", text: `large-tool-result:${"x".repeat(6800)}` }],
-				details: {},
-			}),
-		};
-		let markCompactionStarted = () => {};
-		const compactionStarted = new Promise<void>((resolve) => {
-			markCompactionStarted = resolve;
-		});
-		let releaseCompaction = () => {};
-		const compactionReleased = new Promise<void>((resolve) => {
-			releaseCompaction = resolve;
-		});
-		const harness = await createHarness({
-			models: [{ id: "faux-1", contextWindow: 2600, maxTokens: 100 }],
-			settings: { compaction: { enabled: true, reserveTokens: 400, keepRecentTokens: 1750 } },
-			tools: [largeTool],
-			extensionFactories: [
-				(gama) => {
-					gama.on("session_before_compact", async (event) => {
-						markCompactionStarted();
-						await compactionReleased;
-						return {
-							compaction: {
-								summary: "compacted history",
-								firstKeptEntryId: event.preparation.firstKeptEntryId,
-								tokensBefore: event.preparation.tokensBefore,
-								details: {},
-							},
-						};
-					});
+	it(
+		"includes steering queued during compaction in the resumed assistant " +
+			"request",
+		async () => {
+			const largeTool: AgentTool = {
+				name: "large_result",
+				label: "Large result",
+				description:
+					"Returns enough content to cross the compaction threshold",
+				parameters: Type.Object({}),
+				execute: async () => ({
+					content: [
+						{
+							type: "text",
+							text: `large-tool-result:${"x".repeat(20_000)}`,
+						},
+					],
+					details: {},
+				}),
+			};
+			let markCompactionStarted = () => {};
+			const compactionStarted = new Promise<void>((resolve) => {
+				markCompactionStarted = resolve;
+			});
+			let releaseCompaction = () => {};
+			const compactionReleased = new Promise<void>((resolve) => {
+				releaseCompaction = resolve;
+			});
+			const harness = await createHarness({
+				models: [{ id: "faux-1", contextWindow: 100_000, maxTokens: 100 }],
+				settings: {
+					compaction: {
+						enabled: true,
+						limitTokens: 3300,
+						reserveTokens: 400,
+						keepRecentTokens: 1750,
+					},
 				},
-			],
-		});
-		harnesses.push(harness);
-		let resumedRequest = "";
-		harness.setResponses([
-			fauxAssistantMessage(`old-history:${"a".repeat(800)}`),
-			fauxAssistantMessage(`recent-history:${"b".repeat(800)}`),
-			fauxAssistantMessage(fauxToolCall("large_result", {}), { stopReason: "toolUse" }),
-			(context) => {
-				resumedRequest = JSON.stringify(context.messages);
-				return fauxAssistantMessage("finished after compaction");
-			},
-			fauxAssistantMessage("finished after delayed steering"),
-		]);
+				tools: [largeTool],
+				extensionFactories: [
+					(gama) => {
+						gama.on("session_before_compact", async (event) => {
+							markCompactionStarted();
+							await compactionReleased;
+							return {
+								compaction: {
+									summary: "compacted history",
+									firstKeptEntryId: event.preparation.firstKeptEntryId,
+									tokensBefore: event.preparation.tokensBefore,
+									details: {},
+								},
+							};
+						});
+					},
+				],
+			});
+			harnesses.push(harness);
+			let resumedRequest = "";
+			harness.setResponses([
+				fauxAssistantMessage(`old-history:${"a".repeat(800)}`),
+				fauxAssistantMessage(`recent-history:${"b".repeat(800)}`),
+				fauxAssistantMessage(fauxToolCall("large_result", {}), {
+					stopReason: "toolUse",
+				}),
+				(context) => {
+					resumedRequest = JSON.stringify(context.messages);
+					return fauxAssistantMessage("finished after compaction");
+				},
+				fauxAssistantMessage("finished after delayed steering"),
+			]);
 
-		await harness.session.prompt("seed old history");
-		await harness.session.prompt("seed recent history");
-		const promptPromise = harness.session.prompt("run the large tool");
-		await compactionStarted;
-		await harness.session.steer("change direction");
-		releaseCompaction();
-		await promptPromise;
+			await harness.session.prompt("seed old history");
+			await harness.session.prompt("seed recent history");
+			const promptPromise = harness.session.prompt("run the large tool");
+			await compactionStarted;
+			await harness.session.steer("change direction");
+			releaseCompaction();
+			await promptPromise;
 
-		expect(resumedRequest).toContain("change direction");
-		expect(harness.faux.state.callCount).toBe(4);
-	});
+			expect(resumedRequest).toContain("change direction");
+			expect(harness.faux.state.callCount).toBe(4);
+		},
+	);
 
 	it("does not compact after a terminating tool result", async () => {
 		const terminatingTool: AgentTool = {
 			name: "terminate_with_large_result",
 			label: "Terminate with large result",
-			description: "Returns enough content to cross the compaction threshold, then terminates",
+			description:
+				"Returns enough content to cross the compaction threshold, then " +
+				"terminates",
 			parameters: Type.Object({}),
 			execute: async () => ({
-				content: [{ type: "text", text: `large-tool-result:${"x".repeat(6800)}` }],
+				content: [
+					{ type: "text", text: `large-tool-result:${"x".repeat(6800)}` },
+				],
 				details: {},
 				terminate: true,
 			}),
 		};
 		const harness = await createHarness({
-			models: [{ id: "faux-1", contextWindow: 2600, maxTokens: 100 }],
-			settings: { compaction: { enabled: true, reserveTokens: 400, keepRecentTokens: 1750 } },
+			models: [{ id: "faux-1", contextWindow: 1_000_000, maxTokens: 100 }],
+			settings: {
+				compaction: {
+					enabled: true,
+					reserveTokens: 400,
+					keepRecentTokens: 1750,
+				},
+			},
 			tools: [terminatingTool],
 			extensionFactories: [
 				(gama) => {
@@ -698,173 +857,256 @@ describe("RunSession compaction characterization", () => {
 
 		expect(harness.eventsOfType("compaction_start")).toEqual([]);
 		expect(
-			harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction"),
+			harness.sessionManager
+				.getEntries()
+				.filter((entry) => entry.type === "compaction"),
 		).toEqual([]);
 		expect(harness.getPendingResponseCount()).toBe(0);
 	});
 
-	it("does not compact when a length stop reaches the desired output limit", async () => {
-		const harness = await createHarness({
-			models: [{ id: "faux-1", contextWindow: 1_000_000, maxTokens: 100 }],
-		});
-		harnesses.push(harness);
-		harness.setResponses([fauxAssistantMessage("x".repeat(400), { stopReason: "length" })]);
+	it(
+		"does not compact when a length stop " +
+			"reaches the desired output limit",
+		async () => {
+			const harness = await createHarness({
+				models: [
+					{ id: "faux-1", contextWindow: 1_000_000, maxTokens: 100 },
+				],
+			});
+			harnesses.push(harness);
+			harness.setResponses([
+				fauxAssistantMessage("x".repeat(400), { stopReason: "length" }),
+			]);
 
-		await harness.session.prompt("hello");
+			await harness.session.prompt("hello");
 
-		expect(harness.faux.state.callCount).toBe(1);
-		expect(harness.eventsOfType("compaction_start")).toHaveLength(0);
-	});
+			expect(harness.faux.state.callCount).toBe(1);
+			expect(harness.eventsOfType("compaction_start")).toHaveLength(0);
+		},
+	);
 
-	it("stops after one compact-and-retry when a second response is also truncated", async () => {
-		const harness = await createHarness({
-			models: [{ id: "faux-1", contextWindow: 1_000_000, maxTokens: 100 }],
-			settings: { compaction: { keepRecentTokens: 1, reserveTokens: 0 } },
-			extensionFactories: [
-				(gama) => {
-					gama.on("session_before_compact", async (event) => ({
-						compaction: {
-							summary: "overflow compacted",
-							firstKeptEntryId: event.preparation.firstKeptEntryId,
-							tokensBefore: event.preparation.tokensBefore,
-							details: {},
-						},
-					}));
-				},
-			],
-		});
-		harnesses.push(harness);
-		harness.setResponses([
-			() =>
-				fauxAssistantMessage("x".repeat(64), {
-					stopReason: "length",
-					timestamp: Date.now() + 10_000,
+	it(
+		"stops after one compact-and-retry when a second response is also " +
+			"truncated",
+		async () => {
+			const harness = await createHarness({
+				models: [
+					{ id: "faux-1", contextWindow: 1_000_000, maxTokens: 100 },
+				],
+				settings: { compaction: { keepRecentTokens: 1, reserveTokens: 0 } },
+				extensionFactories: [
+					(gama) => {
+						gama.on("session_before_compact", async (event) => ({
+							compaction: {
+								summary: "overflow compacted",
+								firstKeptEntryId: event.preparation.firstKeptEntryId,
+								tokensBefore: event.preparation.tokensBefore,
+								details: {},
+							},
+						}));
+					},
+				],
+			});
+			harnesses.push(harness);
+			harness.setResponses([
+				() =>
+					fauxAssistantMessage("x".repeat(64), {
+						stopReason: "length",
+						timestamp: Date.now() + 10_000,
+					}),
+				() =>
+					fauxAssistantMessage("y".repeat(64), {
+						stopReason: "length",
+						timestamp: Date.now() + 10_000,
+					}),
+			]);
+
+			await harness.session.prompt("x".repeat(5000));
+
+			expect(harness.faux.state.callCount).toBe(2);
+			expect(
+				harness
+					.eventsOfType("compaction_start")
+					.filter((event) => event.reason === "overflow"),
+			).toHaveLength(1);
+			expect(
+				harness.eventsOfType("compaction_end").at(-1)?.errorMessage,
+			).toBe(
+				"Truncated response recovery failed after one compact-and-retry " +
+					"attempt",
+			);
+		},
+	);
+
+	it(
+		"keeps overflow wording when a repeated length stop fills the context " +
+			"window",
+		async () => {
+			const harness = await createHarness({
+				models: [{ id: "faux-1", contextWindow: 100, maxTokens: 100 }],
+			});
+			harnesses.push(harness);
+			const sessionInternals =
+				harness.session as unknown as SessionWithCompactionInternals;
+			const lengthOverflowMessage = createAssistant(harness, {
+				stopReason: "length",
+				totalTokens: 100,
+				timestamp: Date.now(),
+			});
+			const runAutoCompactionSpy = vi
+				.spyOn(sessionInternals, "_runAutoCompaction")
+				.mockResolvedValue(false);
+			const compactionErrors: string[] = [];
+			harness.session.subscribe((event) => {
+				if (event.type === "compaction_end" && event.errorMessage) {
+					compactionErrors.push(event.errorMessage);
+				}
+			});
+
+			await sessionInternals._checkCompaction(lengthOverflowMessage);
+			await sessionInternals._checkCompaction({
+				...lengthOverflowMessage,
+				timestamp: Date.now() + 1,
+			});
+
+			expect(runAutoCompactionSpy).toHaveBeenCalledTimes(1);
+			expect(compactionErrors).toContain(
+				"Context overflow recovery failed after one compact-and-retry " +
+					"attempt. " +
+					"Try reducing context or switching to a larger-context model",
+			);
+		},
+	);
+
+	it(
+		"cancels in-progress manual compaction " +
+			"when abortCompaction is called",
+		async () => {
+			const { harness, compactionStarted } =
+				await createAbortableCompactionHarness();
+			harnesses.push(harness);
+
+			const compactPromise = harness.session.compact();
+			const compactExpectation = expect(compactPromise).rejects.toThrow(
+				"Compaction cancelled",
+			);
+			await compactionStarted;
+			harness.session.abortCompaction();
+
+			await compactExpectation;
+		},
+	);
+
+	it(
+		"aborts an in-progress manual compaction and waits until the session is " +
+			"idle",
+		async () => {
+			const { harness, compactionStarted } =
+				await createAbortableCompactionHarness();
+			harnesses.push(harness);
+			harness.setResponses([fauxAssistantMessage("continued")]);
+
+			const compactPromise = harness.session.compact();
+			const compactExpectation = expect(compactPromise).rejects.toThrow(
+				"Compaction cancelled",
+			);
+			await compactionStarted;
+			await harness.session.abort();
+			await compactExpectation;
+
+			expect(harness.eventsOfType("compaction_end").at(-1)).toMatchObject({
+				reason: "manual",
+				aborted: true,
+			});
+			expect(harness.session.isCompacting).toBe(false);
+			expect(harness.session.isIdle).toBe(true);
+
+			await expect(
+				harness.session.prompt("next prompt"),
+			).resolves.toBeUndefined();
+			expect(harness.session.getLastAssistantText()).toBe("continued");
+		},
+	);
+
+	it(
+		"resumes after threshold compaction when only agent-level queued " +
+			"messages exist",
+		async () => {
+			vi.useFakeTimers();
+			const harness = await createHarness({
+				settings: { compaction: { keepRecentTokens: 1 } },
+				extensionFactories: [
+					(gama) => {
+						gama.on("session_before_compact", async (event) => ({
+							compaction: {
+								summary: "auto compacted",
+								firstKeptEntryId: event.preparation.firstKeptEntryId,
+								tokensBefore: event.preparation.tokensBefore,
+								details: {},
+							},
+						}));
+					},
+				],
+			});
+			harnesses.push(harness);
+			harness.setResponses([
+				fauxAssistantMessage("one"),
+				fauxAssistantMessage("two"),
+			]);
+			await harness.session.prompt("first");
+			await harness.session.prompt("second");
+
+			harness.session.agent.followUp({
+				role: "custom",
+				customType: "test",
+				content: [{ type: "text", text: "queued custom" }],
+				display: false,
+				timestamp: Date.now(),
+			});
+
+			const sessionInternals =
+				harness.session as unknown as SessionWithCompactionInternals;
+
+			await expect(
+				sessionInternals._runAutoCompaction("threshold", false),
+			).resolves.toBe(true);
+		},
+	);
+
+	it(
+		"recovers an explicit overflow even when the message model no longer " +
+			"resolves",
+		async () => {
+			const harness = await createHarness();
+			harnesses.push(harness);
+			const sessionInternals =
+				harness.session as unknown as SessionWithCompactionInternals;
+			const overflowMessage = {
+				...createAssistant(harness, {
+					stopReason: "error",
+					errorMessage:
+						"Your input exceeds the context window of this model",
+					timestamp: Date.now(),
 				}),
-			() =>
-				fauxAssistantMessage("y".repeat(64), {
-					stopReason: "length",
-					timestamp: Date.now() + 10_000,
-				}),
-		]);
+				model: "retired-model",
+			};
+			const runAutoCompactionSpy = vi
+				.spyOn(sessionInternals, "_runAutoCompaction")
+				.mockResolvedValue(true);
 
-		await harness.session.prompt("x".repeat(5000));
+			await expect(
+				sessionInternals._checkCompaction(overflowMessage),
+			).resolves.toBe(true);
 
-		expect(harness.faux.state.callCount).toBe(2);
-		expect(
-			harness.eventsOfType("compaction_start").filter((event) => event.reason === "overflow"),
-		).toHaveLength(1);
-		expect(harness.eventsOfType("compaction_end").at(-1)?.errorMessage).toBe(
-			"Truncated response recovery failed after one compact-and-retry attempt.",
-		);
-	});
-
-	it("keeps overflow wording when a repeated length stop fills the context window", async () => {
-		const harness = await createHarness({
-			models: [{ id: "faux-1", contextWindow: 100, maxTokens: 100 }],
-		});
-		harnesses.push(harness);
-		const sessionInternals = harness.session as unknown as SessionWithCompactionInternals;
-		const lengthOverflowMessage = createAssistant(harness, {
-			stopReason: "length",
-			totalTokens: 100,
-			timestamp: Date.now(),
-		});
-		const runAutoCompactionSpy = vi
-			.spyOn(sessionInternals, "_runAutoCompaction")
-			.mockResolvedValue(false);
-		const compactionErrors: string[] = [];
-		harness.session.subscribe((event) => {
-			if (event.type === "compaction_end" && event.errorMessage) {
-				compactionErrors.push(event.errorMessage);
-			}
-		});
-
-		await sessionInternals._checkCompaction(lengthOverflowMessage);
-		await sessionInternals._checkCompaction({
-			...lengthOverflowMessage,
-			timestamp: Date.now() + 1,
-		});
-
-		expect(runAutoCompactionSpy).toHaveBeenCalledTimes(1);
-		expect(compactionErrors).toContain(
-			"Context overflow recovery failed after one compact-and-retry attempt. " +
-				"Try reducing context or switching to a larger-context model.",
-		);
-	});
-
-	it("cancels in-progress manual compaction when abortCompaction is called", async () => {
-		const { harness, compactionStarted } = await createAbortableCompactionHarness();
-		harnesses.push(harness);
-
-		const compactPromise = harness.session.compact();
-		const compactExpectation = expect(compactPromise).rejects.toThrow("Compaction cancelled");
-		await compactionStarted;
-		harness.session.abortCompaction();
-
-		await compactExpectation;
-	});
-
-	it("aborts an in-progress manual compaction and waits until the session is idle", async () => {
-		const { harness, compactionStarted } = await createAbortableCompactionHarness();
-		harnesses.push(harness);
-		harness.setResponses([fauxAssistantMessage("continued")]);
-
-		const compactPromise = harness.session.compact();
-		const compactExpectation = expect(compactPromise).rejects.toThrow("Compaction cancelled");
-		await compactionStarted;
-		await harness.session.abort();
-		await compactExpectation;
-
-		expect(harness.eventsOfType("compaction_end").at(-1)).toMatchObject({
-			reason: "manual",
-			aborted: true,
-		});
-		expect(harness.session.isCompacting).toBe(false);
-		expect(harness.session.isIdle).toBe(true);
-
-		await expect(harness.session.prompt("next prompt")).resolves.toBeUndefined();
-		expect(harness.session.getLastAssistantText()).toBe("continued");
-	});
-
-	it("resumes after threshold compaction when only agent-level queued messages exist", async () => {
-		vi.useFakeTimers();
-		const harness = await createHarness({
-			settings: { compaction: { keepRecentTokens: 1 } },
-			extensionFactories: [
-				(gama) => {
-					gama.on("session_before_compact", async (event) => ({
-						compaction: {
-							summary: "auto compacted",
-							firstKeptEntryId: event.preparation.firstKeptEntryId,
-							tokensBefore: event.preparation.tokensBefore,
-							details: {},
-						},
-					}));
-				},
-			],
-		});
-		harnesses.push(harness);
-		harness.setResponses([fauxAssistantMessage("one"), fauxAssistantMessage("two")]);
-		await harness.session.prompt("first");
-		await harness.session.prompt("second");
-
-		harness.session.agent.followUp({
-			role: "custom",
-			customType: "test",
-			content: [{ type: "text", text: "queued custom" }],
-			display: false,
-			timestamp: Date.now(),
-		});
-
-		const sessionInternals = harness.session as unknown as SessionWithCompactionInternals;
-
-		await expect(sessionInternals._runAutoCompaction("threshold", false)).resolves.toBe(true);
-	});
+			expect(runAutoCompactionSpy).toHaveBeenCalledWith("overflow", true);
+		},
+	);
 
 	it("does not retry overflow recovery more than once", async () => {
 		const harness = await createHarness();
 		harnesses.push(harness);
-		const sessionInternals = harness.session as unknown as SessionWithCompactionInternals;
+		const sessionInternals =
+			harness.session as unknown as SessionWithCompactionInternals;
 		const overflowMessage = createAssistant(harness, {
 			stopReason: "error",
 			errorMessage: "prompt is too long",
@@ -881,18 +1123,81 @@ describe("RunSession compaction characterization", () => {
 		});
 
 		await sessionInternals._checkCompaction(overflowMessage);
-		await sessionInternals._checkCompaction({ ...overflowMessage, timestamp: Date.now() + 1 });
+		await sessionInternals._checkCompaction({
+			...overflowMessage,
+			timestamp: Date.now() + 1,
+		});
 
 		expect(runAutoCompactionSpy).toHaveBeenCalledTimes(1);
 		expect(compactionErrors).toContain(
-			"Context overflow recovery failed after one compact-and-retry attempt. " +
-				"Try reducing context or switching to a larger-context model.",
+			"Context overflow recovery failed after one compact-and-retry " +
+				"attempt. " +
+				"Try reducing context or switching to a larger-context model",
 		);
 	});
 
+	it(
+		"falls back to a mechanical checkpoint " + "when summarization overflows",
+		async () => {
+			const harness = await createHarness({
+				models: [
+					{ id: "faux-1", contextWindow: 1_100_000, maxTokens: 100 },
+				],
+				settings: { compaction: { keepRecentTokens: 1, reserveTokens: 0 } },
+			});
+			harnesses.push(harness);
+			seedCompactableSession(harness);
+			let summaryCalls = 0;
+			harness.session.agent.streamFunction = (model) => {
+				summaryCalls++;
+				const stream = createReplyStream();
+				queueMicrotask(() => {
+					const message: AssistantMessage = {
+						...fauxAssistantMessage("", {
+							stopReason: "error",
+							errorMessage:
+								"Your input exceeds the context window of this model",
+						}),
+						api: model.api,
+						provider: model.provider,
+						model: model.id,
+						usage: createUsage(0),
+					};
+					stream.push({ type: "error", reason: "error", error: message });
+				});
+				return stream;
+			};
+
+			const sessionInternals =
+				harness.session as unknown as SessionWithCompactionInternals;
+			await expect(
+				sessionInternals._runAutoCompaction("overflow", true),
+			).resolves.toBe(true);
+
+			expect(summaryCalls).toBe(1);
+			const compaction = harness.sessionManager
+				.getEntries()
+				.find((entry) => entry.type === "compaction");
+			expect(compaction?.summary).toContain("## History Compacted");
+			expect(compaction?.summary).toContain("message to compact");
+			expect(
+				harness.eventsOfType("compaction_end")[0]?.errorMessage,
+			).toBeUndefined();
+			expect(
+				harness.eventsOfType("compaction_end")[0]?.result,
+			).toBeDefined();
+		},
+	);
+
 	it("compacts successful overflow responses without retrying", async () => {
 		const harness = await createHarness({
-			settings: { compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 0 } },
+			settings: {
+				compaction: {
+					enabled: true,
+					keepRecentTokens: 1,
+					reserveTokens: 0,
+				},
+			},
 			models: [{ id: "faux-1", contextWindow: 1, maxTokens: 100 }],
 			extensionFactories: [
 				(gama) => {
@@ -921,52 +1226,58 @@ describe("RunSession compaction characterization", () => {
 		expect(harness.faux.state.callCount).toBe(1);
 	});
 
-	it("ignores stale pre-compaction assistant usage on pre-prompt checks", async () => {
-		const harness = await createHarness();
-		harnesses.push(harness);
-		const sessionInternals = harness.session as unknown as SessionWithCompactionInternals;
-		const staleTimestamp = Date.now() - 10_000;
-		const staleAssistant = createAssistant(harness, {
-			stopReason: "stop",
-			totalTokens: 610_000,
-			timestamp: staleTimestamp,
-		});
-
-		harness.sessionManager.appendMessage({
-			role: "user",
-			content: [{ type: "text", text: "before compaction" }],
-			timestamp: staleTimestamp - 1000,
-		});
-		harness.sessionManager.appendMessage(staleAssistant);
-		const firstKeptEntryId = harness.sessionManager.getEntries()[0]!.id;
-		harness.sessionManager.appendCompaction(
-			"summary",
-			firstKeptEntryId,
-			staleAssistant.usage.totalTokens,
-			undefined,
-			false,
-		);
-		harness.sessionManager.appendMessage({
-			role: "user",
-			content: [{ type: "text", text: "after compaction" }],
-			timestamp: Date.now(),
-		});
-
-		const runAutoCompactionSpy = vi
-			.spyOn(sessionInternals, "_runAutoCompaction")
-			.mockResolvedValue(false);
-
-		await sessionInternals._checkCompaction(staleAssistant, false);
-
-		expect(runAutoCompactionSpy).not.toHaveBeenCalled();
-	});
-
 	it(
-		"triggers threshold compaction for error messages using the last " + "successful usage",
+		"ignores stale pre-compaction " + "assistant usage on pre-prompt checks",
 		async () => {
 			const harness = await createHarness();
 			harnesses.push(harness);
-			const sessionInternals = harness.session as unknown as SessionWithCompactionInternals;
+			const sessionInternals =
+				harness.session as unknown as SessionWithCompactionInternals;
+			const staleTimestamp = Date.now() - 10_000;
+			const staleAssistant = createAssistant(harness, {
+				stopReason: "stop",
+				totalTokens: 610_000,
+				timestamp: staleTimestamp,
+			});
+
+			harness.sessionManager.appendMessage({
+				role: "user",
+				content: [{ type: "text", text: "before compaction" }],
+				timestamp: staleTimestamp - 1000,
+			});
+			harness.sessionManager.appendMessage(staleAssistant);
+			const firstKeptEntryId = harness.sessionManager.getEntries()[0]!.id;
+			harness.sessionManager.appendCompaction(
+				"summary",
+				firstKeptEntryId,
+				staleAssistant.usage.totalTokens,
+				undefined,
+				false,
+			);
+			harness.sessionManager.appendMessage({
+				role: "user",
+				content: [{ type: "text", text: "after compaction" }],
+				timestamp: Date.now(),
+			});
+
+			const runAutoCompactionSpy = vi
+				.spyOn(sessionInternals, "_runAutoCompaction")
+				.mockResolvedValue(false);
+
+			await sessionInternals._checkCompaction(staleAssistant, false);
+
+			expect(runAutoCompactionSpy).not.toHaveBeenCalled();
+		},
+	);
+
+	it(
+		"triggers threshold compaction for error messages using the last " +
+			"successful usage",
+		async () => {
+			const harness = await createHarness();
+			harnesses.push(harness);
+			const sessionInternals =
+				harness.session as unknown as SessionWithCompactionInternals;
 			const successfulAssistant = createAssistant(harness, {
 				stopReason: "stop",
 				totalTokens: 190_000,
@@ -1003,11 +1314,13 @@ describe("RunSession compaction characterization", () => {
 	);
 
 	it(
-		"does not trigger threshold compaction for error messages when no " + "prior usage exists",
+		"does not trigger threshold compaction for error messages when no " +
+			"prior usage exists",
 		async () => {
 			const harness = await createHarness();
 			harnesses.push(harness);
-			const sessionInternals = harness.session as unknown as SessionWithCompactionInternals;
+			const sessionInternals =
+				harness.session as unknown as SessionWithCompactionInternals;
 			const errorAssistant = createAssistant(harness, {
 				stopReason: "error",
 				errorMessage: "529 overloaded",
@@ -1033,11 +1346,13 @@ describe("RunSession compaction characterization", () => {
 	);
 
 	it(
-		"does not trigger threshold compaction when only kept " + "pre-compaction usage exists",
+		"does not trigger threshold compaction when only kept " +
+			"pre-compaction usage exists",
 		async () => {
 			const harness = await createHarness();
 			harnesses.push(harness);
-			const sessionInternals = harness.session as unknown as SessionWithCompactionInternals;
+			const sessionInternals =
+				harness.session as unknown as SessionWithCompactionInternals;
 			const preCompactionTimestamp = Date.now() - 10_000;
 			const keptAssistant = createAssistant(harness, {
 				stopReason: "stop",
@@ -1090,42 +1405,64 @@ describe("RunSession compaction characterization", () => {
 		},
 	);
 
-	it("does not trigger threshold compaction below the threshold or when disabled", async () => {
-		const belowThresholdHarness = await createHarness({
-			settings: { compaction: { enabled: true, reserveTokens: 1000 } },
-			models: [{ id: "faux-1", contextWindow: 200_000 }],
-		});
-		harnesses.push(belowThresholdHarness);
-		const disabledHarness = await createHarness({ settings: { compaction: { enabled: false } } });
-		harnesses.push(disabledHarness);
+	it(
+		"does not trigger threshold compaction below the threshold or when " +
+			"disabled",
+		async () => {
+			const belowThresholdHarness = await createHarness({
+				settings: { compaction: { enabled: true, reserveTokens: 1000 } },
+				models: [{ id: "faux-1", contextWindow: 200_000 }],
+			});
+			harnesses.push(belowThresholdHarness);
+			const disabledHarness = await createHarness({
+				models: [{ id: "faux-1", contextWindow: 200_000 }],
+				settings: { compaction: { enabled: false } },
+			});
+			harnesses.push(disabledHarness);
 
-		const belowThresholdInternals =
-			belowThresholdHarness.session as unknown as SessionWithCompactionInternals;
-		const disabledInternals =
-			disabledHarness.session as unknown as SessionWithCompactionInternals;
-		const belowThresholdSpy = vi
-			.spyOn(belowThresholdInternals, "_runAutoCompaction")
-			.mockResolvedValue(false);
-		const disabledSpy = vi
-			.spyOn(disabledInternals, "_runAutoCompaction")
-			.mockResolvedValue(false);
+			const belowThresholdInternals =
+				belowThresholdHarness.session as unknown as SessionWithCompactionInternals;
+			const disabledInternals =
+				disabledHarness.session as unknown as SessionWithCompactionInternals;
+			const belowThresholdSpy = vi
+				.spyOn(belowThresholdInternals, "_runAutoCompaction")
+				.mockResolvedValue(false);
+			const disabledSpy = vi
+				.spyOn(disabledInternals, "_runAutoCompaction")
+				.mockResolvedValue(false);
+			const warnings: unknown[] = [];
+			const unsubscribe = disabledHarness.session.subscribe((event) => {
+				if (event.type === "context_limit_reached") warnings.push(event);
+			});
 
-		await belowThresholdInternals._checkCompaction(
-			createAssistant(belowThresholdHarness, {
+			await belowThresholdInternals._checkCompaction(
+				createAssistant(belowThresholdHarness, {
+					stopReason: "stop",
+					totalTokens: 1_000,
+					timestamp: Date.now(),
+				}),
+			);
+			const disabledAssistant = createAssistant(disabledHarness, {
 				stopReason: "stop",
-				totalTokens: 1_000,
+				totalTokens: 200_000,
 				timestamp: Date.now(),
-			}),
-		);
-		await disabledInternals._checkCompaction(
-			createAssistant(disabledHarness, {
-				stopReason: "stop",
-				totalTokens: 1_000_000,
-				timestamp: Date.now(),
-			}),
-		);
+			});
+			await disabledInternals._checkCompaction(disabledAssistant);
+			await disabledInternals._checkCompaction({
+				...disabledAssistant,
+				timestamp: Date.now() + 1,
+			});
+			unsubscribe();
 
-		expect(belowThresholdSpy).not.toHaveBeenCalled();
-		expect(disabledSpy).not.toHaveBeenCalled();
-	});
+			expect(belowThresholdSpy).not.toHaveBeenCalled();
+			expect(disabledSpy).not.toHaveBeenCalled();
+			expect(warnings).toEqual([
+				{
+					type: "context_limit_reached",
+					limitTokens: 200_000,
+					contextTokens: 200_000,
+				},
+			]);
+		},
+	);
 });

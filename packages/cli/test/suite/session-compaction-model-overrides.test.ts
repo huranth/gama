@@ -1,7 +1,11 @@
+// SESSION COMPACTION ----------------------------------------------------------
+
 import { fauxAssistantMessage } from "@huranth/gama-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SessionBeforeCompactEvent } from "../../src/core/ext/index.ts";
 import { createHarness, type Harness } from "./harness.ts";
+
+// seed history
 
 function seedHistory(harness: Harness, totalTokens = 650): string {
 	const model = harness.session.model!;
@@ -23,7 +27,8 @@ function seedHistory(harness: Harness, totalTokens = 650): string {
 			usage: { ...assistant.usage, input: totalTokens, totalTokens },
 		});
 	}
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages =
+		harness.sessionManager.buildSessionContext().messages;
 	return recentUserId;
 }
 
@@ -46,9 +51,15 @@ describe("RunSession compaction model overrides", () => {
 				settings: {
 					compaction: {
 						enabled: path !== "manual",
+						limitTokens: 2000,
 						reserveTokens: 10,
 						keepRecentTokens: 20000,
-						modelOverrides: { "faux/faux-1": { reserveTokens: 2000, keepRecentTokens: 150 } },
+						modelOverrides: {
+							"faux/faux-1": {
+								reserveTokens: 2000,
+								keepRecentTokens: 150,
+							},
+						},
 					},
 				},
 				extensionFactories: [
@@ -67,7 +78,10 @@ describe("RunSession compaction model overrides", () => {
 				],
 			});
 			harnesses.push(harness);
-			const recentUserId = seedHistory(harness, path === "pre-prompt" ? 2500 : 650);
+			const recentUserId = seedHistory(
+				harness,
+				path === "pre-prompt" ? 2500 : 650,
+			);
 
 			if (path === "manual") {
 				await harness.session.compact();
@@ -81,22 +95,39 @@ describe("RunSession compaction model overrides", () => {
 								}),
 								fauxAssistantMessage("recovered"),
 							]
-						: [fauxAssistantMessage(path === "post-run" ? "z".repeat(8000) : "done")],
+						: [
+								fauxAssistantMessage(
+									path === "post-run" ? "z".repeat(8000) : "done",
+								),
+							],
 				);
 				await harness.session.prompt("continue");
+				if (path === "post-run") {
+					expect(preparations).toHaveLength(0);
+					expect(harness.eventsOfType("compaction_end")).toHaveLength(0);
+					harness.setResponses([fauxAssistantMessage("done")]);
+					await harness.session.prompt("next");
+				}
 			}
 
 			expect(preparations).toHaveLength(1);
 			expect(preparations[0]?.preparation.settings).toEqual({
 				enabled: path !== "manual",
+				limitTokens: 2000,
 				reserveTokens: 2000,
 				keepRecentTokens: 150,
 			});
 			expect(preparations[0]?.reason).toBe(
-				path === "manual" ? "manual" : path === "overflow" ? "overflow" : "threshold",
+				path === "manual"
+					? "manual"
+					: path === "overflow"
+						? "overflow"
+						: "threshold",
 			);
 			if (path === "manual" || path === "pre-prompt") {
-				expect(preparations[0]?.preparation.firstKeptEntryId).toBe(recentUserId);
+				expect(preparations[0]?.preparation.firstKeptEntryId).toBe(
+					recentUserId,
+				);
 			}
 			expect(harness.eventsOfType("compaction_end")).toHaveLength(1);
 			expect(harness.eventsOfType("compaction_end")[0]).toMatchObject({
@@ -116,106 +147,138 @@ describe("RunSession compaction model overrides", () => {
 				tools: [],
 				settings: {
 					compaction: {
+						limitTokens: 2000,
 						reserveTokens: 10,
-						modelOverrides: { "faux/faux-1": { reserveTokens: 2000, keepRecentTokens: 150 } },
+						modelOverrides: {
+							"faux/faux-1": {
+								reserveTokens: 2000,
+								keepRecentTokens: 150,
+							},
+						},
 					},
 				},
 			});
 			harnesses.push(harness);
-			const recentUserId = seedHistory(harness, 2500);
+			seedHistory(harness, 2500);
 			const budgets: Array<number | undefined> = [];
 			harness.setResponses([
 				(_context, options) => {
 					budgets.push(options?.maxTokens);
-					return fauxAssistantMessage("built-in summary");
+					return fauxAssistantMessage(
+						`## Objective\n- built-in ` +
+							`summary\n${`- ${`x`.repeat(60)}\n`.repeat(4)}`,
+					);
 				},
 				...(path === "automatic" ? [fauxAssistantMessage("done")] : []),
 			]);
 			if (path === "manual") await harness.session.compact();
 			else await harness.session.prompt("continue");
-			expect(budgets).toEqual([1600]);
+			expect(budgets).toEqual([3000]);
 			expect(
-				harness.sessionManager.getEntries().find((entry) => entry.type === "compaction"),
+				harness.sessionManager
+					.getEntries()
+					.find((entry) => entry.type === "compaction"),
 			).toMatchObject({
-				firstKeptEntryId: recentUserId,
 				summary: expect.stringContaining("built-in summary"),
 			});
 			expect(harness.getPendingResponseCount()).toBe(0);
 		},
 	);
 
-	it("uses the newly selected model without changing ordinary settings", async () => {
-		const harness = await createHarness({
-			models: [
-				{ id: "small", contextWindow: 4000 },
-				{ id: "big", contextWindow: 10000 },
-			],
-			tools: [],
-			settings: {
-				compaction: {
-					reserveTokens: 10,
-					modelOverrides: { "faux/big": { reserveTokens: 8000, keepRecentTokens: 150 } },
-				},
-			},
-			extensionFactories: [
-				(gama) => {
-					gama.on("session_before_compact", (event) => ({
-						compaction: {
-							summary: "big model summary",
-							firstKeptEntryId: event.preparation.firstKeptEntryId,
-							tokensBefore: event.preparation.tokensBefore,
+	it(
+		"uses the newly selected model " + "without changing ordinary settings",
+		async () => {
+			const harness = await createHarness({
+				models: [
+					{ id: "small", contextWindow: 4000 },
+					{ id: "big", contextWindow: 10000 },
+				],
+				tools: [],
+				settings: {
+					compaction: {
+						reserveTokens: 10,
+						modelOverrides: {
+							"faux/big": { reserveTokens: 8000, keepRecentTokens: 150 },
 						},
-					}));
-				},
-			],
-		});
-		harnesses.push(harness);
-		seedHistory(harness, 2500);
-		harness.setResponses([
-			fauxAssistantMessage("small response"),
-			fauxAssistantMessage("big response"),
-		]);
-		await harness.session.prompt("continue on small");
-		expect(harness.eventsOfType("compaction_start")).toHaveLength(0);
-		seedHistory(harness, 2500);
-		await harness.session.setModel(harness.getModel("big")!);
-		await harness.session.prompt("continue on big");
-		expect(harness.eventsOfType("compaction_end")).toHaveLength(1);
-		expect(harness.eventsOfType("compaction_end")[0]?.result?.summary).toBe("big model summary");
-		expect(harness.settingsManager.getCompactionReserveTokens()).toBe(10);
-		await harness.session.setModel(harness.getModel("small")!);
-		expect(harness.settingsManager.getCompactionReserveTokens(harness.session.model)).toBe(10);
-	});
-
-	it("captures model identity before awaiting summarization auth", async () => {
-		const harness = await createHarness({
-			models: [{ id: "first" }, { id: "second" }],
-			settings: {
-				compaction: {
-					modelOverrides: {
-						"faux/first": { reserveTokens: 2000, keepRecentTokens: 150 },
-						"faux/second": { reserveTokens: 4000, keepRecentTokens: 20000 },
 					},
 				},
-			},
-		});
-		harnesses.push(harness);
-		seedHistory(harness);
-		const getAuth = harness.session.modelRuntime.getAuth.bind(harness.session.modelRuntime);
-		vi.spyOn(harness.session.modelRuntime, "getAuth").mockImplementation(
-			async (model, ...args) => {
-				harness.session.agent.state.model = harness.getModel("second")!;
-				return getAuth(model, ...args);
-			},
-		);
-		const requests: Array<{ id: string; maxTokens: number | undefined }> = [];
-		harness.setResponses([
-			(_context, options, _state, model) => {
-				requests.push({ id: model.id, maxTokens: options?.maxTokens });
-				return fauxAssistantMessage("summary");
-			},
-		]);
-		await harness.session.compact();
-		expect(requests).toEqual([{ id: "first", maxTokens: 1600 }]);
-	});
+				extensionFactories: [
+					(gama) => {
+						gama.on("session_before_compact", (event) => ({
+							compaction: {
+								summary: "big model summary",
+								firstKeptEntryId: event.preparation.firstKeptEntryId,
+								tokensBefore: event.preparation.tokensBefore,
+							},
+						}));
+					},
+				],
+			});
+			harnesses.push(harness);
+			seedHistory(harness, 2500);
+			harness.setResponses([fauxAssistantMessage("small response")]);
+			await harness.session.prompt("continue on small");
+			expect(harness.eventsOfType("compaction_start")).toHaveLength(0);
+			seedHistory(harness, 2500);
+			await harness.session.setModel(harness.getModel("big")!);
+			await harness.session.compact();
+			expect(harness.eventsOfType("compaction_end")).toHaveLength(1);
+			expect(
+				harness.eventsOfType("compaction_end")[0]?.result?.summary,
+			).toBe("big model summary");
+			expect(harness.settingsManager.getCompactionReserveTokens()).toBe(10);
+			await harness.session.setModel(harness.getModel("small")!);
+			expect(
+				harness.settingsManager.getCompactionReserveTokens(
+					harness.session.model,
+				),
+			).toBe(10);
+		},
+	);
+
+	it(
+		"captures model identity before " + "awaiting summarization auth",
+		async () => {
+			const harness = await createHarness({
+				models: [{ id: "first" }, { id: "second" }],
+				settings: {
+					compaction: {
+						modelOverrides: {
+							"faux/first": {
+								reserveTokens: 2000,
+								keepRecentTokens: 150,
+							},
+							"faux/second": {
+								reserveTokens: 4000,
+								keepRecentTokens: 20000,
+							},
+						},
+					},
+				},
+			});
+			harnesses.push(harness);
+			seedHistory(harness);
+			const getAuth = harness.session.modelRuntime.getAuth.bind(
+				harness.session.modelRuntime,
+			);
+			vi.spyOn(harness.session.modelRuntime, "getAuth").mockImplementation(
+				async (model, ...args) => {
+					harness.session.agent.state.model = harness.getModel("second")!;
+					return getAuth(model, ...args);
+				},
+			);
+			const requests: Array<{ id: string; maxTokens: number | undefined }> =
+				[];
+			harness.setResponses([
+				(_context, options, _state, model) => {
+					requests.push({ id: model.id, maxTokens: options?.maxTokens });
+					return fauxAssistantMessage(
+						`## Objective\n- summary\n${`- ${`x`.repeat(60)}\n`.repeat(4)}`,
+					);
+				},
+			]);
+			await harness.session.compact();
+			expect(requests).toEqual([{ id: "first", maxTokens: 16384 }]);
+		},
+	);
 });

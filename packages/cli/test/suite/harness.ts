@@ -1,3 +1,5 @@
+// HARNESS ---------------------------------------------------------------------
+
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,9 +13,15 @@ import type {
 	ToolResultMessage,
 } from "@huranth/gama-ai/compat";
 import { registerFauxProvider, streamSimple } from "@huranth/gama-ai/compat";
-import type { ExtensionUIContext, PluginHost } from "../../src/core/ext/index.ts";
+import type {
+	ExtensionUIContext,
+	PluginHost,
+} from "../../src/core/ext/index.ts";
 import { convertToLlm } from "../../src/core/msg.ts";
-import { RunSession, type SessionEvent } from "../../src/core/session/session.ts";
+import {
+	RunSession,
+	type SessionEvent,
+} from "../../src/core/session/session.ts";
 import { SessionStore } from "../../src/core/sessions.ts";
 import type { Settings } from "../../src/core/settings.ts";
 import { SettingsStore } from "../../src/core/settings.ts";
@@ -31,14 +39,19 @@ import {
 	createTestResourceLoader,
 } from "../test-helpers.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 type MessageTextPart = { type: "text"; text: string };
+
+// message text
 
 export function getMessageText(message: unknown): string {
 	if (!message || typeof message !== "object" || !("content" in message)) {
 		return "";
 	}
-	const content = (message as { content?: string | Array<{ type: string; text?: string }> })
-		.content;
+	const content = (
+		message as { content?: string | Array<{ type: string; text?: string }> }
+	).content;
 	if (content === undefined) {
 		return "";
 	}
@@ -51,11 +64,15 @@ export function getMessageText(message: unknown): string {
 		.join("\n");
 }
 
+// user texts
+
 export function getUserTexts(harness: Harness): string[] {
 	return harness.session.messages
 		.filter((message) => message.role === "user")
 		.map((message) => getMessageText(message));
 }
+
+// assistant texts
 
 export function getAssistantTexts(harness: Harness): string[] {
 	return harness.session.messages
@@ -63,7 +80,12 @@ export function getAssistantTexts(harness: Harness): string[] {
 		.map((message) => getMessageText(message));
 }
 
-export function getToolResult(harness: Harness, toolName: string): ToolResultMessage {
+// tool result
+
+export function getToolResult(
+	harness: Harness,
+	toolName: string,
+): ToolResultMessage {
 	const result = harness.session.messages.findLast(
 		(message): message is ToolResultMessage =>
 			message.role === "toolResult" && message.toolName === toolName,
@@ -71,6 +93,8 @@ export function getToolResult(harness: Harness, toolName: string): ToolResultMes
 	if (!result) throw new Error(`No ${toolName} tool result`);
 	return result;
 }
+
+// ui context
 
 export function createTestUiContext(
 	overrides: Partial<ExtensionUIContext> = {},
@@ -103,12 +127,17 @@ export function createTestUiContext(
 		},
 		getAllThemes: () => [],
 		getTheme: () => undefined,
-		setTheme: () => ({ success: false, error: "Theme switching not available in tests" }),
+		setTheme: () => ({
+			success: false,
+			error: "Theme switching not available in tests",
+		}),
 		getToolsExpanded: () => false,
 		setToolsExpanded: () => {},
 		...overrides,
 	};
 }
+
+// harness options
 
 export interface HarnessOptions {
 	models?: FauxModelDefinition[];
@@ -118,11 +147,15 @@ export interface HarnessOptions {
 	allowedToolNames?: string[];
 	excludedToolNames?: string[];
 	resourceLoader?: ResourceLoader;
-	extensionFactories?: Array<InlineExtension | CreateTestExtensionsResultInput>;
+	extensionFactories?: Array<
+		InlineExtension | CreateTestExtensionsResultInput
+	>;
 	withConfiguredAuth?: boolean;
 	modelsJson?: Record<string, unknown>;
 	sessionManager?: SessionStore;
 }
+
+// harness
 
 export interface Harness {
 	session: RunSession;
@@ -137,10 +170,14 @@ export interface Harness {
 	appendResponses: (responses: FauxResponseStep[]) => void;
 	getPendingResponseCount: () => number;
 	events: SessionEvent[];
-	eventsOfType<T extends SessionEvent["type"]>(type: T): Extract<SessionEvent, { type: T }>[];
+	eventsOfType<T extends SessionEvent["type"]>(
+		type: T,
+	): Extract<SessionEvent, { type: T }>[];
 	tempDir: string;
 	cleanup: () => void;
 }
+
+// temp dir
 
 function createTempDir(): string {
 	const tempDir = join(
@@ -151,7 +188,11 @@ function createTempDir(): string {
 	return tempDir;
 }
 
-export async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
+// create harness
+
+export async function createHarness(
+	options: HarnessOptions = {},
+): Promise<Harness> {
 	const tempDir = createTempDir();
 	const fauxProvider: FauxProviderRegistration = registerFauxProvider({
 		models: options.models,
@@ -169,10 +210,17 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 
 	const authStorage = AuthStorage.inMemory();
 	if (withConfiguredAuth) {
-		await authStorage.modify(model.provider, async () => ({ type: "api_key", key: "faux-key" }));
+		await authStorage.modify(model.provider, async () => ({
+			type: "api_key",
+			key: "faux-key",
+		}));
 	}
-	const modelsPath = options.modelsJson === undefined ? undefined : join(tempDir, "models.json");
-	if (modelsPath) writeFileSync(modelsPath, JSON.stringify(options.modelsJson));
+	const modelsPath =
+		options.modelsJson === undefined
+			? undefined
+			: join(tempDir, "models.json");
+	if (modelsPath)
+		writeFileSync(modelsPath, JSON.stringify(options.modelsJson));
 	const modelRegistry = modelsPath
 		? await createModelRegistry(authStorage, modelsPath)
 		: await createInMemoryModelRegistry(authStorage);
@@ -234,7 +282,9 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 		: undefined;
 	const resourceLoader =
 		options.resourceLoader ??
-		createTestResourceLoader(extensionsResult ? { extensionsResult } : undefined);
+		createTestResourceLoader(
+			extensionsResult ? { extensionsResult } : undefined,
+		);
 
 	const session = new RunSession({
 		agent,
@@ -269,7 +319,8 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 		events,
 		eventsOfType<T extends SessionEvent["type"]>(type: T) {
 			return events.filter(
-				(event): event is Extract<SessionEvent, { type: T }> => event.type === type,
+				(event): event is Extract<SessionEvent, { type: T }> =>
+					event.type === type,
 			);
 		},
 		tempDir,

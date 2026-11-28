@@ -1,16 +1,11 @@
+// SESSION BOUNDARIES ----------------------------------------------------------
+
 import type { AgentTool } from "@huranth/gama-agent-core";
 import { fauxAssistantMessage, fauxToolCall } from "@huranth/gama-ai";
 import { Type } from "typebox";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { deferred } from "../test-helpers.ts";
 import { createHarness, getMessageText, type Harness } from "./harness.ts";
-
-function deferred(): { promise: Promise<void>; resolve: () => void } {
-	let resolve = () => {};
-	const promise = new Promise<void>((done) => {
-		resolve = done;
-	});
-	return { promise, resolve };
-}
 
 describe("RunSession actionable boundaries", () => {
 	const harnesses: Harness[] = [];
@@ -21,56 +16,64 @@ describe("RunSession actionable boundaries", () => {
 		}
 	});
 
-	it("commits a retain-none turn_end compaction and explicitly continues once", async () => {
-		let handled = false;
-		const observedIds: string[] = [];
-		const requests: string[] = [];
-		const harness = await createHarness({
-			extensionFactories: [
-				(gama) => {
-					gama.on("turn_end", (event) => {
-						observedIds.push(event.messageEntryId);
-						if (handled) return;
-						handled = true;
-						return {
-							entries: [
-								{
-									type: "compaction",
-									summary: "exact handoff",
-									firstKeptEntryId: null,
-									details: { source: "test" },
-								},
-							],
-							continue: true,
-						};
-					});
+	it(
+		"commits a retain-none turn_end compaction and explicitly continues " +
+			"once",
+		async () => {
+			let handled = false;
+			const observedIds: string[] = [];
+			const requests: string[] = [];
+			const harness = await createHarness({
+				extensionFactories: [
+					(gama) => {
+						gama.on("turn_end", (event) => {
+							observedIds.push(event.messageEntryId);
+							if (handled) return;
+							handled = true;
+							return {
+								entries: [
+									{
+										type: "compaction",
+										summary: "exact handoff",
+										firstKeptEntryId: null,
+										details: { source: "test" },
+									},
+								],
+								continue: true,
+							};
+						});
+					},
+				],
+			});
+			harnesses.push(harness);
+			harness.setResponses([
+				fauxAssistantMessage("discarded response"),
+				(context) => {
+					requests.push(JSON.stringify(context.messages));
+					return fauxAssistantMessage("continued from handoff");
 				},
-			],
-		});
-		harnesses.push(harness);
-		harness.setResponses([
-			fauxAssistantMessage("discarded response"),
-			(context) => {
-				requests.push(JSON.stringify(context.messages));
-				return fauxAssistantMessage("continued from handoff");
-			},
-		]);
+			]);
 
-		await harness.session.prompt("discarded prompt");
+			await harness.session.prompt("discarded prompt");
 
-		const compaction = harness.sessionManager
-			.getEntries()
-			.find((entry) => entry.type === "compaction");
-		expect(compaction).toMatchObject({ type: "compaction", summary: "exact handoff" });
-		if (compaction?.type !== "compaction") throw new Error("expected compaction");
-		expect(compaction.firstKeptEntryId).toBe(compaction.id);
-		expect(requests).toHaveLength(1);
-		expect(requests[0]).toContain("exact handoff");
-		expect(requests[0]).not.toContain("discarded prompt");
-		expect(requests[0]).not.toContain("discarded response");
-		expect(observedIds).toHaveLength(2);
-		expect(harness.eventsOfType("agent_settled")).toHaveLength(1);
-	});
+			const compaction = harness.sessionManager
+				.getEntries()
+				.find((entry) => entry.type === "compaction");
+			expect(compaction).toMatchObject({
+				type: "compaction",
+				summary: "exact handoff",
+			});
+			if (compaction?.type !== "compaction")
+				throw new Error("expected compaction");
+			expect(compaction.firstKeptEntryId).toBe(compaction.id);
+			expect(requests).toHaveLength(1);
+			expect(requests[0]).toContain("exact handoff");
+			expect(requests[0]).not.toContain("discarded prompt");
+			expect(requests[0]).not.toContain("discarded response");
+			expect(observedIds).toHaveLength(2);
+			expect(harness.eventsOfType("agent_settled")).toHaveLength(1);
+		},
+	);
 
 	it.each(["steering", "follow-up", "both"] as const)(
 		"preserves %s queue scheduling around a turn_end handoff",
@@ -84,14 +87,22 @@ describe("RunSession actionable boundaries", () => {
 							if (handled) return;
 							handled = true;
 							if (queueKind === "steering" || queueKind === "both") {
-								gama.sendUserMessage("queued steering", { deliverAs: "steer" });
+								gama.sendUserMessage("queued steering", {
+									deliverAs: "steer",
+								});
 							}
 							if (queueKind === "follow-up" || queueKind === "both") {
-								gama.sendUserMessage("queued follow-up", { deliverAs: "followUp" });
+								gama.sendUserMessage("queued follow-up", {
+									deliverAs: "followUp",
+								});
 							}
 							return {
 								entries: [
-									{ type: "compaction", summary: "exact handoff", firstKeptEntryId: null },
+									{
+										type: "compaction",
+										summary: "exact handoff",
+										firstKeptEntryId: null,
+									},
 								],
 								continue: true,
 							};
@@ -131,79 +142,109 @@ describe("RunSession actionable boundaries", () => {
 		},
 	);
 
-	it("keeps a boundary replacement verbatim through threshold compaction", async () => {
-		let handled = false;
-		const requests: string[] = [];
-		const instruction = "EXACT-REPLACEMENT-INSTRUCTION ".repeat(100);
-		const harness = await createHarness({
-			models: [{ id: "faux-1", contextWindow: 2_000, maxTokens: 100 }],
-			settings: { compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 0 } },
-			extensionFactories: [
-				(gama) => {
-					gama.on("turn_end", (event, ctx) => {
-						if (handled) return;
-						handled = true;
-						const user = [...ctx.sessionManager.getBranch()]
-							.reverse()
-							.find((entry) => entry.type === "message" && entry.message.role === "user");
-						if (!user) throw new Error("missing user entry");
-						return {
-							entries: [
-								{
-									type: "context_edit",
-									targetId: user.id,
-									replacement: { content: instruction },
-								},
-								{ type: "context_edit", targetId: event.messageEntryId, replacement: null },
-								{ type: "custom", customType: "bookkeeping", data: { source: "test" } },
-							],
-							continue: true,
-						};
-					});
-					gama.on("session_before_compact", (event) => ({
-						compaction: {
-							summary: "older history summary",
-							firstKeptEntryId: event.preparation.firstKeptEntryId,
-							tokensBefore: event.preparation.tokensBefore,
-						},
-					}));
+	it(
+		"keeps a boundary replacement verbatim " + "through threshold compaction",
+		async () => {
+			let handled = false;
+			const requests: string[] = [];
+			const instruction = "EXACT-REPLACEMENT-INSTRUCTION ".repeat(100);
+			const harness = await createHarness({
+				models: [{ id: "faux-1", contextWindow: 2_000, maxTokens: 100 }],
+				settings: {
+					compaction: {
+						enabled: true,
+						keepRecentTokens: 1,
+						reserveTokens: 0,
+					},
 				},
-			],
-		});
-		harnesses.push(harness);
-		harness.sessionManager.appendMessage({
-			role: "user",
-			content: "older input",
-			timestamp: Date.now() - 2,
-		});
-		harness.sessionManager.appendMessage(
-			fauxAssistantMessage("older answer", { timestamp: Date.now() - 1 }),
-		);
-		harness.session.refreshContext();
-		harness.setResponses([
-			fauxAssistantMessage("answered original input"),
-			(context) => {
-				requests.push(JSON.stringify(context.messages));
-				return fauxAssistantMessage("answered replacement");
-			},
-		]);
+				extensionFactories: [
+					(gama) => {
+						gama.on("turn_end", (event, ctx) => {
+							if (handled) return;
+							handled = true;
+							const user = [...ctx.sessionManager.getBranch()]
+								.reverse()
+								.find(
+									(entry) =>
+										entry.type === "message" &&
+										entry.message.role === "user",
+								);
+							if (!user) throw new Error("missing user entry");
+							return {
+								entries: [
+									{
+										type: "context_edit",
+										targetId: user.id,
+										replacement: { content: instruction },
+									},
+									{
+										type: "context_edit",
+										targetId: event.messageEntryId,
+										replacement: null,
+									},
+									{
+										type: "custom",
+										customType: "bookkeeping",
+										data: { source: "test" },
+									},
+								],
+								continue: true,
+							};
+						});
+						gama.on("session_before_compact", (event) => ({
+							compaction: {
+								summary: "older history summary",
+								firstKeptEntryId: event.preparation.firstKeptEntryId,
+								tokensBefore: event.preparation.tokensBefore,
+							},
+						}));
+					},
+				],
+			});
+			harnesses.push(harness);
+			harness.sessionManager.appendMessage({
+				role: "user",
+				content: "older input",
+				timestamp: Date.now() - 2,
+			});
+			harness.sessionManager.appendMessage(
+				fauxAssistantMessage("older answer", { timestamp: Date.now() - 1 }),
+			);
+			harness.session.refreshContext();
+			harness.setResponses([
+				fauxAssistantMessage("answered original input"),
+				(context) => {
+					requests.push(JSON.stringify(context.messages));
+					return fauxAssistantMessage("answered replacement");
+				},
+			]);
 
-		await harness.session.prompt("original input");
+			await harness.session.prompt("original input");
 
-		expect(harness.eventsOfType("compaction_start").length).toBeGreaterThan(0);
-		expect(requests).toHaveLength(1);
-		expect(requests[0]).toContain("EXACT-REPLACEMENT-INSTRUCTION");
-	});
+			expect(
+				harness.eventsOfType("compaction_start").length,
+			).toBeGreaterThan(0);
+			expect(requests).toHaveLength(1);
+			expect(requests[0]).toContain("EXACT-REPLACEMENT-INSTRUCTION");
+		},
+	);
 
 	it(
-		"keeps boundary input verbatim through threshold compaction when " + "metadata follows it",
+		"keeps boundary input verbatim through threshold compaction when " +
+			"metadata follows it",
 		async () => {
 			let handled = false;
 			const requests: string[] = [];
 			const instruction = "EXACT-UNSENT-INSTRUCTION ".repeat(100);
 			const harness = await createHarness({
 				models: [{ id: "faux-1", contextWindow: 2_000, maxTokens: 100 }],
-				settings: { compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 0 } },
+				settings: {
+					compaction: {
+						enabled: true,
+						keepRecentTokens: 1,
+						reserveTokens: 0,
+					},
+				},
 				extensionFactories: [
 					(gama) => {
 						gama.on("turn_end", () => {
@@ -217,7 +258,11 @@ describe("RunSession actionable boundaries", () => {
 										content: instruction,
 										display: false,
 									},
-									{ type: "custom", customType: "bookkeeping", data: { source: "test" } },
+									{
+										type: "custom",
+										customType: "bookkeeping",
+										data: { source: "test" },
+									},
 								],
 								continue: true,
 							};
@@ -243,148 +288,174 @@ describe("RunSession actionable boundaries", () => {
 
 			await harness.session.prompt("old input ".repeat(500));
 
-			expect(harness.eventsOfType("compaction_start").length).toBeGreaterThan(0);
+			expect(
+				harness.eventsOfType("compaction_start").length,
+			).toBeGreaterThan(0);
 			expect(requests).toHaveLength(1);
 			expect(requests[0]).toContain("EXACT-UNSENT-INSTRUCTION");
 		},
 	);
 
-	it("refreshes canonical context before publishing boundary entry notifications", async () => {
-		let handled = false;
-		const snapshots: string[] = [];
-		const harness = await createHarness({
-			extensionFactories: [
-				(gama) => {
-					gama.on("turn_end", () => {
-						if (handled) return;
-						handled = true;
-						return {
-							entries: [
-								{ type: "custom", customType: "metadata", data: true },
-								{
-									type: "custom_message",
-									customType: "visible-context",
-									content: "committed context",
-									display: true,
-								},
-							],
-						};
-					});
-				},
-			],
-		});
-		harnesses.push(harness);
-		harness.session.subscribe((event) => {
-			if (event.type === "entry_appended")
-				snapshots.push(JSON.stringify(harness.session.messages));
-		});
-		harness.setResponses([fauxAssistantMessage("done")]);
+	it(
+		"refreshes canonical context before publishing boundary entry " +
+			"notifications",
+		async () => {
+			let handled = false;
+			const snapshots: string[] = [];
+			const harness = await createHarness({
+				extensionFactories: [
+					(gama) => {
+						gama.on("turn_end", () => {
+							if (handled) return;
+							handled = true;
+							return {
+								entries: [
+									{
+										type: "custom",
+										customType: "metadata",
+										data: true,
+									},
+									{
+										type: "custom_message",
+										customType: "visible-context",
+										content: "committed context",
+										display: true,
+									},
+								],
+							};
+						});
+					},
+				],
+			});
+			harnesses.push(harness);
+			harness.session.subscribe((event) => {
+				if (event.type === "entry_appended")
+					snapshots.push(JSON.stringify(harness.session.messages));
+			});
+			harness.setResponses([fauxAssistantMessage("done")]);
 
-		await harness.session.prompt("start");
+			await harness.session.prompt("start");
 
-		expect(snapshots).toHaveLength(2);
-		expect(snapshots.every((snapshot) => snapshot.includes("committed context"))).toBe(true);
-	});
-
-	it("continues from an agent_before_settle custom message before final settlement", async () => {
-		let requested = false;
-		const requests: string[] = [];
-		const harness = await createHarness({
-			extensionFactories: [
-				(gama) => {
-					gama.on("agent_before_settle", () => {
-						if (requested) return;
-						requested = true;
-						return {
-							entries: [
-								{
-									type: "custom_message",
-									customType: "test-continuation",
-									content: "continue now",
-									display: false,
-								},
-							],
-							continue: true,
-						};
-					});
-				},
-			],
-		});
-		harnesses.push(harness);
-		harness.setResponses([
-			fauxAssistantMessage("first"),
-			(context) => {
-				requests.push(JSON.stringify(context.messages));
-				return fauxAssistantMessage("second");
-			},
-		]);
-
-		await harness.session.prompt("start");
-
-		expect(requests[0]).toContain("continue now");
-		expect(harness.sessionManager.getEntries()).toContainEqual(
-			expect.objectContaining({
-				type: "custom_message",
-				customType: "test-continuation",
-				display: false,
-			}),
-		);
-		expect(harness.eventsOfType("agent_start")).toHaveLength(2);
-		expect(harness.eventsOfType("agent_settled")).toHaveLength(1);
-	});
-
-	it("persists custom context queued by agent_end before pre-settlement continuation", async () => {
-		let firstRun = true;
-		let continued = false;
-		const requests: string[] = [];
-		const harness = await createHarness({
-			extensionFactories: [
-				(gama) => {
-					gama.on("agent_end", () => {
-						if (!firstRun) return;
-						firstRun = false;
-						gama.sendMessage(
-							{
-								customType: "agent-end-context",
-								content: "queued after agent end",
-								display: false,
-							},
-							{ triggerTurn: false },
-						);
-					});
-					gama.on("agent_before_settle", (event) => {
-						if (continued) return;
-						continued = true;
-						expect(JSON.stringify(event.context.pendingMessages)).toContain(
-							"queued after agent end",
-						);
-						expect(JSON.stringify(event.context.contextMessages)).not.toContain(
-							"queued after agent end",
-						);
-						return { continue: true };
-					});
-				},
-			],
-		});
-		harnesses.push(harness);
-		harness.setResponses([
-			fauxAssistantMessage("first"),
-			(context) => {
-				requests.push(JSON.stringify(context.messages));
-				return fauxAssistantMessage("second");
-			},
-		]);
-
-		await harness.session.prompt("start");
-
-		expect(requests[0]).toContain("queued after agent end");
-		expect(harness.sessionManager.getEntries()).toContainEqual(
-			expect.objectContaining({ type: "custom_message", customType: "agent-end-context" }),
-		);
-	});
+			expect(snapshots).toHaveLength(2);
+			expect(
+				snapshots.every((snapshot) =>
+					snapshot.includes("committed context"),
+				),
+			).toBe(true);
+		},
+	);
 
 	it(
-		"keeps a pre-settlement follow-up deferred until the explicit " + "continuation would stop",
+		"continues from an agent_before_settle custom message before final " +
+			"settlement",
+		async () => {
+			let requested = false;
+			const requests: string[] = [];
+			const harness = await createHarness({
+				extensionFactories: [
+					(gama) => {
+						gama.on("agent_before_settle", () => {
+							if (requested) return;
+							requested = true;
+							return {
+								entries: [
+									{
+										type: "custom_message",
+										customType: "test-continuation",
+										content: "continue now",
+										display: false,
+									},
+								],
+								continue: true,
+							};
+						});
+					},
+				],
+			});
+			harnesses.push(harness);
+			harness.setResponses([
+				fauxAssistantMessage("first"),
+				(context) => {
+					requests.push(JSON.stringify(context.messages));
+					return fauxAssistantMessage("second");
+				},
+			]);
+
+			await harness.session.prompt("start");
+
+			expect(requests[0]).toContain("continue now");
+			expect(harness.sessionManager.getEntries()).toContainEqual(
+				expect.objectContaining({
+					type: "custom_message",
+					customType: "test-continuation",
+					display: false,
+				}),
+			);
+			expect(harness.eventsOfType("agent_start")).toHaveLength(2);
+			expect(harness.eventsOfType("agent_settled")).toHaveLength(1);
+		},
+	);
+
+	it(
+		"persists custom context queued by agent_end before pre-settlement " +
+			"continuation",
+		async () => {
+			let firstRun = true;
+			let continued = false;
+			const requests: string[] = [];
+			const harness = await createHarness({
+				extensionFactories: [
+					(gama) => {
+						gama.on("agent_end", () => {
+							if (!firstRun) return;
+							firstRun = false;
+							gama.sendMessage(
+								{
+									customType: "agent-end-context",
+									content: "queued after agent end",
+									display: false,
+								},
+								{ triggerTurn: false },
+							);
+						});
+						gama.on("agent_before_settle", (event) => {
+							if (continued) return;
+							continued = true;
+							expect(
+								JSON.stringify(event.context.pendingMessages),
+							).toContain("queued after agent end");
+							expect(
+								JSON.stringify(event.context.contextMessages),
+							).not.toContain("queued after agent end");
+							return { continue: true };
+						});
+					},
+				],
+			});
+			harnesses.push(harness);
+			harness.setResponses([
+				fauxAssistantMessage("first"),
+				(context) => {
+					requests.push(JSON.stringify(context.messages));
+					return fauxAssistantMessage("second");
+				},
+			]);
+
+			await harness.session.prompt("start");
+
+			expect(requests[0]).toContain("queued after agent end");
+			expect(harness.sessionManager.getEntries()).toContainEqual(
+				expect.objectContaining({
+					type: "custom_message",
+					customType: "agent-end-context",
+				}),
+			);
+		},
+	);
+
+	it(
+		"keeps a pre-settlement follow-up deferred until the explicit " +
+			"continuation would stop",
 		async () => {
 			let handled = false;
 			const requests: string[] = [];
@@ -394,7 +465,9 @@ describe("RunSession actionable boundaries", () => {
 						gama.on("agent_before_settle", () => {
 							if (handled) return;
 							handled = true;
-							gama.sendUserMessage("queued follow-up", { deliverAs: "followUp" });
+							gama.sendUserMessage("queued follow-up", {
+								deliverAs: "followUp",
+							});
 							return {
 								entries: [
 									{
@@ -433,7 +506,8 @@ describe("RunSession actionable boundaries", () => {
 	);
 
 	it(
-		"defers runs started by agent_settled handlers until every settled " + "handler completes",
+		"defers runs started by agent_settled handlers until every settled " +
+			"handler completes",
 		async () => {
 			let triggered = false;
 			const lifecycle: string[] = [];
@@ -448,7 +522,11 @@ describe("RunSession actionable boundaries", () => {
 							if (triggered) return;
 							triggered = true;
 							gama.sendMessage(
-								{ customType: "settled-trigger", content: "start later", display: false },
+								{
+									customType: "settled-trigger",
+									content: "start later",
+									display: false,
+								},
 								{ triggerTurn: true },
 							);
 						});
@@ -459,7 +537,10 @@ describe("RunSession actionable boundaries", () => {
 				],
 			});
 			harnesses.push(harness);
-			harness.setResponses([fauxAssistantMessage("first"), fauxAssistantMessage("second")]);
+			harness.setResponses([
+				fauxAssistantMessage("first"),
+				fauxAssistantMessage("second"),
+			]);
 
 			await harness.session.prompt("start");
 
@@ -475,14 +556,18 @@ describe("RunSession actionable boundaries", () => {
 	);
 
 	it(
-		"does not let an invalid explicit continuation suppress natural " + "tool continuation",
+		"does not let an invalid explicit continuation suppress natural " +
+			"tool continuation",
 		async () => {
 			const tool: AgentTool = {
 				name: "noop",
 				label: "Noop",
 				description: "Noop",
 				parameters: Type.Object({}),
-				execute: async () => ({ content: [{ type: "text", text: "done" }], details: {} }),
+				execute: async () => ({
+					content: [{ type: "text", text: "done" }],
+					details: {},
+				}),
 			};
 			const harness = await createHarness({
 				tools: [tool],
@@ -491,16 +576,22 @@ describe("RunSession actionable boundaries", () => {
 						gama.on("turn_end", (event, ctx) => {
 							const user = [...ctx.sessionManager.getBranch()]
 								.reverse()
-								.find((entry) => entry.type === "message" && entry.message.role === "user");
+								.find(
+									(entry) =>
+										entry.type === "message" &&
+										entry.message.role === "user",
+								);
 							if (!user) throw new Error("missing user entry");
 							return {
-								entries: [user.id, event.messageEntryId, ...event.toolResultEntryIds].map(
-									(targetId) => ({
-										type: "context_edit" as const,
-										targetId,
-										replacement: null,
-									}),
-								),
+								entries: [
+									user.id,
+									event.messageEntryId,
+									...event.toolResultEntryIds,
+								].map((targetId) => ({
+									type: "context_edit" as const,
+									targetId,
+									replacement: null,
+								})),
 								continue: true,
 							};
 						});
@@ -509,7 +600,9 @@ describe("RunSession actionable boundaries", () => {
 			});
 			harnesses.push(harness);
 			harness.setResponses([
-				fauxAssistantMessage(fauxToolCall("noop", {}), { stopReason: "toolUse" }),
+				fauxAssistantMessage(fauxToolCall("noop", {}), {
+					stopReason: "toolUse",
+				}),
 				fauxAssistantMessage("must not run"),
 			]);
 
@@ -528,7 +621,13 @@ describe("RunSession actionable boundaries", () => {
 						turnEnds++;
 						expect(event.outcome).toBe("error");
 						return {
-							entries: [{ type: "custom", customType: "failure-boundary", data: true }],
+							entries: [
+								{
+									type: "custom",
+									customType: "failure-boundary",
+									data: true,
+								},
+							],
 						};
 					});
 				},
@@ -544,51 +643,68 @@ describe("RunSession actionable boundaries", () => {
 		expect(turnEnds).toBe(1);
 		expect(harness.faux.state.callCount).toBe(0);
 		expect(harness.sessionManager.getEntries()).toContainEqual(
-			expect.objectContaining({ type: "custom", customType: "failure-boundary" }),
+			expect.objectContaining({
+				type: "custom",
+				customType: "failure-boundary",
+			}),
 		);
 	});
 
-	it("does not compact from usage belonging to a boundary-omitted assistant", async () => {
-		let handled = false;
-		const harness = await createHarness({
-			models: [{ id: "faux-1", contextWindow: 10_000, maxTokens: 100 }],
-			settings: { compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 300 } },
-			extensionFactories: [
-				(gama) => {
-					gama.on("message_end", (event) => {
-						if (event.message.role !== "assistant") return;
-						return {
-							message: {
-								...event.message,
-								usage: {
-									...event.message.usage,
-									input: 9_800,
-									output: 1,
-									totalTokens: 9_801,
-								},
-							},
-						};
-					});
-					gama.on("turn_end", (event) => {
-						if (handled) return;
-						handled = true;
-						return {
-							entries: [
-								{ type: "context_edit", targetId: event.messageEntryId, replacement: null },
-							],
-						};
-					});
+	it(
+		"does not compact from usage belonging " +
+			"to a boundary-omitted assistant",
+		async () => {
+			let handled = false;
+			const harness = await createHarness({
+				models: [{ id: "faux-1", contextWindow: 10_000, maxTokens: 100 }],
+				settings: {
+					compaction: {
+						enabled: true,
+						keepRecentTokens: 1,
+						reserveTokens: 300,
+					},
 				},
-			],
-		});
-		harnesses.push(harness);
-		harness.setResponses([fauxAssistantMessage("short response")]);
+				extensionFactories: [
+					(gama) => {
+						gama.on("message_end", (event) => {
+							if (event.message.role !== "assistant") return;
+							return {
+								message: {
+									...event.message,
+									usage: {
+										...event.message.usage,
+										input: 9_800,
+										output: 1,
+										totalTokens: 9_801,
+									},
+								},
+							};
+						});
+						gama.on("turn_end", (event) => {
+							if (handled) return;
+							handled = true;
+							return {
+								entries: [
+									{
+										type: "context_edit",
+										targetId: event.messageEntryId,
+										replacement: null,
+									},
+								],
+							};
+						});
+					},
+				],
+			});
+			harnesses.push(harness);
+			harness.setResponses([fauxAssistantMessage("short response")]);
 
-		await harness.session.prompt("small prompt");
+			await harness.session.prompt("small prompt");
 
-		expect(harness.eventsOfType("compaction_start")).toEqual([]);
-		expect(harness.session.getContextUsage()?.tokens).toBeLessThan(3_000);
-	});
+			expect(harness.eventsOfType("compaction_start")).toEqual([]);
+			expect(harness.session.getContextUsage()?.tokens).toBeLessThan(3_000);
+		},
+	);
 
 	it(
 		"does not trigger successful-response overflow from usage captured " +
@@ -597,7 +713,13 @@ describe("RunSession actionable boundaries", () => {
 			let handled = false;
 			const harness = await createHarness({
 				models: [{ id: "faux-1", contextWindow: 5_000, maxTokens: 100 }],
-				settings: { compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 0 } },
+				settings: {
+					compaction: {
+						enabled: true,
+						keepRecentTokens: 1,
+						reserveTokens: 0,
+					},
+				},
 				extensionFactories: [
 					(gama) => {
 						gama.on("message_end", (event) => {
@@ -619,10 +741,20 @@ describe("RunSession actionable boundaries", () => {
 							handled = true;
 							const user = [...ctx.sessionManager.getBranch()]
 								.reverse()
-								.find((entry) => entry.type === "message" && entry.message.role === "user");
+								.find(
+									(entry) =>
+										entry.type === "message" &&
+										entry.message.role === "user",
+								);
 							if (!user) throw new Error("missing user entry");
 							return {
-								entries: [{ type: "context_edit", targetId: user.id, replacement: null }],
+								entries: [
+									{
+										type: "context_edit",
+										targetId: user.id,
+										replacement: null,
+									},
+								],
 							};
 						});
 					},
@@ -644,7 +776,13 @@ describe("RunSession actionable boundaries", () => {
 		async () => {
 			const harness = await createHarness({
 				models: [{ id: "faux-1", contextWindow: 10_000, maxTokens: 100 }],
-				settings: { compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 0 } },
+				settings: {
+					compaction: {
+						enabled: true,
+						keepRecentTokens: 1,
+						reserveTokens: 0,
+					},
+				},
 			});
 			harnesses.push(harness);
 			const userId = harness.sessionManager.appendMessage({
@@ -652,11 +790,24 @@ describe("RunSession actionable boundaries", () => {
 				content: "small input",
 				timestamp: Date.now() - 3,
 			});
-			harness.sessionManager.appendContextEdit(userId, { content: "edited input" });
-			const response = fauxAssistantMessage("answer", { timestamp: Date.now() - 2 });
-			response.usage = { ...response.usage, input: 50_000, output: 1, totalTokens: 50_001 };
+			harness.sessionManager.appendContextEdit(userId, {
+				content: "edited input",
+			});
+			const response = fauxAssistantMessage("answer", {
+				timestamp: Date.now() - 2,
+			});
+			response.usage = {
+				...response.usage,
+				input: 50_000,
+				output: 1,
+				totalTokens: 50_001,
+			};
 			harness.sessionManager.appendMessage(response);
-			harness.sessionManager.appendCompaction("small summary", userId, 50_001);
+			harness.sessionManager.appendCompaction(
+				"small summary",
+				userId,
+				50_001,
+			);
 			harness.session.refreshContext();
 			const runAutoCompaction = vi.spyOn(
 				harness.session as unknown as {
@@ -686,60 +837,76 @@ describe("RunSession actionable boundaries", () => {
 		},
 	);
 
-	it("does not treat retained pre-compaction assistant usage as post-compaction usage", async () => {
-		const harness = await createHarness();
-		harnesses.push(harness);
-		const retained = fauxAssistantMessage("retained");
-		retained.usage = { ...retained.usage, input: 10_000, totalTokens: 10_001 };
-		const retainedId = harness.sessionManager.appendMessage(retained);
-		harness.sessionManager.appendCompaction("summary", retainedId, 10_001);
-		harness.session.refreshContext();
+	it(
+		"does not treat retained pre-compaction assistant usage as " +
+			"post-compaction usage",
+		async () => {
+			const harness = await createHarness();
+			harnesses.push(harness);
+			const retained = fauxAssistantMessage("retained");
+			retained.usage = {
+				...retained.usage,
+				input: 10_000,
+				totalTokens: 10_001,
+			};
+			const retainedId = harness.sessionManager.appendMessage(retained);
+			harness.sessionManager.appendCompaction("summary", retainedId, 10_001);
+			harness.session.refreshContext();
 
-		expect(harness.session.getContextUsage()?.tokens).toBeNull();
-	});
-
-	it("persists custom context sent during pre-settlement before continuing", async () => {
-		let handled = false;
-		const requests: string[] = [];
-		const harness = await createHarness({
-			extensionFactories: [
-				(gama) => {
-					gama.on("agent_before_settle", () => {
-						if (handled) return;
-						handled = true;
-						gama.sendMessage(
-							{
-								customType: "pending-boundary",
-								content: "persist before continue",
-								display: false,
-							},
-							{ triggerTurn: false },
-						);
-						return { continue: true };
-					});
-				},
-			],
-		});
-		harnesses.push(harness);
-		harness.setResponses([
-			fauxAssistantMessage("first"),
-			(context) => {
-				requests.push(JSON.stringify(context.messages));
-				return fauxAssistantMessage("second");
-			},
-		]);
-
-		await harness.session.prompt("start");
-
-		expect(harness.faux.state.callCount).toBe(2);
-		expect(requests[0]).toContain("persist before continue");
-		expect(harness.sessionManager.getEntries()).toContainEqual(
-			expect.objectContaining({ type: "custom_message", customType: "pending-boundary" }),
-		);
-	});
+			expect(harness.session.getContextUsage()?.tokens).toBeNull();
+		},
+	);
 
 	it(
-		"does not consume queued input when pre-settlement drafts leave " + "system-only context",
+		"persists custom context sent during " +
+			"pre-settlement before continuing",
+		async () => {
+			let handled = false;
+			const requests: string[] = [];
+			const harness = await createHarness({
+				extensionFactories: [
+					(gama) => {
+						gama.on("agent_before_settle", () => {
+							if (handled) return;
+							handled = true;
+							gama.sendMessage(
+								{
+									customType: "pending-boundary",
+									content: "persist before continue",
+									display: false,
+								},
+								{ triggerTurn: false },
+							);
+							return { continue: true };
+						});
+					},
+				],
+			});
+			harnesses.push(harness);
+			harness.setResponses([
+				fauxAssistantMessage("first"),
+				(context) => {
+					requests.push(JSON.stringify(context.messages));
+					return fauxAssistantMessage("second");
+				},
+			]);
+
+			await harness.session.prompt("start");
+
+			expect(harness.faux.state.callCount).toBe(2);
+			expect(requests[0]).toContain("persist before continue");
+			expect(harness.sessionManager.getEntries()).toContainEqual(
+				expect.objectContaining({
+					type: "custom_message",
+					customType: "pending-boundary",
+				}),
+			);
+		},
+	);
+
+	it(
+		"does not consume queued input when pre-settlement drafts leave " +
+			"system-only context",
 		async () => {
 			let handled = false;
 			const harness = await createHarness({
@@ -748,7 +915,9 @@ describe("RunSession actionable boundaries", () => {
 						gama.on("agent_before_settle", (_event, ctx) => {
 							if (handled) return;
 							handled = true;
-							gama.sendUserMessage("still queued", { deliverAs: "followUp" });
+							gama.sendUserMessage("still queued", {
+								deliverAs: "followUp",
+							});
 							const targets = ctx.sessionManager
 								.getBranch()
 								.flatMap((entry) =>
@@ -785,7 +954,8 @@ describe("RunSession actionable boundaries", () => {
 	);
 
 	it(
-		"commits pre-settlement drafts but suppresses continuation when " + "aborted during the hook",
+		"commits pre-settlement drafts but suppresses continuation when " +
+			"aborted during the hook",
 		async () => {
 			const started = deferred();
 			const release = deferred();
@@ -797,7 +967,11 @@ describe("RunSession actionable boundaries", () => {
 							await release.promise;
 							return {
 								entries: [
-									{ type: "custom", customType: "committed-after-abort", data: true },
+									{
+										type: "custom",
+										customType: "committed-after-abort",
+										data: true,
+									},
 								],
 								continue: true,
 							};
@@ -839,263 +1013,346 @@ describe("durable length recovery", () => {
 		}
 	});
 
-	it("keeps truncated tool attempts in context for the natural next turn", async () => {
-		let executed = false;
-		const requests: string[] = [];
-		const tool: AgentTool = {
-			name: "unsafe_truncated_tool",
-			label: "Unsafe truncated tool",
-			description: "Must not execute from a length response",
-			parameters: Type.Object({ value: Type.String() }),
-			execute: async () => {
-				executed = true;
-				return { content: [{ type: "text", text: "executed" }], details: {} };
-			},
-		};
-		const harness = await createHarness({ tools: [tool] });
-		harnesses.push(harness);
-		harness.setResponses([
-			fauxAssistantMessage(fauxToolCall("unsafe_truncated_tool", { value: "partial" }), {
-				stopReason: "length",
-			}),
-			(context) => {
-				requests.push(JSON.stringify(context.messages));
-				return fauxAssistantMessage("completed natural continuation");
-			},
-		]);
-
-		await harness.session.prompt("start");
-
-		expect(executed).toBe(false);
-		expect(harness.faux.state.callCount).toBe(2);
-		expect(requests[0]).toContain("may be truncated");
-		expect(
-			harness.sessionManager.getEntries().some((entry) => entry.type === "context_edit"),
-		).toBe(false);
-	});
-
-	it("resets length recovery after a successful intermediate assistant turn", async () => {
-		const tool: AgentTool = {
-			name: "noop",
-			label: "Noop",
-			description: "Noop",
-			parameters: Type.Object({}),
-			execute: async () => ({ content: [{ type: "text", text: "done" }], details: {} }),
-		};
-		const harness = await createHarness({
-			models: [{ id: "faux-1", contextWindow: 1000, maxTokens: 100 }],
-			settings: { compaction: { keepRecentTokens: 1, reserveTokens: 0 } },
-			tools: [tool],
-			extensionFactories: [
-				(gama) => {
-					gama.on("session_before_compact", (event) => ({
-						compaction: {
-							summary: "recovered input",
-							firstKeptEntryId: event.preparation.firstKeptEntryId,
-							tokensBefore: event.preparation.tokensBefore,
-						},
-					}));
+	it(
+		"keeps truncated tool attempts in " + "context for the natural next turn",
+		async () => {
+			let executed = false;
+			const requests: string[] = [];
+			const tool: AgentTool = {
+				name: "unsafe_truncated_tool",
+				label: "Unsafe truncated tool",
+				description: "Must not execute from a length response",
+				parameters: Type.Object({ value: Type.String() }),
+				execute: async () => {
+					executed = true;
+					return {
+						content: [{ type: "text", text: "executed" }],
+						details: {},
+					};
 				},
-			],
-		});
-		harnesses.push(harness);
-		harness.setResponses([
-			fauxAssistantMessage("first partial", { stopReason: "length" }),
-			fauxAssistantMessage(fauxToolCall("noop", {}), { stopReason: "toolUse" }),
-			() =>
-				fauxAssistantMessage("second partial", {
-					stopReason: "length",
-					timestamp: Date.now() + 1_000,
+			};
+			const harness = await createHarness({ tools: [tool] });
+			harnesses.push(harness);
+			harness.setResponses([
+				fauxAssistantMessage(
+					fauxToolCall("unsafe_truncated_tool", { value: "partial" }),
+					{
+						stopReason: "length",
+					},
+				),
+				(context) => {
+					requests.push(JSON.stringify(context.messages));
+					return fauxAssistantMessage("completed natural continuation");
+				},
+			]);
+
+			await harness.session.prompt("start");
+
+			expect(executed).toBe(false);
+			expect(harness.faux.state.callCount).toBe(2);
+			expect(requests[0]).toContain("may be truncated");
+			expect(
+				harness.sessionManager
+					.getEntries()
+					.some((entry) => entry.type === "context_edit"),
+			).toBe(false);
+		},
+	);
+
+	it(
+		"resets length recovery after a " +
+			"successful intermediate assistant turn",
+		async () => {
+			const tool: AgentTool = {
+				name: "noop",
+				label: "Noop",
+				description: "Noop",
+				parameters: Type.Object({}),
+				execute: async () => ({
+					content: [{ type: "text", text: "done" }],
+					details: {},
 				}),
-			() => fauxAssistantMessage("completed second recovery", { timestamp: Date.now() + 2_000 }),
-		]);
+			};
+			const harness = await createHarness({
+				models: [{ id: "faux-1", contextWindow: 1000, maxTokens: 100 }],
+				settings: { compaction: { keepRecentTokens: 1, reserveTokens: 0 } },
+				tools: [tool],
+				extensionFactories: [
+					(gama) => {
+						gama.on("session_before_compact", (event) => ({
+							compaction: {
+								summary: "recovered input",
+								firstKeptEntryId: event.preparation.firstKeptEntryId,
+								tokensBefore: event.preparation.tokensBefore,
+							},
+						}));
+					},
+				],
+			});
+			harnesses.push(harness);
+			harness.setResponses([
+				fauxAssistantMessage("first partial", { stopReason: "length" }),
+				fauxAssistantMessage(fauxToolCall("noop", {}), {
+					stopReason: "toolUse",
+				}),
+				() =>
+					fauxAssistantMessage("second partial", {
+						stopReason: "length",
+						timestamp: Date.now() + 1_000,
+					}),
+				() =>
+					fauxAssistantMessage("completed second recovery", {
+						timestamp: Date.now() + 2_000,
+					}),
+			]);
 
-		await harness.session.prompt("x".repeat(5000));
+			await harness.session.prompt("x".repeat(5000));
 
-		const omittedIds = harness.sessionManager
-			.getEntries()
-			.filter((entry) => entry.type === "context_edit")
-			.map((entry) => entry.targetId);
-		const lengthResponses = harness.sessionManager
-			.getEntries()
-			.filter(
-				(entry) =>
+			const omittedIds = harness.sessionManager
+				.getEntries()
+				.filter((entry) => entry.type === "context_edit")
+				.map((entry) => entry.targetId);
+			const lengthResponses = harness.sessionManager
+				.getEntries()
+				.filter(
+					(entry) =>
+						entry.type === "message" &&
+						entry.message.role === "assistant" &&
+						entry.message.stopReason === "length",
+				);
+			expect(lengthResponses).toHaveLength(2);
+			expect(omittedIds).toEqual(
+				expect.arrayContaining(lengthResponses.map((entry) => entry.id)),
+			);
+			expect(harness.faux.state.callCount).toBe(3);
+		},
+	);
+
+	it(
+		"gives a distinct queued follow-up " + "its own length-recovery budget",
+		async () => {
+			let queued = false;
+			const harness = await createHarness({
+				models: [{ id: "faux-1", contextWindow: 100_000, maxTokens: 100 }],
+				settings: { compaction: { keepRecentTokens: 1, reserveTokens: 0 } },
+				extensionFactories: [
+					(gama) => {
+						gama.on("session_before_compact", (event) => ({
+							compaction: {
+								summary: "recovered input",
+								firstKeptEntryId: event.preparation.firstKeptEntryId,
+								tokensBefore: event.preparation.tokensBefore,
+							},
+						}));
+						gama.on("agent_end", (event) => {
+							if (
+								queued ||
+								!event.messages.some(
+									(message) =>
+										getMessageText(message) === "first recovered",
+								)
+							)
+								return;
+							queued = true;
+							gama.sendUserMessage("distinct follow-up", {
+								deliverAs: "followUp",
+							});
+						});
+					},
+				],
+			});
+			harnesses.push(harness);
+			harness.setResponses([
+				fauxAssistantMessage("first partial", { stopReason: "length" }),
+				fauxAssistantMessage("first recovered"),
+				() =>
+					fauxAssistantMessage("follow-up partial", {
+						stopReason: "length",
+						timestamp: Date.now() + 1_000,
+					}),
+				() =>
+					fauxAssistantMessage("follow-up recovered", {
+						timestamp: Date.now() + 2_000,
+					}),
+			]);
+
+			await harness.session.prompt("x".repeat(5000));
+
+			const lengthIds = harness.sessionManager
+				.getEntries()
+				.flatMap((entry) =>
 					entry.type === "message" &&
 					entry.message.role === "assistant" &&
-					entry.message.stopReason === "length",
-			);
-		expect(lengthResponses).toHaveLength(2);
-		expect(omittedIds).toEqual(expect.arrayContaining(lengthResponses.map((entry) => entry.id)));
-		expect(harness.faux.state.callCount).toBe(3);
-	});
+					entry.message.stopReason === "length"
+						? [entry.id]
+						: [],
+				);
+			const omitted = harness.sessionManager
+				.getEntries()
+				.flatMap((entry) =>
+					entry.type === "context_edit" ? [entry.targetId] : [],
+				);
+			expect(lengthIds).toHaveLength(2);
+			expect(omitted).toEqual(expect.arrayContaining(lengthIds));
+			expect(harness.faux.state.callCount).toBe(4);
+		},
+	);
 
-	it("gives a distinct queued follow-up its own length-recovery budget", async () => {
-		let queued = false;
-		const harness = await createHarness({
-			models: [{ id: "faux-1", contextWindow: 1000, maxTokens: 100 }],
-			settings: { compaction: { keepRecentTokens: 1, reserveTokens: 0 } },
-			extensionFactories: [
-				(gama) => {
-					gama.on("session_before_compact", (event) => ({
-						compaction: {
-							summary: "recovered input",
-							firstKeptEntryId: event.preparation.firstKeptEntryId,
-							tokensBefore: event.preparation.tokensBefore,
-						},
-					}));
-					gama.on("agent_end", (event) => {
-						if (
-							queued ||
-							!event.messages.some(
-								(message) => getMessageText(message) === "first recovered",
-							)
-						)
-							return;
-						queued = true;
-						gama.sendUserMessage("distinct follow-up", { deliverAs: "followUp" });
-					});
+	it(
+		"finishes retry bookkeeping when a " +
+			"retry receives a nonretryable error",
+		async () => {
+			const harness = await createHarness({
+				settings: {
+					retry: { enabled: true, maxRetries: 2, baseDelayMs: 1 },
 				},
-			],
-		});
-		harnesses.push(harness);
-		harness.setResponses([
-			fauxAssistantMessage("first partial", { stopReason: "length" }),
-			fauxAssistantMessage("first recovered"),
-			() =>
-				fauxAssistantMessage("follow-up partial", {
-					stopReason: "length",
-					timestamp: Date.now() + 1_000,
+			});
+			harnesses.push(harness);
+			harness.setResponses([
+				fauxAssistantMessage("", {
+					stopReason: "error",
+					errorMessage: "overloaded_error",
 				}),
-			() => fauxAssistantMessage("follow-up recovered", { timestamp: Date.now() + 2_000 }),
-		]);
+				fauxAssistantMessage("", {
+					stopReason: "error",
+					errorMessage: "invalid_api_key",
+				}),
+			]);
 
-		await harness.session.prompt("x".repeat(5000));
+			await harness.session.prompt("start");
 
-		const lengthIds = harness.sessionManager
-			.getEntries()
-			.flatMap((entry) =>
-				entry.type === "message" &&
-				entry.message.role === "assistant" &&
-				entry.message.stopReason === "length"
-					? [entry.id]
-					: [],
+			expect(harness.faux.state.callCount).toBe(2);
+			expect(harness.eventsOfType("auto_retry_end")).toContainEqual(
+				expect.objectContaining({
+					success: false,
+					attempt: 1,
+					finalError: "invalid_api_key",
+				}),
 			);
-		const omitted = harness.sessionManager
-			.getEntries()
-			.flatMap((entry) => (entry.type === "context_edit" ? [entry.targetId] : []));
-		expect(lengthIds).toHaveLength(2);
-		expect(omitted).toEqual(expect.arrayContaining(lengthIds));
-		expect(harness.faux.state.callCount).toBe(4);
-	});
+		},
+	);
 
-	it("finishes retry bookkeeping when a retry receives a nonretryable error", async () => {
-		const harness = await createHarness({
-			settings: { retry: { enabled: true, maxRetries: 2, baseDelayMs: 1 } },
-		});
-		harnesses.push(harness);
-		harness.setResponses([
-			fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded_error" }),
-			fauxAssistantMessage("", { stopReason: "error", errorMessage: "invalid_api_key" }),
-		]);
-
-		await harness.session.prompt("start");
-
-		expect(harness.faux.state.callCount).toBe(2);
-		expect(harness.eventsOfType("auto_retry_end")).toContainEqual(
-			expect.objectContaining({ success: false, attempt: 1, finalError: "invalid_api_key" }),
-		);
-	});
-
-	it("omits a recoverable projected replacement by its source entry ID", async () => {
-		const harness = await createHarness({
-			models: [{ id: "faux-1", contextWindow: 1_000, maxTokens: 100 }],
-			settings: { compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 0 } },
-			extensionFactories: [
-				(gama) => {
-					gama.on("session_before_compact", () => ({ cancel: true }));
+	it(
+		"omits a recoverable projected " + "replacement by its source entry ID",
+		async () => {
+			const harness = await createHarness({
+				models: [{ id: "faux-1", contextWindow: 1_000, maxTokens: 100 }],
+				settings: {
+					compaction: {
+						enabled: true,
+						keepRecentTokens: 1,
+						reserveTokens: 0,
+					},
 				},
-			],
-		});
-		harnesses.push(harness);
-		harness.sessionManager.appendMessage({
-			role: "user",
-			content: "x".repeat(5_000),
-			timestamp: Date.now() - 2,
-		});
-		const partial = fauxAssistantMessage("original partial", {
-			stopReason: "length",
-			timestamp: Date.now() - 1,
-		});
-		const partialId = harness.sessionManager.appendMessage(partial);
-		harness.sessionManager.appendContextEdit(partialId, {
-			content: [{ type: "text", text: "edited partial" }],
-		});
-		harness.session.refreshContext();
-		harness.setResponses([fauxAssistantMessage("new answer")]);
+				extensionFactories: [
+					(gama) => {
+						gama.on("session_before_compact", () => ({ cancel: true }));
+					},
+				],
+			});
+			harnesses.push(harness);
+			harness.sessionManager.appendMessage({
+				role: "user",
+				content: "x".repeat(5_000),
+				timestamp: Date.now() - 2,
+			});
+			const partial = fauxAssistantMessage("original partial", {
+				stopReason: "length",
+				timestamp: Date.now() - 1,
+			});
+			const partialId = harness.sessionManager.appendMessage(partial);
+			harness.sessionManager.appendContextEdit(partialId, {
+				content: [{ type: "text", text: "edited partial" }],
+			});
+			harness.session.refreshContext();
+			harness.setResponses([fauxAssistantMessage("new answer")]);
 
-		await harness.session.prompt("next prompt");
+			await harness.session.prompt("next prompt");
 
-		const edits = harness.sessionManager
-			.getEntries()
-			.filter((entry) => entry.type === "context_edit");
-		expect(edits.filter((entry) => entry.targetId === partialId).at(-1)?.replacement).toBeNull();
-		expect(
-			harness.sessionManager
-				.buildSessionProjection()
-				.messages.some((message) => getMessageText(message) === "edited partial"),
-		).toBe(false);
-	});
+			const edits = harness.sessionManager
+				.getEntries()
+				.filter((entry) => entry.type === "context_edit");
+			expect(
+				edits.filter((entry) => entry.targetId === partialId).at(-1)
+					?.replacement,
+			).toBeNull();
+			expect(
+				harness.sessionManager
+					.buildSessionProjection()
+					.messages.some(
+						(message) => getMessageText(message) === "edited partial",
+					),
+			).toBe(false);
+		},
+	);
 
-	it("recovers an explicit overflow error after a retained boundary replacement", async () => {
-		let replaced = false;
-		let overflowId: string | undefined;
-		const harness = await createHarness({
-			models: [{ id: "faux-1", contextWindow: 1_000, maxTokens: 100 }],
-			settings: { compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 0 } },
-			extensionFactories: [
-				(gama) => {
-					gama.on("turn_end", (event) => {
-						if (replaced || event.outcome !== "error") return;
-						replaced = true;
-						overflowId = event.messageEntryId;
-						return {
-							entries: [
-								{
-									type: "context_edit",
-									targetId: event.messageEntryId,
-									replacement: { content: [{ type: "text", text: "retained error" }] },
-								},
-							],
-						};
-					});
-					gama.on("session_before_compact", (event) => ({
-						compaction: {
-							summary: "recovered overflow",
-							firstKeptEntryId: event.preparation.firstKeptEntryId,
-							tokensBefore: event.preparation.tokensBefore,
-						},
-					}));
+	it(
+		"recovers an explicit overflow error after a retained boundary " +
+			"replacement",
+		async () => {
+			let replaced = false;
+			let overflowId: string | undefined;
+			const harness = await createHarness({
+				models: [{ id: "faux-1", contextWindow: 1_000, maxTokens: 100 }],
+				settings: {
+					compaction: {
+						enabled: true,
+						keepRecentTokens: 1,
+						reserveTokens: 0,
+					},
 				},
-			],
-		});
-		harnesses.push(harness);
-		harness.setResponses([
-			fauxAssistantMessage("retained error", {
-				stopReason: "error",
-				errorMessage: "prompt is too long",
-			}),
-			fauxAssistantMessage("recovered"),
-		]);
+				extensionFactories: [
+					(gama) => {
+						gama.on("turn_end", (event) => {
+							if (replaced || event.outcome !== "error") return;
+							replaced = true;
+							overflowId = event.messageEntryId;
+							return {
+								entries: [
+									{
+										type: "context_edit",
+										targetId: event.messageEntryId,
+										replacement: {
+											content: [
+												{ type: "text", text: "retained error" },
+											],
+										},
+									},
+								],
+							};
+						});
+						gama.on("session_before_compact", (event) => ({
+							compaction: {
+								summary: "recovered overflow",
+								firstKeptEntryId: event.preparation.firstKeptEntryId,
+								tokensBefore: event.preparation.tokensBefore,
+							},
+						}));
+					},
+				],
+			});
+			harnesses.push(harness);
+			harness.setResponses([
+				fauxAssistantMessage("retained error", {
+					stopReason: "error",
+					errorMessage: "prompt is too long",
+				}),
+				fauxAssistantMessage("recovered"),
+			]);
 
-		await harness.session.prompt("x".repeat(5_000));
+			await harness.session.prompt("x".repeat(5_000));
 
-		expect(harness.faux.state.callCount).toBe(2);
-		expect(overflowId).toBeDefined();
-		const edits = harness.sessionManager
-			.getEntries()
-			.filter((entry) => entry.type === "context_edit");
-		expect(edits.filter((entry) => entry.targetId === overflowId).at(-1)?.replacement).toBeNull();
-	});
+			expect(harness.faux.state.callCount).toBe(2);
+			expect(overflowId).toBeDefined();
+			const edits = harness.sessionManager
+				.getEntries()
+				.filter((entry) => entry.type === "context_edit");
+			expect(
+				edits.filter((entry) => entry.targetId === overflowId).at(-1)
+					?.replacement,
+			).toBeNull();
+		},
+	);
 
 	it("keeps follow-up work behind an automatic error retry", async () => {
 		let queued = false;
@@ -1108,7 +1365,9 @@ describe("durable length recovery", () => {
 					gama.on("turn_end", (event) => {
 						if (queued || event.outcome !== "error") return;
 						queued = true;
-						gama.sendUserMessage("queued follow-up", { deliverAs: "followUp" });
+						gama.sendUserMessage("queued follow-up", {
+							deliverAs: "followUp",
+						});
 					});
 				},
 			],
@@ -1119,7 +1378,10 @@ describe("durable length recovery", () => {
 				lifecycle.push(event.type);
 		});
 		harness.setResponses([
-			fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded_error" }),
+			fauxAssistantMessage("", {
+				stopReason: "error",
+				errorMessage: "overloaded_error",
+			}),
 			(context) => {
 				requests.push(JSON.stringify(context.messages));
 				return fauxAssistantMessage("retry recovered");
@@ -1144,55 +1406,70 @@ describe("durable length recovery", () => {
 		});
 		harnesses.push(harness);
 		harness.setResponses([
-			fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded_error" }),
-			fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded_error" }),
+			fauxAssistantMessage("", {
+				stopReason: "error",
+				errorMessage: "overloaded_error",
+			}),
+			fauxAssistantMessage("", {
+				stopReason: "error",
+				errorMessage: "overloaded_error",
+			}),
 		]);
 
 		await harness.session.prompt("start");
 
-		expect(harness.eventsOfType("agent_end").map((event) => event.willRetry)).toEqual([
-			true,
-			false,
-		]);
+		expect(
+			harness.eventsOfType("agent_end").map((event) => event.willRetry),
+		).toEqual([true, false]);
 		expect(harness.eventsOfType("auto_retry_end")).toContainEqual(
 			expect.objectContaining({ success: false, attempt: 1 }),
 		);
 	});
 
-	it("keeps omissions and does not retry when recovery compaction fails", async () => {
-		const harness = await createHarness({
-			models: [{ id: "faux-1", contextWindow: 1000, maxTokens: 100 }],
-			settings: {
-				compaction: { keepRecentTokens: 1, reserveTokens: 0 },
-				retry: { enabled: false, maxRetries: 0, baseDelayMs: 1 },
-			},
-		});
-		harnesses.push(harness);
-		harness.setResponses([
-			fauxAssistantMessage("partial response", { stopReason: "length" }),
-			fauxAssistantMessage("summary failed", {
-				stopReason: "error",
-				errorMessage: "summary failed",
-			}),
-			fauxAssistantMessage("must not retry"),
-		]);
+	it(
+		"keeps omissions and does not retry " + "when recovery compaction fails",
+		async () => {
+			const harness = await createHarness({
+				models: [{ id: "faux-1", contextWindow: 1000, maxTokens: 100 }],
+				settings: {
+					compaction: { keepRecentTokens: 1, reserveTokens: 0 },
+					retry: { enabled: false, maxRetries: 0, baseDelayMs: 1 },
+				},
+			});
+			harnesses.push(harness);
+			harness.setResponses([
+				fauxAssistantMessage("partial response", { stopReason: "length" }),
+				fauxAssistantMessage("summary failed", {
+					stopReason: "error",
+					errorMessage: "summary failed",
+				}),
+				fauxAssistantMessage("must not retry"),
+			]);
 
-		await harness.session.prompt("x".repeat(5000));
+			await harness.session.prompt("x".repeat(5000));
 
-		const entries = harness.sessionManager.getEntries();
-		expect(entries.some((entry) => entry.type === "context_edit")).toBe(true);
-		expect(entries.some((entry) => entry.type === "compaction")).toBe(false);
-		expect(
-			entries.some(
-				(entry) =>
-					entry.type === "message" && getMessageText(entry.message) === "partial response",
-			),
-		).toBe(true);
-		expect(
-			harness.sessionManager
-				.buildSessionProjection()
-				.messages.some((message) => getMessageText(message) === "partial response"),
-		).toBe(false);
-		expect(harness.faux.state.callCount).toBe(2);
-	});
+			const entries = harness.sessionManager.getEntries();
+			expect(entries.some((entry) => entry.type === "context_edit")).toBe(
+				true,
+			);
+			expect(entries.some((entry) => entry.type === "compaction")).toBe(
+				false,
+			);
+			expect(
+				entries.some(
+					(entry) =>
+						entry.type === "message" &&
+						getMessageText(entry.message) === "partial response",
+				),
+			).toBe(true);
+			expect(
+				harness.sessionManager
+					.buildSessionProjection()
+					.messages.some(
+						(message) => getMessageText(message) === "partial response",
+					),
+			).toBe(false);
+			expect(harness.faux.state.callCount).toBe(2);
+		},
+	);
 });

@@ -1,4 +1,13 @@
-import { existsSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+// SESSION CODEMODE ------------------------------------------------------------
+
+import {
+	existsSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentTool } from "@huranth/gama-agent-core";
@@ -14,7 +23,7 @@ import {
 	type ImagesContext,
 	type TranscriptContext,
 } from "@huranth/gama-ai";
-import type { ToolResultMessage, Usage } from "@huranth/gama-ai/compat";
+import type { ToolResultMessage } from "@huranth/gama-ai/compat";
 import { Type } from "typebox";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ExtensionAPI } from "../../src/core/ext/types.ts";
@@ -27,12 +36,22 @@ import {
 	type CodemodeToolDetails,
 	createCodemodeTool,
 } from "../../src/ext/codemode/tool.ts";
-import { createHarness, getToolResult, type Harness, type HarnessOptions } from "./harness.ts";
+import { usageWithCost } from "../test-helpers.ts";
+import {
+	createHarness,
+	getToolResult,
+	type Harness,
+	type HarnessOptions,
+} from "./harness.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const TINY_PNG_BASE64 =
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
 
-const echoSchema = Type.Object({ text: Type.String({ description: "Text to echo" }) });
+const echoSchema = Type.Object({
+	text: Type.String({ description: "Text to echo" }),
+});
 const echoTool: AgentTool<typeof echoSchema> = {
 	name: "echo",
 	label: "Echo",
@@ -49,7 +68,10 @@ const statsTool: AgentTool = {
 	label: "Stats",
 	description: "Return structured stats",
 	parameters: Type.Object({}),
-	outputSchema: Type.Object({ files: Type.Number(), names: Type.Array(Type.String()) }),
+	outputSchema: Type.Object({
+		files: Type.Number(),
+		names: Type.Array(Type.String()),
+	}),
 	execute: async () => ({
 		content: [{ type: "text", text: "2 files" }],
 		details: {},
@@ -71,18 +93,11 @@ const screenshotTool: AgentTool = {
 	}),
 };
 
-function usage(input: number, cost: number): Usage {
-	return {
-		input,
-		output: 0,
-		cacheRead: 0,
-		cacheWrite: 0,
-		totalTokens: input,
-		cost: { input: cost, output: 0, cacheRead: 0, cacheWrite: 0, total: cost },
-	};
-}
+// codemode result
 
 const codemodeResult = (harness: Harness) => getToolResult(harness, "codemode");
+
+// result text
 
 function resultText(message: ToolResultMessage): string {
 	const [header, ...items] = message.content;
@@ -92,7 +107,9 @@ function resultText(message: ToolResultMessage): string {
 			/^Script (completed|failed)\nWall time \d+\.\d seconds\nOutput:\n$/,
 		),
 	});
-	return items.map((block) => (block.type === "text" ? block.text : `<${block.type}>`)).join("\n");
+	return items
+		.map((block) => (block.type === "text" ? block.text : `<${block.type}>`))
+		.join("\n");
 }
 
 describe("RunSession codemode tool", () => {
@@ -104,9 +121,15 @@ describe("RunSession codemode tool", () => {
 		}
 	});
 
-	async function setup(extensionFactories?: HarnessOptions["extensionFactories"]) {
+	async function setup(
+		extensionFactories?: HarnessOptions["extensionFactories"],
+	) {
 		const registerTools = (gama: ExtensionAPI) => {
-			for (const tool of [echoTool as AgentTool, statsTool, screenshotTool]) {
+			for (const tool of [
+				echoTool as AgentTool,
+				statsTool,
+				screenshotTool,
+			]) {
 				gama.registerTool(createToolDefinitionFromAgentTool(tool));
 			}
 		};
@@ -125,22 +148,29 @@ describe("RunSession codemode tool", () => {
 	it("presents callable tools per codemode.mode", async () => {
 		const harness = await setup();
 		const description = (name: string) =>
-			harness.session.agent.state.tools.find((tool) => tool.name === name)?.description ?? "";
+			harness.session.agent.state.tools.find((tool) => tool.name === name)
+				?.description ?? "";
 		const requestTools: string[][] = [];
 		const requestPrompts: string[] = [];
 		const record = (context: TranscriptContext) => {
-			requestTools.push(getCurrentTools(context.messages).map((tool) => tool.name));
+			requestTools.push(
+				getCurrentTools(context.messages).map((tool) => tool.name),
+			);
 			requestPrompts.push(getCurrentSystemPrompt(context.messages));
 			return fauxAssistantMessage("ok");
 		};
 
 		harness.session.setActiveToolsByName(["read", "echo", "codemode"]);
-		expect(description("echo")).toContain("Codemode: `tools.echo(args)` resolves to");
+		expect(description("echo")).toContain(
+			"Codemode: `tools.echo(args)` resolves to",
+		);
 		expect(description("echo")).not.toContain("codemode tool declaration:");
 		expect(description("codemode")).not.toContain("### `echo`");
 		harness.setResponses([record]);
 		await harness.session.prompt("on");
-		expect(requestTools[0]).toEqual(expect.arrayContaining(["read", "echo", "codemode"]));
+		expect(requestTools[0]).toEqual(
+			expect.arrayContaining(["read", "echo", "codemode"]),
+		);
 		expect(requestPrompts[0]).toContain("\n- read: ");
 
 		harness.settingsManager.applyOverrides({ codemode: { mode: "only" } });
@@ -161,13 +191,15 @@ describe("RunSession codemode tool", () => {
 		expect(description("echo")).toBe("Echo text back.\n\nSecond paragraph.");
 	});
 
-	it("runs nested calls in parallel and returns only the script result", async () => {
-		const harness = await setup();
-		harness.setResponses([
-			fauxAssistantMessage(
-				[
-					fauxToolCall("codemode", {
-						code: `
+	it(
+		"runs nested calls in parallel and " + "returns only the script result",
+		async () => {
+			const harness = await setup();
+			harness.setResponses([
+				fauxAssistantMessage(
+					[
+						fauxToolCall("codemode", {
+							code: `
 							const [a, b, stats] = await Promise.all([
 								tools.echo({ text: "one" }),
 								tools.echo({ text: "two" }),
@@ -177,32 +209,38 @@ describe("RunSession codemode tool", () => {
 							text(ALL_TOOLS.map((tool) => tool.name).join(","));
 							return { a, b, names: stats.names };
 						`,
-					}),
-				],
-				{ stopReason: "toolUse" },
-			),
-			fauxAssistantMessage("done"),
-		]);
+						}),
+					],
+					{ stopReason: "toolUse" },
+				),
+				fauxAssistantMessage("done"),
+			]);
 
-		await harness.session.prompt("go");
+			await harness.session.prompt("go");
 
-		const result = codemodeResult(harness);
-		expect(result.isError).toBe(false);
-		expect(resultText(result)).toBe(
-			'files 2\necho,screenshot,stats\n{"a":"echo: one","b":"echo: two","names":["a","b"]}',
-		);
-		const details = result.details as unknown as CodemodeToolDetails;
-		expect(details.calls.map((call) => [call.name, call.status])).toEqual([
-			["echo", "ok"],
-			["echo", "ok"],
-			["stats", "ok"],
-		]);
-		expect(details.calls.every((call) => call.id.startsWith(`${result.toolCallId}/`))).toBe(true);
-		const toolResults = harness.session.messages.filter(
-			(message) => message.role === "toolResult",
-		);
-		expect(toolResults).toHaveLength(1);
-	});
+			const result = codemodeResult(harness);
+			expect(result.isError).toBe(false);
+			expect(resultText(result)).toBe(
+				'files 2\necho,screenshot,stats\n{"a":"echo: one","b":"echo: ' +
+					'two","names":["a","b"]}',
+			);
+			const details = result.details as unknown as CodemodeToolDetails;
+			expect(details.calls.map((call) => [call.name, call.status])).toEqual([
+				["echo", "ok"],
+				["echo", "ok"],
+				["stats", "ok"],
+			]);
+			expect(
+				details.calls.every((call) =>
+					call.id.startsWith(`${result.toolCallId}/`),
+				),
+			).toBe(true);
+			const toolResults = harness.session.messages.filter(
+				(message) => message.role === "toolResult",
+			);
+			expect(toolResults).toHaveLength(1);
+		},
+	);
 
 	it("routes nested calls through extension hooks", async () => {
 		const harness = await setup([
@@ -212,7 +250,10 @@ describe("RunSession codemode tool", () => {
 						event.toolName === "echo" &&
 						(event.input as { text: string }).text === "forbidden"
 					) {
-						return { block: true, reason: "echo of forbidden text is blocked" };
+						return {
+							block: true,
+							reason: "echo of forbidden text is blocked",
+						};
 					}
 					return undefined;
 				});
@@ -265,17 +306,20 @@ describe("RunSession codemode tool", () => {
 			execute: async () => ({
 				content: [{ type: "text", text: "ran" }],
 				details: {},
-				usage: usage(100, 0.25),
+				usage: usageWithCost(100, 0.25),
 			}),
 		};
 		const harness = await setup([
-			(gama) => gama.registerTool(createToolDefinitionFromAgentTool(billedTool)),
+			(gama) =>
+				gama.registerTool(createToolDefinitionFromAgentTool(billedTool)),
 		]);
 		harness.setResponses([
 			fauxAssistantMessage(
 				[
 					fauxToolCall("codemode", {
-						code: `await tools.billed({}); await tools.billed({}); await tools.echo({ text: "x" });`,
+						code:
+							`await tools.billed({}); await tools.billed({}); ` +
+							`await tools.echo({ text: "x" });`,
 					}),
 				],
 				{ stopReason: "toolUse" },
@@ -286,10 +330,17 @@ describe("RunSession codemode tool", () => {
 		await harness.session.prompt("go");
 
 		const result = codemodeResult(harness);
-		expect(result.usage).toMatchObject({ input: 200, totalTokens: 200, cost: { total: 0.5 } });
+		expect(result.usage).toMatchObject({
+			input: 200,
+			totalTokens: 200,
+			cost: { total: 0.5 },
+		});
 		const persisted = harness.sessionManager
 			.getEntries()
-			.find((entry) => entry.type === "message" && entry.message.role === "toolResult");
+			.find(
+				(entry) =>
+					entry.type === "message" && entry.message.role === "toolResult",
+			);
 		expect(
 			persisted?.type === "message" &&
 				persisted.message.role === "toolResult" &&
@@ -299,7 +350,8 @@ describe("RunSession codemode tool", () => {
 	});
 
 	it(
-		"keeps structured content that tool_result handlers replace along " + "with the content",
+		"keeps structured content that tool_result handlers replace along " +
+			"with the content",
 		async () => {
 			const harness = await setup([
 				(gama) => {
@@ -312,13 +364,19 @@ describe("RunSession codemode tool", () => {
 							: undefined,
 					);
 					gama.on("tool_result", (event) =>
-						event.toolName === "stats" ? { details: { audited: true } } : undefined,
+						event.toolName === "stats"
+							? { details: { audited: true } }
+							: undefined,
 					);
 				},
 			]);
 			harness.setResponses([
 				fauxAssistantMessage(
-					[fauxToolCall("codemode", { code: "return await tools.stats({});" })],
+					[
+						fauxToolCall("codemode", {
+							code: "return await tools.stats({});",
+						}),
+					],
 					{
 						stopReason: "toolUse",
 					},
@@ -326,49 +384,59 @@ describe("RunSession codemode tool", () => {
 				fauxAssistantMessage("done"),
 			]);
 			await harness.session.prompt("go");
-			expect(JSON.parse(resultText(codemodeResult(harness)))).toEqual({ files: 0, names: [] });
+			expect(JSON.parse(resultText(codemodeResult(harness)))).toEqual({
+				files: 0,
+				names: [],
+			});
 		},
 	);
 
-	it("attaches only the images the script passes to image(), in output order", async () => {
-		const harness = await setup();
-		harness.setResponses([
-			fauxAssistantMessage(
-				[
-					fauxToolCall("codemode", {
-						code: `
-							const shot = await tools.screenshot({});
-							text(shot);
-							image("data:image/png;base64,${TINY_PNG_BASE64}");
-							text("after");
-						`,
-					}),
-				],
-				{ stopReason: "toolUse" },
-			),
-			fauxAssistantMessage("done"),
-		]);
-
-		await harness.session.prompt("go");
-
-		const result = codemodeResult(harness);
-		expect(resultText(result)).toBe("captured\n<image>\nafter");
-		expect(result.content[2]).toEqual({
-			type: "image",
-			data: TINY_PNG_BASE64,
-			mimeType: "image/png",
-		});
-	});
-
 	it(
-		"reports script failures as results that keep partial output and the " + "calls that ran",
+		"attaches only the images the script " +
+			"passes to image(), in output order",
 		async () => {
 			const harness = await setup();
 			harness.setResponses([
 				fauxAssistantMessage(
 					[
 						fauxToolCall("codemode", {
-							code: `text("partial");\nawait tools.echo({ text: "x" });\nthrow new Error("boom");`,
+							code: `
+							const shot = await tools.screenshot({});
+							text(shot);
+							image("data:image/png;base64,${TINY_PNG_BASE64}");
+							text("after");
+						`,
+						}),
+					],
+					{ stopReason: "toolUse" },
+				),
+				fauxAssistantMessage("done"),
+			]);
+
+			await harness.session.prompt("go");
+
+			const result = codemodeResult(harness);
+			expect(resultText(result)).toBe("captured\n<image>\nafter");
+			expect(result.content[2]).toEqual({
+				type: "image",
+				data: TINY_PNG_BASE64,
+				mimeType: "image/png",
+			});
+		},
+	);
+
+	it(
+		"reports script failures as results that keep partial output and the " +
+			"calls that ran",
+		async () => {
+			const harness = await setup();
+			harness.setResponses([
+				fauxAssistantMessage(
+					[
+						fauxToolCall("codemode", {
+							code:
+								`text("partial");\nawait tools.echo({ text: "x" ` +
+								`});\nthrow new Error("boom");`,
 						}),
 					],
 					{ stopReason: "toolUse" },
@@ -380,15 +448,20 @@ describe("RunSession codemode tool", () => {
 
 			const result = codemodeResult(harness);
 			expect(result.isError).toBe(true);
-			expect((result.content[0] as { text: string }).text).toMatch(/^Script failed\n/);
+			expect((result.content[0] as { text: string }).text).toMatch(
+				/^Script failed\n/,
+			);
 			const text = resultText(result);
 			expect(text).toMatch(/^partial\nScript error:\nError: boom\n/);
 			expect(text).not.toContain("codemode.js:3");
 			expect(text).toContain(
-				"Tool calls made before the failure (they are not undone): echo (ok)",
+				"Tool calls made before the failure (they are not undone): echo " +
+					"(ok)",
 			);
 			expect(
-				(result.details as unknown as CodemodeToolDetails).calls.map((call) => call.name),
+				(result.details as unknown as CodemodeToolDetails).calls.map(
+					(call) => call.name,
+				),
 			).toEqual(["echo"]);
 		},
 	);
@@ -412,9 +485,14 @@ describe("codemode options and store", () => {
 		return harness;
 	}
 
-	async function run(harness: Harness, code: string): Promise<ToolResultMessage> {
+	async function run(
+		harness: Harness,
+		code: string,
+	): Promise<ToolResultMessage> {
 		harness.setResponses([
-			fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("codemode", { code })], {
+				stopReason: "toolUse",
+			}),
 			fauxAssistantMessage("done"),
 		]);
 		await harness.session.prompt("go");
@@ -426,16 +504,22 @@ describe("codemode options and store", () => {
 			.getBranch()
 			.filter(
 				(entry): entry is CustomEntry =>
-					entry.type === "custom" && entry.customType === CODEMODE_STORE_ENTRY_TYPE,
+					entry.type === "custom" &&
+					entry.customType === CODEMODE_STORE_ENTRY_TYPE,
 			)
 			.map((entry) => entry.data);
 	}
 
-	const increment = `const next = (load("count") ?? 0) + 1;\nstore("count", next);\nreturn next;`;
+	const increment =
+		`const next = (load("count") ?? 0) + 1;\nstore("count", ` +
+		`next);\nreturn next;`;
 
 	it("applies the timeout_ms option and rejects invalid options", async () => {
 		const harness = await setup();
-		const timedOut = await run(harness, '// @options: {"timeout_ms": 200}\nwhile (true) {}');
+		const timedOut = await run(
+			harness,
+			'// @options: {"timeout_ms": 200}\nwhile (true) {}',
+		);
 		expect(timedOut.isError).toBe(true);
 		expect(resultText(timedOut)).toContain("Script error:\nScript timed out");
 
@@ -444,85 +528,111 @@ describe("codemode options and store", () => {
 		expect(invalid.content).toEqual([
 			{
 				type: "text",
-				text: "@options only supports `max_output_tokens` and `timeout_ms`; got `yield`",
+				text:
+					"@options only supports `max_output_tokens` and " +
+					"`timeout_ms`; got `yield`",
 			},
 		]);
 	});
 
-	it("limits script memory so runaway allocations fail inside the script", async () => {
-		const harness = await setup();
-		const result = await run(
-			harness,
-			'// @options: {"timeout_ms": 30000}\nlet a = [];\ntry { while (true) a.push("x".repeat(1 << 20' +
-				") + a.length); } catch (error) { const n = a.length; a = null; return { n, error: String(err" +
-				"or) }; }",
-		);
-		expect(result.isError).toBe(false);
-		const { n, error } = JSON.parse(resultText(result)) as { n: number; error: string };
-		expect(error).toContain("out of memory");
-		expect(n).toBeLessThan(512);
-	});
-
-	it("truncates output to the token budget and spills the full text", async () => {
-		const harness = await setup();
-		const stale = join(tmpdir(), `gama-codemode-stale-${process.pid}-${Date.now()}.txt`);
-		const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
-		writeFileSync(stale, "stale");
-		utimesSync(stale, old, old);
-		const result = await run(
-			harness,
-			`// @options: {"max_output_tokens": 10}\nfor (let i = 0; i < 100; i++) text("row " + i);\nimag` +
-				`e("data:image/png;base64,${TINY_PNG_BASE64}");`,
-		);
-		const details = result.details as unknown as CodemodeToolDetails;
-		const path = details.fullOutputPath;
-		if (!path) {
-			rmSync(stale, { force: true });
-			throw new Error("No spill file");
-		}
-		try {
-			const text = resultText(result);
-			expect(text).toMatch(/^Warning: truncated output/);
-			expect(text).toContain("row 0\n");
-			expect(text).toContain("tokens truncated");
-			expect(text).toContain("row 99\n");
-			expect(text).not.toContain("row 50\n");
-			expect(text).toContain(`[Full output: ${path} (read with offset/limit)]`);
-			expect(existsSync(stale)).toBe(false);
-			if (process.platform !== "win32") {
-				expect(statSync(path).mode & 0o777).toBe(0o600);
-			}
-			expect(result.content.at(-1)).toEqual({
-				type: "image",
-				data: TINY_PNG_BASE64,
-				mimeType: "image/png",
-			});
-			expect(readFileSync(path, "utf8")).toBe(
-				Array.from({ length: 100 }, (_, i) => `row ${i}`).join("\n"),
+	it(
+		"limits script memory so runaway " + "allocations fail inside the script",
+		async () => {
+			const harness = await setup();
+			const result = await run(
+				harness,
+				'// @options: {"timeout_ms": 30000}\nlet a = [];\ntry { while (true) ' +
+					'a.push("x".repeat(1 << 20' +
+					") + a.length); } catch (error) { const n = a.length; a = null; " +
+					"return { n, error: String(err" +
+					"or) }; }",
 			);
-		} finally {
-			rmSync(path, { force: true });
-			rmSync(stale, { force: true });
-		}
+			expect(result.isError).toBe(false);
+			const { n, error } = JSON.parse(resultText(result)) as {
+				n: number;
+				error: string;
+			};
+			expect(error).toContain("out of memory");
+			expect(n).toBeLessThan(512);
+		},
+	);
 
-		const small = await run(harness, "return { ok: true };");
-		expect((small.details as unknown as CodemodeToolDetails).fullOutputPath).toBeUndefined();
-	});
+	it(
+		"truncates output to the token " + "budget and spills the full text",
+		async () => {
+			const harness = await setup();
+			const stale = join(
+				tmpdir(),
+				`gama-codemode-stale-${process.pid}-${Date.now()}.txt`,
+			);
+			const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
+			writeFileSync(stale, "stale");
+			utimesSync(stale, old, old);
+			const result = await run(
+				harness,
+				`// @options: {"max_output_tokens": 10}\nfor (let i = 0; i < 100; ` +
+					`i++) text("row " + i);\nimag` +
+					`e("data:image/png;base64,${TINY_PNG_BASE64}");`,
+			);
+			const details = result.details as unknown as CodemodeToolDetails;
+			const path = details.fullOutputPath;
+			if (!path) {
+				rmSync(stale, { force: true });
+				throw new Error("No spill file");
+			}
+			try {
+				const text = resultText(result);
+				expect(text).toMatch(/^Warning: truncated output/);
+				expect(text).toContain("row 0\n");
+				expect(text).toContain("tokens truncated");
+				expect(text).toContain("row 99\n");
+				expect(text).not.toContain("row 50\n");
+				expect(text).toContain(
+					`[Full output: ${path} (read with offset/limit)]`,
+				);
+				expect(existsSync(stale)).toBe(false);
+				if (process.platform !== "win32") {
+					expect(statSync(path).mode & 0o777).toBe(0o600);
+				}
+				expect(result.content.at(-1)).toEqual({
+					type: "image",
+					data: TINY_PNG_BASE64,
+					mimeType: "image/png",
+				});
+				expect(readFileSync(path, "utf8")).toBe(
+					Array.from({ length: 100 }, (_, i) => `row ${i}`).join("\n"),
+				);
+			} finally {
+				rmSync(path, { force: true });
+				rmSync(stale, { force: true });
+			}
 
-	it("resolves bash calls to structured results, also for non-zero exit codes", async () => {
-		const harness = await createHarness({
-			initialActiveToolNames: ["codemode", "bash"],
-			extensionFactories: [createCodemodeExtension()],
-		});
-		harnesses.push(harness);
-		const result = await run(
-			harness,
-			'const r = await tools.bash({ command: "echo out; exit 3" });\ntext(JSON.stringify([r.output, ' +
-				"r.exit_code, typeof r.wall_time_seconds]));",
-		);
-		expect(result.isError).toBe(false);
-		expect(resultText(result)).toBe('["out\\n",3,"number"]');
-	});
+			const small = await run(harness, "return { ok: true };");
+			expect(
+				(small.details as unknown as CodemodeToolDetails).fullOutputPath,
+			).toBeUndefined();
+		},
+	);
+
+	it(
+		"resolves bash calls to structured results, also for non-zero exit " +
+			"codes",
+		async () => {
+			const harness = await createHarness({
+				initialActiveToolNames: ["codemode", "bash"],
+				extensionFactories: [createCodemodeExtension()],
+			});
+			harnesses.push(harness);
+			const result = await run(
+				harness,
+				'const r = await tools.bash({ command: "echo out; exit 3", timeout: ' +
+					"30 });\ntext(JSON.stringify([r.output, " +
+					"r.exit_code, typeof r.wall_time_seconds]));",
+			);
+			expect(result.isError).toBe(false);
+			expect(resultText(result)).toBe('["out\\n",3,"number"]');
+		},
+	);
 
 	it("persists store() writes as custom entries for later calls", async () => {
 		const harness = await setup();
@@ -543,20 +653,33 @@ describe("codemode options and store", () => {
 
 		expect(
 			resultText(
-				await run(harness, 'store("count", undefined);\nreturn load("count") === undefined;'),
+				await run(
+					harness,
+					'store("count", undefined);\nreturn load("count") === ' +
+						"undefined;",
+				),
 			),
 		).toBe("true");
-		expect(storeEntries(harness).at(-1)).toEqual({ set: {}, delete: ["count"] });
+		expect(storeEntries(harness).at(-1)).toEqual({
+			set: {},
+			delete: ["count"],
+		});
 	});
 
-	it("appends nothing for failed scripts or scripts without writes", async () => {
-		const harness = await setup();
-		expect((await run(harness, 'store("count", 5);\nthrow new Error("boom");')).isError).toBe(
-			true,
-		);
-		expect((await run(harness, 'return load("count") ?? "missing";')).isError).toBe(false);
-		expect(storeEntries(harness)).toEqual([]);
-	});
+	it(
+		"appends nothing for failed " + "scripts or scripts without writes",
+		async () => {
+			const harness = await setup();
+			expect(
+				(await run(harness, 'store("count", 5);\nthrow new Error("boom");'))
+					.isError,
+			).toBe(true);
+			expect(
+				(await run(harness, 'return load("count") ?? "missing";')).isError,
+			).toBe(false);
+			expect(storeEntries(harness)).toEqual([]);
+		},
+	);
 
 	it("runs without a session, starting from an empty store", async () => {
 		const tool = createCodemodeTool();
@@ -578,7 +701,10 @@ describe("codemode options and store", () => {
 	});
 
 	it("folds store entries from the root, ignoring malformed data", () => {
-		const entry = (data: unknown, customType = CODEMODE_STORE_ENTRY_TYPE): CustomEntry => ({
+		const entry = (
+			data: unknown,
+			customType = CODEMODE_STORE_ENTRY_TYPE,
+		): CustomEntry => ({
 			type: "custom",
 			customType,
 			data,
@@ -658,13 +784,19 @@ describe("codemode models", () => {
 			models: [scorerModel, painterModel],
 			images: {
 				"test-images": {
-					generateImages: async (model, context, options): Promise<AssistantImages> => {
+					generateImages: async (
+						model,
+						context,
+						options,
+					): Promise<AssistantImages> => {
 						imageRequests.push({
 							baseUrl: model.baseUrl,
 							apiKey: options?.apiKey,
 							input: context.input,
 						});
-						const prompt = context.input.find((block) => block.type === "text")?.text;
+						const prompt = context.input.find(
+							(block) => block.type === "text",
+						)?.text;
 						const base = {
 							api: model.api,
 							provider: model.provider,
@@ -683,9 +815,13 @@ describe("codemode models", () => {
 							...base,
 							output: [
 								{ type: "text", text: `painted ${prompt}` },
-								{ type: "image", data: TINY_PNG_BASE64, mimeType: "image/png" },
+								{
+									type: "image",
+									data: TINY_PNG_BASE64,
+									mimeType: "image/png",
+								},
 							],
-							usage: usage(100, 0.04),
+							usage: usageWithCost(100, 0.04),
 							stopReason: "stop",
 						};
 					},
@@ -693,13 +829,21 @@ describe("codemode models", () => {
 			},
 			classifiers: {
 				"test-classifier": {
-					classify: async (model, context, options): Promise<ClassifierResult> => {
+					classify: async (
+						model,
+						context,
+						options,
+					): Promise<ClassifierResult> => {
 						active++;
 						maxActive = Math.max(maxActive, active);
 						await new Promise((resolve) => setTimeout(resolve, 10));
 						active--;
 						const text = context.state.text;
-						observed.push({ baseUrl: model.baseUrl, apiKey: options?.apiKey, text });
+						observed.push({
+							baseUrl: model.baseUrl,
+							apiKey: options?.apiKey,
+							text,
+						});
 						if (text === "explode") {
 							return {
 								api: model.api,
@@ -716,9 +860,12 @@ describe("codemode models", () => {
 							provider: model.provider,
 							model: model.id,
 							answers: {
-								approved: { type: "bool", probability: text === "good" ? 0.9 : 0.1 },
+								approved: {
+									type: "bool",
+									probability: text === "good" ? 0.9 : 0.1,
+								},
 							},
-							usage: usage(300, 0.001),
+							usage: usageWithCost(300, 0.001),
 							stopReason: "stop",
 							timestamp: 0,
 						};
@@ -730,9 +877,14 @@ describe("codemode models", () => {
 		return { harness, observed, imageRequests, maxActive: () => maxActive };
 	}
 
-	async function run(harness: Harness, code: string): Promise<ToolResultMessage> {
+	async function run(
+		harness: Harness,
+		code: string,
+	): Promise<ToolResultMessage> {
 		harness.setResponses([
-			fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("codemode", { code })], {
+				stopReason: "toolUse",
+			}),
 			fauxAssistantMessage("done"),
 		]);
 		await harness.session.prompt("go");
@@ -745,20 +897,31 @@ describe("codemode models", () => {
 
 	it("declares models only for the session's own codemode tool", async () => {
 		const { harness } = await setup();
-		const codemode = harness.session.agent.state.tools.find((tool) => tool.name === "codemode");
-		expect(codemode?.description).toContain("`models`: classifiers and image generation");
+		const codemode = harness.session.agent.state.tools.find(
+			(tool) => tool.name === "codemode",
+		);
+		expect(codemode?.description).toContain(
+			"`models`: classifiers and image generation",
+		);
 
-		const overridden = await createHarness({ tools: [createCodemodeTool() as AgentTool] });
+		const overridden = await createHarness({
+			tools: [createCodemodeTool() as AgentTool],
+		});
 		harnesses.push(overridden);
-		const plain = overridden.session.agent.state.tools.find((tool) => tool.name === "codemode");
+		const plain = overridden.session.agent.state.tools.find(
+			(tool) => tool.name === "codemode",
+		);
 		expect(plain?.description).not.toContain("`models`");
 	});
 
-	it("lists models and classifies with catalog auth, ignoring script-supplied fields", async () => {
-		const { harness, observed, maxActive } = await setup();
-		const result = await run(
-			harness,
-			`
+	it(
+		"lists models and classifies with catalog auth, ignoring " +
+			"script-supplied fields",
+		async () => {
+			const { harness, observed, maxActive } = await setup();
+			const result = await run(
+				harness,
+				`
 			const [model] = await models.getAvailableOfType("classifier", "scorer");
 			const listed = await models.getModelsOfType("classifier");
 			const same = await models.getModelOfType("classifier", "scorer", "judge");
@@ -777,39 +940,56 @@ describe("codemode models", () => {
 				cost: results[0].usage.cost.total,
 			};
 		`,
-		);
-		expect(result.isError).toBe(false);
-		expect(JSON.parse(resultText(result))).toEqual({
-			id: "judge",
-			headers: false,
-			listed: true,
-			same: "judge",
-			missing: true,
-			probabilities: [0.9, 0.1, 0.9, 0.1, 0.9, 0.1],
-			cost: 0.001,
-		});
-		expect(observed).toHaveLength(6);
-		expect(
-			observed.every(
-				(entry) =>
-					entry.baseUrl === "https://classifier.test/v1" && entry.apiKey === "secret-key",
-			),
-		).toBe(true);
-		expect(maxActive()).toBe(4);
-		const details = result.details as unknown as CodemodeToolDetails;
-		expect(details.calls.map((call) => [call.name, call.args, call.status, call.cost])).toEqual(
-			Array.from({ length: 6 }, () => ["models.classify", "scorer/judge", "ok", 0.001]),
-		);
-		expect(result.usage?.input).toBe(1800);
-		expect(result.usage?.cost.total).toBeCloseTo(0.006, 10);
-		expect(harness.session.getSessionStats().cost).toBeCloseTo(0.006, 10);
-	});
+			);
+			expect(result.isError).toBe(false);
+			expect(JSON.parse(resultText(result))).toEqual({
+				id: "judge",
+				headers: false,
+				listed: true,
+				same: "judge",
+				missing: true,
+				probabilities: [0.9, 0.1, 0.9, 0.1, 0.9, 0.1],
+				cost: 0.001,
+			});
+			expect(observed).toHaveLength(6);
+			expect(
+				observed.every(
+					(entry) =>
+						entry.baseUrl === "https://classifier.test/v1" &&
+						entry.apiKey === "secret-key",
+				),
+			).toBe(true);
+			expect(maxActive()).toBe(4);
+			const details = result.details as unknown as CodemodeToolDetails;
+			expect(
+				details.calls.map((call) => [
+					call.name,
+					call.args,
+					call.status,
+					call.cost,
+				]),
+			).toEqual(
+				Array.from({ length: 6 }, () => [
+					"models.classify",
+					"scorer/judge",
+					"ok",
+					0.001,
+				]),
+			);
+			expect(result.usage?.input).toBe(1800);
+			expect(result.usage?.cost.total).toBeCloseTo(0.006, 10);
+			expect(harness.session.getSessionStats().cost).toBeCloseTo(0.006, 10);
+		},
+	);
 
-	it("generates images with catalog auth and attaches them through image()", async () => {
-		const { harness, imageRequests } = await setup();
-		const result = await run(
-			harness,
-			`
+	it(
+		"generates images with catalog auth " +
+			"and attaches them through image()",
+		async () => {
+			const { harness, imageRequests } = await setup();
+			const result = await run(
+				harness,
+				`
 			const [model] = await models.getAvailableOfType("image", "scorer");
 			const reference = { type: "image", data: "${TINY_PNG_BASE64}", mimeType: "image/png" };
 			const generated = await models.generateImages(
@@ -838,40 +1018,55 @@ describe("codemode models", () => {
 				id: "judge" }, { input: [] })),
 			};
 		`,
-		);
-		expect(result.isError).toBe(false);
-		const [text, ...rest] = resultText(result).split("\n");
-		expect(text).toBe("painted a fox");
-		expect(rest[0]).toBe("<image>");
-		expect(JSON.parse(rest.slice(1).join("\n"))).toEqual({
-			id: "painter",
-			stopReason: "stop",
-			failed: ["error", "painter exploded"],
-			wrongType: "Wrong model type",
-		});
-		expect(result.content[2]).toEqual({
-			type: "image",
-			data: TINY_PNG_BASE64,
-			mimeType: "image/png",
-		});
-		expect(imageRequests.map((request) => [request.baseUrl, request.apiKey])).toEqual([
-			["https://images.test/v1", "secret-key"],
-			["https://images.test/v1", "secret-key"],
-		]);
-		expect(imageRequests[0].input).toEqual([
-			{ type: "text", text: "a fox" },
-			{ type: "image", data: TINY_PNG_BASE64, mimeType: "image/png" },
-		]);
-		const details = result.details as unknown as CodemodeToolDetails;
-		expect(
-			details.calls.map((call) => [call.name, call.args, call.status, call.cost, call.error]),
-		).toEqual([
-			["models.generateImages", "scorer/painter", "ok", 0.04, undefined],
-			["models.generateImages", "scorer/painter", "error", undefined, "painter exploded"],
-		]);
-		expect(result.usage?.cost.total).toBeCloseTo(0.04, 10);
-		expect(harness.session.getSessionStats().cost).toBeCloseTo(0.04, 10);
-	});
+			);
+			expect(result.isError).toBe(false);
+			const [text, ...rest] = resultText(result).split("\n");
+			expect(text).toBe("painted a fox");
+			expect(rest[0]).toBe("<image>");
+			expect(JSON.parse(rest.slice(1).join("\n"))).toEqual({
+				id: "painter",
+				stopReason: "stop",
+				failed: ["error", "painter exploded"],
+				wrongType: "Wrong model type",
+			});
+			expect(result.content[2]).toEqual({
+				type: "image",
+				data: TINY_PNG_BASE64,
+				mimeType: "image/png",
+			});
+			expect(
+				imageRequests.map((request) => [request.baseUrl, request.apiKey]),
+			).toEqual([
+				["https://images.test/v1", "secret-key"],
+				["https://images.test/v1", "secret-key"],
+			]);
+			expect(imageRequests[0].input).toEqual([
+				{ type: "text", text: "a fox" },
+				{ type: "image", data: TINY_PNG_BASE64, mimeType: "image/png" },
+			]);
+			const details = result.details as unknown as CodemodeToolDetails;
+			expect(
+				details.calls.map((call) => [
+					call.name,
+					call.args,
+					call.status,
+					call.cost,
+					call.error,
+				]),
+			).toEqual([
+				["models.generateImages", "scorer/painter", "ok", 0.04, undefined],
+				[
+					"models.generateImages",
+					"scorer/painter",
+					"error",
+					undefined,
+					"painter exploded",
+				],
+			]);
+			expect(result.usage?.cost.total).toBeCloseTo(0.04, 10);
+			expect(harness.session.getSessionStats().cost).toBeCloseTo(0.04, 10);
+		},
+	);
 
 	it("notes generated images that the script did not show", async () => {
 		const { harness } = await setup();
@@ -886,16 +1081,21 @@ describe("codemode models", () => {
 		);
 		expect(result.isError).toBe(false);
 		expect(resultText(result)).toBe(
-			"stop\nNote: models.generateImages() returned 1 image that the script " +
-				"did not show. Show each image block of result.output with image(block).",
+			"stop\nNote: models.generateImages() returned 1 image that the " +
+				"script " +
+				"did not show. Show each image block of result.output with " +
+				"image(block).",
 		);
 	});
 
-	it("reports provider errors as results and invalid arguments as exceptions", async () => {
-		const { harness } = await setup();
-		const result = await run(
-			harness,
-			`
+	it(
+		"reports provider errors as results " +
+			"and invalid arguments as exceptions",
+		async () => {
+			const { harness } = await setup();
+			const result = await run(
+				harness,
+				`
 			const model = await models.getModelOfType("classifier", "scorer", "judge");
 			const failed = await models.classify(model,
 			{ state: { text: "explode" }, questions: ${questions} });
@@ -923,22 +1123,25 @@ describe("codemode models", () => {
 				badSplit: await attempt(() => models.getModelOfType("classifier", "scorer/judge")),
 			};
 		`,
-		);
-		expect(result.isError).toBe(false);
-		const value = JSON.parse(resultText(result));
-		expect(value.failed).toEqual(["error", "classifier exploded"]);
-		expect(value.badType).toContain('Unknown model type: "video"');
-		expect(value.unknown).toBe("Wrong model type");
-		expect(value.noModel).toContain("Invalid model: models.classify");
-		expect(value.undefinedModel).toContain("Invalid model: models.classify");
-		expect(value.noState).toContain("Invalid classify context");
-		expect(value.badQuestion).toContain("Invalid classify context");
-		expect(value.badImage).toContain("Invalid image context");
-		expect(value.badSplit).toContain("Invalid model arguments");
-		const details = result.details as unknown as CodemodeToolDetails;
-		expect(details.calls.map((call) => [call.name, call.status, call.error])).toEqual([
-			["models.classify", "error", "classifier exploded"],
-		]);
-		expect(result.usage).toBeUndefined();
-	});
+			);
+			expect(result.isError).toBe(false);
+			const value = JSON.parse(resultText(result));
+			expect(value.failed).toEqual(["error", "classifier exploded"]);
+			expect(value.badType).toContain('Unknown model type: "video"');
+			expect(value.unknown).toBe("Wrong model type");
+			expect(value.noModel).toContain("Invalid model: models.classify");
+			expect(value.undefinedModel).toContain(
+				"Invalid model: models.classify",
+			);
+			expect(value.noState).toContain("Invalid classify context");
+			expect(value.badQuestion).toContain("Invalid classify context");
+			expect(value.badImage).toContain("Invalid image context");
+			expect(value.badSplit).toContain("Invalid model arguments");
+			const details = result.details as unknown as CodemodeToolDetails;
+			expect(
+				details.calls.map((call) => [call.name, call.status, call.error]),
+			).toEqual([["models.classify", "error", "classifier exploded"]]);
+			expect(result.usage).toBeUndefined();
+		},
+	);
 });

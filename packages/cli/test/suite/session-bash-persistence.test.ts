@@ -1,3 +1,5 @@
+// SESSION BASH ----------------------------------------------------------------
+
 import { Buffer } from "node:buffer";
 import type { AgentTool } from "@huranth/gama-agent-core";
 import { fauxAssistantMessage, fauxToolCall } from "@huranth/gama-ai";
@@ -6,16 +8,24 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BashOperations } from "../../src/core/tools/bash.ts";
 import { createHarness, type Harness } from "./harness.ts";
 
+// entry types
+
 function getEntryTypes(harness: Harness): string[] {
 	return harness.sessionManager.getEntries().map((entry) => entry.type);
 }
+
+// TYPES -----------------------------------------------------------------------
 
 interface ControlledBashInvocation {
 	signal: AbortSignal | undefined;
 	finish: () => void;
 }
 
-function createControlledBashOperations(invocations: ControlledBashInvocation[]): BashOperations {
+// bash operations
+
+function createControlledBashOperations(
+	invocations: ControlledBashInvocation[],
+): BashOperations {
 	return {
 		exec: async (_command, _cwd, options) => {
 			return await new Promise<{ exitCode: number | null }>((resolve) => {
@@ -49,77 +59,91 @@ describe("RunSession bash and persistence characterization", () => {
 		});
 
 		expect(harness.session.hasPendingBashMessages).toBe(false);
-		expect(harness.session.messages[harness.session.messages.length - 1]?.role).toBe(
-			"bashExecution",
-		);
+		expect(
+			harness.session.messages[harness.session.messages.length - 1]?.role,
+		).toBe("bashExecution");
 		expect(getEntryTypes(harness)).toContain("message");
 	});
 
-	it("defers bash results while streaming and flushes them before the next prompt", async () => {
-		let releaseToolExecution: (() => void) | undefined;
-		const toolRelease = new Promise<void>((resolve) => {
-			releaseToolExecution = resolve;
-		});
-		const waitTool: AgentTool = {
-			name: "wait",
-			label: "Wait",
-			description: "Wait for release",
-			parameters: Type.Object({}),
-			execute: async () => {
-				await toolRelease;
-				return {
-					content: [{ type: "text", text: "released" }],
-					details: {},
-				};
-			},
-		};
-		const harness = await createHarness({ tools: [waitTool] });
-		harnesses.push(harness);
-		harness.setResponses([
-			fauxAssistantMessage([fauxToolCall("wait", {})], { stopReason: "toolUse" }),
-			fauxAssistantMessage("done"),
-			fauxAssistantMessage("after flush"),
-		]);
-
-		const sawToolStart = new Promise<void>((resolve) => {
-			const unsubscribe = harness.session.subscribe((event) => {
-				if (event.type === "tool_execution_start") {
-					unsubscribe();
-					resolve();
-				}
+	it(
+		"defers bash results while streaming and flushes them before the next " +
+			"prompt",
+		async () => {
+			let releaseToolExecution: (() => void) | undefined;
+			const toolRelease = new Promise<void>((resolve) => {
+				releaseToolExecution = resolve;
 			});
-		});
+			const waitTool: AgentTool = {
+				name: "wait",
+				label: "Wait",
+				description: "Wait for release",
+				parameters: Type.Object({}),
+				execute: async () => {
+					await toolRelease;
+					return {
+						content: [{ type: "text", text: "released" }],
+						details: {},
+					};
+				},
+			};
+			const harness = await createHarness({ tools: [waitTool] });
+			harnesses.push(harness);
+			harness.setResponses([
+				fauxAssistantMessage([fauxToolCall("wait", {})], {
+					stopReason: "toolUse",
+				}),
+				fauxAssistantMessage("done"),
+				fauxAssistantMessage("after flush"),
+			]);
 
-		const firstPrompt = harness.session.prompt("start");
-		await sawToolStart;
-		harness.session.recordBashResult("echo hi", {
-			output: "hi",
-			exitCode: 0,
-			cancelled: false,
-			truncated: false,
-		});
+			const sawToolStart = new Promise<void>((resolve) => {
+				const unsubscribe = harness.session.subscribe((event) => {
+					if (event.type === "tool_execution_start") {
+						unsubscribe();
+						resolve();
+					}
+				});
+			});
 
-		expect(harness.session.hasPendingBashMessages).toBe(true);
-		expect(harness.session.messages.some((message) => message.role === "bashExecution")).toBe(
-			false,
-		);
+			const firstPrompt = harness.session.prompt("start");
+			await sawToolStart;
+			harness.session.recordBashResult("echo hi", {
+				output: "hi",
+				exitCode: 0,
+				cancelled: false,
+				truncated: false,
+			});
 
-		releaseToolExecution?.();
-		await firstPrompt;
+			expect(harness.session.hasPendingBashMessages).toBe(true);
+			expect(
+				harness.session.messages.some(
+					(message) => message.role === "bashExecution",
+				),
+			).toBe(false);
 
-		expect(harness.session.hasPendingBashMessages).toBe(false);
-		expect(harness.session.messages.some((message) => message.role === "bashExecution")).toBe(
-			true,
-		);
+			releaseToolExecution?.();
+			await firstPrompt;
 
-		await harness.session.prompt("next turn");
+			expect(harness.session.hasPendingBashMessages).toBe(false);
+			expect(
+				harness.session.messages.some(
+					(message) => message.role === "bashExecution",
+				),
+			).toBe(true);
 
-		expect(harness.session.hasPendingBashMessages).toBe(false);
-		expect(harness.session.messages.some((message) => message.role === "bashExecution")).toBe(
-			true,
-		);
-		expect(getEntryTypes(harness).filter((type) => type === "message").length).toBeGreaterThan(0);
-	});
+			await harness.session.prompt("next turn");
+
+			expect(harness.session.hasPendingBashMessages).toBe(false);
+			expect(
+				harness.session.messages.some(
+					(message) => message.role === "bashExecution",
+				),
+			).toBe(true);
+			expect(
+				getEntryTypes(harness).filter((type) => type === "message").length,
+			).toBeGreaterThan(0);
+		},
+	);
 
 	it("executes bash commands and records the result", async () => {
 		const harness = await createHarness();
@@ -128,9 +152,9 @@ describe("RunSession bash and persistence characterization", () => {
 		const result = await harness.session.executeBash("printf 'hello'");
 
 		expect(result.output).toContain("hello");
-		expect(harness.session.messages[harness.session.messages.length - 1]?.role).toBe(
-			"bashExecution",
-		);
+		expect(
+			harness.session.messages[harness.session.messages.length - 1]?.role,
+		).toBe("bashExecution");
 	});
 
 	it("cancels running bash commands with abortBash", async () => {
@@ -138,19 +162,23 @@ describe("RunSession bash and persistence characterization", () => {
 		harnesses.push(harness);
 		const operations: BashOperations = {
 			exec: async (_command, _cwd, options) => {
-				return await new Promise<{ exitCode: number | null }>((_resolve, reject) => {
-					options.signal?.addEventListener(
-						"abort",
-						() => {
-							reject(new Error("aborted"));
-						},
-						{ once: true },
-					);
-				});
+				return await new Promise<{ exitCode: number | null }>(
+					(_resolve, reject) => {
+						options.signal?.addEventListener(
+							"abort",
+							() => {
+								reject(new Error("aborted"));
+							},
+							{ once: true },
+						);
+					},
+				);
 			},
 		};
 
-		const bashPromise = harness.session.executeBash("sleep", undefined, { operations });
+		const bashPromise = harness.session.executeBash("sleep", undefined, {
+			operations,
+		});
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(harness.session.isBashRunning).toBe(true);
 		harness.session.abortBash();
@@ -160,30 +188,38 @@ describe("RunSession bash and persistence characterization", () => {
 		expect(harness.session.isBashRunning).toBe(false);
 	});
 
-	it("keeps newer bash execution tracked when an older execution finishes", async () => {
-		const harness = await createHarness();
-		harnesses.push(harness);
-		const invocations: ControlledBashInvocation[] = [];
-		const operations = createControlledBashOperations(invocations);
+	it(
+		"keeps newer bash execution tracked " +
+			"when an older execution finishes",
+		async () => {
+			const harness = await createHarness();
+			harnesses.push(harness);
+			const invocations: ControlledBashInvocation[] = [];
+			const operations = createControlledBashOperations(invocations);
 
-		const firstBash = harness.session.executeBash("first", undefined, { operations });
-		const secondBash = harness.session.executeBash("second", undefined, { operations });
+			const firstBash = harness.session.executeBash("first", undefined, {
+				operations,
+			});
+			const secondBash = harness.session.executeBash("second", undefined, {
+				operations,
+			});
 
-		invocations[0].finish();
-		const firstResult = await firstBash;
-		const runningAfterFirstSettles = harness.session.isBashRunning;
+			invocations[0].finish();
+			const firstResult = await firstBash;
+			const runningAfterFirstSettles = harness.session.isBashRunning;
 
-		harness.session.abortBash();
-		const secondWasAborted = invocations[1].signal?.aborted;
-		invocations[1].finish();
-		const secondResult = await secondBash;
+			harness.session.abortBash();
+			const secondWasAborted = invocations[1].signal?.aborted;
+			invocations[1].finish();
+			const secondResult = await secondBash;
 
-		expect(firstResult.cancelled).toBe(false);
-		expect(runningAfterFirstSettles).toBe(true);
-		expect(secondWasAborted).toBe(true);
-		expect(secondResult.cancelled).toBe(true);
-		expect(harness.session.isBashRunning).toBe(false);
-	});
+			expect(firstResult.cancelled).toBe(false);
+			expect(runningAfterFirstSettles).toBe(true);
+			expect(secondWasAborted).toBe(true);
+			expect(secondResult.cancelled).toBe(true);
+			expect(harness.session.isBashRunning).toBe(false);
+		},
+	);
 
 	it("aborts all active bash executions", async () => {
 		const harness = await createHarness();
@@ -191,11 +227,17 @@ describe("RunSession bash and persistence characterization", () => {
 		const invocations: ControlledBashInvocation[] = [];
 		const operations = createControlledBashOperations(invocations);
 
-		const firstBash = harness.session.executeBash("first", undefined, { operations });
-		const secondBash = harness.session.executeBash("second", undefined, { operations });
+		const firstBash = harness.session.executeBash("first", undefined, {
+			operations,
+		});
+		const secondBash = harness.session.executeBash("second", undefined, {
+			operations,
+		});
 
 		harness.session.abortBash();
-		const abortedSignals = invocations.map((invocation) => invocation.signal?.aborted);
+		const abortedSignals = invocations.map(
+			(invocation) => invocation.signal?.aborted,
+		);
 		for (const invocation of invocations) {
 			invocation.finish();
 		}
@@ -206,53 +248,66 @@ describe("RunSession bash and persistence characterization", () => {
 		expect(harness.session.isBashRunning).toBe(false);
 	});
 
-	it("persists user, assistant, toolResult, and custom messages in order", async () => {
-		const echoTool: AgentTool = {
-			name: "echo",
-			label: "Echo",
-			description: "Echo text back",
-			parameters: Type.Object({ text: Type.String() }),
-			execute: async (_toolCallId, params) => {
-				const text =
-					typeof params === "object" && params !== null && "text" in params
-						? String(params.text)
-						: "";
-				return { content: [{ type: "text", text: `echo:${text}` }], details: { text } };
-			},
-		};
-		const harness = await createHarness({ tools: [echoTool] });
-		harnesses.push(harness);
-		harness.setResponses([
-			fauxAssistantMessage([fauxToolCall("echo", { text: "hello" })], { stopReason: "toolUse" }),
-			fauxAssistantMessage("done"),
-		]);
+	it(
+		"persists user, assistant, toolResult, " + "and custom messages in order",
+		async () => {
+			const echoTool: AgentTool = {
+				name: "echo",
+				label: "Echo",
+				description: "Echo text back",
+				parameters: Type.Object({ text: Type.String() }),
+				execute: async (_toolCallId, params) => {
+					const text =
+						typeof params === "object" &&
+						params !== null &&
+						"text" in params
+							? String(params.text)
+							: "";
+					return {
+						content: [{ type: "text", text: `echo:${text}` }],
+						details: { text },
+					};
+				},
+			};
+			const harness = await createHarness({ tools: [echoTool] });
+			harnesses.push(harness);
+			harness.setResponses([
+				fauxAssistantMessage([fauxToolCall("echo", { text: "hello" })], {
+					stopReason: "toolUse",
+				}),
+				fauxAssistantMessage("done"),
+			]);
 
-		await harness.session.sendCustomMessage({
-			customType: "note",
-			content: "hello",
-			display: true,
-			details: { a: 1 },
-		});
-		await harness.session.prompt("start");
+			await harness.session.sendCustomMessage({
+				customType: "note",
+				content: "hello",
+				display: true,
+				details: { a: 1 },
+			});
+			await harness.session.prompt("start");
 
-		const entries = harness.sessionManager.getEntries();
-		expect(entries.map((entry) => entry.type)).toEqual([
-			"custom_message",
-			"message",
-			"message",
-			"message",
-			"message",
-			"message",
-		]);
-		expect(harness.session.messages.map((message) => message.role)).toEqual([
-			"custom",
-			"system",
-			"user",
-			"assistant",
-			"toolResult",
-			"assistant",
-		]);
-	});
+			const entries = harness.sessionManager.getEntries();
+			expect(entries.map((entry) => entry.type)).toEqual([
+				"custom_message",
+				"custom",
+				"message",
+				"message",
+				"message",
+				"message",
+				"message",
+			]);
+			expect(
+				harness.session.messages.map((message) => message.role),
+			).toEqual([
+				"custom",
+				"system",
+				"user",
+				"assistant",
+				"toolResult",
+				"assistant",
+			]);
+		},
+	);
 
 	it("does not emit message_end for bash execution messages", async () => {
 		const harness = await createHarness();
@@ -294,7 +349,9 @@ describe("RunSession bash and persistence characterization", () => {
 		await promptPromise;
 
 		const lastEntry =
-			harness.sessionManager.getEntries()[harness.sessionManager.getEntries().length - 1];
+			harness.sessionManager.getEntries()[
+				harness.sessionManager.getEntries().length - 1
+			];
 		expect(lastEntry?.type).toBe("message");
 		if (lastEntry?.type === "message") {
 			expect(lastEntry.message.role).toBe("assistant");
@@ -314,12 +371,14 @@ describe("RunSession bash and persistence characterization", () => {
 			},
 		};
 
-		const result = await harness.session.executeBash("custom", undefined, { operations });
+		const result = await harness.session.executeBash("custom", undefined, {
+			operations,
+		});
 
 		expect(result.output).toContain("hello from custom ops");
-		expect(harness.session.messages[harness.session.messages.length - 1]?.role).toBe(
-			"bashExecution",
-		);
+		expect(
+			harness.session.messages[harness.session.messages.length - 1]?.role,
+		).toBe("bashExecution");
 	});
 
 	it("streams bash output to the callback and session events", async () => {
@@ -340,10 +399,14 @@ describe("RunSession bash and persistence characterization", () => {
 			},
 		};
 
-		await harness.session.executeBash("custom", (delta) => callbackDeltas.push(delta), {
-			id: "bash-1",
-			operations,
-		});
+		await harness.session.executeBash(
+			"custom",
+			(delta) => callbackDeltas.push(delta),
+			{
+				id: "bash-1",
+				operations,
+			},
+		);
 		unsubscribe();
 
 		expect(callbackDeltas).toEqual(["hello ", "world"]);
@@ -353,75 +416,88 @@ describe("RunSession bash and persistence characterization", () => {
 		]);
 	});
 
-	it("still settles when flushing queued bash messages fails, and does not duplicate them", async () => {
-		let releaseToolExecution: (() => void) | undefined;
-		const toolRelease = new Promise<void>((resolve) => {
-			releaseToolExecution = resolve;
-		});
-		const waitTool: AgentTool = {
-			name: "wait",
-			label: "Wait",
-			description: "Wait for release",
-			parameters: Type.Object({}),
-			execute: async () => {
-				await toolRelease;
-				return { content: [{ type: "text", text: "released" }], details: {} };
-			},
-		};
-		const harness = await createHarness({ tools: [waitTool] });
-		harnesses.push(harness);
-		harness.setResponses([
-			fauxAssistantMessage([fauxToolCall("wait", {})], { stopReason: "toolUse" }),
-			fauxAssistantMessage("done"),
-			fauxAssistantMessage("after"),
-		]);
-
-		// Disk full
-		let diskFull = false;
-		const realAppend = harness.sessionManager.appendMessage.bind(harness.sessionManager);
-		vi.spyOn(harness.sessionManager, "appendMessage").mockImplementation((message) => {
-			const id = realAppend(message);
-			if (diskFull && message.role === "bashExecution") throw new Error("ENOSPC");
-			return id;
-		});
-
-		let settled = 0;
-		harness.session.subscribe((event) => {
-			if (event.type === "agent_settled") settled++;
-		});
-		const sawToolStart = new Promise<void>((resolve) => {
-			const unsubscribe = harness.session.subscribe((event) => {
-				if (event.type === "tool_execution_start") {
-					unsubscribe();
-					resolve();
-				}
+	it(
+		"still settles when flushing queued bash messages fails, and does not " +
+			"duplicate them",
+		async () => {
+			let releaseToolExecution: (() => void) | undefined;
+			const toolRelease = new Promise<void>((resolve) => {
+				releaseToolExecution = resolve;
 			});
-		});
+			const waitTool: AgentTool = {
+				name: "wait",
+				label: "Wait",
+				description: "Wait for release",
+				parameters: Type.Object({}),
+				execute: async () => {
+					await toolRelease;
+					return {
+						content: [{ type: "text", text: "released" }],
+						details: {},
+					};
+				},
+			};
+			const harness = await createHarness({ tools: [waitTool] });
+			harnesses.push(harness);
+			harness.setResponses([
+				fauxAssistantMessage([fauxToolCall("wait", {})], {
+					stopReason: "toolUse",
+				}),
+				fauxAssistantMessage("done"),
+				fauxAssistantMessage("after"),
+			]);
 
-		const firstPrompt = harness.session.prompt("start");
-		await sawToolStart;
-		for (const command of ["one", "two"]) {
-			harness.session.recordBashResult(command, {
-				output: command,
-				exitCode: 0,
-				cancelled: false,
-				truncated: false,
+			let diskFull = false;
+			const realAppend = harness.sessionManager.appendMessage.bind(
+				harness.sessionManager,
+			);
+			vi.spyOn(harness.sessionManager, "appendMessage").mockImplementation(
+				(message) => {
+					const id = realAppend(message);
+					if (diskFull && message.role === "bashExecution")
+						throw new Error("ENOSPC");
+					return id;
+				},
+			);
+
+			let settled = 0;
+			harness.session.subscribe((event) => {
+				if (event.type === "agent_settled") settled++;
 			});
-		}
-		diskFull = true;
-		releaseToolExecution?.();
+			const sawToolStart = new Promise<void>((resolve) => {
+				const unsubscribe = harness.session.subscribe((event) => {
+					if (event.type === "tool_execution_start") {
+						unsubscribe();
+						resolve();
+					}
+				});
+			});
 
-		await expect(firstPrompt).rejects.toThrow("ENOSPC");
-		expect(settled).toBe(1);
-		expect(harness.session.isStreaming).toBe(false);
-		expect(harness.session.isIdle).toBe(true);
+			const firstPrompt = harness.session.prompt("start");
+			await sawToolStart;
+			for (const command of ["one", "two"]) {
+				harness.session.recordBashResult(command, {
+					output: command,
+					exitCode: 0,
+					cancelled: false,
+					truncated: false,
+				});
+			}
+			diskFull = true;
+			releaseToolExecution?.();
 
-		diskFull = false;
-		await harness.session.prompt("next");
+			await expect(firstPrompt).rejects.toThrow("ENOSPC");
+			expect(settled).toBe(1);
+			expect(harness.session.isStreaming).toBe(false);
+			expect(harness.session.isIdle).toBe(true);
 
-		const bashCommands = harness.session.messages.flatMap((message) =>
-			message.role === "bashExecution" ? [message.command] : [],
-		);
-		expect(bashCommands.sort()).toEqual(["one", "two"]);
-	});
+			diskFull = false;
+			await harness.session.prompt("next");
+
+			const bashCommands = harness.session.messages.flatMap((message) =>
+				message.role === "bashExecution" ? [message.command] : [],
+			);
+			expect(bashCommands.sort()).toEqual(["one", "two"]);
+		},
+	);
 });

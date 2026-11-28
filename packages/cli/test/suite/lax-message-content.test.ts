@@ -1,10 +1,17 @@
+// LAX MESSAGE -----------------------------------------------------------------
+
 import type { AgentMessage, AgentToolResult } from "@huranth/gama-agent-core";
 import { fauxAssistantMessage, fauxToolCall } from "@huranth/gama-ai";
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
-import { type SessionEntry, sessionEntryToContextMessages } from "../../src/core/sessions.ts";
+import {
+	type SessionEntry,
+	sessionEntryToContextMessages,
+} from "../../src/core/sessions.ts";
 import type { ExtensionFactory } from "../../src/index.ts";
 import { createHarness } from "./harness.ts";
+
+// message entry
 
 function messageEntry(message: Record<string, unknown>): SessionEntry {
 	return {
@@ -17,119 +24,152 @@ function messageEntry(message: Record<string, unknown>): SessionEntry {
 }
 
 describe("lax message content handling", () => {
-	it("normalizes tool results from untyped tools that omit content", async () => {
-		const extensionFactories: ExtensionFactory[] = [
-			(gama) => {
-				gama.registerTool({
-					name: "web_search",
-					label: "Web Search",
-					description: "Custom tool that returns a result without content",
-					parameters: Type.Object({}),
-					execute: async () => ({ details: {} }) as unknown as AgentToolResult<unknown>,
-				});
-			},
-		];
-		const harness = await createHarness({ extensionFactories });
-
-		try {
-			harness.setResponses([
-				fauxAssistantMessage(fauxToolCall("web_search", {}), { stopReason: "toolUse" }),
-				fauxAssistantMessage("done"),
-			]);
-
-			await harness.session.prompt("search something");
-
-			const toolResults = harness.session.messages.filter(
-				(message) => message.role === "toolResult",
-			);
-			expect(toolResults).toHaveLength(1);
-			expect(toolResults[0].content).toEqual([]);
-			expect(harness.getPendingResponseCount()).toBe(0);
-		} finally {
-			harness.cleanup();
-		}
-	});
-
-	it("normalizes null content in message_end extension replacements", async () => {
-		const extensionFactories: ExtensionFactory[] = [
-			(gama) => {
-				gama.on("message_end", async (event) => {
-					if (event.message.role !== "assistant") return undefined;
-					return { message: { ...event.message, content: null } as unknown as AgentMessage };
-				});
-			},
-		];
-		const harness = await createHarness({ extensionFactories });
-
-		try {
-			harness.setResponses([fauxAssistantMessage("hello")]);
-			await harness.session.prompt("hi");
-
-			const assistantMessages = harness.session.messages.filter(
-				(message) => message.role === "assistant",
-			);
-			expect(assistantMessages).toHaveLength(1);
-			expect(assistantMessages[0].content).toEqual([]);
-		} finally {
-			harness.cleanup();
-		}
-	});
-
-	it("normalizes null content in custom messages from extensions", async () => {
-		const harness = await createHarness();
-
-		try {
-			await harness.session.sendCustomMessage({
-				customType: "test",
-				content: null as unknown as string,
-				display: false,
-				details: undefined,
-			});
-
-			const customMessages = harness.session.messages.filter(
-				(message) => message.role === "custom",
-			);
-			expect(customMessages).toHaveLength(1);
-			expect(customMessages[0].content).toEqual([]);
-		} finally {
-			harness.cleanup();
-		}
-	});
-
-	it("normalizes null or missing content when loading session message entries", () => {
-		const badMessages = [
-			{ role: "user", content: null, timestamp: Date.now() },
-			{
-				role: "assistant",
-				content: null,
-				api: "openai-completions",
-				provider: "openai",
-				model: "test-model",
-				usage: {
-					input: 0,
-					output: 0,
-					cacheRead: 0,
-					cacheWrite: 0,
-					totalTokens: 0,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+	it(
+		"normalizes tool results from " + "untyped tools that omit content",
+		async () => {
+			const extensionFactories: ExtensionFactory[] = [
+				(gama) => {
+					gama.registerTool({
+						name: "web_search",
+						label: "Web Search",
+						description:
+							"Custom tool that returns a result without content",
+						parameters: Type.Object({}),
+						execute: async () =>
+							({ details: {} }) as unknown as AgentToolResult<unknown>,
+					});
 				},
-				stopReason: "stop",
-				timestamp: Date.now(),
-			},
-			{
-				role: "toolResult",
-				toolCallId: "call_1",
-				toolName: "web_search",
-				isError: false,
-				timestamp: Date.now(),
-			},
-		];
+			];
+			const harness = await createHarness({ extensionFactories });
 
-		for (const badMessage of badMessages) {
-			const [message] = sessionEntryToContextMessages(messageEntry(badMessage));
-			expect(message).toMatchObject({ role: badMessage.role, content: [] });
-		}
-	});
+			try {
+				harness.setResponses([
+					fauxAssistantMessage(fauxToolCall("web_search", {}), {
+						stopReason: "toolUse",
+					}),
+					fauxAssistantMessage("done"),
+				]);
+
+				await harness.session.prompt("search something");
+
+				const toolResults = harness.session.messages.filter(
+					(message) => message.role === "toolResult",
+				);
+				expect(toolResults).toHaveLength(1);
+				expect(toolResults[0].content).toEqual([]);
+				expect(harness.getPendingResponseCount()).toBe(0);
+			} finally {
+				harness.cleanup();
+			}
+		},
+	);
+
+	it(
+		"normalizes null content in " + "message_end extension replacements",
+		async () => {
+			const extensionFactories: ExtensionFactory[] = [
+				(gama) => {
+					gama.on("message_end", async (event) => {
+						if (event.message.role !== "assistant") return undefined;
+						return {
+							message: {
+								...event.message,
+								content: null,
+							} as unknown as AgentMessage,
+						};
+					});
+				},
+			];
+			const harness = await createHarness({ extensionFactories });
+
+			try {
+				harness.setResponses([fauxAssistantMessage("hello")]);
+				await harness.session.prompt("hi");
+
+				const assistantMessages = harness.session.messages.filter(
+					(message) => message.role === "assistant",
+				);
+				expect(assistantMessages).toHaveLength(1);
+				expect(assistantMessages[0].content).toEqual([]);
+			} finally {
+				harness.cleanup();
+			}
+		},
+	);
+
+	it(
+		"normalizes null content in " + "custom messages from extensions",
+		async () => {
+			const harness = await createHarness();
+
+			try {
+				await harness.session.sendCustomMessage({
+					customType: "test",
+					content: null as unknown as string,
+					display: false,
+					details: undefined,
+				});
+
+				const customMessages = harness.session.messages.filter(
+					(message) => message.role === "custom",
+				);
+				expect(customMessages).toHaveLength(1);
+				expect(customMessages[0].content).toEqual([]);
+			} finally {
+				harness.cleanup();
+			}
+		},
+	);
+
+	it(
+		"normalizes null or missing content when loading session message " +
+			"entries",
+		() => {
+			const badMessages = [
+				{ role: "user", content: null, timestamp: Date.now() },
+				{
+					role: "assistant",
+					content: null,
+					api: "openai-completions",
+					provider: "openai",
+					model: "test-model",
+					usage: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						totalTokens: 0,
+						cost: {
+							input: 0,
+							output: 0,
+							cacheRead: 0,
+							cacheWrite: 0,
+							total: 0,
+						},
+					},
+					stopReason: "stop",
+					timestamp: Date.now(),
+				},
+				{
+					role: "toolResult",
+					toolCallId: "call_1",
+					toolName: "web_search",
+					isError: false,
+					timestamp: Date.now(),
+				},
+			];
+
+			for (const badMessage of badMessages) {
+				const [message] = sessionEntryToContextMessages(
+					messageEntry(badMessage),
+				);
+				expect(message).toMatchObject({
+					role: badMessage.role,
+					content: [],
+				});
+			}
+		},
+	);
 
 	it("normalizes null content when loading custom message entries", () => {
 		const entry = {
@@ -147,10 +187,17 @@ describe("lax message content handling", () => {
 		expect(message).toMatchObject({ role: "custom", content: [] });
 	});
 
-	it("keeps valid message content untouched when loading session entries", () => {
-		const [message] = sessionEntryToContextMessages(
-			messageEntry({ role: "user", content: "hello", timestamp: Date.now() }),
-		);
-		expect(message).toMatchObject({ role: "user", content: "hello" });
-	});
+	it(
+		"keeps valid message content untouched " + "when loading session entries",
+		() => {
+			const [message] = sessionEntryToContextMessages(
+				messageEntry({
+					role: "user",
+					content: "hello",
+					timestamp: Date.now(),
+				}),
+			);
+			expect(message).toMatchObject({ role: "user", content: "hello" });
+		},
+	);
 });

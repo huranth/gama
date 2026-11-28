@@ -1,3 +1,5 @@
+// SESSION MODEL ---------------------------------------------------------------
+
 import type { AgentTool, ThinkingLevel } from "@huranth/gama-agent-core";
 import {
 	fauxAssistantMessage,
@@ -9,7 +11,10 @@ import {
 } from "@huranth/gama-ai";
 import { Type } from "typebox";
 import { afterEach, describe, expect, it } from "vitest";
-import type { BuildSystemPromptOptions, ExtensionAPI } from "../../src/index.ts";
+import type {
+	BuildSystemPromptOptions,
+	ExtensionAPI,
+} from "../../src/index.ts";
 import { createHarness, getAssistantTexts, type Harness } from "./harness.ts";
 
 describe("RunSession model and extension characterization", () => {
@@ -21,39 +26,42 @@ describe("RunSession model and extension characterization", () => {
 		}
 	});
 
-	it("setModel saves the model to the session and emits model_select", async () => {
-		const modelEvents: string[] = [];
-		const harness = await createHarness({
-			models: [
-				{ id: "faux-1", name: "One", reasoning: true },
-				{ id: "faux-2", name: "Two", reasoning: true },
-			],
-			extensionFactories: [
-				(gama) => {
-					gama.on("model_select", async (event) => {
-						modelEvents.push(
-							`${event.previousModel?.id ?? "none"}->${event.model.id}:${event.source}`,
-						);
-					});
-				},
-			],
-		});
-		harnesses.push(harness);
-		const nextModel = harness.getModel("faux-2")!;
+	it(
+		"setModel saves the model to the " + "session and emits model_select",
+		async () => {
+			const modelEvents: string[] = [];
+			const harness = await createHarness({
+				models: [
+					{ id: "faux-1", name: "One", reasoning: true },
+					{ id: "faux-2", name: "Two", reasoning: true },
+				],
+				extensionFactories: [
+					(gama) => {
+						gama.on("model_select", async (event) => {
+							modelEvents.push(
+								`${event.previousModel?.id ?? "none"}->${event.model.id}:${event.source}`,
+							);
+						});
+					},
+				],
+			});
+			harnesses.push(harness);
+			const nextModel = harness.getModel("faux-2")!;
 
-		await harness.session.setModel(nextModel);
+			await harness.session.setModel(nextModel);
 
-		expect(harness.session.model?.id).toBe("faux-2");
-		expect(modelEvents).toEqual(["faux-1->faux-2:set"]);
-		expect(
-			harness.sessionManager
-				.getEntries()
-				.filter((entry) => entry.type === "model_change")
-				.map((entry) => `${entry.provider}/${entry.modelId}`),
-		).toEqual([`${nextModel.provider}/${nextModel.id}`]);
-		expect(harness.settingsManager.getDefaultProvider()).toBeUndefined();
-		expect(harness.settingsManager.getDefaultModel()).toBeUndefined();
-	});
+			expect(harness.session.model?.id).toBe("faux-2");
+			expect(modelEvents).toEqual(["faux-1->faux-2:set"]);
+			expect(
+				harness.sessionManager
+					.getEntries()
+					.filter((entry) => entry.type === "model_change")
+					.map((entry) => `${entry.provider}/${entry.modelId}`),
+			).toEqual([`${nextModel.provider}/${nextModel.id}`]);
+			expect(harness.settingsManager.getDefaultProvider()).toBeUndefined();
+			expect(harness.settingsManager.getDefaultModel()).toBeUndefined();
+		},
+	);
 
 	it("only persists model and thinking defaults when requested", async () => {
 		const harness = await createHarness({
@@ -73,20 +81,28 @@ describe("RunSession model and extension characterization", () => {
 		expect(harness.settingsManager.getDefaultThinkingLevel()).toBeUndefined();
 
 		await harness.session.setModel(nextModel, { persist: true });
-		expect(harness.settingsManager.getDefaultProvider()).toBe(nextModel.provider);
+		expect(harness.settingsManager.getDefaultProvider()).toBe(
+			nextModel.provider,
+		);
 		expect(harness.settingsManager.getDefaultModel()).toBe(nextModel.id);
 
 		harness.session.setThinkingLevel("high", { persist: true });
 		expect(harness.settingsManager.getDefaultThinkingLevel()).toBe("high");
-		expect(harness.settingsManager.getModelThinkingLevel(nextModel.provider, nextModel.id)).toBe(
-			"high",
-		);
+		expect(
+			harness.settingsManager.getModelThinkingLevel(
+				nextModel.provider,
+				nextModel.id,
+			),
+		).toBe("high");
 	});
 
 	it(
-		"persists the requested default thinking level even when the current " + "model clamps it",
+		"persists the requested default thinking level even when the current " +
+			"model clamps it",
 		async () => {
-			const harness = await createHarness({ models: [{ id: "faux-1", reasoning: true }] });
+			const harness = await createHarness({
+				models: [{ id: "faux-1", reasoning: true }],
+			});
 			harnesses.push(harness);
 
 			harness.session.setThinkingLevel("max", { persist: true });
@@ -96,28 +112,31 @@ describe("RunSession model and extension characterization", () => {
 		},
 	);
 
-	it("cycleModel and cycleThinkingLevel are session-only by default", async () => {
-		const harness = await createHarness({
-			models: [
-				{ id: "faux-1", name: "One", reasoning: true },
-				{ id: "faux-2", name: "Two", reasoning: true },
-			],
-			settings: {
-				defaultProvider: "faux",
-				defaultModel: "faux-1",
-				defaultThinkingLevel: "low",
-			},
-		});
-		harnesses.push(harness);
+	it(
+		"cycleModel and cycleThinkingLevel " + "are session-only by default",
+		async () => {
+			const harness = await createHarness({
+				models: [
+					{ id: "faux-1", name: "One", reasoning: true },
+					{ id: "faux-2", name: "Two", reasoning: true },
+				],
+				settings: {
+					defaultProvider: "faux",
+					defaultModel: "faux-1",
+					defaultThinkingLevel: "low",
+				},
+			});
+			harnesses.push(harness);
 
-		await harness.session.cycleModel();
-		expect(harness.session.model?.id).toBe("faux-2");
-		expect(harness.settingsManager.getDefaultModel()).toBe("faux-1");
+			await harness.session.cycleModel();
+			expect(harness.session.model?.id).toBe("faux-2");
+			expect(harness.settingsManager.getDefaultModel()).toBe("faux-1");
 
-		harness.session.setThinkingLevel("off");
-		expect(harness.session.cycleThinkingLevel()).toBe("minimal");
-		expect(harness.settingsManager.getDefaultThinkingLevel()).toBe("low");
-	});
+			harness.session.setThinkingLevel("off");
+			expect(harness.session.cycleThinkingLevel()).toBe("minimal");
+			expect(harness.settingsManager.getDefaultThinkingLevel()).toBe("low");
+		},
+	);
 
 	it("applies per-model thinking level override on model switch", async () => {
 		const harness = await createHarness({
@@ -161,63 +180,121 @@ describe("RunSession model and extension characterization", () => {
 		},
 	);
 
-	it("per-model override takes priority over global default during model switch", async () => {
+	it(
+		"per-model override takes priority over global default during model " +
+			"switch",
+		async () => {
+			const harness = await createHarness({
+				models: [
+					{ id: "faux-1", name: "One", reasoning: true },
+					{ id: "faux-2", name: "Two", reasoning: true },
+				],
+				settings: {
+					defaultThinkingLevel: "high",
+					modelThinkingLevels: { "faux/faux-2": "minimal" },
+				},
+			});
+			harnesses.push(harness);
+
+			const model2 = harness.getModel("faux-2")!;
+			await harness.session.setModel(model2);
+			expect(harness.session.thinkingLevel).toBe("minimal");
+		},
+	);
+
+	it(
+		"cycles through scoped models and preserves the scoped thinking " +
+			"preference",
+		async () => {
+			const harness = await createHarness({
+				models: [
+					{ id: "faux-1", name: "One", reasoning: true },
+					{ id: "faux-2", name: "Two", reasoning: false },
+				],
+			});
+			harnesses.push(harness);
+			const modelOne = harness.getModel("faux-1")!;
+			const modelTwo = harness.getModel("faux-2")!;
+			harness.session.setScopedModels([
+				{ model: modelOne, thinkingLevel: "high" },
+				{ model: modelTwo },
+			] as Array<{
+				model: Model<string>;
+				thinkingLevel?: ThinkingLevel;
+			}>);
+			harness.session.setThinkingLevel("high");
+
+			await harness.session.cycleModel();
+			expect(harness.session.model?.id).toBe("faux-2");
+			expect(harness.session.thinkingLevel).toBe("off");
+
+			await harness.session.cycleModel();
+			expect(harness.session.model?.id).toBe("faux-1");
+			expect(harness.session.thinkingLevel).toBe("high");
+		},
+	);
+
+	it(
+		"clamps thinking levels to model capabilities and cycles available " +
+			"levels",
+		async () => {
+			const harness = await createHarness({
+				models: [{ id: "faux-1", reasoning: false }],
+			});
+			harnesses.push(harness);
+
+			harness.session.setThinkingLevel("high");
+			expect(harness.session.thinkingLevel).toBe("off");
+			expect(harness.session.cycleThinkingLevel()).toBeUndefined();
+		},
+	);
+
+	it("refreshes the selected model from the runtime", async () => {
 		const harness = await createHarness({
-			models: [
-				{ id: "faux-1", name: "One", reasoning: true },
-				{ id: "faux-2", name: "Two", reasoning: true },
-			],
-			settings: {
-				defaultThinkingLevel: "high",
-				modelThinkingLevels: { "faux/faux-2": "minimal" },
-			},
+			models: [{ id: "faux-1", reasoning: false }],
 		});
 		harnesses.push(harness);
+		const stale = harness.session.model!;
+		expect(harness.session.getAvailableThinkingLevels()).toEqual(["off"]);
 
-		const model2 = harness.getModel("faux-2")!;
-		await harness.session.setModel(model2);
-		expect(harness.session.thinkingLevel).toBe("minimal");
-	});
-
-	it("cycles through scoped models and preserves the scoped thinking preference", async () => {
-		const harness = await createHarness({
+		harness.session.modelRuntime.registerProvider("faux", {
+			baseUrl: stale.baseUrl,
+			apiKey: "faux-key",
+			api: stale.api,
 			models: [
-				{ id: "faux-1", name: "One", reasoning: true },
-				{ id: "faux-2", name: "Two", reasoning: false },
+				{
+					id: stale.id,
+					name: stale.name,
+					input: stale.input,
+					cost: stale.cost,
+					contextWindow: stale.contextWindow,
+					maxTokens: stale.maxTokens,
+					reasoning: true,
+					thinkingLevelMap: {
+						off: null,
+						minimal: null,
+						low: "low",
+						medium: null,
+						high: "high",
+						xhigh: null,
+						max: null,
+					},
+				},
 			],
 		});
-		harnesses.push(harness);
-		const modelOne = harness.getModel("faux-1")!;
-		const modelTwo = harness.getModel("faux-2")!;
-		harness.session.setScopedModels([
-			{ model: modelOne, thinkingLevel: "high" },
-			{ model: modelTwo },
-		] as Array<{
-			model: Model<string>;
-			thinkingLevel?: ThinkingLevel;
-		}>);
-		harness.session.setThinkingLevel("high");
+		harness.session.refreshModel();
 
-		await harness.session.cycleModel();
-		expect(harness.session.model?.id).toBe("faux-2");
-		expect(harness.session.thinkingLevel).toBe("off");
-
-		await harness.session.cycleModel();
-		expect(harness.session.model?.id).toBe("faux-1");
-		expect(harness.session.thinkingLevel).toBe("high");
-	});
-
-	it("clamps thinking levels to model capabilities and cycles available levels", async () => {
-		const harness = await createHarness({ models: [{ id: "faux-1", reasoning: false }] });
-		harnesses.push(harness);
-
-		harness.session.setThinkingLevel("high");
-		expect(harness.session.thinkingLevel).toBe("off");
-		expect(harness.session.cycleThinkingLevel()).toBeUndefined();
+		expect(harness.session.model).toMatchObject({ reasoning: true });
+		expect(harness.session.getAvailableThinkingLevels()).toEqual([
+			"low",
+			"high",
+		]);
 	});
 
 	it("cycles xhigh before max when both are supported", async () => {
-		const harness = await createHarness({ models: [{ id: "faux-1", reasoning: true }] });
+		const harness = await createHarness({
+			models: [{ id: "faux-1", reasoning: true }],
+		});
 		harnesses.push(harness);
 		harness.getModel().thinkingLevelMap = { xhigh: "xhigh", max: "max" };
 
@@ -246,255 +323,319 @@ describe("RunSession model and extension characterization", () => {
 		});
 		harnesses.push(harness);
 
-		await expect(harness.session.setModel(harness.getModel("faux-2")!)).rejects.toThrow(
+		await expect(
+			harness.session.setModel(harness.getModel("faux-2")!),
+		).rejects.toThrow(
 			`Missing API key: ${harness.getModel().provider}/faux-2`,
 		);
 	});
 
-	it("allows extension tool_call handlers to block tool execution", async () => {
-		const echoTool: AgentTool = {
-			name: "echo",
-			label: "Echo",
-			description: "Echo text back",
-			parameters: Type.Object({ text: Type.String() }),
-			execute: async () => {
-				throw new Error("tool should have been blocked");
-			},
-		};
-		const harness = await createHarness({
-			tools: [echoTool],
-			extensionFactories: [
-				(gama) => {
-					gama.on("tool_call", async () => ({ block: true, reason: "Blocked by test" }));
+	it(
+		"allows extension tool_call " + "handlers to block tool execution",
+		async () => {
+			const echoTool: AgentTool = {
+				name: "echo",
+				label: "Echo",
+				description: "Echo text back",
+				parameters: Type.Object({ text: Type.String() }),
+				execute: async () => {
+					throw new Error("tool should have been blocked");
 				},
-			],
-		});
-		harnesses.push(harness);
-		harness.setResponses([
-			fauxAssistantMessage([fauxToolCall("echo", { text: "hello" })], { stopReason: "toolUse" }),
-			(context) => {
-				const toolResult = context.messages.find((message) => message.role === "toolResult");
-				const errorText =
-					toolResult?.role === "toolResult"
-						? toolResult.content
-								.filter(
-									(part): part is { type: "text"; text: string } => part.type === "text",
-								)
-								.map((part) => part.text)
-								.join("\n")
-						: "";
-				return fauxAssistantMessage(errorText);
-			},
-		]);
-
-		await harness.session.prompt("hi");
-
-		expect(getAssistantTexts(harness)).toContain("Blocked by test");
-		expect(
-			harness.session.messages.find(
-				(message) => message.role === "toolResult" && message.isError,
-			),
-		).toBeDefined();
-	});
-
-	it("allows extension tool_result handlers to modify tool results", async () => {
-		const toolUsage: Usage = {
-			input: 1,
-			output: 2,
-			cacheRead: 3,
-			cacheWrite: 4,
-			totalTokens: 10,
-			cost: { input: 0.1, output: 0.2, cacheRead: 0.3, cacheWrite: 0.4, total: 1 },
-		};
-		const patchedToolUsage: Usage = {
-			input: 5,
-			output: 6,
-			cacheRead: 7,
-			cacheWrite: 8,
-			totalTokens: 26,
-			cost: { input: 0.5, output: 0.6, cacheRead: 0.7, cacheWrite: 0.8, total: 2.6 },
-		};
-		let observedToolUsage: Usage | undefined;
-		const echoTool: AgentTool = {
-			name: "echo",
-			label: "Echo",
-			description: "Echo text back",
-			parameters: Type.Object({ text: Type.String() }),
-			execute: async (_toolCallId, params) => {
-				const text =
-					typeof params === "object" && params !== null && "text" in params
-						? String(params.text)
-						: "";
-				return { content: [{ type: "text", text }], details: { text }, usage: toolUsage };
-			},
-		};
-		const harness = await createHarness({
-			tools: [echoTool],
-			extensionFactories: [
-				(gama) => {
-					gama.on("tool_result", async (event) => {
-						observedToolUsage = event.usage;
-						return {
-							content: [{ type: "text", text: "patched result" }],
-							details: { patched: true },
-							usage: patchedToolUsage,
-						};
-					});
+			};
+			const harness = await createHarness({
+				tools: [echoTool],
+				extensionFactories: [
+					(gama) => {
+						gama.on("tool_call", async () => ({
+							block: true,
+							reason: "Blocked by test",
+						}));
+					},
+				],
+			});
+			harnesses.push(harness);
+			harness.setResponses([
+				fauxAssistantMessage([fauxToolCall("echo", { text: "hello" })], {
+					stopReason: "toolUse",
+				}),
+				(context) => {
+					const toolResult = context.messages.find(
+						(message) => message.role === "toolResult",
+					);
+					const errorText =
+						toolResult?.role === "toolResult"
+							? toolResult.content
+									.filter(
+										(part): part is { type: "text"; text: string } =>
+											part.type === "text",
+									)
+									.map((part) => part.text)
+									.join("\n")
+							: "";
+					return fauxAssistantMessage(errorText);
 				},
-			],
-		});
-		harnesses.push(harness);
-		harness.setResponses([
-			fauxAssistantMessage([fauxToolCall("echo", { text: "hello" })], { stopReason: "toolUse" }),
-			(context) => {
-				const toolResult = context.messages.find((message) => message.role === "toolResult");
-				const text =
-					toolResult?.role === "toolResult"
-						? toolResult.content
-								.filter(
-									(part): part is { type: "text"; text: string } => part.type === "text",
-								)
-								.map((part) => part.text)
-								.join("\n")
-						: "";
-				return fauxAssistantMessage(text);
-			},
-		]);
+			]);
 
-		await harness.session.prompt("hi");
+			await harness.session.prompt("hi");
 
-		expect(getAssistantTexts(harness)).toContain("patched result");
-		const toolResult = harness.session.messages.find(
-			(message) =>
-				message.role === "toolResult" &&
-				typeof message.details === "object" &&
-				message.details !== null &&
-				!Array.isArray(message.details) &&
-				(message.details as JsonObject).patched === true,
-		);
-		expect(observedToolUsage).toEqual(toolUsage);
-		expect(toolResult).toBeDefined();
-		expect(toolResult?.role === "toolResult" ? toolResult.usage : undefined).toEqual(
-			patchedToolUsage,
-		);
-	});
+			expect(getAssistantTexts(harness)).toContain("Blocked by test");
+			expect(
+				harness.session.messages.find(
+					(message) => message.role === "toolResult" && message.isError,
+				),
+			).toBeDefined();
+		},
+	);
 
-	it("allows extension context handlers to modify messages before the LLM call", async () => {
-		const harness = await createHarness({
-			extensionFactories: [
-				(gama) => {
-					gama.on("context", async (event) => ({
-						messages: event.messages.map((message) =>
-							message.role === "user"
-								? {
-										...message,
-										content: [{ type: "text", text: "rewritten" }],
-										timestamp: message.timestamp,
-									}
-								: message,
-						),
-					}));
+	it(
+		"allows extension tool_result " + "handlers to modify tool results",
+		async () => {
+			const toolUsage: Usage = {
+				input: 1,
+				output: 2,
+				cacheRead: 3,
+				cacheWrite: 4,
+				totalTokens: 10,
+				cost: {
+					input: 0.1,
+					output: 0.2,
+					cacheRead: 0.3,
+					cacheWrite: 0.4,
+					total: 1,
 				},
-			],
-		});
-		harnesses.push(harness);
-		let providerUserText = "";
-		harness.setResponses([
-			(context) => {
-				const user = context.messages.find((message) => message.role === "user");
-				providerUserText =
-					user && typeof user.content !== "string"
-						? user.content
-								.filter(
-									(part): part is { type: "text"; text: string } => part.type === "text",
-								)
-								.map((part) => part.text)
-								.join("\n")
-						: "";
-				return fauxAssistantMessage("done");
-			},
-		]);
-
-		await harness.session.prompt("original");
-
-		expect(providerUserText).toBe("rewritten");
-		const storedUserMessage = harness.session.messages.find((message) => message.role === "user");
-		expect(storedUserMessage?.role).toBe("user");
-		if (storedUserMessage?.role === "user") {
-			expect(storedUserMessage.content).toEqual([{ type: "text", text: "original" }]);
-		}
-	});
-
-	it("allows extension input handlers to transform or handle input", async () => {
-		let extensionApi: ExtensionAPI | undefined;
-		const transformedHarness = await createHarness({
-			extensionFactories: [
-				(gama) => {
-					extensionApi = gama;
-					gama.on("input", async (event) => {
-						if (event.text === "ping") {
-							return { action: "handled" };
-						}
-						return { action: "transform", text: `transformed:${event.text}` };
-					});
+			};
+			const patchedToolUsage: Usage = {
+				input: 5,
+				output: 6,
+				cacheRead: 7,
+				cacheWrite: 8,
+				totalTokens: 26,
+				cost: {
+					input: 0.5,
+					output: 0.6,
+					cacheRead: 0.7,
+					cacheWrite: 0.8,
+					total: 2.6,
 				},
-			],
-		});
-		harnesses.push(transformedHarness);
-		let providerUserText = "";
-		transformedHarness.setResponses([
-			(context) => {
-				const user = context.messages.find((message) => message.role === "user");
-				providerUserText =
-					user && typeof user.content !== "string"
-						? user.content
-								.filter(
-									(part): part is { type: "text"; text: string } => part.type === "text",
-								)
-								.map((part) => part.text)
-								.join("\n")
-						: "";
-				return fauxAssistantMessage("done");
-			},
-		]);
-
-		await transformedHarness.session.prompt("hello");
-		await transformedHarness.session.prompt("ping");
-
-		expect(providerUserText).toBe("transformed:hello");
-		expect(
-			transformedHarness.session.messages.filter((message) => message.role === "user"),
-		).toHaveLength(1);
-		expect(extensionApi).toBeDefined();
-	});
-
-	it("allows extension commands to inspect live system prompt options", async () => {
-		const seenOptions: BuildSystemPromptOptions[] = [];
-		const harness = await createHarness({
-			extensionFactories: [
-				(gama) => {
-					gama.registerCommand("inspect-options", {
-						description: "Inspect system prompt options",
-						handler: async (_args, ctx) => {
-							const options = ctx.getSystemPromptOptions();
-							seenOptions.push(options);
-							options.selectedTools?.push("mutated_tool");
-						},
-					});
+			};
+			let observedToolUsage: Usage | undefined;
+			const echoTool: AgentTool = {
+				name: "echo",
+				label: "Echo",
+				description: "Echo text back",
+				parameters: Type.Object({ text: Type.String() }),
+				execute: async (_toolCallId, params) => {
+					const text =
+						typeof params === "object" &&
+						params !== null &&
+						"text" in params
+							? String(params.text)
+							: "";
+					return {
+						content: [{ type: "text", text }],
+						details: { text },
+						usage: toolUsage,
+					};
 				},
-			],
-		});
-		harnesses.push(harness);
+			};
+			const harness = await createHarness({
+				tools: [echoTool],
+				extensionFactories: [
+					(gama) => {
+						gama.on("tool_result", async (event) => {
+							observedToolUsage = event.usage;
+							return {
+								content: [{ type: "text", text: "patched result" }],
+								details: { patched: true },
+								usage: patchedToolUsage,
+							};
+						});
+					},
+				],
+			});
+			harnesses.push(harness);
+			harness.setResponses([
+				fauxAssistantMessage([fauxToolCall("echo", { text: "hello" })], {
+					stopReason: "toolUse",
+				}),
+				(context) => {
+					const toolResult = context.messages.find(
+						(message) => message.role === "toolResult",
+					);
+					const text =
+						toolResult?.role === "toolResult"
+							? toolResult.content
+									.filter(
+										(part): part is { type: "text"; text: string } =>
+											part.type === "text",
+									)
+									.map((part) => part.text)
+									.join("\n")
+							: "";
+					return fauxAssistantMessage(text);
+				},
+			]);
 
-		await harness.session.prompt("/inspect-options");
-		await harness.session.prompt("/inspect-options");
+			await harness.session.prompt("hi");
 
-		expect(seenOptions).toHaveLength(2);
-		expect(seenOptions[0]).toBe(seenOptions[1]);
-		expect(seenOptions[0]?.cwd).toBe(harness.tempDir);
-		expect(seenOptions[0]?.selectedTools).toContain("read");
-		expect(seenOptions[1]?.selectedTools).toContain("mutated_tool");
-	});
+			expect(getAssistantTexts(harness)).toContain("patched result");
+			const toolResult = harness.session.messages.find(
+				(message) =>
+					message.role === "toolResult" &&
+					typeof message.details === "object" &&
+					message.details !== null &&
+					!Array.isArray(message.details) &&
+					(message.details as JsonObject).patched === true,
+			);
+			expect(observedToolUsage).toEqual(toolUsage);
+			expect(toolResult).toBeDefined();
+			expect(
+				toolResult?.role === "toolResult" ? toolResult.usage : undefined,
+			).toEqual(patchedToolUsage);
+		},
+	);
+
+	it(
+		"allows extension context handlers to modify messages before the LLM " +
+			"call",
+		async () => {
+			const harness = await createHarness({
+				extensionFactories: [
+					(gama) => {
+						gama.on("context", async (event) => ({
+							messages: event.messages.map((message) =>
+								message.role === "user"
+									? {
+											...message,
+											content: [{ type: "text", text: "rewritten" }],
+											timestamp: message.timestamp,
+										}
+									: message,
+							),
+						}));
+					},
+				],
+			});
+			harnesses.push(harness);
+			let providerUserText = "";
+			harness.setResponses([
+				(context) => {
+					const user = context.messages.find(
+						(message) => message.role === "user",
+					);
+					providerUserText =
+						user && typeof user.content !== "string"
+							? user.content
+									.filter(
+										(part): part is { type: "text"; text: string } =>
+											part.type === "text",
+									)
+									.map((part) => part.text)
+									.join("\n")
+							: "";
+					return fauxAssistantMessage("done");
+				},
+			]);
+
+			await harness.session.prompt("original");
+
+			expect(providerUserText).toBe("rewritten");
+			const storedUserMessage = harness.session.messages.find(
+				(message) => message.role === "user",
+			);
+			expect(storedUserMessage?.role).toBe("user");
+			if (storedUserMessage?.role === "user") {
+				expect(storedUserMessage.content).toEqual([
+					{ type: "text", text: "original" },
+				]);
+			}
+		},
+	);
+
+	it(
+		"allows extension input handlers " + "to transform or handle input",
+		async () => {
+			let extensionApi: ExtensionAPI | undefined;
+			const transformedHarness = await createHarness({
+				extensionFactories: [
+					(gama) => {
+						extensionApi = gama;
+						gama.on("input", async (event) => {
+							if (event.text === "ping") {
+								return { action: "handled" };
+							}
+							return {
+								action: "transform",
+								text: `transformed:${event.text}`,
+							};
+						});
+					},
+				],
+			});
+			harnesses.push(transformedHarness);
+			let providerUserText = "";
+			transformedHarness.setResponses([
+				(context) => {
+					const user = context.messages.find(
+						(message) => message.role === "user",
+					);
+					providerUserText =
+						user && typeof user.content !== "string"
+							? user.content
+									.filter(
+										(part): part is { type: "text"; text: string } =>
+											part.type === "text",
+									)
+									.map((part) => part.text)
+									.join("\n")
+							: "";
+					return fauxAssistantMessage("done");
+				},
+			]);
+
+			await transformedHarness.session.prompt("hello");
+			await transformedHarness.session.prompt("ping");
+
+			expect(providerUserText).toBe("transformed:hello");
+			expect(
+				transformedHarness.session.messages.filter(
+					(message) => message.role === "user",
+				),
+			).toHaveLength(1);
+			expect(extensionApi).toBeDefined();
+		},
+	);
+
+	it(
+		"allows extension commands to " + "inspect live system prompt options",
+		async () => {
+			const seenOptions: BuildSystemPromptOptions[] = [];
+			const harness = await createHarness({
+				extensionFactories: [
+					(gama) => {
+						gama.registerCommand("inspect-options", {
+							description: "Inspect system prompt options",
+							handler: async (_args, ctx) => {
+								const options = ctx.getSystemPromptOptions();
+								seenOptions.push(options);
+								options.selectedTools?.push("mutated_tool");
+							},
+						});
+					},
+				],
+			});
+			harnesses.push(harness);
+
+			await harness.session.prompt("/inspect-options");
+			await harness.session.prompt("/inspect-options");
+
+			expect(seenOptions).toHaveLength(2);
+			expect(seenOptions[0]).toBe(seenOptions[1]);
+			expect(seenOptions[0]?.cwd).toBe(harness.tempDir);
+			expect(seenOptions[0]?.selectedTools).toContain("read");
+			expect(seenOptions[1]?.selectedTools).toContain("mutated_tool");
+		},
+	);
 
 	it(
 		"allows before_agent_start handlers to inject custom messages and " +
@@ -526,7 +667,8 @@ describe("RunSession model and extension characterization", () => {
 							message.role === "user" &&
 							typeof message.content !== "string" &&
 							message.content.some(
-								(part) => part.type === "text" && part.text === "injected",
+								(part) =>
+									part.type === "text" && part.text === "injected",
 							),
 					);
 					return fauxAssistantMessage("done");
@@ -539,7 +681,9 @@ describe("RunSession model and extension characterization", () => {
 			expect(sawInjectedUserMessage).toBe(true);
 			expect(
 				harness.session.messages.some(
-					(message) => message.role === "custom" && message.customType === "before-start",
+					(message) =>
+						message.role === "custom" &&
+						message.customType === "before-start",
 				),
 			).toBe(true);
 		},
@@ -567,7 +711,11 @@ describe("RunSession model and extension characterization", () => {
 			await harness.session.bindExtensions({ shutdownHandler: () => {} });
 			await harness.session.reload();
 
-			expect(lifecycleEvents).toEqual(["start:startup", "shutdown:reload", "start:reload"]);
+			expect(lifecycleEvents).toEqual([
+				"start:startup",
+				"shutdown:reload",
+				"start:reload",
+			]);
 		},
 	);
 });
