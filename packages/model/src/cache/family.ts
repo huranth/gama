@@ -1,3 +1,5 @@
+// FAMILY ----------------------------------------------------------------------
+
 interface CacheFamilyInput {
 	id: string;
 	family?: string;
@@ -8,6 +10,8 @@ interface CacheFamilyInput {
 const TRAILING_TAG = /:(?:free|beta|extended|preview)$/;
 
 const TRAILING_DATE = /-20\d{6}(?:-v\d+)?(?:-\d+)?$/;
+
+// model id
 
 export function normalizeModelId(id: string): string {
 	let value = id.trim().toLowerCase();
@@ -22,6 +26,8 @@ export function normalizeModelId(id: string): string {
 
 	return value.replace(/^-+|-+$/g, "");
 }
+
+// family tokens
 
 export function modelFamilyTokens(id: string, family?: string): string[] {
 	const tokens = new Set<string>();
@@ -43,6 +49,8 @@ export function modelFamilyTokens(id: string, family?: string): string[] {
 
 	return [...tokens];
 }
+
+// explicit cache
 
 export function requiresExplicitCache(input: CacheFamilyInput): boolean {
 	const family = input.family?.trim().toLowerCase() ?? "";

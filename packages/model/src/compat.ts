@@ -1,3 +1,5 @@
+// COMPAT ----------------------------------------------------------------------
+
 import {
 	builtinModels,
 	getBuiltinModel,
@@ -9,7 +11,7 @@ import {
 	type FauxProviderRegistration,
 	type RegisterFauxProviderOptions,
 } from "./catalog/faux.ts";
-import { getEnvApiKey } from "./env-api-keys.ts";
+import { AUTHENTICATED, getEnvApiKey } from "./env-api-keys.ts";
 import type { ModelsApiStreamOptions } from "./registry.ts";
 import type {
 	Api,
@@ -54,17 +56,23 @@ export * from "./wire/openai-codex-responses.lazy.ts";
 export * from "./wire/openai-completions.lazy.ts";
 export * from "./wire/openai-responses.lazy.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 export type ApiStreamFunction = (
 	model: Model<Api>,
 	context: TranscriptContext,
 	options?: StreamOptions,
 ) => ReplyStream;
 
+// simple function
+
 export type ApiStreamSimpleFunction = (
 	model: Model<Api>,
 	context: TranscriptContext,
 	options?: SimpleStreamOptions,
 ) => ReplyStream;
+
+// API PROVIDERS ---------------------------------------------------------------
 
 export interface ApiProvider<
 	TApi extends Api = Api,
@@ -75,16 +83,22 @@ export interface ApiProvider<
 	streamSimple: StreamFunction<TApi, SimpleStreamOptions>;
 }
 
+// provider internal
+
 interface ApiProviderInternal {
 	api: Api;
 	stream: ApiStreamFunction;
 	streamSimple: ApiStreamSimpleFunction;
 }
 
+// api provider
+
 type RegisteredApiProvider = {
 	provider: ApiProviderInternal;
 	sourceId?: string;
 };
+
+// COMPATIBILITY ---------------------------------------------------------------
 
 export const getModel = getBuiltinModel;
 
@@ -96,13 +110,15 @@ const apiProviderRegistry = new Map<string, RegisteredApiProvider>();
 
 const compatModels = builtinModels();
 
-const AMBIENT_AUTH_MARKER = "<authenticated>";
+// HELPERS ---------------------------------------------------------------------
 
 function assertApiMatch(actual: Api, expected: Api): void {
 	if (actual === expected) return;
 
 	throw new Error(`API mismatch: ${actual}`);
 }
+
+// wrap stream
 
 function wrapStream<TApi extends Api, TOptions extends StreamOptions>(
 	api: TApi,
@@ -115,6 +131,8 @@ function wrapStream<TApi extends Api, TOptions extends StreamOptions>(
 	};
 }
 
+// stream simple
+
 function wrapStreamSimple<TApi extends Api>(
 	api: TApi,
 	streamSimple: StreamFunction<TApi, SimpleStreamOptions>,
@@ -126,14 +144,18 @@ function wrapStreamSimple<TApi extends Api>(
 	};
 }
 
+// api key
+
 function hasExplicitApiKey(apiKey: string | undefined): apiKey is string {
 	return typeof apiKey === "string" && apiKey.trim().length > 0;
 }
 
-export function registerApiProvider<TApi extends Api, TOptions extends StreamOptions>(
-	provider: ApiProvider<TApi, TOptions>,
-	sourceId?: string,
-): void {
+// REGISTRATION ----------------------------------------------------------------
+
+export function registerApiProvider<
+	TApi extends Api,
+	TOptions extends StreamOptions,
+>(provider: ApiProvider<TApi, TOptions>, sourceId?: string): void {
 	apiProviderRegistry.set(provider.api, {
 		provider: {
 			api: provider.api,
@@ -144,9 +166,13 @@ export function registerApiProvider<TApi extends Api, TOptions extends StreamOpt
 	});
 }
 
+// list providers
+
 export function getApiProviders(): ApiProviderInternal[] {
 	return Array.from(apiProviderRegistry.values(), (entry) => entry.provider);
 }
+
+// unregister
 
 export function unregisterApiProviders(sourceId: string): void {
 	for (const [api, entry] of apiProviderRegistry) {
@@ -156,9 +182,13 @@ export function unregisterApiProviders(sourceId: string): void {
 	}
 }
 
+// clear providers
+
 function clearApiProviders(): void {
 	apiProviderRegistry.clear();
 }
+
+// faux provider
 
 export function registerFauxProvider(
 	options: RegisterFauxProviderOptions = {},
@@ -184,6 +214,8 @@ export function registerFauxProvider(
 	};
 }
 
+// BUILTINS --------------------------------------------------------------------
+
 const BUILTIN_APIS: [Api, ProviderStreams][] = [
 	["anthropic-messages", anthropicMessagesApi()],
 	["openai-completions", openAICompletionsApi()],
@@ -197,20 +229,33 @@ const BUILTIN_APIS: [Api, ProviderStreams][] = [
 	["gama-messages", gamaMessagesApi()],
 ];
 
+// get provider
+
 export function getApiProvider(api: Api): ApiProviderInternal | undefined {
 	return apiProviderRegistry.get(api)?.provider;
 }
 
-const builtinApiProviderInstances = new Map<Api, ReturnType<typeof getApiProvider>>();
+const builtinApiProviderInstances = new Map<
+	Api,
+	ReturnType<typeof getApiProvider>
+>();
+
+// register builtins
 
 export function registerBuiltInApiProviders(): void {
 	for (const [api, streams] of BUILTIN_APIS) {
 		if (!getApiProvider(api)) {
-			registerApiProvider({ api, stream: streams.stream, streamSimple: streams.streamSimple });
+			registerApiProvider({
+				api,
+				stream: streams.stream,
+				streamSimple: streams.streamSimple,
+			});
 		}
 		builtinApiProviderInstances.set(api, getApiProvider(api));
 	}
 }
+
+// reset providers
 
 export function resetApiProviders(): void {
 	clearApiProviders();
@@ -220,6 +265,8 @@ export function resetApiProviders(): void {
 
 registerBuiltInApiProviders();
 
+// GUARDS ----------------------------------------------------------------------
+
 function withEnvApiKey<TOptions extends StreamOptions>(
 	model: Model<Api>,
 	options: TOptions | undefined,
@@ -227,17 +274,23 @@ function withEnvApiKey<TOptions extends StreamOptions>(
 	if (hasExplicitApiKey(options?.apiKey)) return options;
 
 	const apiKey = getEnvApiKey(model.provider, options?.env);
-	if (!apiKey || apiKey === AMBIENT_AUTH_MARKER) return options;
+	if (!apiKey || apiKey === AUTHENTICATED) return options;
 
 	return { ...options, apiKey } as TOptions;
 }
 
-function hasResolvedCloudflareAuth(options: StreamOptions | undefined): boolean {
+// cloudflare auth
+
+function hasResolvedCloudflareAuth(
+	options: StreamOptions | undefined,
+): boolean {
 	return (
 		hasExplicitApiKey(options?.apiKey) ||
 		typeof options?.headers?.["cf-aig-authorization"] === "string"
 	);
 }
+
+// for model
 
 function getBuiltinProviderForModel(model: Model<Api>) {
 	const builtin = builtinApiProviderInstances.get(model.api);
@@ -246,10 +299,14 @@ function getBuiltinProviderForModel(model: Model<Api>) {
 	const provider = compatModels.getProvider(model.provider);
 	if (!provider) return undefined;
 
-	const matches = provider.getModels().some((candidate) => candidate.api === model.api);
+	const matches = provider
+		.getModels()
+		.some((candidate) => candidate.api === model.api);
 
 	return matches ? provider : undefined;
 }
+
+// api provider
 
 function resolveApiProvider(api: Api) {
 	const provider = getApiProvider(api);
@@ -260,6 +317,8 @@ function resolveApiProvider(api: Api) {
 	return provider;
 }
 
+// STREAMING -------------------------------------------------------------------
+
 export function stream<TApi extends Api>(
 	model: Model<TApi>,
 	context: Context,
@@ -268,7 +327,10 @@ export function stream<TApi extends Api>(
 	const transcript = normalizeContext(context);
 	const builtinProvider = getBuiltinProviderForModel(model);
 	if (builtinProvider) {
-		if (model.provider.startsWith("cloudflare-") && !hasResolvedCloudflareAuth(options)) {
+		if (
+			model.provider.startsWith("cloudflare-") &&
+			!hasResolvedCloudflareAuth(options)
+		) {
 			return compatModels.stream(
 				model,
 				transcript,
@@ -289,6 +351,8 @@ export function stream<TApi extends Api>(
 	);
 }
 
+// complete
+
 export async function complete<TApi extends Api>(
 	model: Model<TApi>,
 	context: Context,
@@ -296,6 +360,8 @@ export async function complete<TApi extends Api>(
 ): Promise<AssistantMessage> {
 	return stream(model, context, options).result();
 }
+
+// stream simple
 
 export function streamSimple<TApi extends Api>(
 	model: Model<TApi>,
@@ -305,14 +371,27 @@ export function streamSimple<TApi extends Api>(
 	const transcript = normalizeContext(context);
 	const builtinProvider = getBuiltinProviderForModel(model);
 	if (builtinProvider) {
-		if (model.provider.startsWith("cloudflare-") && !hasResolvedCloudflareAuth(options)) {
+		if (
+			model.provider.startsWith("cloudflare-") &&
+			!hasResolvedCloudflareAuth(options)
+		) {
 			return compatModels.streamSimple(model, transcript, options);
 		}
-		return builtinProvider.streamSimple(model, transcript, withEnvApiKey(model, options));
+		return builtinProvider.streamSimple(
+			model,
+			transcript,
+			withEnvApiKey(model, options),
+		);
 	}
 	const provider = resolveApiProvider(model.api);
-	return provider.streamSimple(model, transcript, withEnvApiKey(model, options));
+	return provider.streamSimple(
+		model,
+		transcript,
+		withEnvApiKey(model, options),
+	);
 }
+
+// complete simple
 
 export async function completeSimple<TApi extends Api>(
 	model: Model<TApi>,

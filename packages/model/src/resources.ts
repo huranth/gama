@@ -1,8 +1,11 @@
+// RESOURCES -------------------------------------------------------------------
+
 export type SessionCloseHook = (sessionId?: string) => void;
 
 const closeHooks = new Set<SessionCloseHook>();
 
-// Register cleanup
+// session
+
 export function onSessionClose(hook: SessionCloseHook): () => void {
 	closeHooks.add(hook);
 	return () => {
@@ -10,7 +13,8 @@ export function onSessionClose(hook: SessionCloseHook): () => void {
 	};
 }
 
-// Run cleanups
+// session resources
+
 export function closeSessionResources(sessionId?: string): void {
 	const failures: unknown[] = [];
 

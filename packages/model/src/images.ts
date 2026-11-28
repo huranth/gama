@@ -1,3 +1,5 @@
+// IMAGES ----------------------------------------------------------------------
+
 import { getImagesApiProvider } from "./images-api-registry.ts";
 import type {
 	AssistantImages,
@@ -7,6 +9,8 @@ import type {
 	ProviderImagesOptions,
 } from "./types.ts";
 
+// api provider
+
 function resolveImagesApiProvider(api: ImageApi) {
 	const provider = getImagesApiProvider(api);
 
@@ -15,6 +19,8 @@ function resolveImagesApiProvider(api: ImageApi) {
 	}
 	return provider;
 }
+
+// generate images
 
 export async function generateImages(
 	model: ImageModel<ImageApi>,

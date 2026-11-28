@@ -1,3 +1,5 @@
+// MODEL TYPES -----------------------------------------------------------------
+
 import type { TelemetryContext } from "@huranth/gama-telemetry";
 import type { TSchema } from "typebox";
 import type { AssistantMessageDiagnostic } from "./utils/diagnostics.ts";
@@ -15,6 +17,8 @@ import type { OpenAIResponsesOptions } from "./wire/openai-responses.ts";
 
 export type { ReplyStream } from "./utils/event-stream.ts";
 
+// IDS AND OPTIONS -------------------------------------------------------------
+
 export type KnownApi =
 	| "openai-completions"
 	| "mistral-conversations"
@@ -27,18 +31,30 @@ export type KnownApi =
 	| "google-vertex"
 	| "gama-messages";
 
+// api
+
 export type Api = KnownApi | (string & {});
+
+// image api
 
 export type KnownImageApi = "openrouter-images";
 
+// image api
+
 export type ImageApi = KnownImageApi | (string & {});
+
+// classifier api
 
 export type KnownClassifierApi =
 	| "typesafe-system-one"
 	| "cloudflare-workers-ai-system-one"
 	| "llama-cpp-classify";
 
+// classifier api
+
 export type ClassifierApi = KnownClassifierApi | (string & {});
+
+// known provider
 
 export type KnownProvider =
 	| "amazon-bedrock"
@@ -84,11 +100,25 @@ export type KnownProvider =
 	| "xiaomi-token-plan-ams"
 	| "xiaomi-token-plan-sgp";
 
+// provider id
+
 export type ProviderId = KnownProvider | string;
+
+// THINKING --------------------------------------------------------------------
 
 export type ToolChoice = "auto" | "none";
 
-export type ThinkingLevel = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+// level
+
+export type ThinkingLevel =
+	| "minimal"
+	| "low"
+	| "medium"
+	| "high"
+	| "xhigh"
+	| "max";
+
+// google level
 
 export type GoogleApiThinkingLevel =
 	| "THINKING_LEVEL_UNSPECIFIED"
@@ -97,11 +127,24 @@ export type GoogleApiThinkingLevel =
 	| "MEDIUM"
 	| "HIGH";
 
-export type ResolvedGoogleThinkingLevel = Exclude<ThinkingLevel, "xhigh" | "max">;
+// resolved level
+
+export type ResolvedGoogleThinkingLevel = Exclude<
+	ThinkingLevel,
+	"xhigh" | "max"
+>;
+
+// model level
 
 export type ModelThinkingLevel = "off" | ThinkingLevel;
 
-export type ThinkingLevelMap = Partial<Record<ModelThinkingLevel, string | null>>;
+// level map
+
+export type ThinkingLevelMap = Partial<
+	Record<ModelThinkingLevel, string | null>
+>;
+
+// kwarg value
 
 export type ChatTemplateKwargValue =
 	| string
@@ -113,10 +156,14 @@ export type ChatTemplateKwargValue =
 			omitWhenOff?: boolean;
 	  };
 
+// budget field
+
 export type ThinkingTokenBudgetField =
 	| "thinking_token_budget"
 	| "thinking_budget"
 	| "thinking_budget_tokens";
+
+// thinking budgets
 
 export interface ThinkingBudgets {
 	minimal?: number;
@@ -125,24 +172,47 @@ export interface ThinkingBudgets {
 	high?: number;
 }
 
+// cache retention
+
 export type CacheRetention = "none" | "short" | "long";
 
-export type ModelPromptCache = Partial<Record<Exclude<CacheRetention, "none">, number>>;
+// prompt cache
+
+export type ModelPromptCache = Partial<
+	Record<Exclude<CacheRetention, "none">, number>
+>;
+
+// transport
 
 export type Transport = "sse" | "websocket" | "websocket-cached" | "auto";
 
+// OPTIONS ---------------------------------------------------------------------
+
 export type ProviderEnv = Record<string, string>;
+
+// provider headers
 
 export type ProviderHeaders = Record<string, string | null>;
 
+// fetch function
+
 export type FetchFunction = typeof globalThis.fetch;
 
-export type SessionAffinityFormat = "openai" | "openai-nosession" | "openrouter";
+// session affinity
+
+export type SessionAffinityFormat =
+	| "openai"
+	| "openai-nosession"
+	| "openrouter";
+
+// provider response
 
 export interface ProviderResponse {
 	status: number;
 	headers: Record<string, string>;
 }
+
+// request options
 
 export interface ProviderRequestOptions<TModel = Model<Api>> {
 	signal?: AbortSignal;
@@ -154,16 +224,27 @@ export interface ProviderRequestOptions<TModel = Model<Api>> {
 		payload: unknown,
 		model: TModel,
 	) => unknown | undefined | Promise<unknown | undefined>;
-	onResponse?: (response: ProviderResponse, model: TModel) => void | Promise<void>;
+	onResponse?: (
+		response: ProviderResponse,
+		model: TModel,
+	) => void | Promise<void>;
 	headers?: ProviderHeaders;
 	timeoutMs?: number;
 	maxRetries?: number;
 	maxRetryDelayMs?: number;
 }
 
+// stream options
+
 export interface StreamOptions extends ProviderRequestOptions<Model<Api>> {
-	onResponse?: (response: ProviderResponse, model: Model<Api>) => void | Promise<void>;
-	onProviderStreamEvent?: (data: unknown, model: Model<Api>) => void | Promise<void>;
+	onResponse?: (
+		response: ProviderResponse,
+		model: Model<Api>,
+	) => void | Promise<void>;
+	onProviderStreamEvent?: (
+		data: unknown,
+		model: Model<Api>,
+	) => void | Promise<void>;
 	temperature?: number;
 	samplingParams?: Record<string, unknown>;
 	maxTokens?: number;
@@ -175,13 +256,22 @@ export interface StreamOptions extends ProviderRequestOptions<Model<Api>> {
 	metadata?: Record<string, unknown>;
 }
 
+// provider stream
+
 export type ProviderStreamOptions = StreamOptions & Record<string, unknown>;
 
-export interface DeferredFetchOptions extends ProviderRequestOptions<Model<Api>> {
+// fetch options
+
+export interface DeferredFetchOptions
+	extends ProviderRequestOptions<Model<Api>> {
 	wait?: number;
 }
 
+// cancel options
+
 export type DeferredCancelOptions = ProviderRequestOptions<Model<Api>>;
+
+// options map
 
 export interface ApiOptionsMap {
 	"anthropic-messages": AnthropicOptions;
@@ -196,12 +286,21 @@ export interface ApiOptionsMap {
 	"gama-messages": GamaMessagesOptions;
 }
 
-export type ApiStreamOptions<TApi extends Api> = TApi extends keyof ApiOptionsMap
-	? ApiOptionsMap[TApi]
-	: StreamOptions & Record<string, unknown>;
+// api stream
+
+export type ApiStreamOptions<TApi extends Api> =
+	TApi extends keyof ApiOptionsMap
+		? ApiOptionsMap[TApi]
+		: StreamOptions & Record<string, unknown>;
+
+// STREAMING -------------------------------------------------------------------
 
 export interface ProviderStreams {
-	stream(model: Model<Api>, context: TranscriptContext, options?: StreamOptions): ReplyStream;
+	stream(
+		model: Model<Api>,
+		context: TranscriptContext,
+		options?: StreamOptions,
+	): ReplyStream;
 	streamSimple(
 		model: Model<Api>,
 		context: TranscriptContext,
@@ -219,6 +318,8 @@ export interface ProviderStreams {
 	): Promise<void>;
 }
 
+// provider images
+
 export interface ProviderImages {
 	generateImages(
 		model: ImageModel<ImageApi>,
@@ -226,6 +327,8 @@ export interface ProviderImages {
 		options?: ImagesOptions,
 	): Promise<AssistantImages>;
 }
+
+// provider classifier
 
 export interface ProviderClassifier {
 	classify(
@@ -235,21 +338,33 @@ export interface ProviderClassifier {
 	): Promise<ClassifierResult>;
 }
 
-export interface ClassifierOptions extends ProviderRequestOptions<ClassifierModel<ClassifierApi>> {
+// classifier options
+
+export interface ClassifierOptions
+	extends ProviderRequestOptions<ClassifierModel<ClassifierApi>> {
 	temperature?: number;
 }
 
-export interface ImagesOptions extends ProviderRequestOptions<ImageModel<ImageApi>> {
+// images options
+
+export interface ImagesOptions
+	extends ProviderRequestOptions<ImageModel<ImageApi>> {
 	metadata?: Record<string, unknown>;
 }
 
+// provider images
+
 export type ProviderImagesOptions = ImagesOptions & Record<string, unknown>;
+
+// fallback model
 
 export interface AnthropicAllowedFallbackModel {
 	provider: ProviderId;
 	model: string;
 	cost: ModelCost;
 }
+
+// simple stream
 
 export interface SimpleStreamOptions extends StreamOptions {
 	toolChoice?: ToolChoice;
@@ -258,10 +373,18 @@ export interface SimpleStreamOptions extends StreamOptions {
 	thinkingBudgets?: ThinkingBudgets;
 }
 
+// stream function
+
 export type StreamFunction<
 	TApi extends Api = Api,
 	TOptions extends StreamOptions = StreamOptions,
-> = (model: Model<TApi>, context: TranscriptContext, options?: TOptions) => ReplyStream;
+> = (
+	model: Model<TApi>,
+	context: TranscriptContext,
+	options?: TOptions,
+) => ReplyStream;
+
+// images function
 
 export type ImagesFunction<TOptions extends ImagesOptions = ImagesOptions> = (
 	model: ImageModel<ImageApi>,
@@ -269,23 +392,33 @@ export type ImagesFunction<TOptions extends ImagesOptions = ImagesOptions> = (
 	options?: TOptions,
 ) => Promise<AssistantImages>;
 
-export type ClassifierFunction<TOptions extends ClassifierOptions = ClassifierOptions> = (
+// classifier function
+
+export type ClassifierFunction<
+	TOptions extends ClassifierOptions = ClassifierOptions,
+> = (
 	model: ClassifierModel<ClassifierApi>,
 	context: ClassifierContext,
 	options?: TOptions,
 ) => Promise<ClassifierResult>;
 
+// signature v1
+
 export interface TextSignatureV1 {
 	v: 1;
 	id: string;
-	phase?: "commentary" | "final_answer";
+	phase?: "commentary" | "done";
 }
+
+// MESSAGES --------------------------------------------------------------------
 
 export interface TextContent {
 	type: "text";
 	text: string;
 	textSignature?: string;
 }
+
+// thinking content
 
 export interface ThinkingContent {
 	type: "thinking";
@@ -294,11 +427,15 @@ export interface ThinkingContent {
 	redacted?: boolean;
 }
 
+// image content
+
 export interface ImageContent {
 	type: "image";
 	data: string;
 	mimeType: string;
 }
+
+// tool call
 
 export interface ToolCall {
 	type: "toolCall";
@@ -308,6 +445,8 @@ export interface ToolCall {
 	thoughtSignature?: string;
 	namespace?: string;
 }
+
+// usage
 
 export interface Usage {
 	input: number;
@@ -326,6 +465,21 @@ export interface Usage {
 	};
 }
 
+// empty usage
+
+export function createEmptyUsage(): Usage {
+	return {
+		input: 0,
+		output: 0,
+		cacheRead: 0,
+		cacheWrite: 0,
+		totalTokens: 0,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+	};
+}
+
+// stop reason
+
 export type StopReason =
 	| "pending"
 	| "stop"
@@ -335,17 +489,33 @@ export type StopReason =
 	| "aborted"
 	| "deferred";
 
-export type JsonValue = null | boolean | number | string | readonly JsonValue[] | JsonObject;
+// JSON ------------------------------------------------------------------------
+
+export type JsonValue =
+	| null
+	| boolean
+	| number
+	| string
+	| readonly JsonValue[]
+	| JsonObject;
+
+// json object
 
 export type JsonObject = { [key: string]: JsonValue };
 
+// is any
+
 type IsAny<T> = 0 extends 1 & T ? true : false;
+
+// json value
 
 type IsExactlyJsonValue<T> = [T] extends [JsonValue]
 	? [JsonValue] extends [T]
 		? true
 		: false
 	: false;
+
+// json property
 
 type IsJsonProperty<T> = IsAny<T> extends true
 	? false
@@ -355,6 +525,8 @@ type IsJsonProperty<T> = IsAny<T> extends true
 			? true
 			: IsJsonCompatible<Exclude<T, undefined>>;
 
+// json keys
+
 type InvalidJsonKeys<T extends object> = {
 	[TKey in keyof T]-?: TKey extends string | number
 		? IsJsonProperty<T[TKey]> extends true
@@ -362,6 +534,8 @@ type InvalidJsonKeys<T extends object> = {
 			: TKey
 		: TKey;
 }[keyof T];
+
+// json compatible
 
 type IsJsonCompatible<T> = IsAny<T> extends true
 	? false
@@ -383,6 +557,8 @@ type IsJsonCompatible<T> = IsAny<T> extends true
 									: false
 								: false;
 
+// json representation
+
 export type JsonRepresentation<T> = IsAny<T> extends true
 	? JsonValue
 	: unknown extends T
@@ -390,10 +566,20 @@ export type JsonRepresentation<T> = IsAny<T> extends true
 		: [T] extends [JsonValue]
 			? T
 			: T extends readonly unknown[]
-				? { [TKey in keyof T]: JsonRepresentation<Exclude<T[TKey], undefined>> }
+				? {
+						[TKey in keyof T]: JsonRepresentation<
+							Exclude<T[TKey], undefined>
+						>;
+					}
 				: T extends object
-					? { [TKey in keyof T]: JsonRepresentation<Exclude<T[TKey], undefined>> }
+					? {
+							[TKey in keyof T]: JsonRepresentation<
+								Exclude<T[TKey], undefined>
+							>;
+						}
 					: never;
+
+// DEFERRED --------------------------------------------------------------------
 
 export interface DeferredHandle {
 	provider: string;
@@ -405,6 +591,8 @@ export interface DeferredHandle {
 	data?: JsonValue;
 }
 
+// system message
+
 export interface SystemMessage {
 	role: "system";
 	content: string | TextContent[];
@@ -414,13 +602,16 @@ export interface SystemMessage {
 	timestamp: number;
 }
 
+// user message
+
 export interface UserMessage {
 	role: "user";
 	content: string | (TextContent | ImageContent)[];
 	timestamp: number;
-	// Steer
 	steering?: boolean;
 }
+
+// assistant message
 
 export interface AssistantMessage {
 	role: "assistant";
@@ -431,6 +622,7 @@ export interface AssistantMessage {
 	responseModel?: string;
 	responseId?: string;
 	providerThinkingLevel?: string;
+	textPhaseAware?: boolean;
 	thinkingLevel?: ModelThinkingLevel;
 	diagnostics?: AssistantMessageDiagnostic[];
 	usage: Usage;
@@ -445,6 +637,25 @@ export interface AssistantMessage {
 	promptMessages?: number;
 }
 
+// empty message
+
+export function createEmptyAssistantMessage<T extends Api>(
+	model: Model<T>,
+): AssistantMessage {
+	return {
+		role: "assistant",
+		content: [],
+		api: model.api,
+		provider: model.provider,
+		model: model.id,
+		usage: createEmptyUsage(),
+		stopReason: "pending",
+		timestamp: Date.now(),
+	};
+}
+
+// call record
+
 export interface NestedToolCallRecord {
 	id: string;
 	name: string;
@@ -455,36 +666,57 @@ export interface NestedToolCallRecord {
 	error?: string;
 }
 
+// tool calls
+
 export interface NestedToolCalls {
 	calls: NestedToolCallRecord[];
 	complete: boolean;
 }
 
-export type ToolResultMessage<TDetails = JsonValue> = IsJsonCompatible<TDetails> extends true
-	? {
-			role: "toolResult";
-			toolCallId: string;
-			toolName: string;
-			content: (TextContent | ImageContent)[];
-			details?: JsonRepresentation<TDetails>;
-			usage?: Usage;
-			nestedCalls?: NestedToolCalls;
-			isError: boolean;
-			timestamp: number;
-		}
-	: never;
+// result message
 
-export type Message = SystemMessage | UserMessage | AssistantMessage | ToolResultMessage;
+export type ToolResultMessage<TDetails = JsonValue> =
+	IsJsonCompatible<TDetails> extends true
+		? {
+				role: "toolResult";
+				toolCallId: string;
+				toolName: string;
+				content: (TextContent | ImageContent)[];
+				details?: JsonRepresentation<TDetails>;
+				usage?: Usage;
+				nestedCalls?: NestedToolCalls;
+				isError: boolean;
+				timestamp: number;
+			}
+		: never;
+
+// message
+
+export type Message =
+	| SystemMessage
+	| UserMessage
+	| AssistantMessage
+	| ToolResultMessage;
+
+// IMAGES ----------------------------------------------------------------------
 
 export type ImagesInputContent = TextContent | ImageContent;
 
+// output content
+
 export type ImagesOutputContent = TextContent | ImageContent;
+
+// images context
 
 export interface ImagesContext {
 	input: ImagesInputContent[];
 }
 
+// images reason
+
 export type ImagesStopReason = "stop" | "error" | "aborted";
+
+// assistant images
 
 export interface AssistantImages {
 	api: ImageApi;
@@ -498,11 +730,15 @@ export interface AssistantImages {
 	timestamp: number;
 }
 
+// CLASSIFIER ------------------------------------------------------------------
+
 export interface ClassifierChoiceQuestion {
 	type: "choice";
 	instructions: string;
 	criteria: Record<string, string>;
 }
+
+// score question
 
 export interface ClassifierScoreQuestion {
 	type: "score";
@@ -510,21 +746,29 @@ export interface ClassifierScoreQuestion {
 	criteria: string[];
 }
 
+// bool question
+
 export interface ClassifierBoolQuestion {
 	type: "bool";
 	instructions: string;
 	criteria: { true: string; false: string };
 }
 
+// classifier question
+
 export type ClassifierQuestion =
 	| ClassifierChoiceQuestion
 	| ClassifierScoreQuestion
 	| ClassifierBoolQuestion;
 
+// classifier context
+
 export interface ClassifierContext {
 	state: JsonObject;
 	questions: Record<string, ClassifierQuestion>;
 }
+
+// choice answer
 
 export interface ClassifierChoiceAnswer {
 	type: "choice";
@@ -533,23 +777,33 @@ export interface ClassifierChoiceAnswer {
 	confidence: number;
 }
 
+// score answer
+
 export interface ClassifierScoreAnswer {
 	type: "score";
 	score: number;
 	confidence: number;
 }
 
+// bool answer
+
 export interface ClassifierBoolAnswer {
 	type: "bool";
 	probability: number;
 }
+
+// classifier answer
 
 export type ClassifierAnswer =
 	| ClassifierChoiceAnswer
 	| ClassifierScoreAnswer
 	| ClassifierBoolAnswer;
 
+// classifier reason
+
 export type ClassifierStopReason = "stop" | "error" | "aborted";
+
+// classifier result
 
 export interface ClassifierResult {
 	api: ClassifierApi;
@@ -562,9 +816,15 @@ export interface ClassifierResult {
 	timestamp: number;
 }
 
+// grammar format
+
 export type GrammarFormat = "openai_lark" | "openai_regex";
 
+// grammar variants
+
 export type GrammarVariants = Partial<Record<GrammarFormat, string>>;
+
+// sampling config
 
 export type ConstrainedSamplingConfig =
 	| {
@@ -576,6 +836,8 @@ export type ConstrainedSamplingConfig =
 			variants: GrammarVariants;
 	  };
 
+// TOOLS -----------------------------------------------------------------------
+
 export interface Tool<TParameters extends TSchema = TSchema> {
 	name: string;
 	description: string;
@@ -583,9 +845,13 @@ export interface Tool<TParameters extends TSchema = TSchema> {
 	constrainedSampling?: false | ConstrainedSamplingConfig;
 }
 
+// tool reference
+
 export interface ToolReference {
 	name: string;
 }
+
+// context
 
 export interface Context {
 	systemPrompt?: string;
@@ -593,28 +859,71 @@ export interface Context {
 	tools?: Tool[];
 }
 
+// transcript context
+
 export type TranscriptContext = {
 	messages: Message[];
 	readonly [transcriptContextBrand]: true;
 };
 
+// message event
+
 export type AssistantMessageEvent =
 	| { type: "start"; partial: AssistantMessage }
 	| { type: "text_start"; contentIndex: number; partial: AssistantMessage }
-	| { type: "text_delta"; contentIndex: number; delta: string; partial: AssistantMessage }
-	| { type: "text_end"; contentIndex: number; content: string; partial: AssistantMessage }
+	| {
+			type: "text_delta";
+			contentIndex: number;
+			delta: string;
+			partial: AssistantMessage;
+	  }
+	| {
+			type: "text_end";
+			contentIndex: number;
+			content: string;
+			partial: AssistantMessage;
+	  }
 	| { type: "thinking_start"; contentIndex: number; partial: AssistantMessage }
-	| { type: "thinking_delta"; contentIndex: number; delta: string; partial: AssistantMessage }
-	| { type: "thinking_end"; contentIndex: number; content: string; partial: AssistantMessage }
+	| {
+			type: "thinking_delta";
+			contentIndex: number;
+			delta: string;
+			partial: AssistantMessage;
+	  }
+	| {
+			type: "thinking_end";
+			contentIndex: number;
+			content: string;
+			partial: AssistantMessage;
+	  }
 	| { type: "toolcall_start"; contentIndex: number; partial: AssistantMessage }
-	| { type: "toolcall_delta"; contentIndex: number; delta: string; partial: AssistantMessage }
-	| { type: "toolcall_end"; contentIndex: number; toolCall: ToolCall; partial: AssistantMessage }
+	| {
+			type: "toolcall_delta";
+			contentIndex: number;
+			delta: string;
+			partial: AssistantMessage;
+	  }
+	| {
+			type: "toolcall_end";
+			contentIndex: number;
+			toolCall: ToolCall;
+			partial: AssistantMessage;
+	  }
 	| {
 			type: "done";
-			reason: Extract<StopReason, "stop" | "length" | "toolUse" | "deferred">;
+			reason: Extract<
+				StopReason,
+				"stop" | "length" | "toolUse" | "deferred"
+			>;
 			message: AssistantMessage;
 	  }
-	| { type: "error"; reason: Extract<StopReason, "aborted" | "error">; error: AssistantMessage };
+	| {
+			type: "error";
+			reason: Extract<StopReason, "aborted" | "error">;
+			error: AssistantMessage;
+	  };
+
+// COMPAT ----------------------------------------------------------------------
 
 export interface OpenAICompletionsCompat {
 	supportsStore?: boolean;
@@ -659,6 +968,8 @@ export interface OpenAICompletionsCompat {
 	vllmPriority?: number;
 }
 
+// airesponses compat
+
 export interface OpenAIResponsesCompat {
 	priorityServiceTierMultiplier?: number;
 	supportsDeveloperRole?: boolean;
@@ -672,6 +983,8 @@ export interface OpenAIResponsesCompat {
 	supportsExplicitPromptCacheMode?: boolean;
 	supportsMaxOutputTokens?: boolean;
 }
+
+// messages compat
 
 export interface AnthropicMessagesCompat {
 	supportsEagerToolInputStreaming?: boolean;
@@ -689,13 +1002,23 @@ export interface AnthropicMessagesCompat {
 	allowedFallbackModels?: AnthropicAllowedFallbackModel[];
 }
 
+// bedrock compat
+
 export interface BedrockCompat {
 	supportsStrictMode?: boolean;
+	supportsAdaptiveThinking?: boolean;
+	supportsNativeXhighEffort?: boolean;
+	supportsThinkingBlockBinding?: boolean;
+	supportsThinkingSignature?: boolean;
 }
+
+// conversations compat
 
 export interface MistralConversationsCompat {
 	supportsMidConvoSystemMessages?: boolean;
 }
+
+// router routing
 
 export interface OpenRouterRouting {
 	allow_fallbacks?: boolean;
@@ -738,10 +1061,14 @@ export interface OpenRouterRouting {
 		  };
 }
 
+// gateway routing
+
 export interface VercelGatewayRouting {
 	only?: string[];
 	order?: string[];
 }
+
+// MODELS ----------------------------------------------------------------------
 
 export interface ModelCostRates {
 	input: number;
@@ -750,13 +1077,19 @@ export interface ModelCostRates {
 	cacheWrite: number;
 }
 
+// cost tier
+
 export interface ModelCostTier extends ModelCostRates {
 	inputTokensAbove: number;
 }
 
+// model cost
+
 export interface ModelCost extends ModelCostRates {
 	tiers?: ModelCostTier[];
 }
+
+// resize options
 
 export interface ModelImageResizeOptions {
 	maxWidth?: number;
@@ -765,16 +1098,30 @@ export interface ModelImageResizeOptions {
 	jpegQuality?: number;
 }
 
+// image limits
+
 export interface ModelImageInputLimits {
 	resize?: ModelImageResizeOptions;
 	maxPerMessage?: number;
 	maxPerRequest?: number;
 }
 
+// input limits
+
 export interface ModelInputLimits {
 	maxRequestBytes?: number;
 	images?: ModelImageInputLimits;
 }
+
+// token estimate
+
+export interface ModelTokenEstimate {
+	charsPerToken?: number;
+	imageChars?: number;
+	imageTokens?: number;
+}
+
+// MODELS ----------------------------------------------------------------------
 
 export interface BaseModel<TApi extends string> {
 	id: string;
@@ -786,19 +1133,26 @@ export interface BaseModel<TApi extends string> {
 	inputLimits?: ModelInputLimits;
 	cost: ModelCost;
 	headers?: Record<string, string>;
+	tokenEstimate?: number | ModelTokenEstimate;
 }
+
+// model
 
 export interface Model<TApi extends Api> extends BaseModel<TApi> {
 	type?: "chat";
 	reasoning: boolean;
 	thinkingLevelMap?: ThinkingLevelMap;
+	thinkingLevelMode?: "level" | "budget";
 	promptCache?: ModelPromptCache;
 	contextWindow: number;
 	maxTokens: number;
 	samplingParams?: Record<string, unknown>;
 	compat?: TApi extends "openai-completions"
 		? OpenAICompletionsCompat
-		: TApi extends "openai-responses" | "azure-openai-responses" | "openai-codex-responses"
+		: TApi extends
+					| "openai-responses"
+					| "azure-openai-responses"
+					| "openai-codex-responses"
 			? OpenAIResponsesCompat
 			: TApi extends "anthropic-messages"
 				? AnthropicMessagesCompat
@@ -809,15 +1163,22 @@ export interface Model<TApi extends Api> extends BaseModel<TApi> {
 						: never;
 }
 
+// image model
+
 export interface ImageModel<TApi extends ImageApi> extends BaseModel<TApi> {
 	type: "image";
 	output: ("text" | "image")[];
 }
 
-export interface ClassifierModel<TApi extends ClassifierApi> extends BaseModel<TApi> {
+// classifier model
+
+export interface ClassifierModel<TApi extends ClassifierApi>
+	extends BaseModel<TApi> {
 	type: "classifier";
 	contextWindow: number;
 }
+
+// type map
 
 export interface ModelTypeMap {
 	chat: Model<Api>;
@@ -825,7 +1186,11 @@ export interface ModelTypeMap {
 	classifier: ClassifierModel<ClassifierApi>;
 }
 
+// model type
+
 export type ModelType = keyof ModelTypeMap;
+
+// any model
 
 export type AnyModel = ModelTypeMap[ModelType];
 

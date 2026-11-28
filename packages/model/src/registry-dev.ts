@@ -1,4 +1,11 @@
+// REGISTRY DEV ----------------------------------------------------------------
+
 import { normalizeModelId } from "./cache/family.ts";
+import { BYTES_PER_MB } from "./utils/bytes.ts";
+import { positiveNumber } from "./utils/number.ts";
+import { isRecord } from "./utils/record.ts";
+
+// LOOKUP ----------------------------------------------------------------------
 
 export interface ModelsDevModelEntry {
 	id?: string;
@@ -6,9 +13,16 @@ export interface ModelsDevModelEntry {
 	family?: string;
 	reasoning?: boolean;
 	limit?: { context?: number; output?: number };
-	cost?: { input?: number; output?: number; cache_read?: number; cache_write?: number };
+	cost?: {
+		input?: number;
+		output?: number;
+		cache_read?: number;
+		cache_write?: number;
+	};
 	modalities?: { input?: string[] };
 }
+
+// provider entry
 
 export interface ModelsDevProviderEntry {
 	id?: string;
@@ -18,7 +32,11 @@ export interface ModelsDevProviderEntry {
 	models?: Record<string, ModelsDevModelEntry>;
 }
 
+// dev catalog
+
 export type ModelsDevCatalog = Record<string, ModelsDevProviderEntry>;
+
+// model price
 
 interface ModelPrice {
 	input: number;
@@ -27,35 +45,48 @@ interface ModelPrice {
 	cacheWrite: number;
 }
 
+// dev options
+
 export interface FetchModelsDevOptions {
 	fetchImpl?: typeof fetch;
 	signal?: AbortSignal;
 	timeoutMs?: number;
 }
 
-export const MODELS_DEV_API_URL = "https://models.dev/api.json?type=all";
+// CONSTANTS -------------------------------------------------------------------
+
+const DEFAULT_MODELS_DEV_API_URL = "https://models.dev/api.json?type=all";
+
+// FETCH -----------------------------------------------------------------------
+
+export const MODELS_DEV_API_URL =
+	process.env.MODELS_DEV_API_URL?.trim() || DEFAULT_MODELS_DEV_API_URL;
 
 const DEFAULT_TIMEOUT_MS = 8_000;
+
+// GUARDS ----------------------------------------------------------------------
 
 async function cancelBody(response: Response): Promise<void> {
 	try {
 		await response.body?.cancel();
 	} catch {
-		// Ignore cancel
+		// cleanup
 	}
 }
 
-const MAX_CATALOG_BYTES = 25 * 1024 * 1024;
+const MAX_CATALOG_BYTES = 25 * BYTES_PER_MB;
 
 const MAX_CATALOG_PROVIDERS = 10_000;
 
 const UNSAFE_CATALOG_KEYS = new Set(["__proto__", "prototype", "constructor"]);
 
+// as record
+
 function asRecord(value: unknown): Record<string, unknown> | undefined {
-	return typeof value === "object" && value !== null && !Array.isArray(value)
-		? (value as Record<string, unknown>)
-		: undefined;
+	return isRecord(value) ? value : undefined;
 }
+
+// as catalog
 
 function asCatalog(value: unknown): ModelsDevCatalog | undefined {
 	const record = asRecord(value);
@@ -75,6 +106,8 @@ function asCatalog(value: unknown): ModelsDevCatalog | undefined {
 	return count > 0 ? catalog : undefined;
 }
 
+// FETCH CATALOG ---------------------------------------------------------------
+
 export async function fetchModelsDevCatalog(
 	options: FetchModelsDevOptions = {},
 ): Promise<ModelsDevCatalog | undefined> {
@@ -89,8 +122,11 @@ export async function fetchModelsDevCatalog(
 	const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
 	try {
-		const response = await fetchImpl(MODELS_DEV_API_URL, { signal: controller.signal });
+		const response = await fetchImpl(MODELS_DEV_API_URL, {
+			signal: controller.signal,
+		});
 		if (!response.ok) {
+			// best effort
 			await cancelBody(response);
 			return undefined;
 		}
@@ -107,6 +143,8 @@ export async function fetchModelsDevCatalog(
 		return asCatalog(JSON.parse(text));
 	} catch (error) {
 		if (options.signal?.aborted) throw error;
+
+		// best effort
 		return undefined;
 	} finally {
 		clearTimeout(timeout);
@@ -114,9 +152,13 @@ export async function fetchModelsDevCatalog(
 	}
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function normalizeKey(value: string): string {
 	return value.toLowerCase().replace(/[^a-z0-9]+/g, "");
 }
+
+// find provider
 
 function findProvider(
 	catalog: ModelsDevCatalog,
@@ -135,11 +177,14 @@ function findProvider(
 	}
 
 	for (const entry of Object.values(catalog)) {
-		if (typeof entry.id === "string" && normalizeKey(entry.id) === wanted) return entry;
+		if (typeof entry.id === "string" && normalizeKey(entry.id) === wanted)
+			return entry;
 	}
 
 	return undefined;
 }
+
+// in provider
 
 function findModelInProvider(
 	provider: ModelsDevProviderEntry,
@@ -159,6 +204,21 @@ function findModelInProvider(
 	}
 
 	return undefined;
+}
+
+// READER ----------------------------------------------------------------------
+
+export function findModelsDevModelForProvider(
+	catalog: ModelsDevCatalog | undefined,
+	providerId: string,
+	modelId: string,
+): ModelsDevModelEntry | undefined {
+	if (!catalog || !modelId.trim()) return undefined;
+
+	const provider = findProvider(catalog, providerId);
+	if (!provider) return undefined;
+
+	return findModelInProvider(provider, modelId);
 }
 
 export function findModelsDevModel(
@@ -186,15 +246,21 @@ export function findModelsDevModel(
 	return undefined;
 }
 
-function positiveNumber(value: unknown): number | undefined {
-	return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
-}
+// PARSE -----------------------------------------------------------------------
+
+// cost rate
 
 function costRate(value: unknown): number | undefined {
-	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+	return typeof value === "number" && Number.isFinite(value) && value >= 0
+		? value
+		: undefined;
 }
 
-function readPrice(entry: ModelsDevModelEntry | undefined): ModelPrice | undefined {
+// read price
+
+function readPrice(
+	entry: ModelsDevModelEntry | undefined,
+): ModelPrice | undefined {
 	const cost = entry?.cost;
 	if (!cost) return undefined;
 
@@ -210,9 +276,13 @@ function readPrice(entry: ModelsDevModelEntry | undefined): ModelPrice | undefin
 	};
 }
 
+// includes image
+
 function includesImage(input: readonly string[] | undefined): boolean {
 	return Array.isArray(input) && input.includes("image");
 }
+
+// model shape
 
 type MeteredModelShape = {
 	id: string;
@@ -221,8 +291,15 @@ type MeteredModelShape = {
 	maxTokens?: number;
 	reasoning?: boolean;
 	input?: readonly string[];
-	cost?: { input: number; output: number; cacheRead: number; cacheWrite: number };
+	cost?: {
+		input: number;
+		output: number;
+		cacheRead: number;
+		cacheWrite: number;
+	};
 };
+
+// APPLY -----------------------------------------------------------------------
 
 export function applyModelsDevMetadata<T extends MeteredModelShape>(
 	model: T,
@@ -245,7 +322,10 @@ export function applyModelsDevMetadata<T extends MeteredModelShape>(
 		if (output !== undefined) updated.maxTokens = output;
 	}
 
-	if (typeof model.reasoning !== "boolean" && typeof entry.reasoning === "boolean") {
+	if (
+		typeof model.reasoning !== "boolean" &&
+		typeof entry.reasoning === "boolean"
+	) {
 		updated.reasoning = entry.reasoning;
 	}
 
@@ -255,7 +335,9 @@ export function applyModelsDevMetadata<T extends MeteredModelShape>(
 		updated.input = ["text"];
 	}
 
-	const explicitCost = model.cost !== undefined && (model.cost.input > 0 || model.cost.output > 0);
+	const explicitCost =
+		model.cost !== undefined &&
+		(model.cost.input > 0 || model.cost.output > 0);
 	if (!explicitCost) {
 		const price = readPrice(entry);
 		if (price) updated.cost = price;

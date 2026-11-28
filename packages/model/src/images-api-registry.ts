@@ -1,3 +1,5 @@
+// IMAGES API ------------------------------------------------------------------
+
 import type {
 	AssistantImages,
 	ImageApi,
@@ -7,11 +9,15 @@ import type {
 	ImagesOptions,
 } from "./types.ts";
 
+// api function
+
 export type ImagesApiFunction = (
 	model: ImageModel<ImageApi>,
 	context: ImagesContext,
 	options?: ImagesOptions,
 ) => Promise<AssistantImages>;
+
+// api provider
 
 export interface ImagesApiProvider<
 	TApi extends ImageApi = ImageApi,
@@ -21,21 +27,34 @@ export interface ImagesApiProvider<
 	generateImages: ImagesFunction<TOptions>;
 }
 
+// provider internal
+
 interface ImagesApiProviderInternal {
 	api: ImageApi;
 	generateImages: ImagesApiFunction;
 }
+
+// api provider
 
 type RegisteredImagesApiProvider = {
 	provider: ImagesApiProviderInternal;
 	sourceId?: string;
 };
 
-const imagesApiProviderRegistry = new Map<string, RegisteredImagesApiProvider>();
+const imagesApiProviderRegistry = new Map<
+	string,
+	RegisteredImagesApiProvider
+>();
 
-export function getImagesApiProvider(api: ImageApi): ImagesApiProviderInternal | undefined {
+// get provider
+
+export function getImagesApiProvider(
+	api: ImageApi,
+): ImagesApiProviderInternal | undefined {
 	return imagesApiProviderRegistry.get(api)?.provider;
 }
+
+// generate images
 
 function wrapGenerateImages<TOptions extends ImagesOptions>(
 	api: ImageApi,
@@ -49,14 +68,19 @@ function wrapGenerateImages<TOptions extends ImagesOptions>(
 	};
 }
 
-export function registerImagesApiProvider<TApi extends ImageApi, TOptions extends ImagesOptions>(
-	provider: ImagesApiProvider<TApi, TOptions>,
-	sourceId?: string,
-): void {
+// register
+
+export function registerImagesApiProvider<
+	TApi extends ImageApi,
+	TOptions extends ImagesOptions,
+>(provider: ImagesApiProvider<TApi, TOptions>, sourceId?: string): void {
 	imagesApiProviderRegistry.set(provider.api, {
 		provider: {
 			api: provider.api,
-			generateImages: wrapGenerateImages(provider.api, provider.generateImages),
+			generateImages: wrapGenerateImages(
+				provider.api,
+				provider.generateImages,
+			),
 		},
 		sourceId,
 	});

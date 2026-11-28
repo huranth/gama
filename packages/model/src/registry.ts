@@ -1,6 +1,13 @@
+// REGISTRY --------------------------------------------------------------------
+
 import { defaultProviderAuthContext as defaultAuthContext } from "./auth/context.ts";
 import { InMemoryCredentialStore } from "./auth/credential-store.ts";
-import { type AuthResolutionOverrides, ModelsError, resolveProviderAuth } from "./auth/resolve.ts";
+import {
+	type AuthResolutionOverrides,
+	ModelsError,
+	readCredential,
+	resolveProviderAuth,
+} from "./auth/resolve.ts";
 import type {
 	AuthCheck,
 	AuthContext,
@@ -10,7 +17,11 @@ import type {
 	CredentialStore,
 	ProviderAuth,
 } from "./auth/types.ts";
-import { InMemoryModelsStore, type ModelsStore, type ModelsStoreEntry } from "./registry-store.ts";
+import {
+	InMemoryModelsStore,
+	type ModelsStore,
+	type ModelsStoreEntry,
+} from "./registry-store.ts";
 import type {
 	AnyModel,
 	Api,
@@ -61,10 +72,14 @@ export { ModelsError, type ModelsErrorCode } from "./auth/resolve.ts";
 
 export { getModelType, isModelType } from "./utils/model-operations.ts";
 
+// REFRESH ---------------------------------------------------------------------
+
 export interface ModelsPublication {
 	persist?: ModelsStoreEntry | null;
 	update?: () => void;
 }
+
+// models context
 
 export interface RefreshModelsContext {
 	credential?: Credential;
@@ -75,6 +90,8 @@ export interface RefreshModelsContext {
 	signal: AbortSignal;
 }
 
+// refresh options
+
 export interface ModelsRefreshOptions {
 	allowNetwork?: boolean;
 	providers?: readonly string[];
@@ -82,32 +99,58 @@ export interface ModelsRefreshOptions {
 	signal?: AbortSignal;
 }
 
+// refresh result
+
 export interface ModelsRefreshResult {
 	aborted: boolean;
 	errors: ReadonlyMap<string, Error>;
 }
 
+// request transforms
+
 export interface ModelsRequestTransforms {
-	transformHeaders?: (headers: ProviderHeaders) => ProviderHeaders | Promise<ProviderHeaders>;
+	transformHeaders?: (
+		headers: ProviderHeaders,
+	) => ProviderHeaders | Promise<ProviderHeaders>;
 }
+
+// api stream
 
 export type ModelsApiStreamOptions<TApi extends Api> = ApiStreamOptions<TApi> &
 	ModelsRequestTransforms;
 
-export type ModelsSimpleStreamOptions = SimpleStreamOptions & ModelsRequestTransforms;
+// simple stream
 
-export type ModelsDeferredFetchOptions = DeferredFetchOptions & ModelsRequestTransforms;
+export type ModelsSimpleStreamOptions = SimpleStreamOptions &
+	ModelsRequestTransforms;
 
-export type ModelsDeferredCancelOptions = DeferredCancelOptions & ModelsRequestTransforms;
+// fetch options
+
+export type ModelsDeferredFetchOptions = DeferredFetchOptions &
+	ModelsRequestTransforms;
+
+// cancel options
+
+export type ModelsDeferredCancelOptions = DeferredCancelOptions &
+	ModelsRequestTransforms;
+
+// images options
 
 export type ModelsImagesOptions = ImagesOptions & ModelsRequestTransforms;
 
-export type ModelsClassifierOptions = ClassifierOptions & ModelsRequestTransforms;
+// classifier options
+
+export type ModelsClassifierOptions = ClassifierOptions &
+	ModelsRequestTransforms;
+
+// provider model
 
 type ProviderModel<TApi extends Api> =
 	| Model<TApi>
 	| ImageModel<ImageApi>
 	| ClassifierModel<ClassifierApi>;
+
+// CONTRACTS -------------------------------------------------------------------
 
 export interface Provider<TApi extends Api = Api> {
 	readonly id: string;
@@ -169,6 +212,8 @@ export interface Provider<TApi extends Api = Api> {
 	): Promise<ClassifierResult>;
 }
 
+// models
+
 export interface Models {
 	getProviders(): readonly Provider[];
 	getProvider(id: string): Provider | undefined;
@@ -192,7 +237,10 @@ export interface Models {
 
 	refresh(options?: ModelsRefreshOptions): Promise<ModelsRefreshResult>;
 
-	checkAuth(providerId: string, options?: AuthOperationOptions): Promise<AuthCheck | undefined>;
+	checkAuth(
+		providerId: string,
+		options?: AuthOperationOptions,
+	): Promise<AuthCheck | undefined>;
 
 	getAvailable(
 		providerId?: string,
@@ -214,7 +262,10 @@ export interface Models {
 		providerId: string,
 		overrides?: AuthResolutionOverrides,
 	): Promise<AuthResult | undefined>;
-	getAuth(model: AnyModel, overrides?: AuthResolutionOverrides): Promise<AuthResult | undefined>;
+	getAuth(
+		model: AnyModel,
+		overrides?: AuthResolutionOverrides,
+	): Promise<AuthResult | undefined>;
 
 	stream<TApi extends Api>(
 		model: Model<TApi>,
@@ -267,11 +318,15 @@ export interface Models {
 	): Promise<ClassifierResult>;
 }
 
+// mutable models
+
 export interface MutableModels extends Models {
 	setProvider(provider: Provider): void;
 	deleteProvider(id: string): void;
 	clearProviders(): void;
 }
+
+// models options
 
 export interface CreateModelsOptions {
 	credentials?: CredentialStore;
@@ -280,6 +335,8 @@ export interface CreateModelsOptions {
 	onModelError?: (providerId: string, error: Error) => void;
 }
 
+// provider options
+
 export interface CreateProviderOptions<TApi extends Api = Api> {
 	id: string;
 	name?: string;
@@ -287,7 +344,9 @@ export interface CreateProviderOptions<TApi extends Api = Api> {
 	headers?: ProviderHeaders;
 	auth: ProviderAuth;
 	models: readonly ProviderModel<TApi>[];
-	fetchModels?: (context: RefreshModelsContext) => Promise<readonly ProviderModel<TApi>[]>;
+	fetchModels?: (
+		context: RefreshModelsContext,
+	) => Promise<readonly ProviderModel<TApi>[]>;
 	filterModels?: (
 		models: readonly Model<TApi>[],
 		credential: Credential | undefined,
@@ -301,9 +360,17 @@ export interface CreateProviderOptions<TApi extends Api = Api> {
 	classifiers?: Partial<Record<ClassifierApi, ProviderClassifier>>;
 }
 
-const KNOWN_MODEL_TYPES: Record<ModelType, true> = { chat: true, image: true, classifier: true };
+// CONSTANTS -------------------------------------------------------------------
+
+const KNOWN_MODEL_TYPES: Record<ModelType, true> = {
+	chat: true,
+	image: true,
+	classifier: true,
+};
 
 const PER_MILLION = 1_000_000;
+
+const MODELS_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 const EXTENDED_THINKING_LEVELS: ModelThinkingLevel[] = [
 	"off",
@@ -315,25 +382,86 @@ const EXTENDED_THINKING_LEVELS: ModelThinkingLevel[] = [
 	"max",
 ];
 
+// HELPERS ---------------------------------------------------------------------
+
+function unsupportedFeature(provider: string, feature: string): ModelsError {
+	return new ModelsError(
+		"provider",
+		`Provider ${provider} does not support ${feature}`,
+	);
+}
+
+// known type
+
 function hasKnownModelType(model: AnyModel): boolean {
 	return Object.hasOwn(KNOWN_MODEL_TYPES, getModelType(model));
 }
+
+// model types
 
 function withKnownModelTypes(entry: ModelsStoreEntry): ModelsStoreEntry {
 	return { ...entry, models: entry.models.filter(hasKnownModelType) };
 }
 
-export function hasApi<TApi extends Api>(model: AnyModel, api: TApi): model is Model<TApi> {
+// credential fingerprint
+
+async function credentialFingerprint(
+	providerId: string,
+	credential: Credential | undefined,
+): Promise<string> {
+	const identity = credential?.key ?? "";
+	const prefix = `${providerId.length}:${providerId}`;
+	const input = `${prefix}:${identity.length}:${identity}`;
+	const digest = await crypto.subtle.digest(
+		"SHA-256",
+		new TextEncoder().encode(input),
+	);
+
+	return [...new Uint8Array(digest)]
+		.map((byte) => byte.toString(16).padStart(2, "0"))
+		.join("");
+}
+
+// stored models
+
+function usableStoredModels(
+	entry: ModelsStoreEntry | undefined,
+	credentialId: string,
+	hasCredential: boolean,
+	now: number,
+): ModelsStoreEntry | undefined {
+	if (!entry || entry.checkedAt === undefined) return undefined;
+	if (now - entry.checkedAt > MODELS_MAX_AGE_MS) return undefined;
+	if (entry.credentialId === undefined)
+		return hasCredential ? undefined : entry;
+
+	return entry.credentialId === credentialId ? entry : undefined;
+}
+
+// has api
+
+export function hasApi<TApi extends Api>(
+	model: AnyModel,
+	api: TApi,
+): model is Model<TApi> {
 	return isModelType(model, "chat") && model.api === api;
 }
+
+// are equal
 
 export function modelsAreEqual(
 	a: AnyModel | null | undefined,
 	b: AnyModel | null | undefined,
 ): boolean {
 	if (!a || !b) return false;
-	return getModelType(a) === getModelType(b) && a.id === b.id && a.provider === b.provider;
+	return (
+		getModelType(a) === getModelType(b) &&
+		a.id === b.id &&
+		a.provider === b.provider
+	);
 }
+
+// calculate cost
 
 export function calculateCost(model: AnyModel, usage: Usage): Usage["cost"] {
 	const inputTokens = usage.input + usage.cacheRead + usage.cacheWrite;
@@ -350,7 +478,6 @@ export function calculateCost(model: AnyModel, usage: Usage): Usage["cost"] {
 		}
 	}
 
-	// Clamp writes
 	const longWrite = Math.min(usage.cacheWrite, usage.cacheWrite1h ?? 0);
 	const shortWrite = usage.cacheWrite - longWrite;
 
@@ -359,13 +486,19 @@ export function calculateCost(model: AnyModel, usage: Usage): Usage["cost"] {
 	usage.cost.cacheRead = (rates.cacheRead / PER_MILLION) * usage.cacheRead;
 
 	usage.cost.cacheWrite =
-		(rates.cacheWrite * shortWrite + rates.input * 2 * longWrite) / PER_MILLION;
+		(rates.cacheWrite * shortWrite + rates.input * 2 * longWrite) /
+		PER_MILLION;
 
 	usage.cost.total =
-		usage.cost.input + usage.cost.output + usage.cost.cacheRead + usage.cost.cacheWrite;
+		usage.cost.input +
+		usage.cost.output +
+		usage.cost.cacheRead +
+		usage.cost.cacheWrite;
 
 	return usage.cost;
 }
+
+// thinking levels
 
 export function getSupportedThinkingLevels<TApi extends Api>(
 	model: Model<TApi>,
@@ -380,7 +513,9 @@ export function getSupportedThinkingLevels<TApi extends Api>(
 	});
 }
 
-function mergeHeaders(
+// merge headers
+
+export function mergeHeaders(
 	base: ProviderHeaders | undefined,
 	override: ProviderHeaders | undefined,
 ): ProviderHeaders | undefined {
@@ -389,12 +524,15 @@ function mergeHeaders(
 	for (const [name, value] of Object.entries(override ?? {})) {
 		const lowerName = name.toLowerCase();
 		for (const existingName of Object.keys(merged)) {
-			if (existingName.toLowerCase() === lowerName) delete merged[existingName];
+			if (existingName.toLowerCase() === lowerName)
+				delete merged[existingName];
 		}
 		merged[name] = value;
 	}
 	return merged;
 }
+
+// thinking level
 
 export function clampThinkingLevel<TApi extends Api>(
 	model: Model<TApi>,
@@ -421,6 +559,57 @@ export function clampThinkingLevel<TApi extends Api>(
 	return availableLevels[0] ?? "off";
 }
 
+// reasoning effort
+
+export function resolveReasoningEffort<TApi extends Api>(
+	model: Model<TApi>,
+	level: ModelThinkingLevel | undefined,
+): Exclude<ModelThinkingLevel, "off"> | undefined {
+	const clamped = level ? clampThinkingLevel(model, level) : undefined;
+
+	return clamped === "off" ? undefined : clamped;
+}
+
+// FACADES ---------------------------------------------------------------------
+
+// bind operation
+
+function bindOperation<
+	TModel extends { api: string },
+	TImplementation,
+	TContext,
+	TOptions,
+	TResult,
+>(
+	implementations: Partial<Record<string, TImplementation>>,
+	providerId: string,
+	label: string,
+	run: (
+		implementation: TImplementation,
+		model: TModel,
+		context: TContext,
+		options: TOptions | undefined,
+	) => Promise<TResult>,
+	fail: (model: TModel, error: ModelsError) => TResult,
+): (model: TModel, context: TContext, options?: TOptions) => Promise<TResult> {
+	return async (model, context, options) => {
+		const implementation = implementations[model.api];
+
+		if (!implementation) {
+			return fail(
+				model,
+				new ModelsError(
+					"provider",
+					`Provider ${providerId} has no ${label} implementation for ` +
+						`"${model.api}"`,
+				),
+			);
+		}
+
+		return run(implementation, model, context, options);
+	};
+}
+
 export function createProvider<TApi extends Api = Api>(
 	input: CreateProviderOptions<TApi>,
 ): Provider<TApi> {
@@ -429,13 +618,21 @@ export function createProvider<TApi extends Api = Api>(
 			? (input.api as ProviderStreams)
 			: undefined;
 	const byApi =
-		single || !input.api ? undefined : (input.api as Partial<Record<string, ProviderStreams>>);
-	const images = input.images as Partial<Record<string, ProviderImages>> | undefined;
-	const classifiers = input.classifiers as Partial<Record<string, ProviderClassifier>> | undefined;
+		single || !input.api
+			? undefined
+			: (input.api as Partial<Record<string, ProviderStreams>>);
+	const images = input.images as
+		| Partial<Record<string, ProviderImages>>
+		| undefined;
+	const classifiers = input.classifiers as
+		| Partial<Record<string, ProviderClassifier>>
+		| undefined;
 	const streams = single
 		? [single]
 		: Object.values(byApi ?? {}).filter((entry) => entry !== undefined);
-	const imageImplementations = Object.values(images ?? {}).filter((entry) => entry !== undefined);
+	const imageImplementations = Object.values(images ?? {}).filter(
+		(entry) => entry !== undefined,
+	);
 	const classifierImplementations = Object.values(classifiers ?? {}).filter(
 		(entry) => entry !== undefined,
 	);
@@ -455,7 +652,8 @@ export function createProvider<TApi extends Api = Api>(
 
 		for (const model of dynamicModels) {
 			const sameModel = (entry: ProviderModel<TApi>) =>
-				getModelType(entry) === getModelType(model) && entry.id === model.id;
+				getModelType(entry) === getModelType(model) &&
+				entry.id === model.id;
 			const index = merged.findIndex(sameModel);
 
 			if (index >= 0) merged[index] = model;
@@ -464,7 +662,8 @@ export function createProvider<TApi extends Api = Api>(
 
 		return merged;
 	};
-	const apiFor = (model: Model<Api>): ProviderStreams | undefined => single ?? byApi?.[model.api];
+	const apiFor = (model: Model<Api>): ProviderStreams | undefined =>
+		single ?? byApi?.[model.api];
 
 	const dispatch = (
 		model: Model<Api>,
@@ -475,7 +674,8 @@ export function createProvider<TApi extends Api = Api>(
 			return lazyStream(model, async () => {
 				throw new ModelsError(
 					"stream",
-					`Provider ${input.id} has no API implementation for "${model.api}"`,
+					`Provider ${input.id} has no API implementation for ` +
+						`"${model.api}"`,
 				);
 			});
 		}
@@ -489,7 +689,9 @@ export function createProvider<TApi extends Api = Api>(
 		headers: input.headers,
 		auth: input.auth,
 		getModels: () =>
-			currentModels().filter((model): model is Model<TApi> => isModelType(model, "chat")),
+			currentModels().filter((model): model is Model<TApi> =>
+				isModelType(model, "chat"),
+			),
 		getAllModels: currentModels,
 		refreshModels: fetchModels
 			? async (context) => {
@@ -524,7 +726,9 @@ export function createProvider<TApi extends Api = Api>(
 		stream: (model, context, options) =>
 			dispatch(model, (streams) => streams.stream(model, context, options)),
 		streamSimple: (model, context, options) =>
-			dispatch(model, (streams) => streams.streamSimple(model, context, options)),
+			dispatch(model, (streams) =>
+				streams.streamSimple(model, context, options),
+			),
 	};
 
 	if (streams.some((entry) => entry.fetchDeferred !== undefined)) {
@@ -535,7 +739,8 @@ export function createProvider<TApi extends Api = Api>(
 				if (!implementation?.fetchDeferred) {
 					throw new ModelsError(
 						"provider",
-						`Provider ${input.id} does not support deferred responses for "${model.api}"`,
+						`Provider ${input.id} does not support deferred responses ` +
+							`for "${model.api}"`,
 					);
 				}
 				return implementation.fetchDeferred(model, handle, options);
@@ -549,7 +754,8 @@ export function createProvider<TApi extends Api = Api>(
 			if (!implementation?.cancelDeferred) {
 				throw new ModelsError(
 					"provider",
-					`Provider ${input.id} cannot cancel deferred responses for "${model.api}"`,
+					`Provider ${input.id} cannot cancel deferred responses for ` +
+						`"${model.api}"`,
 				);
 			}
 			await implementation.cancelDeferred(model, handle, options);
@@ -557,45 +763,37 @@ export function createProvider<TApi extends Api = Api>(
 	}
 
 	if (images && imageImplementations.length > 0) {
-		provider.generateImages = async (model, context, options) => {
-			const implementation = images[model.api];
-
-			if (!implementation) {
-				return imageErrorResult(
-					model,
-					new ModelsError(
-						"provider",
-						`Provider ${input.id} has no image generation implementation for "${model.api}"`,
-					),
-				);
-			}
-			return implementation.generateImages(model, context, options);
-		};
+		provider.generateImages = bindOperation(
+			images,
+			input.id,
+			"image generation",
+			(implementation, model, context, options) =>
+				implementation.generateImages(model, context, options),
+			(model, error) => imageErrorResult(model, error),
+		);
 	}
 
 	if (classifiers && classifierImplementations.length > 0) {
-		provider.classify = async (model, context, options) => {
-			const implementation = classifiers[model.api];
-
-			if (!implementation) {
-				return classifierErrorResult(
-					model,
-					new ModelsError(
-						"provider",
-						`Provider ${input.id} has no classifier implementation for "${model.api}"`,
-					),
-				);
-			}
-			return implementation.classify(model, context, options);
-		};
+		provider.classify = bindOperation(
+			classifiers,
+			input.id,
+			"classifier",
+			(implementation, model, context, options) =>
+				implementation.classify(model, context, options),
+			(model, error) => classifierErrorResult(model, error),
+		);
 	}
 
 	return provider;
 }
 
+// IMPLEMENTATION --------------------------------------------------------------
+
 export function createModels(options?: CreateModelsOptions): MutableModels {
 	return new ModelsImpl(options);
 }
+
+// models impl
 
 class ModelsImpl implements MutableModels {
 	private providers = new Map<string, Provider>();
@@ -625,7 +823,10 @@ class ModelsImpl implements MutableModels {
 	}
 
 	clearProviders(): void {
-		for (const id of new Set([...this.providers.keys(), ...this.refreshControllers.keys()])) {
+		for (const id of new Set([
+			...this.providers.keys(),
+			...this.refreshControllers.keys(),
+		])) {
 			this.supersedeProviderRefresh(id);
 		}
 		this.providers.clear();
@@ -644,8 +845,13 @@ class ModelsImpl implements MutableModels {
 	}
 
 	getAllModels(provider?: string): readonly AnyModel[] {
-		return this.listModels(provider, (entry) => entry.getAllModels?.() ?? entry.getModels());
+		return this.listModels(
+			provider,
+			(entry) => entry.getAllModels?.() ?? entry.getModels(),
+		);
 	}
+
+	// state ----------------------------------------------------------------------
 
 	private listModels<TModel>(
 		provider: string | undefined,
@@ -677,7 +883,8 @@ class ModelsImpl implements MutableModels {
 	}
 
 	private reportModelError(providerId: string, error: unknown): void {
-		const normalized = error instanceof Error ? error : new Error(String(error));
+		const normalized =
+			error instanceof Error ? error : new Error(String(error));
 		this.onModelError?.(providerId, normalized);
 	}
 
@@ -685,8 +892,8 @@ class ModelsImpl implements MutableModels {
 		type: TType,
 		provider?: string,
 	): readonly ModelTypeMap[TType][] {
-		return this.getAllModels(provider).filter((model): model is ModelTypeMap[TType] =>
-			isModelType(model, type),
+		return this.getAllModels(provider).filter(
+			(model): model is ModelTypeMap[TType] => isModelType(model, type),
 		);
 	}
 
@@ -699,8 +906,12 @@ class ModelsImpl implements MutableModels {
 		provider: string,
 		id: string,
 	): ModelTypeMap[TType] | undefined {
-		return this.getModelsOfType(type, provider).find((model) => model.id === id);
+		return this.getModelsOfType(type, provider).find(
+			(model) => model.id === id,
+		);
 	}
+
+	// refresh --------------------------------------------------------------------
 
 	private supersedeProviderRefresh(providerId: string): number {
 		const generation = (this.refreshGenerations.get(providerId) ?? 0) + 1;
@@ -728,22 +939,27 @@ class ModelsImpl implements MutableModels {
 		generation: number,
 		signal: AbortSignal,
 		publication: ModelsPublication,
+		credentialId: string,
 	): Promise<boolean> {
-		const previous = this.publicationChains.get(providerId) ?? Promise.resolve();
+		const previous =
+			this.publicationChains.get(providerId) ?? Promise.resolve();
 		const isStale = () =>
-			signal.aborted || this.refreshGenerations.get(providerId) !== generation;
+			signal.aborted ||
+			this.refreshGenerations.get(providerId) !== generation;
 
 		const queued = (async () => {
-			await previous.catch(() => {});
+			// previous failure
+			await previous.catch(() => undefined);
 
 			if (isStale()) return false;
 
 			if (publication.persist === null) {
 				await this.modelsStore.delete(providerId, { signal });
 			} else if (publication.persist !== undefined) {
-				await this.modelsStore.write(providerId, structuredClone(publication.persist), {
-					signal,
-				});
+				const entry = structuredClone(publication.persist);
+				entry.checkedAt ??= Date.now();
+				entry.credentialId = credentialId;
+				await this.modelsStore.write(providerId, entry, { signal });
 			}
 
 			if (isStale()) return false;
@@ -752,7 +968,8 @@ class ModelsImpl implements MutableModels {
 
 			return true;
 		})();
-		const tail = queued.catch(() => {});
+		// tail order
+		const tail = queued.catch(() => undefined);
 		this.publicationChains.set(providerId, tail);
 		void tail.then(() => {
 			if (this.publicationChains.get(providerId) === tail)
@@ -764,37 +981,64 @@ class ModelsImpl implements MutableModels {
 	private async runProviderRefreshPhase(
 		provider: Provider & Required<Pick<Provider, "refreshModels">>,
 		credential: Credential | undefined,
+		identity: Credential | undefined,
 		allowNetwork: boolean,
 		force: boolean | undefined,
 		generation: number,
 		signal: AbortSignal,
 	): Promise<void> {
 		const stored = await this.modelsStore.read(provider.id, { signal });
+		const credentialId = await credentialFingerprint(provider.id, identity);
+		const entry = stored
+			? withKnownModelTypes(structuredClone(stored))
+			: undefined;
+		const models = usableStoredModels(
+			entry,
+			credentialId,
+			identity !== undefined,
+			Date.now(),
+		);
+
 		await provider.refreshModels({
 			credential,
-			stored: stored ? withKnownModelTypes(structuredClone(stored)) : undefined,
+			stored: models,
 			publish: (publication) =>
-				this.publishProviderModels(provider.id, generation, signal, publication),
+				this.publishProviderModels(
+					provider.id,
+					generation,
+					signal,
+					publication,
+					credentialId,
+				),
 			allowNetwork,
 			force: allowNetwork ? force : undefined,
 			signal,
 		});
 	}
 
-	async refresh(options: ModelsRefreshOptions = {}): Promise<ModelsRefreshResult> {
+	async refresh(
+		options: ModelsRefreshOptions = {},
+	): Promise<ModelsRefreshResult> {
 		const allowNetwork = options.allowNetwork ?? true;
 		const callerSignal = operationSignal(options.signal);
 		const errors = new Map<string, Error>();
 		if (callerSignal.aborted) return { aborted: true, errors };
-		const selected = options.providers ? new Set(options.providers) : undefined;
+		const selected = options.providers
+			? new Set(options.providers)
+			: undefined;
 		const refreshable = Array.from(this.providers.values()).filter(
-			(provider): provider is Provider & Required<Pick<Provider, "refreshModels">> =>
-				provider.refreshModels !== undefined && (!selected || selected.has(provider.id)),
+			(
+				provider,
+			): provider is Provider & Required<Pick<Provider, "refreshModels">> =>
+				provider.refreshModels !== undefined &&
+				(!selected || selected.has(provider.id)),
 		);
 
 		const refresh = Promise.all(
 			refreshable.map(async (provider) => {
-				const { generation, controller } = this.beginProviderRefresh(provider.id);
+				const { generation, controller } = this.beginProviderRefresh(
+					provider.id,
+				);
 				const signal = AbortSignal.any([callerSignal, controller.signal]);
 
 				const operation = (async () => {
@@ -802,13 +1046,18 @@ class ModelsImpl implements MutableModels {
 					let credentialError: unknown;
 
 					try {
-						storedCredential = await this.readCredential(provider.id, signal);
+						storedCredential = await readCredential(
+							this.credentials,
+							provider.id,
+							signal,
+						);
 					} catch (error) {
 						credentialError = error;
 					}
 
 					await this.runProviderRefreshPhase(
 						provider,
+						storedCredential,
 						storedCredential,
 						false,
 						undefined,
@@ -828,6 +1077,7 @@ class ModelsImpl implements MutableModels {
 					await this.runProviderRefreshPhase(
 						provider,
 						credential,
+						storedCredential,
 						true,
 						options.force,
 						generation,
@@ -867,6 +1117,8 @@ class ModelsImpl implements MutableModels {
 		return { aborted: callerSignal.aborted, errors: new Map(errors) };
 	}
 
+	// auth -----------------------------------------------------------------------
+
 	private async resolveRefreshCredential(
 		provider: Provider,
 		stored: Credential | undefined,
@@ -875,22 +1127,13 @@ class ModelsImpl implements MutableModels {
 		const apiKey = provider.auth.apiKey;
 		if (!apiKey) return undefined;
 		const credential = stored?.type === "api_key" ? stored : undefined;
-		const result = await apiKey.resolve({ ctx: this.authContext, credential, signal });
+		const result = await apiKey.resolve({
+			ctx: this.authContext,
+			credential,
+			signal,
+		});
 		if (!result) return undefined;
 		return { type: "api_key", key: result.auth.apiKey, env: result.env };
-	}
-
-	private async readCredential(
-		providerId: string,
-		signal: AbortSignal,
-	): Promise<Credential | undefined> {
-		try {
-			return await this.credentials.read(providerId, { signal });
-		} catch (error) {
-			throw new ModelsError("auth", `Credential store read failed for ${providerId}`, {
-				cause: error,
-			});
-		}
 	}
 
 	private async checkProviderAuth(
@@ -908,19 +1151,33 @@ class ModelsImpl implements MutableModels {
 					signal,
 				});
 			} catch (error) {
-				throw new ModelsError("auth", `API key auth check failed for provider ${provider.id}`, {
-					cause: error,
-				});
+				throw new ModelsError(
+					"auth",
+					`API key auth check failed for provider ${provider.id}`,
+					{
+						cause: error,
+					},
+				);
 			}
 		}
 
-		const resolution = await resolveProviderAuth(provider, this.credentials, this.authContext, {
-			signal,
-		});
-		return resolution ? { source: resolution.source, type: "api_key" } : undefined;
+		const resolution = await resolveProviderAuth(
+			provider,
+			this.credentials,
+			this.authContext,
+			{
+				signal,
+			},
+		);
+		return resolution
+			? { source: resolution.source, type: "api_key" }
+			: undefined;
 	}
 
-	checkAuth(providerId: string, options?: AuthOperationOptions): Promise<AuthCheck | undefined> {
+	checkAuth(
+		providerId: string,
+		options?: AuthOperationOptions,
+	): Promise<AuthCheck | undefined> {
 		const signal = operationSignal(options?.signal);
 		const check = (async () => {
 			signal.throwIfAborted();
@@ -928,29 +1185,51 @@ class ModelsImpl implements MutableModels {
 			if (!provider) return undefined;
 			return this.checkProviderAuth(
 				provider,
-				await this.readCredential(providerId, signal),
+				await readCredential(this.credentials, providerId, signal),
 				signal,
 			);
 		})();
 		return raceWithAbortSignal(check, signal);
 	}
 
-	private async getAuthenticatedProviders(providerId: string | undefined, signal: AbortSignal) {
+	private async getAuthenticatedProviders(
+		providerId: string | undefined,
+		signal: AbortSignal,
+	) {
 		signal.throwIfAborted();
 		const providers = providerId
-			? [this.providers.get(providerId)].filter((entry) => entry !== undefined)
+			? [this.providers.get(providerId)].filter(
+					(entry) => entry !== undefined,
+				)
 			: this.getProviders();
 		const checks = await Promise.all(
 			providers.map(async (provider) => {
-				const credential = await this.readCredential(provider.id, signal);
-				const auth = await this.checkProviderAuth(provider, credential, signal);
+				try {
+					const credential = await readCredential(
+						this.credentials,
+						provider.id,
+						signal,
+					);
+					const auth = await this.checkProviderAuth(
+						provider,
+						credential,
+						signal,
+					);
 
-				return { provider, credential, auth };
+					return { provider, credential, auth };
+				} catch (error) {
+					if (providerId) throw error;
+
+					// skip provider
+					return { provider, credential: undefined, auth: undefined };
+				}
 			}),
 		);
 
 		return checks.filter((entry) => entry.auth !== undefined);
 	}
+
+	// available ------------------------------------------------------------------
 
 	getAvailable(
 		providerId?: string,
@@ -958,7 +1237,10 @@ class ModelsImpl implements MutableModels {
 	): Promise<readonly Model<Api>[]> {
 		const signal = operationSignal(options?.signal);
 		const available = (async () => {
-			const providers = await this.getAuthenticatedProviders(providerId, signal);
+			const providers = await this.getAuthenticatedProviders(
+				providerId,
+				signal,
+			);
 			return providers.flatMap(({ provider, credential }) => {
 				const models = provider.getModels();
 				return provider.filterModels?.(models, credential) ?? models;
@@ -983,18 +1265,25 @@ class ModelsImpl implements MutableModels {
 	): Promise<readonly AnyModel[]> {
 		const signal = operationSignal(options?.signal);
 		const available = (async () => {
-			const providers = await this.getAuthenticatedProviders(providerId, signal);
+			const providers = await this.getAuthenticatedProviders(
+				providerId,
+				signal,
+			);
 			return providers.flatMap(({ provider, credential }) => {
 				const models = provider.getAllModels?.() ?? provider.getModels();
-				if (provider.filterAllModels) return provider.filterAllModels(models, credential);
+				if (provider.filterAllModels)
+					return provider.filterAllModels(models, credential);
 				if (!provider.filterModels) return models;
 
 				const availableChatIds = new Set(
-					provider.filterModels(provider.getModels(), credential).map((model) => model.id),
+					provider
+						.filterModels(provider.getModels(), credential)
+						.map((model) => model.id),
 				);
 
 				return models.filter(
-					(model) => !isModelType(model, "chat") || availableChatIds.has(model.id),
+					(model) =>
+						!isModelType(model, "chat") || availableChatIds.has(model.id),
 				);
 			});
 		})();
@@ -1005,21 +1294,36 @@ class ModelsImpl implements MutableModels {
 		providerId: string,
 		overrides?: AuthResolutionOverrides,
 	): Promise<AuthResult | undefined>;
-	getAuth(model: AnyModel, overrides?: AuthResolutionOverrides): Promise<AuthResult | undefined>;
+	getAuth(
+		model: AnyModel,
+		overrides?: AuthResolutionOverrides,
+	): Promise<AuthResult | undefined>;
 	async getAuth(
 		providerOrModel: string | AnyModel,
 		overrides?: AuthResolutionOverrides,
 	): Promise<AuthResult | undefined> {
 		const signal = operationSignal(overrides?.signal);
 		const providerId =
-			typeof providerOrModel === "string" ? providerOrModel : providerOrModel.provider;
+			typeof providerOrModel === "string"
+				? providerOrModel
+				: providerOrModel.provider;
 		const provider = this.providers.get(providerId);
 		if (!provider) return undefined;
-		const result = await resolveProviderAuth(provider, this.credentials, this.authContext, {
-			...overrides,
-			signal,
-		});
-		if (!result || typeof providerOrModel === "string" || !providerOrModel.headers) return result;
+		const result = await resolveProviderAuth(
+			provider,
+			this.credentials,
+			this.authContext,
+			{
+				...overrides,
+				signal,
+			},
+		);
+		if (
+			!result ||
+			typeof providerOrModel === "string" ||
+			!providerOrModel.headers
+		)
+			return result;
 		return {
 			...result,
 			auth: {
@@ -1029,10 +1333,15 @@ class ModelsImpl implements MutableModels {
 		};
 	}
 
+	// guards ---------------------------------------------------------------------
+
 	private requireProvider(model: AnyModel): Provider {
 		const provider = this.providers.get(model.provider);
 		if (!provider) {
-			throw new ModelsError("provider", `Unknown provider: ${model.provider}`);
+			throw new ModelsError(
+				"provider",
+				`Unknown provider: ${model.provider}`,
+			);
 		}
 		return provider;
 	}
@@ -1050,7 +1359,8 @@ class ModelsImpl implements MutableModels {
 		options: TOptions | undefined,
 	): Promise<{
 		requestModel: TModel;
-		requestOptions: Omit<TOptions, "transformHeaders"> & ProviderRequestOptions<TModel>;
+		requestOptions: Omit<TOptions, "transformHeaders"> &
+			ProviderRequestOptions<TModel>;
 	}> {
 		this.requireProvider(model);
 		const resolution = await this.getAuth(model, {
@@ -1059,7 +1369,10 @@ class ModelsImpl implements MutableModels {
 			signal: options?.signal,
 		});
 		if (!resolution) {
-			throw new ModelsError("auth", `Provider is not configured: ${model.provider}`);
+			throw new ModelsError(
+				"auth",
+				`Provider is not configured: ${model.provider}`,
+			);
 		}
 		const auth = resolution.auth;
 
@@ -1071,17 +1384,25 @@ class ModelsImpl implements MutableModels {
 		}
 
 		const hasEnv = resolution.env !== undefined || options?.env !== undefined;
-		const env = hasEnv ? { ...(resolution.env ?? {}), ...(options?.env ?? {}) } : undefined;
-		const requestModel: TModel = auth.baseUrl ? { ...model, baseUrl: auth.baseUrl } : model;
-		const { transformHeaders: _transformHeaders, ...providerOptions } = options ?? {};
-		const requestOptions = { ...providerOptions, apiKey, headers, env } as Omit<
-			TOptions,
-			"transformHeaders"
-		> &
-			ProviderRequestOptions<TModel>;
+		const env = hasEnv
+			? { ...(resolution.env ?? {}), ...(options?.env ?? {}) }
+			: undefined;
+		const requestModel: TModel = auth.baseUrl
+			? { ...model, baseUrl: auth.baseUrl }
+			: model;
+		const { transformHeaders: _transformHeaders, ...providerOptions } =
+			options ?? {};
+		const requestOptions = {
+			...providerOptions,
+			apiKey,
+			headers,
+			env,
+		} as Omit<TOptions, "transformHeaders"> & ProviderRequestOptions<TModel>;
 
 		return { requestModel, requestOptions };
 	}
+
+	// stream ---------------------------------------------------------------------
 
 	stream<TApi extends Api>(
 		model: Model<TApi>,
@@ -1095,7 +1416,11 @@ class ModelsImpl implements MutableModels {
 				model,
 				options as ModelsApiStreamOptions<Api> | undefined,
 			);
-			return provider.stream(requestModel, transcript, requestOptions as ApiStreamOptions<TApi>);
+			return provider.stream(
+				requestModel,
+				transcript,
+				requestOptions as ApiStreamOptions<TApi>,
+			);
 		});
 	}
 
@@ -1115,7 +1440,10 @@ class ModelsImpl implements MutableModels {
 		const transcript = normalizeContext(context);
 		return lazyStream(model, async () => {
 			const provider = this.requireChatProvider(model);
-			const { requestModel, requestOptions } = await this.applyAuth(model, options);
+			const { requestModel, requestOptions } = await this.applyAuth(
+				model,
+				options,
+			);
 			return provider.streamSimple(
 				requestModel,
 				transcript,
@@ -1140,12 +1468,12 @@ class ModelsImpl implements MutableModels {
 		return lazyStream(model, async () => {
 			const provider = this.requireChatProvider(model);
 			if (!provider.fetchDeferred) {
-				throw new ModelsError(
-					"provider",
-					`Provider ${model.provider} does not support deferred responses`,
-				);
+				throw unsupportedFeature(model.provider, "deferred responses");
 			}
-			const { requestModel, requestOptions } = await this.applyAuth(model, options);
+			const { requestModel, requestOptions } = await this.applyAuth(
+				model,
+				options,
+			);
 			return provider.fetchDeferred(
 				requestModel,
 				handle,
@@ -1169,14 +1497,16 @@ class ModelsImpl implements MutableModels {
 	): Promise<void> {
 		const provider = this.requireChatProvider(model);
 		if (!provider.cancelDeferred) {
-			throw new ModelsError(
-				"provider",
-				`Provider ${model.provider} does not support deferred responses`,
-			);
+			throw unsupportedFeature(model.provider, "deferred responses");
 		}
-		const { requestModel, requestOptions } = await this.applyAuth(model, options);
+		const { requestModel, requestOptions } = await this.applyAuth(
+			model,
+			options,
+		);
 		await provider.cancelDeferred(requestModel, handle, requestOptions);
 	}
+
+	// media ----------------------------------------------------------------------
 
 	async generateImages(
 		model: ImageModel<ImageApi>,
@@ -1187,13 +1517,17 @@ class ModelsImpl implements MutableModels {
 			assertImageModel(model);
 			const provider = this.requireProvider(model);
 			if (!provider.generateImages) {
-				throw new ModelsError(
-					"provider",
-					`Provider ${model.provider} does not support image generation`,
-				);
+				throw unsupportedFeature(model.provider, "image generation");
 			}
-			const { requestModel, requestOptions } = await this.applyAuth(model, options);
-			return await provider.generateImages(requestModel, context, requestOptions);
+			const { requestModel, requestOptions } = await this.applyAuth(
+				model,
+				options,
+			);
+			return await provider.generateImages(
+				requestModel,
+				context,
+				requestOptions,
+			);
 		} catch (error) {
 			return imageErrorResult(model, error, options?.signal?.aborted);
 		}
@@ -1208,12 +1542,12 @@ class ModelsImpl implements MutableModels {
 			assertClassifierModel(model);
 			const provider = this.requireProvider(model);
 			if (!provider.classify) {
-				throw new ModelsError(
-					"provider",
-					`Provider ${model.provider} does not support classification`,
-				);
+				throw unsupportedFeature(model.provider, "classification");
 			}
-			const { requestModel, requestOptions } = await this.applyAuth(model, options);
+			const { requestModel, requestOptions } = await this.applyAuth(
+				model,
+				options,
+			);
 			return await provider.classify(requestModel, context, requestOptions);
 		} catch (error) {
 			return classifierErrorResult(model, error, options?.signal?.aborted);
