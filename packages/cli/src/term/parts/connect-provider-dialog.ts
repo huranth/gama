@@ -1,3 +1,5 @@
+// CONNECT PROVIDER ------------------------------------------------------------
+
 import {
 	Container,
 	type Focusable,
@@ -9,14 +11,23 @@ import {
 	type TuiMouseEvent,
 	type TuiMouseEventResult,
 } from "@huranth/gama-tui";
+import { BASE_URL_REQUIRED_MESSAGE } from "../../core/custom-provider.ts";
 import { theme } from "../theme/theme.ts";
+
+// DIALOG ----------------------------------------------------------------------
 
 export interface ConnectProviderInput {
 	baseUrl: string;
 	apiKey: string;
 }
 
+// field
+
 type Field = "baseUrl" | "apiKey";
+
+const FIELDS: readonly Field[] = ["baseUrl", "apiKey"];
+
+// dialog options
 
 export interface ConnectProviderDialogOptions {
 	onContinue: (input: ConnectProviderInput) => void;
@@ -30,7 +41,12 @@ export interface ConnectProviderDialogOptions {
 	baseUrlOptional?: boolean;
 }
 
-export class ConnectProviderDialogComponent extends Container implements Focusable {
+// CLASSES ---------------------------------------------------------------------
+
+export class ConnectProviderDialogComponent
+	extends Container
+	implements Focusable
+{
 	private readonly baseUrlInput: Input;
 	private readonly apiKeyInput: Input;
 	private readonly continueText: Text;
@@ -44,6 +60,9 @@ export class ConnectProviderDialogComponent extends Container implements Focusab
 	private readonly baseUrlOptional: boolean;
 
 	private _focused = false;
+
+	// helpers --------------------------------------------------------------------
+
 	get focused(): boolean {
 		return this._focused;
 	}
@@ -75,7 +94,10 @@ export class ConnectProviderDialogComponent extends Container implements Focusab
 		this.addChild(this.baseUrlInput);
 		this.addChild(new Spacer(1));
 
-		this.apiKeyInput = new Input({ placeholder: options.apiKeyPlaceholder, mask: true });
+		this.apiKeyInput = new Input({
+			placeholder: options.apiKeyPlaceholder,
+			mask: true,
+		});
 		if (options.initialApiKey) {
 			this.apiKeyInput.setValue(options.initialApiKey);
 		}
@@ -89,7 +111,11 @@ export class ConnectProviderDialogComponent extends Container implements Focusab
 		this.addChild(new Spacer(1));
 
 		this.continueText = new Text(this.renderContinue(), 0, 0);
-		this.addChild(new MouseRegion(this.continueText, (event) => this.handleButtonMouse(event)));
+		this.addChild(
+			new MouseRegion(this.continueText, (event) =>
+				this.handleButtonMouse(event),
+			),
+		);
 
 		this.errorText = new Text("", 0, 0);
 		this.addChild(this.errorText);
@@ -98,25 +124,35 @@ export class ConnectProviderDialogComponent extends Container implements Focusab
 	}
 
 	private activeInput(): Input {
-		return this.activeField === "apiKey" ? this.apiKeyInput : this.baseUrlInput;
+		return this.activeField === "apiKey"
+			? this.apiKeyInput
+			: this.baseUrlInput;
 	}
 
 	private syncFocus(): void {
-		this.baseUrlInput.focused = this._focused && this.activeField === "baseUrl";
+		this.baseUrlInput.focused =
+			this._focused && this.activeField === "baseUrl";
 		this.apiKeyInput.focused = this._focused && this.activeField === "apiKey";
 	}
+
+	// ----------------------------------------------------------------------------
+	// RENDERING
+	// ----------------------------------------------------------------------------
 
 	private renderContinue(): string {
 		const label = this.submitLabel;
 		if (this.errorMessage) return theme.fg("error", label);
 		if (this.continuePressed) return theme.fg("accent", theme.bold(label));
-		const enabled = this.baseUrlOptional || this.baseUrlInput.getValue().trim() !== "";
+		const enabled =
+			this.baseUrlOptional || this.baseUrlInput.getValue().trim() !== "";
 		return enabled ? theme.fg("accent", label) : theme.fg("muted", label);
 	}
 
 	private refresh(): void {
 		this.continueText.setText(this.renderContinue());
-		this.errorText.setText(this.errorMessage ? theme.fg("error", this.errorMessage) : "");
+		this.errorText.setText(
+			this.errorMessage ? theme.fg("error", this.errorMessage) : "",
+		);
 	}
 
 	private setActiveField(field: Field): void {
@@ -128,8 +164,11 @@ export class ConnectProviderDialogComponent extends Container implements Focusab
 	private advanceFrom(field: Field): void {
 		this.errorMessage = undefined;
 		if (field === "baseUrl") {
-			if (!this.baseUrlOptional && this.baseUrlInput.getValue().trim() === "") {
-				this.errorMessage = "Base URL required";
+			if (
+				!this.baseUrlOptional &&
+				this.baseUrlInput.getValue().trim() === ""
+			) {
+				this.errorMessage = BASE_URL_REQUIRED_MESSAGE;
 				this.refresh();
 				return;
 			}
@@ -143,7 +182,7 @@ export class ConnectProviderDialogComponent extends Container implements Focusab
 		const baseUrl = this.baseUrlInput.getValue().trim();
 		const apiKey = this.apiKeyInput.getValue().trim();
 		if (!this.baseUrlOptional && baseUrl === "") {
-			this.errorMessage = "Base URL required";
+			this.errorMessage = BASE_URL_REQUIRED_MESSAGE;
 			this.setActiveField("baseUrl");
 			return;
 		}
@@ -155,28 +194,36 @@ export class ConnectProviderDialogComponent extends Container implements Focusab
 	}
 
 	private moveField(direction: -1 | 1): void {
-		const fields: Field[] = ["baseUrl", "apiKey"];
-		const index = this.activeField ? fields.indexOf(this.activeField) : -1;
-		const next = Math.max(0, Math.min(fields.length - 1, index + direction));
-		this.setActiveField(fields[next]!);
+		const index = this.activeField ? FIELDS.indexOf(this.activeField) : -1;
+		const next = Math.max(0, Math.min(FIELDS.length - 1, index + direction));
+		this.setActiveField(FIELDS[next]!);
 	}
 
-	private fieldRow(field: Field, width: number): { start: number; end: number } | undefined {
+	private fieldRow(
+		field: Field,
+		width: number,
+	): { start: number; end: number } | undefined {
 		const target = field === "baseUrl" ? this.baseUrlInput : this.apiKeyInput;
 		let rowStart = 0;
 
 		for (const child of this.children) {
 			const height = child.render(width).length;
-			if (child === target) return { start: rowStart, end: rowStart + height };
+			if (child === target)
+				return { start: rowStart, end: rowStart + height };
 
 			rowStart += height;
 		}
 		return undefined;
 	}
 
-	override handleMouse(event: TuiMouseEvent): ReturnType<Container["handleMouse"]> {
-		if (event.button === "left" && (event.type === "press" || event.type === "click")) {
-			for (const field of ["baseUrl", "apiKey"] as const) {
+	override handleMouse(
+		event: TuiMouseEvent,
+	): ReturnType<Container["handleMouse"]> {
+		if (
+			event.button === "left" &&
+			(event.type === "press" || event.type === "click")
+		) {
+			for (const field of FIELDS) {
 				const row = this.fieldRow(field, event.width);
 				if (row && event.y >= row.start && event.y < row.end) {
 					this.setActiveField(field);
@@ -186,7 +233,9 @@ export class ConnectProviderDialogComponent extends Container implements Focusab
 		return super.handleMouse(event);
 	}
 
-	private handleButtonMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+	private handleButtonMouse(
+		event: TuiMouseEvent,
+	): TuiMouseEventResult | undefined {
 		if (event.button !== "left") return undefined;
 		if (event.type === "press") {
 			this.continuePressed = true;
@@ -227,7 +276,9 @@ export class ConnectProviderDialogComponent extends Container implements Focusab
 			if (this.activeField === undefined) {
 				this.setActiveField("baseUrl");
 			} else {
-				this.setActiveField(this.activeField === "baseUrl" ? "apiKey" : "baseUrl");
+				this.setActiveField(
+					this.activeField === "baseUrl" ? "apiKey" : "baseUrl",
+				);
 			}
 			return;
 		}

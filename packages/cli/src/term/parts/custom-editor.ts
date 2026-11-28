@@ -1,3 +1,5 @@
+// CUSTOM EDITOR ---------------------------------------------------------------
+
 import {
 	Editor,
 	type EditorOptions,
@@ -8,9 +10,13 @@ import {
 import type { AppKeybinding, Keymap } from "../../core/hotkeys.ts";
 import type { StatusIndicator } from "./status-indicator.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 export type CustomEditorOptions = EditorOptions & {
 	embedWorkingStatus?: boolean;
 };
+
+// EDITOR ----------------------------------------------------------------------
 
 export class CustomEditor extends Editor {
 	private keybindings: Keymap;
@@ -23,27 +29,49 @@ export class CustomEditor extends Editor {
 	public onPasteImage?: () => void;
 	public onExtensionShortcut?: (data: string) => boolean;
 
-	constructor(tui: TUI, theme: EditorTheme, keybindings: Keymap, options?: CustomEditorOptions) {
+	constructor(
+		tui: TUI,
+		theme: EditorTheme,
+		keybindings: Keymap,
+		options?: CustomEditorOptions,
+	) {
 		super(tui, theme, options);
 		this.keybindings = keybindings;
 		this.embedWorkingStatus = options?.embedWorkingStatus ?? false;
 	}
 
+	// writer ---------------------------------------------------------------------
+
 	setWorkingStatusIndicator(indicator: StatusIndicator | undefined): void {
 		this.workingStatusIndicator = indicator;
 	}
 
-	protected override renderTopBorder(width: number, hiddenLineCount: number): string {
-		if (!this.embedWorkingStatus || !this.workingStatusIndicator || width <= 0) {
+	// helpers --------------------------------------------------------------------
+
+	protected override renderTopBorder(
+		width: number,
+		hiddenLineCount: number,
+	): string {
+		if (
+			!this.embedWorkingStatus ||
+			!this.workingStatusIndicator ||
+			width <= 0
+		) {
 			return super.renderTopBorder(width, hiddenLineCount);
 		}
 
-		let status = this.workingStatusIndicator.renderInBorder(Math.max(1, width - 5));
+		let status = this.workingStatusIndicator.renderInBorder(
+			Math.max(1, width - 5),
+		);
 		let statusWidth = visibleWidth(status);
-		if (statusWidth === 0) return super.renderTopBorder(width, hiddenLineCount);
+		if (statusWidth === 0)
+			return super.renderTopBorder(width, hiddenLineCount);
 
-		const overflowLabel = hiddenLineCount > 0 ? ` ${hiddenLineCount} more ` : undefined;
-		const overflowLabelWidth = overflowLabel ? visibleWidth(overflowLabel) : 0;
+		const overflowLabel =
+			hiddenLineCount > 0 ? ` ${hiddenLineCount} more ` : undefined;
+		const overflowLabelWidth = overflowLabel
+			? visibleWidth(overflowLabel)
+			: 0;
 		const overflowStart = Math.floor((width - overflowLabelWidth) / 2);
 		const canFitOverflow = () =>
 			overflowLabel !== undefined &&
@@ -61,7 +89,8 @@ export class CustomEditor extends Editor {
 				this.borderColor("── ") +
 				status +
 				this.borderColor(
-					` ${"─".repeat(overflowStart - leftBlockWidth)}${overflowLabel}` +
+					` ` +
+						`${"─".repeat(overflowStart - leftBlockWidth)}${overflowLabel}` +
 						`${"─".repeat(width - overflowStart - overflowLabelWidth)}`,
 				)
 			);
@@ -81,7 +110,9 @@ export class CustomEditor extends Editor {
 		return (
 			this.borderColor("─".repeat(prefixWidth)) +
 			status +
-			this.borderColor("─".repeat(Math.max(0, width - prefixWidth - statusWidth)))
+			this.borderColor(
+				"─".repeat(Math.max(0, width - prefixWidth - statusWidth)),
+			)
 		);
 	}
 
@@ -101,7 +132,8 @@ export class CustomEditor extends Editor {
 
 		if (this.keybindings.matches(data, "app.interrupt")) {
 			if (!this.isShowingAutocomplete()) {
-				const handler = this.onEscape ?? this.actionHandlers.get("app.interrupt");
+				const handler =
+					this.onEscape ?? this.actionHandlers.get("app.interrupt");
 				if (handler) {
 					handler();
 					return;

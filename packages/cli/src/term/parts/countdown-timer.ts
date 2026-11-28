@@ -1,6 +1,9 @@
-import type { TUI } from "@huranth/gama-tui";
+// COUNTDOWN TIMER -------------------------------------------------------------
 
-const MS_PER_SECOND = 1000;
+import type { TUI } from "@huranth/gama-tui";
+import { MS_PER_SECOND } from "../../utils/time.ts";
+
+// countdown timer
 
 export class CountdownTimer {
 	private intervalId: ReturnType<typeof setInterval> | undefined;

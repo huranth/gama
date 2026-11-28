@@ -1,7 +1,18 @@
-import { CancellableLoader, Container, Loader, Spacer, Text, type TUI } from "@huranth/gama-tui";
+// BORDERED LOADER -------------------------------------------------------------
+
+import {
+	CancellableLoader,
+	Container,
+	Loader,
+	Spacer,
+	Text,
+	type TUI,
+} from "@huranth/gama-tui";
 import type { Theme } from "../theme/theme.ts";
 import { DynamicBorder } from "./dynamic-border.ts";
 import { keyHint } from "./keybinding-hints.ts";
+
+// LOADER ----------------------------------------------------------------------
 
 export class BorderedLoader extends Container {
 	private loader: CancellableLoader | Loader;
@@ -14,7 +25,11 @@ export class BorderedLoader extends Container {
 		tui: TUI,
 		theme: Theme,
 		message: string,
-		options?: { cancellable?: boolean; showCancelHint?: boolean; showBorders?: boolean },
+		options?: {
+			cancellable?: boolean;
+			showCancelHint?: boolean;
+			showBorders?: boolean;
+		},
 	) {
 		super();
 
@@ -29,7 +44,12 @@ export class BorderedLoader extends Container {
 		if (this.showBorders) this.addChild(new DynamicBorder(borderColor));
 
 		if (this.cancellable) {
-			this.loader = new CancellableLoader(tui, spinnerColor, messageColor, message);
+			this.loader = new CancellableLoader(
+				tui,
+				spinnerColor,
+				messageColor,
+				message,
+			);
 		} else {
 			this.signalController = new AbortController();
 			this.loader = new Loader(tui, spinnerColor, messageColor, message);

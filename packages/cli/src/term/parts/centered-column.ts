@@ -1,4 +1,8 @@
+// CENTERED COLUMN -------------------------------------------------------------
+
 import { Container, type TuiMouseEvent, visibleWidth } from "@huranth/gama-tui";
+
+// LAYOUT ----------------------------------------------------------------------
 
 export class CenteredColumn extends Container {
 	private readonly maxWidth: number;
@@ -62,10 +66,16 @@ export class CenteredColumn extends Container {
 		const right = left + this.lastColumnWidth - 1;
 		const clampedX = Math.max(left, Math.min(right, x));
 
-		return super.resolveTextSelectionTarget(clampedX - left, y, this.lastColumnWidth);
+		return super.resolveTextSelectionTarget(
+			clampedX - left,
+			y,
+			this.lastColumnWidth,
+		);
 	}
 
-	override handleMouse(event: TuiMouseEvent): ReturnType<Container["handleMouse"]> {
+	override handleMouse(
+		event: TuiMouseEvent,
+	): ReturnType<Container["handleMouse"]> {
 		const left = this.lastColumnOffset;
 		const right = left + this.lastColumnWidth;
 

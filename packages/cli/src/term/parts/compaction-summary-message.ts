@@ -1,54 +1,21 @@
-import { Box, Container, Markdown, type MarkdownTheme, MouseRegion, Text } from "@huranth/gama-tui";
+// COMPACTION SUMMARY ----------------------------------------------------------
+
+import { Markdown, Text } from "@huranth/gama-tui";
 import type { CompactionSummaryMessage } from "../../core/msg.ts";
-import { getMarkdownTheme, theme } from "../theme/theme.ts";
+import { theme } from "../theme/theme.ts";
+import { SummaryCard } from "./summary-card.ts";
 
-export class CompactionSummaryMessageComponent extends Box {
-	private expanded = false;
-	private message: CompactionSummaryMessage;
-	private markdownTheme: MarkdownTheme;
+// message component
 
-	constructor(
-		message: CompactionSummaryMessage,
-		markdownTheme: MarkdownTheme = getMarkdownTheme(),
-	) {
-		super(1, 1, (t) => theme.bg("customMessageBg", t));
-		this.message = message;
-		this.markdownTheme = markdownTheme;
-		this.updateDisplay();
-	}
-
-	setExpanded(expanded: boolean): void {
-		this.expanded = expanded;
-		this.updateDisplay();
-	}
-
-	override invalidate(): void {
-		super.invalidate();
-		this.updateDisplay();
-	}
-
-	private updateDisplay(): void {
-		this.clear();
-
-		const content = new Container();
-		content.addChild(this.createBody());
-
-		this.addChild(
-			new MouseRegion(content, (event) => {
-				if (event.type !== "click" || event.button !== "left") return undefined;
-
-				this.setExpanded(!this.expanded);
-				return { handled: true };
-			}),
-		);
-	}
-
-	private createBody(): Text | Markdown {
+export class CompactionSummaryMessageComponent extends SummaryCard<CompactionSummaryMessage> {
+	protected createBody() {
 		const tokensBefore =
-			typeof this.message.tokensBefore === "number" ? this.message.tokensBefore : 0;
+			typeof this.message.tokensBefore === "number"
+				? this.message.tokensBefore
+				: 0;
 		const tokenCount = tokensBefore.toLocaleString();
 
-		if (this.expanded) {
+		if (this.isExpanded) {
 			const body = `Compacted ${tokenCount} tokens\n\n${this.message.summary}`;
 
 			return new Markdown(body, 0, 0, this.markdownTheme, {
@@ -56,6 +23,10 @@ export class CompactionSummaryMessageComponent extends Box {
 			});
 		}
 
-		return new Text(theme.fg("customMessageText", `Compacted ${tokenCount} tokens`), 0, 0);
+		return new Text(
+			theme.fg("customMessageText", `Compacted ${tokenCount} tokens`),
+			0,
+			0,
+		);
 	}
 }

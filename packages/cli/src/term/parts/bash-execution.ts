@@ -1,5 +1,10 @@
+// BASH EXECUTION --------------------------------------------------------------
+
 import { Container, Loader, Spacer, Text, type TUI } from "@huranth/gama-tui";
-import { formatCommandFailure, formatFailure } from "../../core/tools/command-failure.ts";
+import {
+	formatCommandFailure,
+	formatFailure,
+} from "../../core/tools/command-failure.ts";
 import {
 	DEFAULT_MAX_BYTES,
 	DEFAULT_MAX_LINES,
@@ -7,14 +12,18 @@ import {
 	truncateTail,
 } from "../../core/tools/truncate.ts";
 import { stripAnsi } from "../../utils/ansi.ts";
+import { sanitizeBinaryOutput } from "../../utils/shell.ts";
 import { theme } from "../theme/theme.ts";
 import { DynamicBorder } from "./dynamic-border.ts";
 import { truncateToVisualLines } from "./visual-truncate.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const PREVIEW_LINES = 20;
 
-// Tail cap
 const MAX_BUFFERED_CHARS = DEFAULT_MAX_BYTES * 2;
+
+// EXECUTION -------------------------------------------------------------------
 
 export class BashExecutionComponent extends Container {
 	private command: string;
@@ -42,7 +51,11 @@ export class BashExecutionComponent extends Container {
 		this.contentContainer = new Container();
 		this.addChild(this.contentContainer);
 
-		const header = new Text(theme.fg(colorKey, theme.bold(`$ ${command}`)), 1, 0);
+		const header = new Text(
+			theme.fg(colorKey, theme.bold(`$ ${command}`)),
+			1,
+			0,
+		);
 		this.contentContainer.addChild(header);
 
 		this.loader = new Loader(
@@ -56,10 +69,14 @@ export class BashExecutionComponent extends Container {
 		this.addChild(new DynamicBorder(borderColor));
 	}
 
+	// writer ---------------------------------------------------------------------
+
 	setExpanded(expanded: boolean): void {
 		this.expanded = expanded;
 		this.updateDisplay();
 	}
+
+	// helpers --------------------------------------------------------------------
 
 	invalidate(): void {
 		super.invalidate();
@@ -67,7 +84,9 @@ export class BashExecutionComponent extends Container {
 	}
 
 	appendOutput(chunk: string): void {
-		const clean = stripAnsi(chunk).replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+		const clean = sanitizeBinaryOutput(stripAnsi(chunk))
+			.replace(/\r\n/g, "\n")
+			.replace(/\r/g, "\n");
 
 		this.output += clean;
 		if (this.output.length > MAX_BUFFERED_CHARS) {
@@ -115,19 +134,28 @@ export class BashExecutionComponent extends Container {
 			maxLines: DEFAULT_MAX_LINES,
 			maxBytes: DEFAULT_MAX_BYTES,
 		});
-		const availableLines = contextTruncation.content ? contextTruncation.content.split("\n") : [];
+		const availableLines = contextTruncation.content
+			? contextTruncation.content.split("\n")
+			: [];
 
 		const previewLogicalLines = availableLines.slice(-PREVIEW_LINES);
-		const hiddenLineCount = availableLines.length - previewLogicalLines.length;
+		const hiddenLineCount =
+			availableLines.length - previewLogicalLines.length;
 
 		this.contentContainer.clear();
 
-		const header = new Text(theme.fg(this.colorKey, theme.bold(`$ ${this.command}`)), 1, 0);
+		const header = new Text(
+			theme.fg(this.colorKey, theme.bold(`$ ${this.command}`)),
+			1,
+			0,
+		);
 		this.contentContainer.addChild(header);
 
 		if (availableLines.length > 0) {
 			if (this.expanded) {
-				const displayText = availableLines.map((line) => theme.fg("muted", line)).join("\n");
+				const displayText = availableLines
+					.map((line) => theme.fg("muted", line))
+					.join("\n");
 				this.contentContainer.addChild(new Text(`\n${displayText}`, 1, 0));
 			} else {
 				const styledOutput = previewLogicalLines
@@ -139,7 +167,12 @@ export class BashExecutionComponent extends Container {
 				this.contentContainer.addChild({
 					render: (width: number) => {
 						if (cachedLines === undefined || cachedWidth !== width) {
-							const result = truncateToVisualLines(styledInput, PREVIEW_LINES, width, 1);
+							const result = truncateToVisualLines(
+								styledInput,
+								PREVIEW_LINES,
+								width,
+								1,
+							);
 							cachedLines = result.visualLines;
 							cachedWidth = width;
 						}
@@ -153,11 +186,9 @@ export class BashExecutionComponent extends Container {
 			}
 		}
 
-		// Settled status
 		if (this.status !== "running") {
 			const statusParts: string[] = [];
 
-			// Expand hint
 			if (hiddenLineCount > 0) {
 				if (this.expanded) {
 					statusParts.push(theme.fg("muted", "collapse"));
@@ -174,16 +205,23 @@ export class BashExecutionComponent extends Container {
 				}
 			}
 
-			const wasTruncated = this.truncationResult?.truncated || contextTruncation.truncated;
+			const wasTruncated =
+				this.truncationResult?.truncated || contextTruncation.truncated;
 			if (wasTruncated && this.fullOutputPath) {
-				statusParts.push(theme.fg("warning", `Output truncated: ${this.fullOutputPath}`));
+				statusParts.push(
+					theme.fg("warning", `Output truncated: ${this.fullOutputPath}`),
+				);
 			}
 
 			if (statusParts.length > 0) {
-				this.contentContainer.addChild(new Text(`\n${statusParts.join("\n")}`, 1, 0));
+				this.contentContainer.addChild(
+					new Text(`\n${statusParts.join("\n")}`, 1, 0),
+				);
 			}
 		}
 	}
+
+	// reader ---------------------------------------------------------------------
 
 	getOutput(): string {
 		return this.output;
