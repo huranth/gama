@@ -1,3 +1,5 @@
+// STACK -----------------------------------------------------------------------
+
 import {
 	LAYOUT_NODE,
 	type LayoutViewport,
@@ -5,6 +7,8 @@ import {
 	type StackLayoutNode,
 } from "../layout-node.ts";
 import { type Component, Container } from "../screen.ts";
+
+// ENTRIES ---------------------------------------------------------------------
 
 export interface StackEntryOptions {
 	basis?: number | "auto";
@@ -15,20 +19,30 @@ export interface StackEntryOptions {
 	visible?: (viewport: LayoutViewport) => boolean;
 }
 
+// stack entry
+
 export interface StackEntry extends StackEntryOptions {
 	component: Component;
 }
 
+// stack child
+
 export type StackChild = Component | StackEntry;
+
+// stack options
 
 export interface StackOptions {
 	gap?: number;
 	align?: "stretch" | "start" | "center" | "end";
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function isStackEntry(child: StackChild): child is StackEntry {
 	return !("render" in child);
 }
+
+// normalize size
 
 function normalizeSize(value: number | undefined, fallback: number): number {
 	if (value === undefined || !Number.isFinite(value)) {
@@ -37,12 +51,19 @@ function normalizeSize(value: number | undefined, fallback: number): number {
 	return Math.max(0, Math.floor(value));
 }
 
+// clamp size
+
 function clampSize(size: number, entry: StackLayoutEntry): number {
 	const min = Math.max(0, Math.floor(entry.minSize ?? 0));
-	const max = Math.max(min, Math.floor(entry.maxSize ?? Number.MAX_SAFE_INTEGER));
+	const max = Math.max(
+		min,
+		Math.floor(entry.maxSize ?? Number.MAX_SAFE_INTEGER),
+	);
 	const floored = Math.max(0, Math.floor(size));
 	return Math.max(min, Math.min(max, floored));
 }
+
+// LAYOUT ----------------------------------------------------------------------
 
 export function visibleStackEntries(
 	entries: readonly StackLayoutEntry[],
@@ -50,6 +71,8 @@ export function visibleStackEntries(
 ): StackLayoutEntry[] {
 	return entries.filter((entry) => entry.visible?.(viewport) ?? true);
 }
+
+// COMPONENT -------------------------------------------------------------------
 
 export abstract class Stack extends Container {
 	protected readonly entries: StackLayoutEntry[] = [];
@@ -70,18 +93,27 @@ export abstract class Stack extends Container {
 		}
 	}
 
-	override addChild(component: Component, options: StackEntryOptions = {}): void {
+	override addChild(
+		component: Component,
+		options: StackEntryOptions = {},
+	): void {
 		super.addChild(component);
 
 		const entry: StackLayoutEntry = { component };
 
 		if (options.basis !== undefined) entry.basis = options.basis;
-		if (options.grow !== undefined) entry.grow = normalizeSize(options.grow, 0);
-		if (options.shrink !== undefined) entry.shrink = normalizeSize(options.shrink, 1);
-		if (options.minSize !== undefined) entry.minSize = normalizeSize(options.minSize, 0);
+		if (options.grow !== undefined)
+			entry.grow = normalizeSize(options.grow, 0);
+		if (options.shrink !== undefined)
+			entry.shrink = normalizeSize(options.shrink, 1);
+		if (options.minSize !== undefined)
+			entry.minSize = normalizeSize(options.minSize, 0);
 
 		if (options.maxSize !== undefined) {
-			entry.maxSize = normalizeSize(options.maxSize, Number.MAX_SAFE_INTEGER);
+			entry.maxSize = normalizeSize(
+				options.maxSize,
+				Number.MAX_SAFE_INTEGER,
+			);
 		}
 
 		if (options.visible !== undefined) entry.visible = options.visible;
@@ -91,7 +123,9 @@ export abstract class Stack extends Container {
 
 	override removeChild(component: Component): void {
 		super.removeChild(component);
-		const index = this.entries.findIndex((entry) => entry.component === component);
+		const index = this.entries.findIndex(
+			(entry) => entry.component === component,
+		);
 		if (index !== -1) this.entries.splice(index, 1);
 	}
 
@@ -109,6 +143,8 @@ export abstract class Stack extends Container {
 		};
 	}
 }
+
+// LAYOUT ----------------------------------------------------------------------
 
 export function allocateStackSizes(
 	entries: readonly StackLayoutEntry[],
@@ -136,6 +172,8 @@ export function allocateStackSizes(
 	return sizes;
 }
 
+// weight of
+
 function weightOf(
 	entry: StackLayoutEntry,
 	index: number,
@@ -145,6 +183,8 @@ function weightOf(
 	if (mode === "grow") return entry.grow ?? 0;
 	return (entry.shrink ?? 1) * Math.max(1, sizes[index]!);
 }
+
+// capacity of
 
 function capacityOf(
 	entry: StackLayoutEntry,
@@ -158,6 +198,8 @@ function capacityOf(
 	return sizes[index]! - (entry.minSize ?? 0);
 }
 
+// can resize
+
 function canResize(
 	entry: StackLayoutEntry,
 	index: number,
@@ -165,10 +207,15 @@ function canResize(
 	mode: "grow" | "shrink",
 ): boolean {
 	if (mode === "grow") {
-		return (entry.grow ?? 0) > 0 && sizes[index]! < (entry.maxSize ?? Number.MAX_SAFE_INTEGER);
+		return (
+			(entry.grow ?? 0) > 0 &&
+			sizes[index]! < (entry.maxSize ?? Number.MAX_SAFE_INTEGER)
+		);
 	}
 	return (entry.shrink ?? 1) > 0 && sizes[index]! > (entry.minSize ?? 0);
 }
+
+// distribute
 
 function distribute(
 	sizes: number[],
@@ -191,7 +238,10 @@ function distribute(
 		for (const { entry, index } of candidates) {
 			if (remaining <= 0) break;
 			const weight = weightOf(entry, index, sizes, mode);
-			const proposed = Math.max(1, Math.floor((passAmount * weight) / totalWeight));
+			const proposed = Math.max(
+				1,
+				Math.floor((passAmount * weight) / totalWeight),
+			);
 			const capacity = capacityOf(entry, index, sizes, mode);
 			const delta = Math.min(remaining, proposed, capacity);
 			if (delta <= 0) continue;

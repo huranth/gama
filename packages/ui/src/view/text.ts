@@ -1,5 +1,14 @@
+// TEXT ------------------------------------------------------------------------
+
 import type { Component } from "../screen.ts";
-import { applyBackgroundToLine, clampPaddingX, padLine, wrapTextWithAnsi } from "../utils.ts";
+import {
+	applyBackgroundToLine,
+	clampPaddingX,
+	padLine,
+	wrapTextWithAnsi,
+} from "../utils.ts";
+
+// text
 
 export class Text implements Component {
 	private text: string;
@@ -23,6 +32,8 @@ export class Text implements Component {
 		this.customBgFn = customBgFn;
 	}
 
+	// api ------------------------------------------------------------------------
+
 	setText(text: string): void {
 		this.text = text;
 		this.clearCache();
@@ -38,7 +49,11 @@ export class Text implements Component {
 	}
 
 	render(width: number): string[] {
-		if (this.cachedLines && this.cachedText === this.text && this.cachedWidth === width) {
+		if (
+			this.cachedLines &&
+			this.cachedText === this.text &&
+			this.cachedWidth === width
+		) {
 			return this.cachedLines;
 		}
 
@@ -49,7 +64,12 @@ export class Text implements Component {
 		const normalizedText = this.text.replace(/\t/g, "   ");
 		const paddingX = this.clampPadding(width);
 		const contentWidth = Math.max(1, width - paddingX * 2);
-		const contentLines = this.buildContentLines(normalizedText, contentWidth, width, paddingX);
+		const contentLines = this.buildContentLines(
+			normalizedText,
+			contentWidth,
+			width,
+			paddingX,
+		);
 		const emptyLines = this.buildEmptyLines(width);
 		const result = [...emptyLines, ...contentLines, ...emptyLines];
 		return this.cacheResult(result.length > 0 ? result : [""], width);
@@ -70,7 +90,11 @@ export class Text implements Component {
 		return wrappedLines.map((line) => {
 			const lineWithMargins = margin + line + margin;
 			if (this.customBgFn) {
-				return applyBackgroundToLine(lineWithMargins, width, this.customBgFn);
+				return applyBackgroundToLine(
+					lineWithMargins,
+					width,
+					this.customBgFn,
+				);
 			}
 			return padLine(lineWithMargins, width);
 		});

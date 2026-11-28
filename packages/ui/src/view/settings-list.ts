@@ -1,8 +1,16 @@
+// SETTINGS LIST ---------------------------------------------------------------
+
 import { fuzzyFilter } from "../fuzzy.ts";
 import { getKeybindings } from "../keybindings.ts";
-import type { Component, TuiMouseEvent, TuiMouseEventResult } from "../screen.ts";
+import type {
+	Component,
+	TuiMouseEvent,
+	TuiMouseEventResult,
+} from "../screen.ts";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../utils.ts";
 import { Input } from "./input.ts";
+
+// SETTINGS --------------------------------------------------------------------
 
 export interface SettingItem {
 	id: string;
@@ -16,6 +24,8 @@ export interface SettingItem {
 	) => Component;
 }
 
+// list theme
+
 export interface SettingsListTheme {
 	label: (text: string, selected: boolean) => string;
 	value: (text: string, selected: boolean) => string;
@@ -24,9 +34,13 @@ export interface SettingsListTheme {
 	hint: (text: string) => string;
 }
 
+// list options
+
 export interface SettingsListOptions {
 	enableSearch?: boolean;
 }
+
+// IMPLEMENTATION --------------------------------------------------------------
 
 export class SettingsList implements Component {
 	private items: SettingItem[];
@@ -44,6 +58,8 @@ export class SettingsList implements Component {
 	private submenuComponent: Component | null = null;
 	private submenuItemIndex: number | null = null;
 	private navigateAfterClose: string | null = null;
+
+	// lifecycle ------------------------------------------------------------------
 
 	constructor(
 		items: SettingItem[],
@@ -84,6 +100,8 @@ export class SettingsList implements Component {
 		this.submenuComponent?.invalidate?.();
 	}
 
+	// mouse ----------------------------------------------------------------------
+
 	handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
 		if (this.submenuComponent) {
 			const result = this.submenuComponent.handleMouse?.(event);
@@ -101,7 +119,6 @@ export class SettingsList implements Component {
 		const displayItems = this.getDisplayItems();
 		if (displayItems.length === 0) return undefined;
 		if (event.type === "leave") return undefined;
-		// Hover inert
 		if (event.type === "move") return { handled: true };
 		if (event.type === "wheel" && event.wheelDelta) {
 			const delta = event.wheelDelta < 0 ? -1 : 1;
@@ -110,7 +127,6 @@ export class SettingsList implements Component {
 				0,
 				Math.min(displayItems.length - 1, this.selectedIndex + delta),
 			);
-			// Reset press
 			this.mousePressedIndex = undefined;
 			this.mousePressedRow = undefined;
 			return { handled: true, render: this.selectedIndex !== previousIndex };
@@ -134,12 +150,13 @@ export class SettingsList implements Component {
 		}
 
 		if (event.type === "click") {
-			// Same-row
 			const sameRowPress =
 				this.mousePressedRow === event.y &&
 				this.mousePressedIndex !== undefined &&
 				this.mousePressedIndex < displayItems.length;
-			this.selectedIndex = sameRowPress ? this.mousePressedIndex! : itemIndex;
+			this.selectedIndex = sameRowPress
+				? this.mousePressedIndex!
+				: itemIndex;
 			this.mousePressedIndex = undefined;
 			this.mousePressedRow = undefined;
 			this.activateItem();
@@ -148,6 +165,8 @@ export class SettingsList implements Component {
 
 		return undefined;
 	}
+
+	// input ----------------------------------------------------------------------
 
 	handleInput(data: string): void {
 		if (this.submenuComponent) {
@@ -164,7 +183,9 @@ export class SettingsList implements Component {
 
 			this.clearMousePress();
 			this.selectedIndex =
-				this.selectedIndex === 0 ? displayItems.length - 1 : this.selectedIndex - 1;
+				this.selectedIndex === 0
+					? displayItems.length - 1
+					: this.selectedIndex - 1;
 		} else if (kb.matches(data, "tui.select.down")) {
 			if (displayItems.length === 0) {
 				return;
@@ -172,10 +193,13 @@ export class SettingsList implements Component {
 
 			this.clearMousePress();
 			this.selectedIndex =
-				this.selectedIndex === displayItems.length - 1 ? 0 : this.selectedIndex + 1;
+				this.selectedIndex === displayItems.length - 1
+					? 0
+					: this.selectedIndex + 1;
 		} else if (
 			kb.matches(data, "tui.select.confirm") ||
-			(data === " " && (!this.searchEnabled || this.searchInput?.getValue().length === 0))
+			(data === " " &&
+				(!this.searchEnabled || this.searchInput?.getValue().length === 0))
 		) {
 			this.activateItem();
 		} else if (kb.matches(data, "tui.select.cancel")) {
@@ -206,7 +230,10 @@ export class SettingsList implements Component {
 				displayItems.length - this.maxVisible,
 			),
 		);
-		return { startIndex, endIndex: Math.min(startIndex + this.maxVisible, displayItems.length) };
+		return {
+			startIndex,
+			endIndex: Math.min(startIndex + this.maxVisible, displayItems.length),
+		};
 	}
 
 	private activateItem(): void {
@@ -244,7 +271,6 @@ export class SettingsList implements Component {
 			this.navigateAfterClose = null;
 			this.submenuItemIndex = null;
 			this.selectItem(id);
-			// Recheck target
 			if (this.getDisplayItems()[this.selectedIndex]?.id === id) {
 				this.activateItem();
 			}
@@ -266,13 +292,15 @@ export class SettingsList implements Component {
 			truncateToWidth(
 				this.theme.hint(
 					this.searchEnabled
-						? "  Type to search, Enter/Space to change, Esc to cancel"
-						: "  Enter/Space to change, Esc to cancel",
+						? "  Type, Enter changes, Esc cancels"
+						: "  Enter changes, Esc cancels",
 				),
 				width,
 			),
 		);
 	}
+
+	// render ---------------------------------------------------------------------
 
 	render(width: number): string[] {
 		if (this.submenuComponent) {
@@ -291,7 +319,9 @@ export class SettingsList implements Component {
 		}
 
 		if (this.items.length === 0) {
-			lines.push(truncateToWidth(this.theme.hint("  No settings available"), width));
+			lines.push(
+				truncateToWidth(this.theme.hint("  No settings available"), width),
+			);
 			if (this.searchEnabled) {
 				this.addHintLine(lines, width);
 			}
@@ -300,7 +330,9 @@ export class SettingsList implements Component {
 
 		const displayItems = this.getDisplayItems();
 		if (displayItems.length === 0) {
-			lines.push(truncateToWidth(this.theme.hint("  No matching settings"), width));
+			lines.push(
+				truncateToWidth(this.theme.hint("  No matching settings"), width),
+			);
 			this.addHintLine(lines, width);
 			return lines;
 		}
@@ -317,9 +349,9 @@ export class SettingsList implements Component {
 			if (!item) continue;
 
 			const isSelected = i === this.selectedIndex;
-			// Color only
 			const labelPadded =
-				item.label + " ".repeat(Math.max(0, maxLabelWidth - visibleWidth(item.label)));
+				item.label +
+				" ".repeat(Math.max(0, maxLabelWidth - visibleWidth(item.label)));
 
 			const labelText = this.theme.label(labelPadded, isSelected);
 			const separator = "  ";
@@ -333,19 +365,25 @@ export class SettingsList implements Component {
 
 			const rowText = labelText + separator + valueText;
 			let rowStyled = rowText;
-			if (isSelected) rowStyled = this.theme.selectedRow?.(rowText) ?? rowText;
+			if (isSelected)
+				rowStyled = this.theme.selectedRow?.(rowText) ?? rowText;
 			lines.push(truncateToWidth(rowStyled, width));
 		}
 
 		if (startIndex > 0 || endIndex < displayItems.length) {
 			const scrollText = `  (${this.selectedIndex + 1}/${displayItems.length})`;
-			lines.push(this.theme.hint(truncateToWidth(scrollText, width - 2, "")));
+			lines.push(
+				this.theme.hint(truncateToWidth(scrollText, width - 2, "")),
+			);
 		}
 
 		const selectedItem = displayItems[this.selectedIndex];
 		if (selectedItem?.description) {
 			lines.push("");
-			const wrappedDesc = wrapTextWithAnsi(selectedItem.description, Math.max(1, width - 4));
+			const wrappedDesc = wrapTextWithAnsi(
+				selectedItem.description,
+				Math.max(1, width - 4),
+			);
 			for (const line of wrappedDesc) {
 				lines.push(this.theme.description(`  ${line}`));
 			}

@@ -1,5 +1,9 @@
+// TRUNCATED TEXT --------------------------------------------------------------
+
 import type { Component } from "../screen.ts";
 import { clampPaddingX, padLine, truncateToWidth } from "../utils.ts";
+
+// truncated text
 
 export class TruncatedText implements Component {
 	private text: string;
@@ -15,7 +19,9 @@ export class TruncatedText implements Component {
 	invalidate(): void {}
 
 	render(width: number): string[] {
-		const safeWidth = Number.isFinite(width) ? Math.max(0, Math.floor(width)) : 0;
+		const safeWidth = Number.isFinite(width)
+			? Math.max(0, Math.floor(width))
+			: 0;
 		if (safeWidth === 0) return [];
 		const emptyLine = " ".repeat(safeWidth);
 		const padding = Array.from({ length: this.paddingY }, () => emptyLine);
@@ -33,7 +39,6 @@ export class TruncatedText implements Component {
 	}
 
 	private firstLine(): string {
-		// CRLF guard
 		const newline = /\r\n|\r|\n/.exec(this.text);
 		return newline ? this.text.slice(0, newline.index) : this.text;
 	}

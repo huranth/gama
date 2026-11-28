@@ -1,4 +1,8 @@
+// SPACER ----------------------------------------------------------------------
+
 import type { Component } from "../screen.ts";
+
+// spacer
 
 export class Spacer implements Component {
 	private lines: number;

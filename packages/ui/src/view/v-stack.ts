@@ -1,3 +1,5 @@
+// V STACK ---------------------------------------------------------------------
+
 import {
 	allocateStackSizes,
 	Stack,
@@ -6,7 +8,14 @@ import {
 	visibleStackEntries,
 } from "./stack.ts";
 
-export type { StackChild, StackEntry, StackEntryOptions, StackOptions } from "./stack.ts";
+export type {
+	StackChild,
+	StackEntry,
+	StackEntryOptions,
+	StackOptions,
+} from "./stack.ts";
+
+// vstack
 
 export class VStack extends Stack {
 	protected readonly layoutType = "vstack" as const;
@@ -24,9 +33,14 @@ export class VStack extends Stack {
 	}
 
 	render(width: number): string[] {
-		const viewport = { width: Math.max(1, width), height: Number.MAX_SAFE_INTEGER };
+		const viewport = {
+			width: Math.max(1, width),
+			height: Number.MAX_SAFE_INTEGER,
+		};
 		const entries = visibleStackEntries(this.entries, viewport);
-		const rendered = entries.map((entry) => entry.component.render(viewport.width));
+		const rendered = entries.map((entry) =>
+			entry.component.render(viewport.width),
+		);
 		const sizes = allocateStackSizes(
 			entries,
 			rendered.map((lines) => lines.length),
