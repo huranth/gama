@@ -1,14 +1,22 @@
+// CLIPBOARD COMMAND -----------------------------------------------------------
+
 import { spawn } from "node:child_process";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const defaultTimeoutMs = 3000;
 
 const defaultMaxBufferBytes = 50 * 1024 * 1024;
+
+// command options
 
 export type ClipboardCommandOptions = {
 	input?: string;
 	timeoutMs?: number;
 	maxBufferBytes?: number;
 };
+
+// clipboard command
 
 export function runClipboardCommand(
 	command: string,

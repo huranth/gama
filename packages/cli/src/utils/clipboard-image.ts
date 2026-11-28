@@ -1,37 +1,54 @@
+// CLIPBOARD IMAGE -------------------------------------------------------------
+
+import { randomUUID } from "node:crypto";
+import { readFileSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { getNativeClipboard } from "@huranth/gama-tui";
-import { randomUUID } from "crypto";
-import { readFileSync, unlinkSync } from "fs";
-import { tmpdir } from "os";
-import { join } from "path";
+import { BRAND } from "../config.ts";
 import { runClipboardCommand } from "./clipboard-command.ts";
-import { detectSupportedImageMimeType } from "./mime.ts";
+import { baseMimeType, detectSupportedImageMimeType } from "./mime.ts";
 import { loadPhoton } from "./photon.ts";
 import { isWSL } from "./wsl.ts";
+
+// CONSTANTS AND TYPES ---------------------------------------------------------
 
 export type ClipboardImage = {
 	bytes: Uint8Array;
 	mimeType: string;
 };
 
-const supportedImageMimeTypes = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+// CONSTANTS -------------------------------------------------------------------
+
+const supportedImageMimeTypes = [
+	"image/png",
+	"image/jpeg",
+	"image/webp",
+	"image/gif",
+];
 
 const defaultListTimeoutMs = 1000;
 
 const defaultPowerShellTimeoutMs = 5000;
 
-function baseMimeType(mimeType: string): string {
-	const base = mimeType.split(";")[0]?.trim();
-	return (base ?? mimeType).toLowerCase();
-}
+// READERS ---------------------------------------------------------------------
+
+// GUARDS ----------------------------------------------------------------------
 
 function isSupportedImageMimeType(mimeType: string): boolean {
 	const base = baseMimeType(mimeType);
 	return supportedImageMimeTypes.some((supported) => supported === base);
 }
 
-export function isWaylandSession(env: NodeJS.ProcessEnv = process.env): boolean {
+// wayland session
+
+export function isWaylandSession(
+	env: NodeJS.ProcessEnv = process.env,
+): boolean {
 	return Boolean(env.WAYLAND_DISPLAY) || env.XDG_SESSION_TYPE === "wayland";
 }
+
+// PARSE -----------------------------------------------------------------------
 
 export function extensionForImageMimeType(mimeType: string): string | null {
 	switch (baseMimeType(mimeType)) {
@@ -52,6 +69,8 @@ export function extensionForImageMimeType(mimeType: string): string | null {
 	}
 }
 
+// mime list
+
 function parseMimeList(bytes: Buffer): string[] {
 	return bytes
 		.toString("utf-8")
@@ -59,6 +78,8 @@ function parseMimeList(bytes: Buffer): string[] {
 		.map((value) => value.trim())
 		.filter(Boolean);
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 function selectPreferredImageMimeType(mimeTypes: string[]): string | null {
 	const normalized = mimeTypes
@@ -77,6 +98,8 @@ function selectPreferredImageMimeType(mimeTypes: string[]): string | null {
 	return anyImage?.raw ?? null;
 }
 
+// MATH ------------------------------------------------------------------------
+
 async function convertToPng(bytes: Uint8Array): Promise<Uint8Array | null> {
 	const photon = await loadPhoton();
 	if (!photon) return null;
@@ -94,12 +117,16 @@ async function convertToPng(bytes: Uint8Array): Promise<Uint8Array | null> {
 	}
 }
 
+// READER ----------------------------------------------------------------------
+
 async function readClipboardImageFrom(
 	command: string,
 	listArgs: string[],
 	dataArgs: (mimeType: string) => string[],
 ): Promise<ClipboardImage | null | undefined> {
-	const list = await runClipboardCommand(command, listArgs, { timeoutMs: defaultListTimeoutMs });
+	const list = await runClipboardCommand(command, listArgs, {
+		timeoutMs: defaultListTimeoutMs,
+	});
 	if (list === undefined) return undefined;
 
 	const selectedType = selectPreferredImageMimeType(parseMimeList(list));
@@ -112,13 +139,27 @@ async function readClipboardImageFrom(
 	return { bytes: data, mimeType: baseMimeType(selectedType) };
 }
 
-function readClipboardImageViaWlPaste(): Promise<ClipboardImage | null | undefined> {
+// wl paste
+
+function readClipboardImageViaWlPaste(): Promise<
+	ClipboardImage | null | undefined
+> {
 	const dataArgs = (mimeType: string) => ["--type", mimeType, "--no-newline"];
 	return readClipboardImageFrom("wl-paste", ["--list-types"], dataArgs);
 }
 
-function readClipboardImageViaXclip(): Promise<ClipboardImage | null | undefined> {
-	const dataArgs = (mimeType: string) => ["-selection", "clipboard", "-t", mimeType, "-o"];
+// via xclip
+
+function readClipboardImageViaXclip(): Promise<
+	ClipboardImage | null | undefined
+> {
+	const dataArgs = (mimeType: string) => [
+		"-selection",
+		"clipboard",
+		"-t",
+		mimeType,
+		"-o",
+	];
 	return readClipboardImageFrom(
 		"xclip",
 		["-selection", "clipboard", "-t", "TARGETS", "-o"],
@@ -126,13 +167,19 @@ function readClipboardImageViaXclip(): Promise<ClipboardImage | null | undefined
 	);
 }
 
+// power shell
+
 async function readClipboardImageViaPowerShell(): Promise<ClipboardImage | null> {
-	const tmpFile = join(tmpdir(), `gama-wsl-clip-${randomUUID()}.png`);
+	const tmpFile = join(tmpdir(), `${BRAND.slug}-wsl-clip-${randomUUID()}.png`);
 
 	try {
-		const winPathResult = await runClipboardCommand("wslpath", ["-w", tmpFile], {
-			timeoutMs: defaultListTimeoutMs,
-		});
+		const winPathResult = await runClipboardCommand(
+			"wslpath",
+			["-w", tmpFile],
+			{
+				timeoutMs: defaultListTimeoutMs,
+			},
+		);
 		if (winPathResult === undefined) {
 			return null;
 		}
@@ -148,7 +195,8 @@ async function readClipboardImageViaPowerShell(): Promise<ClipboardImage | null>
 			"Add-Type -AssemblyName System.Drawing",
 			`$path = '${quotedPath}'`,
 			"$img = [System.Windows.Forms.Clipboard]::GetImage()",
-			"if ($img) { $img.Save($path, [System.Drawing.Imaging.ImageFormat]::Png); " +
+			"if ($img) { $img.Save($path, " +
+				"[System.Drawing.Imaging.ImageFormat]::Png); " +
 				"Write-Output 'ok' } else { Write-Output 'empty' }",
 		].join("; ");
 
@@ -177,18 +225,27 @@ async function readClipboardImageViaPowerShell(): Promise<ClipboardImage | null>
 	} finally {
 		try {
 			unlinkSync(tmpFile);
-		} catch {}
+		} catch {
+			// cleanup
+		}
 	}
 }
 
-async function readClipboardImageViaNativeClipboard(): Promise<ClipboardImage | null | undefined> {
+// native clipboard
+
+async function readClipboardImageViaNativeClipboard(): Promise<
+	ClipboardImage | null | undefined
+> {
 	const bytes = await getNativeClipboard()?.getImage();
 	if (bytes === undefined) return undefined;
 	if (!bytes?.length) return null;
 
-	const mimeType = detectSupportedImageMimeType(bytes) ?? "application/octet-stream";
+	const mimeType =
+		detectSupportedImageMimeType(bytes) ?? "application/octet-stream";
 	return { bytes, mimeType };
 }
+
+// clipboard image
 
 async function readLinuxClipboardImage(
 	env: NodeJS.ProcessEnv,
@@ -199,11 +256,15 @@ async function readLinuxClipboardImage(
 
 	if (hasWayland || wsl) image = await readClipboardImageViaWlPaste();
 	if (image === undefined) image = await readClipboardImageViaXclip();
-	if (!image && wsl) image = (await readClipboardImageViaPowerShell()) ?? image;
-	if (image === undefined) image = await readClipboardImageViaNativeClipboard();
+	if (!image && wsl)
+		image = (await readClipboardImageViaPowerShell()) ?? image;
+	if (image === undefined)
+		image = await readClipboardImageViaNativeClipboard();
 
 	return image;
 }
+
+// API -------------------------------------------------------------------------
 
 export async function readClipboardImage(options?: {
 	env?: NodeJS.ProcessEnv;

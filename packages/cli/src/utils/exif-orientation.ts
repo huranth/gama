@@ -1,8 +1,16 @@
+// EXIF ORIENTATION ------------------------------------------------------------
+
 import type { PhotonImageType } from "./photon.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 type Photon = typeof import("@silvia-odwyer/photon-node");
 
+// index fn
+
 type DstIndexFn = (x: number, y: number, w: number, h: number) => number;
+
+// CONSTANTS -------------------------------------------------------------------
 
 const exifMarker = [0x45, 0x78, 0x69, 0x66, 0x00, 0x00];
 
@@ -14,20 +22,32 @@ const ifdEntryLength = 12;
 
 const maxOrientation = 8;
 
-function startsWithBytes(bytes: Uint8Array, offset: number, expected: number[]): boolean {
+// PARSING ---------------------------------------------------------------------
+
+function startsWithBytes(
+	bytes: Uint8Array,
+	offset: number,
+	expected: number[],
+): boolean {
 	if (offset + expected.length > bytes.length) return false;
 	return expected.every((value, index) => bytes[offset + index] === value);
 }
 
+// GUARDS ----------------------------------------------------------------------
+
 function isJpeg(bytes: Uint8Array): boolean {
 	return startsWithBytes(bytes, 0, [0xff, 0xd8]);
 }
+
+// is webp
 
 function isWebp(bytes: Uint8Array): boolean {
 	const riff = startsWithBytes(bytes, 0, [0x52, 0x49, 0x46, 0x46]);
 	const webp = startsWithBytes(bytes, 8, [0x57, 0x45, 0x42, 0x50]);
 	return riff && webp;
 }
+
+// READER ----------------------------------------------------------------------
 
 function getExifOrientation(bytes: Uint8Array): number {
 	let tiffOffset = -1;
@@ -39,9 +59,13 @@ function getExifOrientation(bytes: Uint8Array): number {
 	return readOrientationFromTiff(bytes, tiffOffset);
 }
 
+// exif header
+
 function hasExifHeader(bytes: Uint8Array, offset: number): boolean {
 	return exifMarker.every((value, index) => bytes[offset + index] === value);
 }
+
+// tiff offset
 
 function findJpegTiffOffset(bytes: Uint8Array): number {
 	let offset = 2;
@@ -70,6 +94,8 @@ function findJpegTiffOffset(bytes: Uint8Array): number {
 
 	return -1;
 }
+
+// tiff offset
 
 function findWebpTiffOffset(bytes: Uint8Array): number {
 	let offset = 12;
@@ -100,22 +126,34 @@ function findWebpTiffOffset(bytes: Uint8Array): number {
 	return -1;
 }
 
+// read16
+
 function read16(bytes: Uint8Array, pos: number, littleEndian: boolean): number {
 	if (littleEndian) return bytes[pos] | (bytes[pos + 1] << 8);
 	return (bytes[pos] << 8) | bytes[pos + 1];
 }
 
+// read32
+
 function read32(bytes: Uint8Array, pos: number, littleEndian: boolean): number {
 	if (littleEndian) {
 		const value =
-			bytes[pos] | (bytes[pos + 1] << 8) | (bytes[pos + 2] << 16) | (bytes[pos + 3] << 24);
+			bytes[pos] |
+			(bytes[pos + 1] << 8) |
+			(bytes[pos + 2] << 16) |
+			(bytes[pos + 3] << 24);
 		return value;
 	}
 
 	const bigEndian =
-		(bytes[pos] << 24) | (bytes[pos + 1] << 16) | (bytes[pos + 2] << 8) | bytes[pos + 3];
+		(bytes[pos] << 24) |
+		(bytes[pos + 1] << 16) |
+		(bytes[pos + 2] << 8) |
+		bytes[pos + 3];
 	return bigEndian >>> 0;
 }
+
+// orientation tiff
 
 function readOrientationFromTiff(bytes: Uint8Array, tiffStart: number): number {
 	if (tiffStart + 8 > bytes.length) return 1;
@@ -141,7 +179,13 @@ function readOrientationFromTiff(bytes: Uint8Array, tiffStart: number): number {
 	return 1;
 }
 
-function rotate90(photon: Photon, image: PhotonImageType, dstIndex: DstIndexFn): PhotonImageType {
+// TRANSFORM -------------------------------------------------------------------
+
+function rotate90(
+	photon: Photon,
+	image: PhotonImageType,
+	dstIndex: DstIndexFn,
+): PhotonImageType {
 	const width = image.get_width();
 	const height = image.get_height();
 	const source = image.get_raw_pixels();
@@ -161,6 +205,8 @@ function rotate90(photon: Photon, image: PhotonImageType, dstIndex: DstIndexFn):
 
 	return new photon.PhotonImage(rotated, height, width);
 }
+
+// exif orientation
 
 export function applyExifOrientation(
 	photon: Photon,
@@ -185,7 +231,11 @@ export function applyExifOrientation(
 			return image;
 
 		case 5: {
-			const rotated = rotate90(photon, image, (x, y, _w, h) => x * h + (h - 1 - y));
+			const rotated = rotate90(
+				photon,
+				image,
+				(x, y, _w, h) => x * h + (h - 1 - y),
+			);
 			photon.fliph(rotated);
 			return rotated;
 		}
@@ -194,7 +244,11 @@ export function applyExifOrientation(
 			return rotate90(photon, image, (x, y, _w, h) => x * h + (h - 1 - y));
 
 		case 7: {
-			const rotated = rotate90(photon, image, (x, y, w, h) => (w - 1 - x) * h + y);
+			const rotated = rotate90(
+				photon,
+				image,
+				(x, y, w, h) => (w - 1 - x) * h + y,
+			);
 			photon.fliph(rotated);
 			return rotated;
 		}

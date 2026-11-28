@@ -1,5 +1,9 @@
+// IMAGE RESIZE ----------------------------------------------------------------
+
 import { applyExifOrientation } from "./exif-orientation.ts";
 import { loadPhoton } from "./photon.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 export interface ImageResizeOptions {
 	maxWidth?: number;
@@ -7,6 +11,8 @@ export interface ImageResizeOptions {
 	maxBytes?: number;
 	jpegQuality?: number;
 }
+
+// resized image
 
 export interface ResizedImage {
 	data: string;
@@ -18,20 +24,45 @@ export interface ResizedImage {
 	wasResized: boolean;
 }
 
+// worker request
+
+export interface ResizeImageWorkerRequest {
+	inputBytes: Uint8Array;
+	mimeType: string;
+	options?: ImageResizeOptions;
+}
+
+// worker response
+
+export interface ResizeImageWorkerResponse {
+	result?: ResizedImage | null;
+	error?: string;
+}
+
+// encoded candidate
+
 interface EncodedCandidate {
 	data: string;
 	encodedSize: number;
 	mimeType: string;
 }
 
+// size
+
 interface Size {
 	width: number;
 	height: number;
 }
 
+// photon
+
 type Photon = NonNullable<Awaited<ReturnType<typeof loadPhoton>>>;
 
+// photon image
+
 type PhotonImage = ReturnType<Photon["PhotonImage"]["new_from_byteslice"]>;
+
+// INTERNALS -------------------------------------------------------------------
 
 const defaultMaxBytes = 4.5 * 1024 * 1024;
 
@@ -46,9 +77,13 @@ const jpegQualitySteps = [85, 70, 55, 40];
 
 const shrinkFactor = 0.75;
 
+// HELPERS ---------------------------------------------------------------------
+
 function shrinkDimension(value: number): number {
 	return Math.max(1, Math.floor(value * shrinkFactor));
 }
+
+// fit within
 
 function fitWithin(size: Size, maxWidth: number, maxHeight: number): Size {
 	let width = size.width;
@@ -67,7 +102,12 @@ function fitWithin(size: Size, maxWidth: number, maxHeight: number): Size {
 	return { width, height };
 }
 
-function encodeCandidate(buffer: Uint8Array, mimeType: string): EncodedCandidate {
+// MATH ------------------------------------------------------------------------
+
+function encodeCandidate(
+	buffer: Uint8Array,
+	mimeType: string,
+): EncodedCandidate {
 	const data = Buffer.from(buffer).toString("base64");
 
 	return {
@@ -76,6 +116,8 @@ function encodeCandidate(buffer: Uint8Array, mimeType: string): EncodedCandidate
 		mimeType,
 	};
 }
+
+// encode candidates
 
 function encodeCandidates(
 	photon: Photon,
@@ -99,6 +141,8 @@ function encodeCandidates(
 		resized.free();
 	}
 }
+
+// API -------------------------------------------------------------------------
 
 export async function resizeImageInProcess(
 	inputBytes: Uint8Array,
@@ -145,11 +189,18 @@ export async function resizeImageInProcess(
 			opts.maxWidth,
 			opts.maxHeight,
 		);
-		const qualities = Array.from(new Set([opts.jpegQuality, ...jpegQualitySteps]));
+		const qualities = Array.from(
+			new Set([opts.jpegQuality, ...jpegQualitySteps]),
+		);
 
 		let current = target;
 		while (true) {
-			const candidates = encodeCandidates(photon, source, current, qualities);
+			const candidates = encodeCandidates(
+				photon,
+				source,
+				current,
+				qualities,
+			);
 
 			for (const candidate of candidates) {
 				if (candidate.encodedSize < opts.maxBytes) {
@@ -171,7 +222,8 @@ export async function resizeImageInProcess(
 				width: shrinkDimension(current.width),
 				height: shrinkDimension(current.height),
 			};
-			const unchanged = next.width === current.width && next.height === current.height;
+			const unchanged =
+				next.width === current.width && next.height === current.height;
 			if (unchanged) break;
 
 			current = next;

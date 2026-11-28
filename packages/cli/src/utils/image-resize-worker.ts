@@ -1,25 +1,24 @@
+// IMAGE RESIZE ----------------------------------------------------------------
+
 import { parentPort } from "node:worker_threads";
+import { errorMessage as toErrorMessage } from "./errors.ts";
 import {
-	type ImageResizeOptions,
-	type ResizedImage,
+	type ResizeImageWorkerRequest,
+	type ResizeImageWorkerResponse,
 	resizeImageInProcess,
 } from "./image-resize-core.ts";
 
-interface ResizeImageWorkerRequest {
-	inputBytes: Uint8Array;
-	mimeType: string;
-	options?: ImageResizeOptions;
-}
+// worker request
 
-interface ResizeImageWorkerResponse {
-	result?: ResizedImage | null;
-	error?: string;
-}
-
-function isResizeImageWorkerRequest(value: unknown): value is ResizeImageWorkerRequest {
+function isResizeImageWorkerRequest(
+	value: unknown,
+): value is ResizeImageWorkerRequest {
 	if (!value || typeof value !== "object") return false;
 	const record = value as Record<string, unknown>;
-	return record.inputBytes instanceof Uint8Array && typeof record.mimeType === "string";
+	return (
+		record.inputBytes instanceof Uint8Array &&
+		typeof record.mimeType === "string"
+	);
 }
 
 const port = parentPort;
@@ -44,7 +43,7 @@ port.once("message", (message: unknown) => {
 			port.postMessage(response);
 		} catch (error) {
 			const response: ResizeImageWorkerResponse = {
-				error: error instanceof Error ? error.message : String(error),
+				error: toErrorMessage(error),
 			};
 			port.postMessage(response);
 		}

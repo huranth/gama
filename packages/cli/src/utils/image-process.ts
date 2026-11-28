@@ -1,5 +1,14 @@
+// IMAGE PROCESS ---------------------------------------------------------------
+
 import { convertImageBytesToPng } from "./image-convert.ts";
-import { formatDimensionNote, type ImageResizeOptions, resizeImage } from "./image-resize.ts";
+import {
+	formatDimensionNote,
+	type ImageResizeOptions,
+	resizeImage,
+} from "./image-resize.ts";
+import { baseMimeType } from "./mime.ts";
+
+// INTERNALS -------------------------------------------------------------------
 
 const pngMime = "image/png";
 
@@ -9,10 +18,14 @@ const gifMime = "image/gif";
 
 const webpMime = "image/webp";
 
+// TYPES -----------------------------------------------------------------------
+
 export interface ProcessImageOptions {
 	autoResizeImages?: boolean;
 	resizeOptions?: ImageResizeOptions;
 }
+
+// image result
 
 export type ProcessImageResult =
 	| {
@@ -26,23 +39,29 @@ export type ProcessImageResult =
 			message: string;
 	  };
 
+// normalized image
+
 interface NormalizedImage {
 	bytes: Uint8Array;
 	mimeType: string;
 	convertedFrom?: string;
 }
 
-function baseMimeType(mimeType: string): string {
-	return mimeType.split(";")[0]?.trim().toLowerCase() ?? mimeType.toLowerCase();
-}
+// HELPERS ---------------------------------------------------------------------
+
+// image message
 
 function unsupportedImageMessage(): string {
-	return "[Image omitted: could not be converted to a supported inline image format.]";
+	return "[Image omitted: unsupported format]";
 }
 
+// image message
+
 function oversizedImageMessage(): string {
-	return "[Image omitted: could not be resized below the inline image size limit.]";
+	return "[Image omitted: too large]";
 }
+
+// supported mime
 
 function supportedMime(mimeType: string): string | null {
 	switch (baseMimeType(mimeType)) {
@@ -64,6 +83,8 @@ function supportedMime(mimeType: string): string | null {
 	}
 }
 
+// MATH ------------------------------------------------------------------------
+
 async function normalizeImage(
 	bytes: Uint8Array,
 	mimeType: string,
@@ -81,11 +102,15 @@ async function normalizeImage(
 	};
 }
 
+// conversion hints
+
 function conversionHints(from: string | undefined, to: string): string[] {
 	if (!from || from === to) return [];
 
 	return [`[Image converted from ${from} to ${to}.]`];
 }
+
+// API -------------------------------------------------------------------------
 
 export async function processImage(
 	bytes: Uint8Array,

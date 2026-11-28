@@ -1,10 +1,17 @@
+// CLIPBOARD -------------------------------------------------------------------
+
 import { randomUUID } from "node:crypto";
 import { unlinkSync, writeFileSync } from "node:fs";
 import { platform, tmpdir } from "node:os";
 import { join } from "node:path";
 import { getNativeClipboard } from "@huranth/gama-tui";
+import { BRAND } from "../config.ts";
 import { runClipboardCommand } from "./clipboard-command.ts";
+import { isWaylandSession } from "./clipboard-image.ts";
+import { PRIVATE_FILE_MODE } from "./mode.ts";
 import { isWSL } from "./wsl.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const maxOsc52EncodedLength = 100_000;
 
@@ -12,11 +19,17 @@ const clipboardPathTimeoutMs = 1000;
 
 const clipboardCommandTimeoutMs = 5000;
 
+// TYPES -----------------------------------------------------------------------
+
 type Command = [string, string[]];
+
+// HELPERS ---------------------------------------------------------------------
 
 function isRemoteSession(env: NodeJS.ProcessEnv): boolean {
 	return Boolean(env.SSH_CONNECTION || env.SSH_CLIENT || env.MOSH_CONNECTION);
 }
+
+// WRITER ----------------------------------------------------------------------
 
 function emitOsc52(text: string): boolean {
 	const encoded = Buffer.from(text).toString("base64");
@@ -26,11 +39,14 @@ function emitOsc52(text: string): boolean {
 	return true;
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function linuxReadCommands(env: NodeJS.ProcessEnv): Command[] {
 	const commands: Command[] = [];
 
 	if (env.TERMUX_VERSION) commands.push(["termux-clipboard-get", []]);
-	if (env.WAYLAND_DISPLAY) commands.push(["wl-paste", ["--no-newline", "--type", "text"]]);
+	if (isWaylandSession(env))
+		commands.push(["wl-paste", ["--no-newline", "--type", "text"]]);
 	if (env.DISPLAY) {
 		commands.push(
 			["xclip", ["-selection", "clipboard", "-out"]],
@@ -40,6 +56,8 @@ function linuxReadCommands(env: NodeJS.ProcessEnv): Command[] {
 
 	return commands;
 }
+
+// copy commands
 
 function copyCommands(platformName: string, env: NodeJS.ProcessEnv): Command[] {
 	const commands: Command[] = [];
@@ -55,18 +73,25 @@ function copyCommands(platformName: string, env: NodeJS.ProcessEnv): Command[] {
 	}
 
 	if (env.TERMUX_VERSION) commands.push(["termux-clipboard-set", []]);
-	if (env.WAYLAND_DISPLAY) commands.push(["wl-copy", []]);
+	if (isWaylandSession(env)) commands.push(["wl-copy", []]);
 	if (env.DISPLAY) {
-		commands.push(["xclip", ["-selection", "clipboard"]], ["xsel", ["--clipboard", "--input"]]);
+		commands.push(
+			["xclip", ["-selection", "clipboard"]],
+			["xsel", ["--clipboard", "--input"]],
+		);
 	}
 
 	return commands;
 }
 
+// API -------------------------------------------------------------------------
+
 export async function readClipboardFilePaths(): Promise<string[] | null> {
 	const paths = await getNativeClipboard()?.getFilePaths?.();
 	return paths?.length ? paths : null;
 }
+
+// clipboard text
 
 export async function readClipboardText(): Promise<string | null> {
 	if (platform() === "linux") {
@@ -85,21 +110,31 @@ export async function readClipboardText(): Promise<string | null> {
 	}
 }
 
+// windows clipboard
+
 async function copyViaWindowsClipboard(text: string): Promise<boolean> {
-	const tmpFile = join(tmpdir(), `gama-wsl-clip-${randomUUID()}.txt`);
+	const tmpFile = join(tmpdir(), `${BRAND.slug}-wsl-clip-${randomUUID()}.txt`);
 
 	try {
-		writeFileSync(tmpFile, text, { encoding: "utf8", mode: 0o600 });
-
-		const winPathResult = await runClipboardCommand("wslpath", ["-w", tmpFile], {
-			timeoutMs: clipboardPathTimeoutMs,
+		writeFileSync(tmpFile, text, {
+			encoding: "utf8",
+			mode: PRIVATE_FILE_MODE,
 		});
+
+		const winPathResult = await runClipboardCommand(
+			"wslpath",
+			["-w", tmpFile],
+			{
+				timeoutMs: clipboardPathTimeoutMs,
+			},
+		);
 		const winPath = winPathResult?.toString("utf8").trim();
 		if (!winPath) return false;
 
 		const escapedPath = winPath.replaceAll("'", "''");
 		const script =
-			`Set-Clipboard -Value ([System.IO.File]::ReadAllText('${escapedPath}', ` +
+			`Set-Clipboard -Value ` +
+			`([System.IO.File]::ReadAllText('${escapedPath}', ` +
 			`[System.Text.Encoding]::UTF8))`;
 		const result = await runClipboardCommand(
 			"powershell.exe",
@@ -113,9 +148,13 @@ async function copyViaWindowsClipboard(text: string): Promise<boolean> {
 	} finally {
 		try {
 			unlinkSync(tmpFile);
-		} catch {}
+		} catch {
+			// cleanup
+		}
 	}
 }
+
+// via native
 
 async function copyViaNative(text: string): Promise<boolean> {
 	try {
@@ -129,7 +168,12 @@ async function copyViaNative(text: string): Promise<boolean> {
 	}
 }
 
-async function copyViaCommands(text: string, commands: Command[]): Promise<boolean> {
+// via commands
+
+async function copyViaCommands(
+	text: string,
+	commands: Command[],
+): Promise<boolean> {
 	for (const [command, args] of commands) {
 		const result = await runClipboardCommand(command, args, {
 			input: text,
@@ -141,16 +185,21 @@ async function copyViaCommands(text: string, commands: Command[]): Promise<boole
 	return false;
 }
 
+// unavailable error
+
 function clipboardUnavailableError(): Error {
 	return new Error("Clipboard unavailable");
 }
+
+// copy clipboard
 
 export async function copyToClipboard(text: string): Promise<void> {
 	const platformName = platform();
 	const env = process.env;
 
 	let copied = platformName === "linux" ? false : await copyViaNative(text);
-	if (!copied) copied = await copyViaCommands(text, copyCommands(platformName, env));
+	if (!copied)
+		copied = await copyViaCommands(text, copyCommands(platformName, env));
 
 	let osc52Emitted = false;
 	if (!copied && platformName === "linux" && isWSL(env)) {
@@ -158,7 +207,8 @@ export async function copyToClipboard(text: string): Promise<void> {
 		copied = osc52Emitted || (await copyViaWindowsClipboard(text));
 	}
 
-	const noDisplay = !env.DISPLAY && !env.WAYLAND_DISPLAY && !env.TERMUX_VERSION;
+	const noDisplay =
+		!env.DISPLAY && !isWaylandSession(env) && !env.TERMUX_VERSION;
 	const headless = platformName === "linux" && noDisplay;
 	const needsOsc52 = isRemoteSession(env) || (!copied && headless);
 

@@ -1,11 +1,19 @@
-import type { PathOrFileDescriptor } from "fs";
+// PHOTON ----------------------------------------------------------------------
+
+import type { PathOrFileDescriptor } from "node:fs";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createRequire } from "module";
-import * as path from "path";
-import { fileURLToPath } from "url";
+
+// API -------------------------------------------------------------------------
 
 export type { PhotonImage as PhotonImageType } from "@silvia-odwyer/photon-node";
 
+// TYPES -----------------------------------------------------------------------
+
 type ReadFileSync = typeof fs.readFileSync;
+
+// CONSTANTS -------------------------------------------------------------------
 
 const require = createRequire(import.meta.url);
 
@@ -13,9 +21,15 @@ const fs = require("fs") as typeof import("fs");
 
 const wasmFilename = "photon_rs_bg.wasm";
 
+// STATE -----------------------------------------------------------------------
+
 let photonModule: typeof import("@silvia-odwyer/photon-node") | null = null;
 
-let loadPromise: Promise<typeof import("@silvia-odwyer/photon-node") | null> | null = null;
+let loadPromise: Promise<
+	typeof import("@silvia-odwyer/photon-node") | null
+> | null = null;
+
+// HELPERS ---------------------------------------------------------------------
 
 function pathOrNull(file: PathOrFileDescriptor): string | null {
 	if (typeof file === "string") {
@@ -29,6 +43,8 @@ function pathOrNull(file: PathOrFileDescriptor): string | null {
 	return null;
 }
 
+// wasm paths
+
 function getFallbackWasmPaths(): string[] {
 	const execDir = path.dirname(process.execPath);
 
@@ -38,6 +54,8 @@ function getFallbackWasmPaths(): string[] {
 		path.join(process.cwd(), wasmFilename),
 	];
 }
+
+// file sync
 
 function setReadFileSync(replacement: ReadFileSync): void {
 	const mutableFs = fs as { readFileSync: ReadFileSync };
@@ -53,7 +71,11 @@ function setReadFileSync(replacement: ReadFileSync): void {
 	}
 }
 
-export async function loadPhoton(): Promise<typeof import("@silvia-odwyer/photon-node") | null> {
+// API -------------------------------------------------------------------------
+
+export async function loadPhoton(): Promise<
+	typeof import("@silvia-odwyer/photon-node") | null
+> {
 	if (photonModule) {
 		return photonModule;
 	}
@@ -79,6 +101,8 @@ export async function loadPhoton(): Promise<typeof import("@silvia-odwyer/photon
 	return loadPromise;
 }
 
+// read fallback
+
 function readFallback(
 	originalReadFileSync: ReadFileSync,
 	fallbackPaths: string[],
@@ -99,11 +123,15 @@ function readFallback(
 	return undefined;
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function patchPhotonWasmRead(): () => void {
 	const originalReadFileSync: ReadFileSync = fs.readFileSync.bind(fs);
 	const fallbackPaths = getFallbackWasmPaths();
 
-	const patchedReadFileSync: ReadFileSync = ((...args: Parameters<ReadFileSync>) => {
+	const patchedReadFileSync: ReadFileSync = ((
+		...args: Parameters<ReadFileSync>
+	) => {
 		const [file, options] = args;
 		const resolvedPath = pathOrNull(file);
 
@@ -120,7 +148,11 @@ function patchPhotonWasmRead(): () => void {
 				throw error;
 			}
 
-			const fallback = readFallback(originalReadFileSync, fallbackPaths, options);
+			const fallback = readFallback(
+				originalReadFileSync,
+				fallbackPaths,
+				options,
+			);
 			if (fallback === undefined) {
 				throw error;
 			}

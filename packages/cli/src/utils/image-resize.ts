@@ -1,37 +1,50 @@
+// IMAGE RESIZE ----------------------------------------------------------------
+
 import { Worker } from "node:worker_threads";
 import { exitCodeLabel } from "../core/exit-code.ts";
 import {
 	type ImageResizeOptions,
 	type ResizedImage,
+	type ResizeImageWorkerResponse,
 	resizeImageInProcess,
 } from "./image-resize-core.ts";
 
+// API -------------------------------------------------------------------------
+
 export type { ImageResizeOptions, ResizedImage } from "./image-resize-core.ts";
 
-interface ResizeImageWorkerResponse {
-	result?: ResizedImage | null;
-	error?: string;
-}
+// CONSTANTS -------------------------------------------------------------------
 
-// Bun path
 const bunWorkerSource = "./src/utils/image-resize-worker.ts";
 
 export const IMAGE_RESIZE_WORKER_TIMEOUT_MS = 10_000;
 
+// WORKER ----------------------------------------------------------------------
+
 function getWorkerUrl(): URL {
 	const isTypeScriptRuntime = import.meta.url.endsWith(".ts");
-	const workerFile = isTypeScriptRuntime ? "./image-resize-worker.ts" : "./image-resize-worker.js";
+	const workerFile = isTypeScriptRuntime
+		? "./image-resize-worker.ts"
+		: "./image-resize-worker.js";
 
 	return new URL(workerFile, import.meta.url);
 }
+
+// transferable bytes
 
 function toTransferableBytes(input: Uint8Array): Uint8Array<ArrayBuffer> {
 	return new Uint8Array(input);
 }
 
-function isResizeImageWorkerResponse(value: unknown): value is ResizeImageWorkerResponse {
+// GUARDS ----------------------------------------------------------------------
+
+function isResizeImageWorkerResponse(
+	value: unknown,
+): value is ResizeImageWorkerResponse {
 	return value !== null && typeof value === "object";
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 export async function resizeImageInWorker(
 	workerSpecifier: string | URL,
@@ -107,9 +120,12 @@ export async function resizeImageInWorker(
 		});
 	} finally {
 		if (timer) clearTimeout(timer);
+		// cleanup
 		void worker.terminate().catch(() => undefined);
 	}
 }
+
+// API -------------------------------------------------------------------------
 
 export async function resizeImage(
 	inputBytes: Uint8Array,
@@ -120,17 +136,32 @@ export async function resizeImage(
 
 	if (typeof process.versions.bun === "string") {
 		try {
-			return await resizeImageInWorker(bunWorkerSource, inputBytes, mimeType, options);
-		} catch {}
+			return await resizeImageInWorker(
+				bunWorkerSource,
+				inputBytes,
+				mimeType,
+				options,
+			);
+		} catch {
+			// best effort
+		}
 	}
 
 	try {
-		return await resizeImageInWorker(workerUrl, inputBytes, mimeType, options);
+		return await resizeImageInWorker(
+			workerUrl,
+			inputBytes,
+			mimeType,
+			options,
+		);
 	} catch (error) {
-		if (error instanceof Error && error.message.includes("timed out")) throw error;
+		if (error instanceof Error && error.message.includes("timed out"))
+			throw error;
 		return resizeImageInProcess(inputBytes, mimeType, options);
 	}
 }
+
+// RENDER ----------------------------------------------------------------------
 
 export function formatDimensionNote(result: ResizedImage): string | undefined {
 	if (!result.wasResized) {

@@ -1,4 +1,9 @@
+// MIME ------------------------------------------------------------------------
+
 import { open } from "node:fs/promises";
+import { startsWith, startsWithAscii } from "@huranth/gama-ai/utils/bytes";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const imageSniffBytes = 4100;
 
@@ -50,9 +55,13 @@ const expectedColorPlanes = 1;
 
 const highByte = 0x1000000;
 
+// HELPERS ---------------------------------------------------------------------
+
 function readUint16LE(buffer: Uint8Array, offset: number): number {
 	return (buffer[offset] ?? 0) + ((buffer[offset + 1] ?? 0) << 8);
 }
+
+// uint32 le
 
 function readUint32LE(buffer: Uint8Array, offset: number): number {
 	return (
@@ -63,6 +72,8 @@ function readUint32LE(buffer: Uint8Array, offset: number): number {
 	);
 }
 
+// uint32 be
+
 function readUint32BE(buffer: Uint8Array, offset: number): number {
 	return (
 		(buffer[offset] ?? 0) * highByte +
@@ -72,25 +83,18 @@ function readUint32BE(buffer: Uint8Array, offset: number): number {
 	);
 }
 
-function startsWith(buffer: Uint8Array, bytes: number[]): boolean {
-	if (buffer.length < bytes.length) return false;
-	return bytes.every((byte, index) => buffer[index] === byte);
-}
+// SETUP -----------------------------------------------------------------------
 
-function startsWithAscii(buffer: Uint8Array, offset: number, text: string): boolean {
-	if (buffer.length < offset + text.length) return false;
-	for (let index = 0; index < text.length; index++) {
-		if (buffer[offset + index] !== text.charCodeAt(index)) return false;
-	}
-
-	return true;
-}
+// GUARDS ----------------------------------------------------------------------
 
 function isPng(buffer: Uint8Array): boolean {
 	if (buffer.length < pngMinBytes) return false;
-	if (readUint32BE(buffer, pngSignature.length) !== pngHeaderLength) return false;
+	if (readUint32BE(buffer, pngSignature.length) !== pngHeaderLength)
+		return false;
 	return startsWithAscii(buffer, pngHeaderTypeOffset, "IHDR");
 }
+
+// animated png
 
 function isAnimatedPng(buffer: Uint8Array): boolean {
 	let offset = pngSignature.length;
@@ -108,6 +112,8 @@ function isAnimatedPng(buffer: Uint8Array): boolean {
 	return false;
 }
 
+// is bmp
+
 function isBmp(buffer: Uint8Array): boolean {
 	if (buffer.length < bmpMinBytes) return false;
 
@@ -117,10 +123,13 @@ function isBmp(buffer: Uint8Array): boolean {
 
 	if (declaredFileSize !== 0 && declaredFileSize < bmpMinBytes) return false;
 	if (pixelDataOffset < bmpDibHeaderOffset + dibHeaderSize) return false;
-	if (declaredFileSize !== 0 && pixelDataOffset >= declaredFileSize) return false;
+	if (declaredFileSize !== 0 && pixelDataOffset >= declaredFileSize)
+		return false;
 
 	return hasValidBmpHeader(buffer, dibHeaderSize);
 }
+
+// bmp header
 
 function hasValidBmpHeader(buffer: Uint8Array, dibHeaderSize: number): boolean {
 	let colorPlanes: number;
@@ -128,7 +137,10 @@ function hasValidBmpHeader(buffer: Uint8Array, dibHeaderSize: number): boolean {
 	if (dibHeaderSize === bmpCoreHeaderSize) {
 		colorPlanes = readUint16LE(buffer, bmpCorePlanesOffset);
 		bitsPerPixel = readUint16LE(buffer, bmpCoreDepthOffset);
-	} else if (dibHeaderSize >= bmpInfoHeaderMin && dibHeaderSize <= bmpInfoHeaderMax) {
+	} else if (
+		dibHeaderSize >= bmpInfoHeaderMin &&
+		dibHeaderSize <= bmpInfoHeaderMax
+	) {
 		if (buffer.length < bmpInfoHeaderFixed) return false;
 		colorPlanes = readUint16LE(buffer, bmpInfoPlanesOffset);
 		bitsPerPixel = readUint16LE(buffer, bmpInfoDepthOffset);
@@ -136,10 +148,23 @@ function hasValidBmpHeader(buffer: Uint8Array, dibHeaderSize: number): boolean {
 		return false;
 	}
 
-	return colorPlanes === expectedColorPlanes && bmpBitDepths.includes(bitsPerPixel);
+	return (
+		colorPlanes === expectedColorPlanes && bmpBitDepths.includes(bitsPerPixel)
+	);
 }
 
-export function detectSupportedImageMimeType(buffer: Uint8Array): string | null {
+// API -------------------------------------------------------------------------
+
+// base mime
+
+export function baseMimeType(mimeType: string): string {
+	const base = mimeType.split(";")[0]?.trim().toLowerCase();
+	return base || mimeType.trim().toLowerCase();
+}
+
+export function detectSupportedImageMimeType(
+	buffer: Uint8Array,
+): string | null {
 	if (startsWith(buffer, jpegSignature)) {
 		return buffer[3] === jpegLsMarker ? null : "image/jpeg";
 	}
@@ -148,11 +173,17 @@ export function detectSupportedImageMimeType(buffer: Uint8Array): string | null 
 		return isPng(buffer) && !isAnimatedPng(buffer) ? "image/png" : null;
 	}
 
-	if (startsWithAscii(buffer, 0, "GIF87a") || startsWithAscii(buffer, 0, "GIF89a")) {
+	if (
+		startsWithAscii(buffer, 0, "GIF87a") ||
+		startsWithAscii(buffer, 0, "GIF89a")
+	) {
 		return "image/gif";
 	}
 
-	if (startsWithAscii(buffer, 0, "RIFF") && startsWithAscii(buffer, 8, "WEBP")) {
+	if (
+		startsWithAscii(buffer, 0, "RIFF") &&
+		startsWithAscii(buffer, 8, "WEBP")
+	) {
 		return "image/webp";
 	}
 
@@ -163,13 +194,20 @@ export function detectSupportedImageMimeType(buffer: Uint8Array): string | null 
 	return null;
 }
 
+// type file
+
 export async function detectSupportedImageMimeTypeFromFile(
 	filePath: string,
 ): Promise<string | null> {
 	const fileHandle = await open(filePath, "r");
 	try {
 		const buffer = Buffer.alloc(imageSniffBytes);
-		const { bytesRead } = await fileHandle.read(buffer, 0, imageSniffBytes, 0);
+		const { bytesRead } = await fileHandle.read(
+			buffer,
+			0,
+			imageSniffBytes,
+			0,
+		);
 		return detectSupportedImageMimeType(buffer.subarray(0, bytesRead));
 	} finally {
 		await fileHandle.close();

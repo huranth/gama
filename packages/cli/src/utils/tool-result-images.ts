@@ -1,23 +1,41 @@
-import type { ImageContent, ModelImageResizeOptions, TextContent } from "@huranth/gama-ai";
+// TOOL RESULT -----------------------------------------------------------------
+
+import type {
+	ImageContent,
+	ModelImageResizeOptions,
+	TextContent,
+} from "@huranth/gama-ai";
 import { processImage } from "./image-process.ts";
 
+// result content
+
 export type ToolResultContent = TextContent | ImageContent;
+
+// images options
 
 export interface NormalizeToolResultImagesOptions {
 	autoResizeImages?: boolean;
 	resizeOptions?: ModelImageResizeOptions;
 }
 
+// image block
+
 type ImageBlock = Extract<ToolResultContent, { type: "image" }>;
+
+// image block
 
 async function normalizeImageBlock(
 	block: ImageBlock,
 	options: NormalizeToolResultImagesOptions,
 ): Promise<ToolResultContent[] | undefined> {
-	const processed = await processImage(Buffer.from(block.data, "base64"), block.mimeType, {
-		autoResizeImages: options.autoResizeImages ?? true,
-		resizeOptions: options.resizeOptions,
-	});
+	const processed = await processImage(
+		Buffer.from(block.data, "base64"),
+		block.mimeType,
+		{
+			autoResizeImages: options.autoResizeImages ?? true,
+			resizeOptions: options.resizeOptions,
+		},
+	);
 	if (!processed.ok) return undefined;
 
 	const isUnchanged =
@@ -36,6 +54,8 @@ async function normalizeImageBlock(
 	return normalized;
 }
 
+// result images
+
 export async function normalizeToolResultImages(
 	content: ToolResultContent[],
 	options?: NormalizeToolResultImagesOptions,
@@ -50,7 +70,9 @@ export async function normalizeToolResultImages(
 
 	for (const block of content) {
 		const replacement =
-			block.type === "image" ? await normalizeImageBlock(block, resolvedOptions) : undefined;
+			block.type === "image"
+				? await normalizeImageBlock(block, resolvedOptions)
+				: undefined;
 		if (!replacement) {
 			normalized.push(block);
 			continue;
