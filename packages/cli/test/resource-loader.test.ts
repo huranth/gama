@@ -1,11 +1,22 @@
-import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+// RESOURCE LOADER -------------------------------------------------------------
+
+import {
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PluginHost } from "../src/core/ext/runner.ts";
 import { createSyntheticSourceInfo } from "../src/core/origin.ts";
-import { DefaultResourceLoader, loadProjectContextFiles } from "../src/core/resource-loader.ts";
+import {
+	DefaultResourceLoader,
+	loadProjectContextFiles,
+} from "../src/core/resource-loader.ts";
 import { SessionStore } from "../src/core/sessions.ts";
 import { SettingsStore } from "../src/core/settings.ts";
 import type { Skill } from "../src/core/skills.ts";
@@ -20,7 +31,10 @@ describe("DefaultResourceLoader", () => {
 	let cwd: string;
 
 	beforeEach(() => {
-		tempDir = join(tmpdir(), `rl-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+		tempDir = join(
+			tmpdir(),
+			`rl-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+		);
 		agentDir = join(tempDir, "agent");
 		cwd = join(tempDir, "project");
 		mkdirSync(agentDir, { recursive: true });
@@ -46,9 +60,14 @@ describe("DefaultResourceLoader", () => {
 			mkdirSync(extensionsDir, { recursive: true });
 			writeFileSync(
 				join(cwd, "package.json"),
-				JSON.stringify({ dependencies: { "@huranth/gama-harness": "1.0.0" } }),
+				JSON.stringify({
+					dependencies: { "@huranth/gama-harness": "1.0.0" },
+				}),
 			);
-			writeFileSync(join(extensionsDir, "project-extension.ts"), "export default function() {}");
+			writeFileSync(
+				join(extensionsDir, "project-extension.ts"),
+				"export default function() {}",
+			);
 
 			const loader = new DefaultResourceLoader({ cwd, agentDir });
 			await loader.reload();
@@ -63,14 +82,21 @@ describe("DefaultResourceLoader", () => {
 			mkdirSync(extensionsDir, { recursive: true });
 			writeFileSync(
 				join(packageRoot, "package.json"),
-				JSON.stringify({ dependencies: { "@huranth/gama-harness": "1.0.0" } }),
+				JSON.stringify({
+					dependencies: { "@huranth/gama-harness": "1.0.0" },
+				}),
 			);
-			writeFileSync(join(extensionsDir, "package-extension.ts"), "export default function() {}");
+			writeFileSync(
+				join(extensionsDir, "package-extension.ts"),
+				"export default function() {}",
+			);
 
 			const loader = new DefaultResourceLoader({
 				cwd,
 				agentDir,
-				settingsManager: SettingsStore.inMemory({ packages: [packageRoot] }),
+				settingsManager: SettingsStore.inMemory({
+					packages: [packageRoot],
+				}),
 			});
 			await loader.reload();
 
@@ -78,28 +104,41 @@ describe("DefaultResourceLoader", () => {
 			expect(loader.getExtensions().warnings).toEqual([
 				{
 					path: join(packageRoot, "package.json"),
-					warning:
-						'Host-provided extension packages must be declared in peerDependencies with a "*" range, no' +
-						"t dependencies: @huranth/gama-harness. Installed copies can bypass the extension loader a" +
-						"nd create duplicate runtime modules.",
+					warning: "Move packages to peerDependencies",
 				},
 			]);
 		});
 
-		it("fails on an unparsable package manifest", async () => {
+		it("warns and continues on an unparsable package manifest", async () => {
 			const packageRoot = join(tempDir, "invalid-extension-package");
 			const extensionsDir = join(packageRoot, "extensions");
 			mkdirSync(extensionsDir, { recursive: true });
 			writeFileSync(join(packageRoot, "package.json"), "{");
-			writeFileSync(join(extensionsDir, "package-extension.ts"), "export default function() {}");
+			writeFileSync(
+				join(extensionsDir, "package-extension.ts"),
+				"export default function() {}",
+			);
 
 			const loader = new DefaultResourceLoader({
 				cwd,
 				agentDir,
-				settingsManager: SettingsStore.inMemory({ packages: [packageRoot] }),
+				settingsManager: SettingsStore.inMemory({
+					packages: [packageRoot],
+				}),
 			});
 
-			await expect(loader.reload()).rejects.toThrow(SyntaxError);
+			await loader.reload();
+
+			expect(loader.getExtensions().extensions).toHaveLength(1);
+			expect(
+				loader
+					.getExtensions()
+					.warnings?.some(
+						(warning) =>
+							warning.path === join(packageRoot, "package.json") &&
+							warning.warning.includes("Cannot read package manifest"),
+					),
+			).toBe(true);
 		});
 
 		it("discovers skills from agentDir", async () => {
@@ -122,7 +161,12 @@ Skill content here.`,
 		});
 
 		it("ignores extra markdown in skill dirs", async () => {
-			const skillDir = join(agentDir, "skills", "gama-skills", "browser-tools");
+			const skillDir = join(
+				agentDir,
+				"skills",
+				"gama-skills",
+				"browser-tools",
+			);
 			mkdirSync(skillDir, { recursive: true });
 			writeFileSync(
 				join(skillDir, "SKILL.md"),
@@ -139,7 +183,9 @@ Skill content here.`,
 
 			const { skills, diagnostics } = loader.getSkills();
 			expect(skills.some((s) => s.name === "browser-tools")).toBe(true);
-			expect(diagnostics.some((d) => d.path?.endsWith("EFFICIENCY.md"))).toBe(false);
+			expect(
+				diagnostics.some((d) => d.path?.endsWith("EFFICIENCY.md")),
+			).toBe(false);
 		});
 
 		it("discovers prompts from agentDir", async () => {
@@ -195,7 +241,12 @@ Prompt content.`,
 			writeFileSync(projectPromptPath, "Project prompt");
 
 			const userSkillDir = join(agentDir, "skills", "collision-skill");
-			const projectSkillDir = join(cwd, ".gama", "skills", "collision-skill");
+			const projectSkillDir = join(
+				cwd,
+				".gama",
+				"skills",
+				"collision-skill",
+			);
 			mkdirSync(userSkillDir, { recursive: true });
 			mkdirSync(projectSkillDir, { recursive: true });
 			const userSkillPath = join(userSkillDir, "SKILL.md");
@@ -218,11 +269,19 @@ Project skill`,
 			);
 
 			const baseTheme = JSON.parse(
-				readFileSync(join(process.cwd(), "src", "term", "theme", "dark.json"), "utf-8"),
+				readFileSync(
+					join(process.cwd(), "src", "term", "theme", "dark.json"),
+					"utf-8",
+				),
 			) as { name: string; vars?: Record<string, string> };
 			baseTheme.name = "collision-theme";
 			const userThemePath = join(agentDir, "themes", "collision.json");
-			const projectThemePath = join(cwd, ".gama", "themes", "collision.json");
+			const projectThemePath = join(
+				cwd,
+				".gama",
+				"themes",
+				"collision.json",
+			);
 			mkdirSync(join(agentDir, "themes"), { recursive: true });
 			mkdirSync(join(cwd, ".gama", "themes"), { recursive: true });
 			writeFileSync(userThemePath, JSON.stringify(baseTheme, null, 2));
@@ -234,13 +293,19 @@ Project skill`,
 			const loader = new DefaultResourceLoader({ cwd, agentDir });
 			await loader.reload();
 
-			const prompt = loader.getPrompts().prompts.find((p) => p.name === "commit");
+			const prompt = loader
+				.getPrompts()
+				.prompts.find((p) => p.name === "commit");
 			expect(prompt?.filePath).toBe(projectPromptPath);
 
-			const skill = loader.getSkills().skills.find((s) => s.name === "collision-skill");
+			const skill = loader
+				.getSkills()
+				.skills.find((s) => s.name === "collision-skill");
 			expect(skill?.filePath).toBe(projectSkillPath);
 
-			const theme = loader.getThemes().themes.find((t) => t.name === "collision-theme");
+			const theme = loader
+				.getThemes()
+				.themes.find((t) => t.name === "collision-theme");
 			expect(theme?.sourcePath).toBe(projectThemePath);
 		});
 
@@ -259,8 +324,16 @@ Project skill`,
 
 			mkdirSync(agentDir, { recursive: true });
 			mkdirSync(join(cwd, ".gama"), { recursive: true });
-			symlinkSync(sharedExtDir, join(agentDir, "extensions"), DIRECTORY_LINK_TYPE);
-			symlinkSync(sharedExtDir, join(cwd, ".gama", "extensions"), DIRECTORY_LINK_TYPE);
+			symlinkSync(
+				sharedExtDir,
+				join(agentDir, "extensions"),
+				DIRECTORY_LINK_TYPE,
+			);
+			symlinkSync(
+				sharedExtDir,
+				join(cwd, ".gama", "extensions"),
+				DIRECTORY_LINK_TYPE,
+			);
 
 			const loader = new DefaultResourceLoader({ cwd, agentDir });
 			await loader.reload();
@@ -274,23 +347,25 @@ Project skill`,
 			);
 		});
 
-		it("loads user extensions before trust, reuses them", async () => {
+		it("loads user and project extensions once", async () => {
 			const userExtDir = join(agentDir, "extensions");
 			const projectExtDir = join(cwd, ".gama", "extensions");
 			mkdirSync(userExtDir, { recursive: true });
 			mkdirSync(projectExtDir, { recursive: true });
 			const loadCountKey =
-				`__piTrustPreloadCount_${Date.now()}_` + `${Math.random().toString(36).slice(2)}`;
-			const globalState = globalThis as typeof globalThis & Record<string, number | undefined>;
+				`__extLoadCount_${Date.now()}_` +
+				`${Math.random().toString(36).slice(2)}`;
+			const globalState = globalThis as typeof globalThis &
+				Record<string, number | undefined>;
 
 			writeFileSync(
 				join(userExtDir, "user.ts"),
-				`globalThis[${JSON.stringify(loadCountKey)}] = (globalThis[${JSON.stringify(loadCountKey)}] ?` +
+				`globalThis[${JSON.stringify(loadCountKey)}] = ` +
+					`(globalThis[${JSON.stringify(loadCountKey)}] ?` +
 					`? 0) + 1;
 export default function(gama) {
-	gama.on("project_trust", () => ({ trusted: "yes" }));
-	gama.registerCommand("user-trust", {
-		description: "user trust",
+	gama.registerCommand("user-command", {
+		description: "user command",
 		handler: async () => {},
 	});
 }`,
@@ -298,25 +373,20 @@ export default function(gama) {
 			writeFileSync(
 				join(projectExtDir, "project.ts"),
 				`export default function(gama) {
-	gama.registerCommand("project-trusted", {
-		description: "project trusted",
+	gama.registerCommand("project-command", {
+		description: "project command",
 		handler: async () => {},
 	});
 }`,
 			);
 
 			const loader = new DefaultResourceLoader({ cwd, agentDir });
-			await loader.reload({
-				resolveProjectTrust: async ({ extensionsResult }) => {
-					expect(extensionsResult.extensions.map((extension) => extension.path)).toEqual([
-						join(userExtDir, "user.ts"),
-					]);
-					return true;
-				},
-			});
+			await loader.reload();
 
 			const extensionsResult = loader.getExtensions();
-			expect(extensionsResult.extensions.map((extension) => extension.path)).toEqual([
+			expect(
+				extensionsResult.extensions.map((extension) => extension.path),
+			).toEqual([
 				join(cwd, ".gama", "extensions", "project.ts"),
 				join(userExtDir, "user.ts"),
 			]);
@@ -363,7 +433,9 @@ export default function(gama) {
 			const extensionsResult = loader.getExtensions();
 			expect(extensionsResult.extensions).toHaveLength(2);
 			expect(
-				extensionsResult.errors.some((e) => e.error.includes('Command "/deploy" conflicts')),
+				extensionsResult.errors.some((e) =>
+					e.error.includes('Command "/deploy" conflicts'),
+				),
 			).toBe(false);
 
 			const sessionManager = SessionStore.inMemory();
@@ -377,9 +449,13 @@ export default function(gama) {
 				modelRegistry,
 			);
 
-			expect(runner.getCommand("deploy:1")?.description).toBe("project deploy");
+			expect(runner.getCommand("deploy:1")?.description).toBe(
+				"project deploy",
+			);
 			expect(runner.getCommand("deploy:2")?.description).toBe("user deploy");
-			expect(runner.getCommand("project-only")?.description).toBe("project only");
+			expect(runner.getCommand("project-only")?.description).toBe(
+				"project only",
+			);
 			expect(runner.getCommand("user-only")?.description).toBe("user only");
 
 			const commands = runner.getRegisteredCommands();
@@ -400,7 +476,10 @@ export default function(gama) {
 
 			const extensionsDir = join(agentDir, "extensions");
 			mkdirSync(extensionsDir, { recursive: true });
-			writeFileSync(join(extensionsDir, "disabled.ts"), "export default function() {}");
+			writeFileSync(
+				join(extensionsDir, "disabled.ts"),
+				"export default function() {}",
+			);
 
 			const skillDir = join(agentDir, "skills", "skip-skill");
 			mkdirSync(skillDir, { recursive: true });
@@ -421,7 +500,11 @@ Content`,
 			mkdirSync(themesDir, { recursive: true });
 			writeFileSync(join(themesDir, "skip.json"), "{}");
 
-			const loader = new DefaultResourceLoader({ cwd, agentDir, settingsManager });
+			const loader = new DefaultResourceLoader({
+				cwd,
+				agentDir,
+				settingsManager,
+			});
 			await loader.reload();
 
 			const { extensions } = loader.getExtensions();
@@ -429,20 +512,45 @@ Content`,
 			const { prompts } = loader.getPrompts();
 			const { themes } = loader.getThemes();
 
-			expect(extensions.some((e) => e.path.endsWith("disabled.ts"))).toBe(false);
+			expect(extensions.some((e) => e.path.endsWith("disabled.ts"))).toBe(
+				false,
+			);
 			expect(skills.some((s) => s.name === "skip-skill")).toBe(false);
 			expect(prompts.some((p) => p.name === "skip")).toBe(false);
-			expect(themes.some((t) => t.sourcePath?.endsWith("skip.json"))).toBe(false);
+			expect(themes.some((t) => t.sourcePath?.endsWith("skip.json"))).toBe(
+				false,
+			);
 		});
 
 		it("discovers AGENTS.md context files", async () => {
-			writeFileSync(join(cwd, "AGENTS.md"), "# Project Guidelines\n\nBe helpful.");
+			writeFileSync(
+				join(cwd, "AGENTS.md"),
+				"# Project Guidelines\n\nBe helpful.",
+			);
 
 			const loader = new DefaultResourceLoader({ cwd, agentDir });
 			await loader.reload();
 
 			const { agentsFiles } = loader.getAgentsFiles();
-			expect(agentsFiles.some((f) => f.path.includes("AGENTS.md"))).toBe(true);
+			expect(agentsFiles.some((f) => f.path.includes("AGENTS.md"))).toBe(
+				true,
+			);
+		});
+
+		it("skips oversized context files", async () => {
+			writeFileSync(join(cwd, "AGENTS.md"), "x".repeat(1024 * 1024 + 1));
+			const consoleError = vi
+				.spyOn(console, "error")
+				.mockImplementation(() => {});
+
+			const loader = new DefaultResourceLoader({ cwd, agentDir });
+			await loader.reload();
+
+			expect(loader.getAgentsFiles().agentsFiles).toEqual([]);
+			expect(consoleError).toHaveBeenCalledWith(
+				expect.stringContaining("too large"),
+			);
+			consoleError.mockRestore();
 		});
 
 		it("prefers AGENTS.override.md per directory", async () => {
@@ -452,15 +560,24 @@ Content`,
 			writeFileSync(join(agentDir, "AGENTS.override.md"), "global override");
 			writeFileSync(join(cwd, "AGENTS.md"), "project instructions");
 			writeFileSync(join(nestedCwd, "AGENTS.md"), "service instructions");
-			writeFileSync(join(nestedCwd, "AGENTS.override.md"), "service override");
+			writeFileSync(
+				join(nestedCwd, "AGENTS.override.md"),
+				"service override",
+			);
 
 			const loader = new DefaultResourceLoader({ cwd: nestedCwd, agentDir });
 			await loader.reload();
 
 			expect(loader.getAgentsFiles().agentsFiles).toEqual([
-				{ path: join(agentDir, "AGENTS.override.md"), content: "global override" },
+				{
+					path: join(agentDir, "AGENTS.override.md"),
+					content: "global override",
+				},
 				{ path: join(cwd, "AGENTS.md"), content: "project instructions" },
-				{ path: join(nestedCwd, "AGENTS.override.md"), content: "service override" },
+				{
+					path: join(nestedCwd, "AGENTS.override.md"),
+					content: "service override",
+				},
 			]);
 		});
 
@@ -468,7 +585,9 @@ Content`,
 			mkdirSync(join(cwd, "AGENTS.override.md"));
 			mkdirSync(join(cwd, "AGENTS.md"));
 			writeFileSync(join(cwd, "CLAUDE.md"), "Fallback instructions");
-			const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+			const consoleError = vi
+				.spyOn(console, "error")
+				.mockImplementation(() => {});
 
 			const loader = new DefaultResourceLoader({ cwd, agentDir });
 			await loader.reload();
@@ -487,11 +606,24 @@ Content`,
 		});
 
 		it("skips context discovery with noContextFiles", async () => {
-			writeFileSync(join(cwd, "AGENTS.override.md"), "# Override Guidelines\n\nBe helpful.");
-			writeFileSync(join(cwd, "AGENTS.md"), "# Project Guidelines\n\nBe helpful.");
-			writeFileSync(join(cwd, "CLAUDE.md"), "# Claude Guidelines\n\nBe helpful.");
+			writeFileSync(
+				join(cwd, "AGENTS.override.md"),
+				"# Override Guidelines\n\nBe helpful.",
+			);
+			writeFileSync(
+				join(cwd, "AGENTS.md"),
+				"# Project Guidelines\n\nBe helpful.",
+			);
+			writeFileSync(
+				join(cwd, "CLAUDE.md"),
+				"# Claude Guidelines\n\nBe helpful.",
+			);
 
-			const loader = new DefaultResourceLoader({ cwd, agentDir, noContextFiles: true });
+			const loader = new DefaultResourceLoader({
+				cwd,
+				agentDir,
+				noContextFiles: true,
+			});
 			await loader.reload();
 
 			const { agentsFiles } = loader.getAgentsFiles();
@@ -501,7 +633,10 @@ Content`,
 		it("discovers SYSTEM.md from cwd/.gama", async () => {
 			const gamaDir = join(cwd, ".gama");
 			mkdirSync(gamaDir, { recursive: true });
-			writeFileSync(join(gamaDir, "SYSTEM.md"), "You are a helpful assistant.");
+			writeFileSync(
+				join(gamaDir, "SYSTEM.md"),
+				"You are a helpful assistant.",
+			);
 
 			const loader = new DefaultResourceLoader({ cwd, agentDir });
 			await loader.reload();
@@ -509,102 +644,58 @@ Content`,
 			expect(loader.getSystemPrompt()).toBe("You are a helpful assistant.");
 		});
 
-		it("skips project resources when untrusted", async () => {
-			const gamaDir = join(cwd, ".gama");
-			const extensionsDir = join(gamaDir, "extensions");
-			const skillDir = join(gamaDir, "skills", "project-skill");
-			const promptsDir = join(gamaDir, "prompts");
-			const themesDir = join(gamaDir, "themes");
-			mkdirSync(extensionsDir, { recursive: true });
-			mkdirSync(skillDir, { recursive: true });
-			mkdirSync(promptsDir, { recursive: true });
-			mkdirSync(themesDir, { recursive: true });
-			writeFileSync(join(gamaDir, "SYSTEM.md"), "Project system prompt.");
-			writeFileSync(join(agentDir, "SYSTEM.md"), "Global system prompt.");
-			writeFileSync(join(agentDir, "AGENTS.md"), "Global instructions");
-			writeFileSync(join(cwd, "AGENTS.md"), "Project instructions");
-			writeFileSync(join(extensionsDir, "project.ts"), `throw new Error("should not load");`);
-			writeFileSync(
-				join(skillDir, "SKILL.md"),
-				`---
-name: project-skill
-description: Project skill
----
-Project skill content`,
-			);
-			writeFileSync(join(promptsDir, "project.md"), "Project prompt");
-			const themeData = JSON.parse(
-				readFileSync(join(process.cwd(), "src", "term", "theme", "dark.json"), "utf-8"),
-			) as { name: string };
-			themeData.name = "project-theme";
-			writeFileSync(join(themesDir, "project.json"), JSON.stringify(themeData, null, 2));
-			const settingsManager = SettingsStore.create(cwd, agentDir, {
-				projectTrusted: false,
-			});
-
-			const loader = new DefaultResourceLoader({ cwd, agentDir, settingsManager });
-			await loader.reload();
-
-			expect(loader.getSystemPrompt()).toBe("Global system prompt.");
-			expect(
-				loader
-					.getAgentsFiles()
-					.agentsFiles.some((file) => file.path === join(agentDir, "AGENTS.md")),
-			).toBe(true);
-			expect(
-				loader
-					.getAgentsFiles()
-					.agentsFiles.some((file) => file.path === join(cwd, "AGENTS.md")),
-			).toBe(true);
-			expect(loader.getExtensions().extensions).toHaveLength(0);
-			expect(loader.getExtensions().errors).toEqual([]);
-			expect(loader.getSkills().skills.some((skill) => skill.name === "project-skill")).toBe(
-				false,
-			);
-			expect(loader.getPrompts().prompts.some((prompt) => prompt.name === "project")).toBe(
-				false,
-			);
-			expect(loader.getThemes().themes.some((theme) => theme.name === "project-theme")).toBe(
-				false,
-			);
-		});
-
 		it("discovers APPEND_SYSTEM.md", async () => {
 			const gamaDir = join(cwd, ".gama");
 			mkdirSync(gamaDir, { recursive: true });
-			writeFileSync(join(gamaDir, "APPEND_SYSTEM.md"), "Additional instructions.");
+			writeFileSync(
+				join(gamaDir, "APPEND_SYSTEM.md"),
+				"Additional instructions.",
+			);
 
 			const loader = new DefaultResourceLoader({ cwd, agentDir });
 			await loader.reload();
 
-			expect(loader.getAppendSystemPrompt()).toContain("Additional instructions.");
+			expect(loader.getAppendSystemPrompt()).toContain(
+				"Additional instructions.",
+			);
 		});
 	});
 
 	describe("system prompt sources", () => {
-		it("exposes discovered project SYSTEM.md as the system prompt source", async () => {
-			const gamaDir = join(cwd, ".gama");
-			const systemPromptPath = join(gamaDir, "SYSTEM.md");
-			mkdirSync(gamaDir, { recursive: true });
-			writeFileSync(systemPromptPath, "Project system prompt.");
+		it(
+			"exposes discovered project SYSTEM.md " +
+				"as the system prompt source",
+			async () => {
+				const gamaDir = join(cwd, ".gama");
+				const systemPromptPath = join(gamaDir, "SYSTEM.md");
+				mkdirSync(gamaDir, { recursive: true });
+				writeFileSync(systemPromptPath, "Project system prompt.");
 
-			const loader = new DefaultResourceLoader({ cwd, agentDir });
-			await loader.reload();
+				const loader = new DefaultResourceLoader({ cwd, agentDir });
+				await loader.reload();
 
-			expect(loader.getSystemPrompt()).toBe("Project system prompt.");
-			expect(loader.getSystemPromptSource()).toEqual({ path: systemPromptPath });
-		});
+				expect(loader.getSystemPrompt()).toBe("Project system prompt.");
+				expect(loader.getSystemPromptSource()).toEqual({
+					path: systemPromptPath,
+				});
+			},
+		);
 
-		it("exposes discovered global SYSTEM.md as the system prompt source", async () => {
-			const systemPromptPath = join(agentDir, "SYSTEM.md");
-			writeFileSync(systemPromptPath, "Global system prompt.");
+		it(
+			"exposes discovered global SYSTEM.md " + "as the system prompt source",
+			async () => {
+				const systemPromptPath = join(agentDir, "SYSTEM.md");
+				writeFileSync(systemPromptPath, "Global system prompt.");
 
-			const loader = new DefaultResourceLoader({ cwd, agentDir });
-			await loader.reload();
+				const loader = new DefaultResourceLoader({ cwd, agentDir });
+				await loader.reload();
 
-			expect(loader.getSystemPrompt()).toBe("Global system prompt.");
-			expect(loader.getSystemPromptSource()).toEqual({ path: systemPromptPath });
-		});
+				expect(loader.getSystemPrompt()).toBe("Global system prompt.");
+				expect(loader.getSystemPromptSource()).toEqual({
+					path: systemPromptPath,
+				});
+			},
+		);
 
 		it("does not expose literal system prompt text as a source", async () => {
 			const loader = new DefaultResourceLoader({
@@ -630,51 +721,114 @@ Project skill content`,
 			await loader.reload();
 
 			expect(loader.getSystemPrompt()).toBe("Custom system prompt.");
-			expect(loader.getSystemPromptSource()).toEqual({ path: systemPromptPath });
-		});
-
-		it("exposes discovered APPEND_SYSTEM.md as an append system prompt source", async () => {
-			const gamaDir = join(cwd, ".gama");
-			const appendSystemPromptPath = join(gamaDir, "APPEND_SYSTEM.md");
-			mkdirSync(gamaDir, { recursive: true });
-			writeFileSync(appendSystemPromptPath, "Project append prompt.");
-
-			const loader = new DefaultResourceLoader({ cwd, agentDir });
-			await loader.reload();
-
-			expect(loader.getAppendSystemPrompt()).toEqual(["Project append prompt."]);
-			expect(loader.getAppendSystemPromptSources()).toEqual([{ path: appendSystemPromptPath }]);
-		});
-
-		it("does not expose literal append system prompt text as a source", async () => {
-			const loader = new DefaultResourceLoader({
-				cwd,
-				agentDir,
-				appendSystemPrompt: ["Literal append prompt."],
+			expect(loader.getSystemPromptSource()).toEqual({
+				path: systemPromptPath,
 			});
-			await loader.reload();
-
-			expect(loader.getAppendSystemPrompt()).toEqual(["Literal append prompt."]);
-			expect(loader.getAppendSystemPromptSources()).toEqual([]);
 		});
 
-		it("only exposes file-backed append system prompt options as sources", async () => {
-			const appendSystemPromptPath = join(tempDir, "custom-append.md");
-			writeFileSync(appendSystemPromptPath, "Custom append prompt.");
+		it("skips an oversized system prompt file", async () => {
+			const systemPromptPath = join(tempDir, "large-system.md");
+			writeFileSync(systemPromptPath, "x".repeat(1024 * 1024 + 1));
+			const consoleError = vi
+				.spyOn(console, "error")
+				.mockImplementation(() => {});
 
 			const loader = new DefaultResourceLoader({
 				cwd,
 				agentDir,
-				appendSystemPrompt: [appendSystemPromptPath, "Literal append prompt."],
+				systemPrompt: systemPromptPath,
 			});
 			await loader.reload();
 
-			expect(loader.getAppendSystemPrompt()).toEqual([
-				"Custom append prompt.",
-				"Literal append prompt.",
-			]);
-			expect(loader.getAppendSystemPromptSources()).toEqual([{ path: appendSystemPromptPath }]);
+			expect(loader.getSystemPrompt()).toBeUndefined();
+			expect(consoleError).toHaveBeenCalledWith(
+				expect.stringContaining("too large"),
+			);
+			consoleError.mockRestore();
 		});
+
+		it("ignores an unreadable system prompt file", async () => {
+			const systemPromptPath = join(tempDir, "system-directory.md");
+			mkdirSync(systemPromptPath);
+			const consoleError = vi
+				.spyOn(console, "error")
+				.mockImplementation(() => {});
+
+			const loader = new DefaultResourceLoader({
+				cwd,
+				agentDir,
+				systemPrompt: systemPromptPath,
+			});
+			await loader.reload();
+
+			expect(loader.getSystemPrompt()).toBeUndefined();
+			consoleError.mockRestore();
+		});
+
+		it(
+			"exposes discovered APPEND_SYSTEM.md as an append system prompt " +
+				"source",
+			async () => {
+				const gamaDir = join(cwd, ".gama");
+				const appendSystemPromptPath = join(gamaDir, "APPEND_SYSTEM.md");
+				mkdirSync(gamaDir, { recursive: true });
+				writeFileSync(appendSystemPromptPath, "Project append prompt.");
+
+				const loader = new DefaultResourceLoader({ cwd, agentDir });
+				await loader.reload();
+
+				expect(loader.getAppendSystemPrompt()).toEqual([
+					"Project append prompt.",
+				]);
+				expect(loader.getAppendSystemPromptSources()).toEqual([
+					{ path: appendSystemPromptPath },
+				]);
+			},
+		);
+
+		it(
+			"does not expose literal append " + "system prompt text as a source",
+			async () => {
+				const loader = new DefaultResourceLoader({
+					cwd,
+					agentDir,
+					appendSystemPrompt: ["Literal append prompt."],
+				});
+				await loader.reload();
+
+				expect(loader.getAppendSystemPrompt()).toEqual([
+					"Literal append prompt.",
+				]);
+				expect(loader.getAppendSystemPromptSources()).toEqual([]);
+			},
+		);
+
+		it(
+			"only exposes file-backed append " +
+				"system prompt options as sources",
+			async () => {
+				const appendSystemPromptPath = join(tempDir, "custom-append.md");
+				writeFileSync(appendSystemPromptPath, "Custom append prompt.");
+
+				const loader = new DefaultResourceLoader({
+					cwd,
+					agentDir,
+					appendSystemPrompt: [
+						appendSystemPromptPath,
+						"Literal append prompt.",
+					],
+				});
+				await loader.reload();
+
+				expect(loader.getAppendSystemPrompt()).toEqual([
+					"Custom append prompt.",
+					"Literal append prompt.",
+				]);
+				expect(loader.getAppendSystemPromptSources()).toEqual([
+					{ path: appendSystemPromptPath },
+				]);
+			},
+		);
 	});
 
 	describe("extendResources", () => {
@@ -731,7 +885,9 @@ Extra prompt content`,
 			});
 
 			const { skills } = loader.getSkills();
-			const loadedSkill = skills.find((skill) => skill.name === "extra-skill");
+			const loadedSkill = skills.find(
+				(skill) => skill.name === "extra-skill",
+			);
 			expect(loadedSkill).toBeDefined();
 			expect(loadedSkill?.sourceInfo?.source).toBe("extension:extra");
 			expect(loadedSkill?.sourceInfo?.path).toBe(skillPath);
@@ -775,14 +931,21 @@ Extra content`,
 
 			const { skills, diagnostics } = loader.getSkills();
 			expect(diagnostics).toEqual([]);
-			const loadedSkill = skills.find((skill) => skill.name === "file-url-skill");
+			const loadedSkill = skills.find(
+				(skill) => skill.name === "file-url-skill",
+			);
 			expect(loadedSkill).toBeDefined();
 			expect(loadedSkill?.filePath).toBe(skillPath);
 			expect(loadedSkill?.sourceInfo?.source).toBe("extension:file-url");
 		});
 
 		it("keeps package metadata for resources", async () => {
-			const packageRoot = join(agentDir, "npm", "node_modules", "metadata-pkg");
+			const packageRoot = join(
+				agentDir,
+				"npm",
+				"node_modules",
+				"metadata-pkg",
+			);
 			const packageSkillDir = join(packageRoot, "skills", "package-skill");
 			const packagePromptsDir = join(packageRoot, "prompts");
 			const packageThemesDir = join(packageRoot, "themes");
@@ -809,7 +972,10 @@ description: Package prompt
 Package prompt content`,
 			);
 			const baseTheme = JSON.parse(
-				readFileSync(join(process.cwd(), "src", "term", "theme", "dark.json"), "utf-8"),
+				readFileSync(
+					join(process.cwd(), "src", "term", "theme", "dark.json"),
+					"utf-8",
+				),
 			) as { name: string };
 			writeFileSync(
 				join(packageThemesDir, "package-theme.json"),
@@ -817,7 +983,10 @@ Package prompt content`,
 			);
 
 			const extensionResourceDir = join(tempDir, "extension-resources");
-			const extensionSkillDir = join(extensionResourceDir, "extension-skill");
+			const extensionSkillDir = join(
+				extensionResourceDir,
+				"extension-skill",
+			);
 			const extensionPromptsDir = join(extensionResourceDir, "prompts");
 			const extensionThemesDir = join(extensionResourceDir, "themes");
 			mkdirSync(extensionSkillDir, { recursive: true });
@@ -846,7 +1015,9 @@ Extension prompt content`,
 			const loader = new DefaultResourceLoader({
 				cwd,
 				agentDir,
-				settingsManager: SettingsStore.inMemory({ packages: ["npm:metadata-pkg"] }),
+				settingsManager: SettingsStore.inMemory({
+					packages: ["npm:metadata-pkg"],
+				}),
 			});
 			await loader.reload();
 
@@ -856,32 +1027,58 @@ Extension prompt content`,
 				origin: "top-level",
 			} as const;
 			loader.extendResources({
-				skillPaths: [{ path: extensionSkillDir, metadata: extensionMetadata }],
-				promptPaths: [{ path: extensionPromptsDir, metadata: extensionMetadata }],
-				themePaths: [{ path: extensionThemesDir, metadata: extensionMetadata }],
+				skillPaths: [
+					{ path: extensionSkillDir, metadata: extensionMetadata },
+				],
+				promptPaths: [
+					{ path: extensionPromptsDir, metadata: extensionMetadata },
+				],
+				themePaths: [
+					{ path: extensionThemesDir, metadata: extensionMetadata },
+				],
 			});
 
-			const packageSourceInfo = { source: "npm:metadata-pkg", scope: "user", origin: "package" };
+			const packageSourceInfo = {
+				source: "npm:metadata-pkg",
+				scope: "user",
+				origin: "package",
+			};
 			expect(
-				loader.getSkills().skills.find((skill) => skill.name === "package-skill")?.sourceInfo,
-			).toMatchObject(packageSourceInfo);
-			expect(
-				loader.getPrompts().prompts.find((prompt) => prompt.name === "package-prompt")
+				loader
+					.getSkills()
+					.skills.find((skill) => skill.name === "package-skill")
 					?.sourceInfo,
 			).toMatchObject(packageSourceInfo);
 			expect(
-				loader.getThemes().themes.find((theme) => theme.name === "package-theme")?.sourceInfo,
+				loader
+					.getPrompts()
+					.prompts.find((prompt) => prompt.name === "package-prompt")
+					?.sourceInfo,
+			).toMatchObject(packageSourceInfo);
+			expect(
+				loader
+					.getThemes()
+					.themes.find((theme) => theme.name === "package-theme")
+					?.sourceInfo,
 			).toMatchObject(packageSourceInfo);
 
 			expect(
-				loader.getSkills().skills.find((skill) => skill.name === "extension-skill")?.sourceInfo,
-			).toMatchObject(extensionMetadata);
-			expect(
-				loader.getPrompts().prompts.find((prompt) => prompt.name === "extension-prompt")
+				loader
+					.getSkills()
+					.skills.find((skill) => skill.name === "extension-skill")
 					?.sourceInfo,
 			).toMatchObject(extensionMetadata);
 			expect(
-				loader.getThemes().themes.find((theme) => theme.name === "extension-theme")?.sourceInfo,
+				loader
+					.getPrompts()
+					.prompts.find((prompt) => prompt.name === "extension-prompt")
+					?.sourceInfo,
+			).toMatchObject(extensionMetadata);
+			expect(
+				loader
+					.getThemes()
+					.themes.find((theme) => theme.name === "extension-theme")
+					?.sourceInfo,
 			).toMatchObject(extensionMetadata);
 		});
 	});
@@ -899,7 +1096,11 @@ description: A test skill
 Content`,
 			);
 
-			const loader = new DefaultResourceLoader({ cwd, agentDir, noSkills: true });
+			const loader = new DefaultResourceLoader({
+				cwd,
+				agentDir,
+				noSkills: true,
+			});
 			await loader.reload();
 
 			const { skills } = loader.getSkills();
@@ -938,7 +1139,9 @@ Content`,
 				description: "Injected skill",
 				filePath: "/fake/path",
 				baseDir: "/fake",
-				sourceInfo: createSyntheticSourceInfo("/fake/path", { source: "custom" }),
+				sourceInfo: createSyntheticSourceInfo("/fake/path", {
+					source: "custom",
+				}),
 				disableModelInvocation: false,
 			};
 			const loader = new DefaultResourceLoader({
@@ -1010,7 +1213,11 @@ export default function(gama: ExtensionAPI) {
 
 			const { errors } = loader.getExtensions();
 			expect(
-				errors.some((e) => e.error.includes("duplicate-tool") && e.error.includes("conflicts")),
+				errors.some(
+					(e) =>
+						e.error.includes("duplicate-tool") &&
+						e.error.includes("conflicts"),
+				),
 			).toBe(true);
 		});
 
@@ -1068,7 +1275,9 @@ export default function(gama: ExtensionAPI) {
 			expect(extensionsResult.extensions[0]?.path).toBe(explicitExtPath);
 
 			const sessionManager = SessionStore.inMemory();
-			const authStorage = AuthStorage.create(join(tempDir, "auth-explicit.json"));
+			const authStorage = AuthStorage.create(
+				join(tempDir, "auth-explicit.json"),
+			);
 			const modelRegistry = await createModelRegistry(authStorage);
 			const runner = new PluginHost(
 				extensionsResult.extensions,
@@ -1078,9 +1287,15 @@ export default function(gama: ExtensionAPI) {
 				modelRegistry,
 			);
 
-			expect(runner.getCommand("deploy:1")?.description).toBe("explicit command");
-			expect(runner.getCommand("deploy:2")?.description).toBe("global command");
-			expect(runner.getToolDefinition("duplicate-tool")?.description).toBe("explicit tool");
+			expect(runner.getCommand("deploy:1")?.description).toBe(
+				"explicit command",
+			);
+			expect(runner.getCommand("deploy:2")?.description).toBe(
+				"global command",
+			);
+			expect(runner.getToolDefinition("duplicate-tool")?.description).toBe(
+				"explicit tool",
+			);
 		});
 
 		it("leaves out replaced extensions", async () => {
@@ -1091,7 +1306,8 @@ export default function(gama: ExtensionAPI) {
 				`
 import type { ExtensionAPI } from "@huranth/gama-harness";
 export default function(gama: ExtensionAPI) {
-  gama.registerCommand("mcp", { description: "other mcp", handler: async () => {} });
+  gama.registerCommand("mcp", { description: "other " +
+  	"mcp", handler: async () => {} });
 }`,
 			);
 
@@ -1122,10 +1338,9 @@ export default function(gama: ExtensionAPI) {
 			await loader.reload();
 
 			const extensionsResult = loader.getExtensions();
-			expect(extensionsResult.extensions.map((extension) => extension.path)).toEqual([
-				join(globalExtDir, "other-mcp.ts"),
-				"<inline:llama>",
-			]);
+			expect(
+				extensionsResult.extensions.map((extension) => extension.path),
+			).toEqual([join(globalExtDir, "other-mcp.ts"), "<inline:llama>"]);
 			expect(extensionsResult.errors).toEqual([]);
 
 			const runner = new PluginHost(
@@ -1133,7 +1348,9 @@ export default function(gama: ExtensionAPI) {
 				extensionsResult.runtime,
 				cwd,
 				SessionStore.inMemory(),
-				await createModelRegistry(AuthStorage.create(join(tempDir, "auth-replaceable.json"))),
+				await createModelRegistry(
+					AuthStorage.create(join(tempDir, "auth-replaceable.json")),
+				),
 			);
 			expect(runner.getCommand("mcp")?.description).toBe("other mcp");
 			expect(runner.getCommand("llama")?.description).toBe("built-in llama");
@@ -1149,15 +1366,25 @@ export default function(gama: ExtensionAPI) {
 				cwd,
 				agentDir,
 				extensionFactories: [
-					{ name: "mcp", builtin: true, factory: () => void loaded.push("mcp") },
-					{ name: "llama", builtin: true, factory: () => void loaded.push("llama") },
+					{
+						name: "mcp",
+						builtin: true,
+						factory: () => void loaded.push("mcp"),
+					},
+					{
+						name: "llama",
+						builtin: true,
+						factory: () => void loaded.push("llama"),
+					},
 				],
 			});
 			await loader.reload();
 
-			expect(loader.getExtensions().extensions.map((extension) => extension.path)).toEqual([
-				"builtin:llama",
-			]);
+			expect(
+				loader
+					.getExtensions()
+					.extensions.map((extension) => extension.path),
+			).toEqual(["builtin:llama"]);
 			expect(loader.getExtensions().extensions[0].sourceInfo).toMatchObject({
 				path: "builtin:llama",
 				source: "builtin",
@@ -1169,7 +1396,10 @@ export default function(gama: ExtensionAPI) {
 		it("loads built-ins after file extensions", async () => {
 			const userExtDir = join(agentDir, "extensions");
 			mkdirSync(userExtDir, { recursive: true });
-			writeFileSync(join(userExtDir, "user.ts"), "export default function() {}");
+			writeFileSync(
+				join(userExtDir, "user.ts"),
+				"export default function() {}",
+			);
 			mkdirSync(join(cwd, ".gama"), { recursive: true });
 			writeFileSync(
 				join(cwd, ".gama", "settings.json"),
@@ -1178,18 +1408,24 @@ export default function(gama: ExtensionAPI) {
 			const loader = new DefaultResourceLoader({
 				cwd,
 				agentDir,
-				extensionFactories: [{ name: "mcp", builtin: true, factory: () => {} }],
+				extensionFactories: [
+					{ name: "mcp", builtin: true, factory: () => {} },
+				],
 			});
 			const expected = [join(userExtDir, "user.ts"), "builtin:mcp"];
 
-			await loader.reload({ resolveProjectTrust: async () => true });
-			expect(loader.getExtensions().extensions.map((extension) => extension.path)).toEqual(
-				expected,
-			);
 			await loader.reload();
-			expect(loader.getExtensions().extensions.map((extension) => extension.path)).toEqual(
-				expected,
-			);
+			expect(
+				loader
+					.getExtensions()
+					.extensions.map((extension) => extension.path),
+			).toEqual(expected);
+			await loader.reload();
+			expect(
+				loader
+					.getExtensions()
+					.extensions.map((extension) => extension.path),
+			).toEqual(expected);
 		});
 
 		it("loads built-ins with noExtensions", async () => {
@@ -1200,22 +1436,35 @@ export default function(gama: ExtensionAPI) {
 				noExtensions: true,
 				additionalExtensionPaths: ["builtin:mcp", "builtin:missing"],
 				extensionFactories: [
-					{ name: "mcp", builtin: true, factory: () => void loaded.push("mcp") },
-					{ name: "llama", builtin: true, factory: () => void loaded.push("llama") },
+					{
+						name: "mcp",
+						builtin: true,
+						factory: () => void loaded.push("mcp"),
+					},
+					{
+						name: "llama",
+						builtin: true,
+						factory: () => void loaded.push("llama"),
+					},
 				],
 			});
 			await loader.reload();
 
-			expect(loader.getExtensions().extensions.map((extension) => extension.path)).toEqual([
-				"builtin:mcp",
-			]);
+			expect(
+				loader
+					.getExtensions()
+					.extensions.map((extension) => extension.path),
+			).toEqual(["builtin:mcp"]);
 			expect(loader.getExtensions().errors).toEqual([
-				{ path: "builtin:missing", error: "Unknown built-in extension: builtin:missing" },
+				{
+					path: "builtin:missing",
+					error: "Unknown built-in extension: builtin:missing",
+				},
 			]);
 			expect(loaded).toEqual(["mcp"]);
 		});
 
-		it("applies project built-in overrides after trust", async () => {
+		it("applies project built-in overrides on reload", async () => {
 			writeFileSync(
 				join(agentDir, "settings.json"),
 				JSON.stringify({ extensions: ["-builtin:mcp"] }),
@@ -1230,30 +1479,36 @@ export default function(gama: ExtensionAPI) {
 				cwd,
 				agentDir,
 				extensionFactories: [
-					{ name: "mcp", builtin: true, factory: () => void loaded.push("mcp") },
+					{
+						name: "mcp",
+						builtin: true,
+						factory: () => void loaded.push("mcp"),
+					},
 					{ name: "plain", factory: () => void loaded.push("plain") },
-					{ name: "llama", builtin: true, factory: () => void loaded.push("llama") },
+					{
+						name: "llama",
+						builtin: true,
+						factory: () => void loaded.push("llama"),
+					},
 				],
 			});
-			await loader.reload({
-				resolveProjectTrust: async ({ extensionsResult }) => {
-					expect(extensionsResult.extensions.map((extension) => extension.path)).toEqual([
-						"<inline:plain>",
-					]);
-					return true;
-				},
-			});
+			await loader.reload();
 
-			expect(loader.getExtensions().extensions.map((extension) => extension.path)).toEqual([
-				"builtin:mcp",
-				"<inline:plain>",
-			]);
-			expect(loaded).toEqual(["plain", "mcp"]);
+			expect(
+				loader
+					.getExtensions()
+					.extensions.map((extension) => extension.path),
+			).toEqual(["builtin:mcp", "<inline:plain>"]);
+			expect(loaded).toEqual(["mcp", "plain"]);
 		});
 	});
 
 	describe("loadProjectContextFiles - nested worktree dedup", () => {
-		const linkWorktree = (mainDir: string, worktreeDir: string, name: string) => {
+		const linkWorktree = (
+			mainDir: string,
+			worktreeDir: string,
+			name: string,
+		) => {
 			const gitDir = join(mainDir, ".git", "worktrees", name);
 			mkdirSync(gitDir, { recursive: true });
 			writeFileSync(join(mainDir, ".git", "HEAD"), "ref: refs/heads/main\n");
@@ -1288,7 +1543,9 @@ export default function(gama: ExtensionAPI) {
 
 			const files = loadProjectContextFiles({ cwd: worktreeSrc, agentDir });
 
-			expect(files.map((f) => f.content)).toEqual(["main repo instructions"]);
+			expect(files.map((f) => f.content)).toEqual([
+				"main repo instructions",
+			]);
 		});
 
 		it("skips only the same filename", () => {
@@ -1403,13 +1660,19 @@ export default function(gama: ExtensionAPI) {
 			const repo = join(tempDir, "corrupt");
 			const src = join(repo, "src");
 			mkdirSync(src, { recursive: true });
-			writeFileSync(join(repo, ".git"), "gitdir: /nonexistent/path/worktrees/feat\n");
+			writeFileSync(
+				join(repo, ".git"),
+				"gitdir: /nonexistent/path/worktrees/feat\n",
+			);
 			writeFileSync(join(repo, "AGENTS.md"), "repo instructions");
 			writeFileSync(join(src, "AGENTS.md"), "src instructions");
 
 			const files = loadProjectContextFiles({ cwd: src, agentDir });
 
-			expect(files.map((f) => f.content)).toEqual(["repo instructions", "src instructions"]);
+			expect(files.map((f) => f.content)).toEqual([
+				"repo instructions",
+				"src instructions",
+			]);
 		});
 	});
 });

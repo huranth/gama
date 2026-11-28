@@ -1,6 +1,12 @@
+// REASONING LEVELS ------------------------------------------------------------
+
 import type { ThinkingLevel } from "@huranth/gama-agent-core";
 import { describe, expect, test } from "vitest";
-import { REASONING_LEVELS, reasoningLevelName, reasoningLevelTier } from "../src/core/defaults.ts";
+import {
+	REASONING_LEVELS,
+	reasoningLevelName,
+	reasoningLevelTier,
+} from "../src/core/defaults.ts";
 import { parseThinkingLevel } from "../src/start/args.ts";
 
 describe("reasoning level ladder", () => {

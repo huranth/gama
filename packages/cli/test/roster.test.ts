@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// ROSTER ----------------------------------------------------------------------
+
+import {
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { normalizeContext } from "@huranth/gama-ai";
@@ -8,9 +16,15 @@ import type {
 	Model,
 	OpenAICompletionsCompat,
 } from "@huranth/gama-ai/compat";
-import { getApiProvider, getSupportedThinkingLevels } from "@huranth/gama-ai/compat";
+import {
+	getApiProvider,
+	getSupportedThinkingLevels,
+} from "@huranth/gama-ai/compat";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import type { ModelsJsonModel, ModelsJsonProvider } from "../src/core/model-config.ts";
+import type {
+	ModelsJsonModel,
+	ModelsJsonProvider,
+} from "../src/core/model-config.ts";
 import {
 	clearApiKeyCache,
 	type ModelRegistry,
@@ -63,7 +77,9 @@ describe("ModelRegistry", () => {
 		};
 	}
 
-	function writeModelsJson(providers: Record<string, ReturnType<typeof providerConfig>>) {
+	function writeModelsJson(
+		providers: Record<string, ReturnType<typeof providerConfig>>,
+	) {
 		writeFileSync(modelsJsonPath, JSON.stringify({ providers }));
 	}
 
@@ -92,8 +108,16 @@ describe("ModelRegistry", () => {
 		google: [{ id: "gemini-pro", name: "Gemini Pro", reasoning: true }],
 		openai: [{ id: "gpt-test", name: "GPT Test", reasoning: false }],
 		openrouter: [
-			{ id: "anthropic/claude-sonnet-4", name: "Claude Sonnet 4 (OR)", reasoning: true },
-			{ id: "anthropic/claude-opus-4.1", name: "Claude Opus 4.1 (OR)", reasoning: true },
+			{
+				id: "anthropic/claude-sonnet-4",
+				name: "Claude Sonnet 4 (OR)",
+				reasoning: true,
+			},
+			{
+				id: "anthropic/claude-opus-4.1",
+				name: "Claude Opus 4.1 (OR)",
+				reasoning: true,
+			},
 		],
 	};
 
@@ -139,7 +163,9 @@ describe("ModelRegistry", () => {
 	}
 
 	function anthropicCatalogModels(): ModelsJsonModel[] {
-		return JSON.parse(JSON.stringify(catalogModels.anthropic)) as ModelsJsonModel[];
+		return JSON.parse(
+			JSON.stringify(catalogModels.anthropic),
+		) as ModelsJsonModel[];
 	}
 
 	function openrouterCatalogEntry(
@@ -174,22 +200,34 @@ describe("ModelRegistry", () => {
 	describe("baseUrl override (no custom models)", () => {
 		test("overriding baseUrl keeps all catalog models", async () => {
 			writeRawModelsJson({
-				anthropic: anthropicCatalogEntry({ baseUrl: "https://my-proxy.example.com/v1" }),
+				anthropic: anthropicCatalogEntry({
+					baseUrl: "https://my-proxy.example.com/v1",
+				}),
 			});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			const registry = await createModelRegistry(
+				authStorage,
+				modelsJsonPath,
+			);
 			const anthropicModels = getModelsForProvider(registry, "anthropic");
 
 			expect(anthropicModels.length).toBe(2);
-			expect(anthropicModels.some((m) => m.id.includes("claude"))).toBe(true);
+			expect(anthropicModels.some((m) => m.id.includes("claude"))).toBe(
+				true,
+			);
 		});
 
 		test("overriding baseUrl changes URL on all catalog models", async () => {
 			writeRawModelsJson({
-				anthropic: anthropicCatalogEntry({ baseUrl: "https://my-proxy.example.com/v1" }),
+				anthropic: anthropicCatalogEntry({
+					baseUrl: "https://my-proxy.example.com/v1",
+				}),
 			});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			const registry = await createModelRegistry(
+				authStorage,
+				modelsJsonPath,
+			);
 			const anthropicModels = getModelsForProvider(registry, "anthropic");
 
 			for (const model of anthropicModels) {
@@ -206,7 +244,10 @@ describe("ModelRegistry", () => {
 				}),
 			});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			const registry = await createModelRegistry(
+				authStorage,
+				modelsJsonPath,
+			);
 			const anthropicModels = getModelsForProvider(registry, "anthropic");
 
 			for (const model of anthropicModels) {
@@ -228,7 +269,10 @@ describe("ModelRegistry", () => {
 				}),
 			});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			const registry = await createModelRegistry(
+				authStorage,
+				modelsJsonPath,
+			);
 			expect(registry.getError()).toBeUndefined();
 			const anthropicModels = getModelsForProvider(registry, "anthropic");
 
@@ -241,42 +285,63 @@ describe("ModelRegistry", () => {
 			}
 		});
 
-		test("unconfigured compatibility auth includes static model headers", async () => {
-			seedCatalogProviders();
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const base = registry.getAll()[0];
-			const model = {
-				...base,
-				provider: "missing-provider",
-				headers: { "X-Static-Model": "static-value" },
-			};
+		test(
+			"unconfigured compatibility auth " + "includes static model headers",
+			async () => {
+				seedCatalogProviders();
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+				const base = registry.getAll()[0];
+				const model = {
+					...base,
+					provider: "missing-provider",
+					headers: { "X-Static-Model": "static-value" },
+				};
 
-			const auth = await registry.getApiKeyAndHeaders(model);
+				const auth = await registry.getApiKeyAndHeaders(model);
 
-			expect(auth).toEqual({ ok: true, headers: { "X-Static-Model": "static-value" } });
-		});
+				expect(auth).toEqual({
+					ok: true,
+					headers: { "X-Static-Model": "static-value" },
+				});
+			},
+		);
 
-		test("baseUrl-only override does not affect other providers", async () => {
-			writeRawModelsJson({
-				anthropic: anthropicCatalogEntry({ baseUrl: "https://my-proxy.example.com/v1" }),
-				google: {
-					baseUrl: "https://generativelanguage.googleapis.com",
-					apiKey: "$GEMINI_API_KEY",
-					api: "google-generative-ai",
-					models: catalogModels.google,
-				},
-			});
+		test(
+			"baseUrl-only override does " + "not affect other providers",
+			async () => {
+				writeRawModelsJson({
+					anthropic: anthropicCatalogEntry({
+						baseUrl: "https://my-proxy.example.com/v1",
+					}),
+					google: {
+						baseUrl: "https://generativelanguage.googleapis.com",
+						apiKey: "$GEMINI_API_KEY",
+						api: "google-generative-ai",
+						models: catalogModels.google,
+					},
+				});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const googleModels = getModelsForProvider(registry, "google");
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+				const googleModels = getModelsForProvider(registry, "google");
 
-			expect(googleModels.length).toBe(1);
-			expect(googleModels[0].baseUrl).not.toBe("https://my-proxy.example.com/v1");
-		});
+				expect(googleModels.length).toBe(1);
+				expect(googleModels[0].baseUrl).not.toBe(
+					"https://my-proxy.example.com/v1",
+				);
+			},
+		);
 
 		test("can mix baseUrl override and models merge", async () => {
 			writeRawModelsJson({
-				anthropic: anthropicCatalogEntry({ baseUrl: "https://anthropic-proxy.example.com/v1" }),
+				anthropic: anthropicCatalogEntry({
+					baseUrl: "https://anthropic-proxy.example.com/v1",
+				}),
 				google: {
 					...providerConfig(
 						"https://google-proxy.example.com/v1",
@@ -287,11 +352,16 @@ describe("ModelRegistry", () => {
 				},
 			});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			const registry = await createModelRegistry(
+				authStorage,
+				modelsJsonPath,
+			);
 
 			const anthropicModels = getModelsForProvider(registry, "anthropic");
 			expect(anthropicModels.length).toBe(2);
-			expect(anthropicModels[0].baseUrl).toBe("https://anthropic-proxy.example.com/v1");
+			expect(anthropicModels[0].baseUrl).toBe(
+				"https://anthropic-proxy.example.com/v1",
+			);
 
 			const googleModels = getModelsForProvider(registry, "google");
 			expect(googleModels.length).toBe(2);
@@ -300,16 +370,23 @@ describe("ModelRegistry", () => {
 
 		test("refresh() picks up baseUrl override changes", async () => {
 			writeRawModelsJson({
-				anthropic: anthropicCatalogEntry({ baseUrl: "https://first-proxy.example.com/v1" }),
+				anthropic: anthropicCatalogEntry({
+					baseUrl: "https://first-proxy.example.com/v1",
+				}),
 			});
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			const registry = await createModelRegistry(
+				authStorage,
+				modelsJsonPath,
+			);
 
 			expect(getModelsForProvider(registry, "anthropic")[0].baseUrl).toBe(
 				"https://first-proxy.example.com/v1",
 			);
 
 			writeRawModelsJson({
-				anthropic: anthropicCatalogEntry({ baseUrl: "https://second-proxy.example.com/v1" }),
+				anthropic: anthropicCatalogEntry({
+					baseUrl: "https://second-proxy.example.com/v1",
+				}),
 			});
 			await registry.refresh();
 
@@ -340,120 +417,182 @@ describe("ModelRegistry", () => {
 					}),
 				});
 
-				const registry = await createModelRegistry(authStorage, modelsJsonPath);
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
 				expect(registry.getError()).toBeUndefined();
 
-				const model = registry.find("openrouter", "fake-provider/fake-model");
+				const model = registry.find(
+					"openrouter",
+					"fake-provider/fake-model",
+				);
 				expect(model).toBeDefined();
 				expect(model?.api).toBe("openai-completions");
 				expect(model?.baseUrl).toBe("https://openrouter.ai/api/v1");
 			},
 		);
 
-		test("non-built-in provider custom models still require baseUrl", async () => {
-			writeRawModelsJson({
-				"my-custom-provider": {
-					apiKey: "test-key",
-					models: [
-						{
-							id: "my-model",
-							api: "openai-completions",
-							reasoning: false,
-							input: ["text"],
-						},
-					],
-				},
-			});
+		test(
+			"non-built-in provider custom " + "models still require baseUrl",
+			async () => {
+				writeRawModelsJson({
+					"my-custom-provider": {
+						apiKey: "test-key",
+						models: [
+							{
+								id: "my-model",
+								api: "openai-completions",
+								reasoning: false,
+								input: ["text"],
+							},
+						],
+					},
+				});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			expect(registry.getError()).toContain("baseUrl");
-		});
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+				expect(registry.getError()).toContain("baseUrl");
+			},
+		);
 
 		test("reports every provider composition error", async () => {
 			writeRawModelsJson({
-				"broken-one": { api: "openai-completions", models: [{ id: "one" }] },
-				"broken-two": { api: "openai-completions", models: [{ id: "two" }] },
+				"broken-one": {
+					api: "openai-completions",
+					models: [{ id: "one" }],
+				},
+				"broken-two": {
+					api: "openai-completions",
+					models: [{ id: "two" }],
+				},
 			});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			const registry = await createModelRegistry(
+				authStorage,
+				modelsJsonPath,
+			);
 			const error = registry.getError();
 
 			expect(error).toContain('Provider "broken-one"');
 			expect(error).toContain('Provider "broken-two"');
 		});
 
-		test("custom model merges with the provider's existing catalog models", async () => {
-			writeModelsJson({
-				anthropic: providerConfig("https://my-proxy.example.com/v1", [{ id: "claude-custom" }]),
-			});
+		test(
+			"custom model merges with the " + "provider's existing catalog models",
+			async () => {
+				writeModelsJson({
+					anthropic: providerConfig("https://my-proxy.example.com/v1", [
+						{ id: "claude-custom" },
+					]),
+				});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const anthropicModels = getModelsForProvider(registry, "anthropic");
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+				const anthropicModels = getModelsForProvider(registry, "anthropic");
 
-			expect(anthropicModels.length).toBe(1);
-			expect(anthropicModels.some((m) => m.id === "claude-custom")).toBe(true);
-		});
+				expect(anthropicModels.length).toBe(1);
+				expect(anthropicModels.some((m) => m.id === "claude-custom")).toBe(
+					true,
+				);
+			},
+		);
 
-		test("custom model with same id replaces built-in model by id", async () => {
-			writeModelsJson({
-				openrouter: providerConfig(
+		test(
+			"custom model with same id " + "replaces built-in model by id",
+			async () => {
+				writeModelsJson({
+					openrouter: providerConfig(
+						"https://my-proxy.example.com/v1",
+						[{ id: "anthropic/claude-sonnet-4" }],
+						"openai-completions",
+					),
+				});
+
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+				const models = getModelsForProvider(registry, "openrouter");
+				const sonnetModels = models.filter(
+					(m) => m.id === "anthropic/claude-sonnet-4",
+				);
+
+				expect(sonnetModels).toHaveLength(1);
+				expect(sonnetModels[0].baseUrl).toBe(
 					"https://my-proxy.example.com/v1",
-					[{ id: "anthropic/claude-sonnet-4" }],
-					"openai-completions",
-				),
-			});
+				);
+			},
+		);
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const models = getModelsForProvider(registry, "openrouter");
-			const sonnetModels = models.filter((m) => m.id === "anthropic/claude-sonnet-4");
+		test(
+			"custom provider definition does " + "not affect other providers",
+			async () => {
+				writeModelsJson({
+					anthropic: providerConfig("https://my-proxy.example.com/v1", [
+						{ id: "claude-custom" },
+					]),
+				});
+				writeRawModelsJson({
+					anthropic: providerConfig("https://my-proxy.example.com/v1", [
+						{ id: "claude-custom" },
+					]),
+					google: {
+						baseUrl: "https://generativelanguage.googleapis.com",
+						apiKey: "$GEMINI_API_KEY",
+						api: "google-generative-ai",
+						models: catalogModels.google,
+					},
+					openai: {
+						baseUrl: "https://api.openai.com/v1",
+						apiKey: "$OPENAI_API_KEY",
+						api: "openai-completions",
+						models: catalogModels.openai,
+					},
+				});
 
-			expect(sonnetModels).toHaveLength(1);
-			expect(sonnetModels[0].baseUrl).toBe("https://my-proxy.example.com/v1");
-		});
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
 
-		test("custom provider definition does not affect other providers", async () => {
-			writeModelsJson({
-				anthropic: providerConfig("https://my-proxy.example.com/v1", [{ id: "claude-custom" }]),
-			});
-			writeRawModelsJson({
-				anthropic: providerConfig("https://my-proxy.example.com/v1", [{ id: "claude-custom" }]),
-				google: {
-					baseUrl: "https://generativelanguage.googleapis.com",
-					apiKey: "$GEMINI_API_KEY",
-					api: "google-generative-ai",
-					models: catalogModels.google,
-				},
-				openai: {
-					baseUrl: "https://api.openai.com/v1",
-					apiKey: "$OPENAI_API_KEY",
-					api: "openai-completions",
-					models: catalogModels.openai,
-				},
-			});
+				expect(getModelsForProvider(registry, "google").length).toBe(1);
+				expect(getModelsForProvider(registry, "openai").length).toBe(1);
+			},
+		);
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+		test(
+			"provider-level baseUrl " + "applies to all provider models",
+			async () => {
+				writeRawModelsJson({
+					anthropic: {
+						baseUrl: "https://merged-proxy.example.com/v1",
+						apiKey: "$ANTHROPIC_API_KEY",
+						api: "anthropic-messages",
+						models: [
+							...anthropicCatalogModels(),
+							{ id: "claude-custom" },
+						],
+					},
+				});
 
-			expect(getModelsForProvider(registry, "google").length).toBe(1);
-			expect(getModelsForProvider(registry, "openai").length).toBe(1);
-		});
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+				const anthropicModels = getModelsForProvider(registry, "anthropic");
 
-		test("provider-level baseUrl applies to all provider models", async () => {
-			writeRawModelsJson({
-				anthropic: {
-					baseUrl: "https://merged-proxy.example.com/v1",
-					apiKey: "$ANTHROPIC_API_KEY",
-					api: "anthropic-messages",
-					models: [...anthropicCatalogModels(), { id: "claude-custom" }],
-				},
-			});
-
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const anthropicModels = getModelsForProvider(registry, "anthropic");
-
-			for (const model of anthropicModels) {
-				expect(model.baseUrl).toBe("https://merged-proxy.example.com/v1");
-			}
-		});
+				for (const model of anthropicModels) {
+					expect(model.baseUrl).toBe(
+						"https://merged-proxy.example.com/v1",
+					);
+				}
+			},
+		);
 
 		test("provider-level compat applies to custom models", async () => {
 			writeRawModelsJson({
@@ -478,7 +617,10 @@ describe("ModelRegistry", () => {
 				},
 			});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			const registry = await createModelRegistry(
+				authStorage,
+				modelsJsonPath,
+			);
 			const compat = registry.find("demo", "demo-model")?.compat as
 				| OpenAICompletionsCompat
 				| undefined;
@@ -487,41 +629,53 @@ describe("ModelRegistry", () => {
 			expect(compat?.maxTokensField).toBe("max_tokens");
 		});
 
-		test("model-level compat overrides provider-level compat for custom models", async () => {
-			writeRawModelsJson({
-				demo: {
-					baseUrl: "https://example.com/v1",
-					apiKey: "DEMO_KEY",
-					api: "openai-completions",
-					compat: {
-						supportsUsageInStreaming: false,
-						maxTokensField: "max_tokens",
-					},
-					models: [
-						{
-							id: "demo-model",
-							reasoning: false,
-							input: ["text"],
-							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-							contextWindow: 1000,
-							maxTokens: 100,
-							compat: {
-								supportsUsageInStreaming: true,
-								maxTokensField: "max_completion_tokens",
-							},
+		test(
+			"model-level compat overrides provider-level compat for custom " +
+				"models",
+			async () => {
+				writeRawModelsJson({
+					demo: {
+						baseUrl: "https://example.com/v1",
+						apiKey: "DEMO_KEY",
+						api: "openai-completions",
+						compat: {
+							supportsUsageInStreaming: false,
+							maxTokensField: "max_tokens",
 						},
-					],
-				},
-			});
+						models: [
+							{
+								id: "demo-model",
+								reasoning: false,
+								input: ["text"],
+								cost: {
+									input: 0,
+									output: 0,
+									cacheRead: 0,
+									cacheWrite: 0,
+								},
+								contextWindow: 1000,
+								maxTokens: 100,
+								compat: {
+									supportsUsageInStreaming: true,
+									maxTokensField: "max_completion_tokens",
+								},
+							},
+						],
+					},
+				});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const compat = registry.find("demo", "demo-model")?.compat as
-				| OpenAICompletionsCompat
-				| undefined;
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+				const compat = registry.find("demo", "demo-model")?.compat as
+					| OpenAICompletionsCompat
+					| undefined;
 
-			expect(compat?.supportsUsageInStreaming).toBe(true);
-			expect(compat?.maxTokensField).toBe("max_completion_tokens");
-		});
+				expect(compat?.supportsUsageInStreaming).toBe(true);
+				expect(compat?.maxTokensField).toBe("max_completion_tokens");
+			},
+		);
 
 		test("provider-level compat applies to all provider models", async () => {
 			writeRawModelsJson({
@@ -537,7 +691,10 @@ describe("ModelRegistry", () => {
 				},
 			});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			const registry = await createModelRegistry(
+				authStorage,
+				modelsJsonPath,
+			);
 			const models = getModelsForProvider(registry, "openrouter");
 
 			expect(models.length).toBeGreaterThan(0);
@@ -562,7 +719,12 @@ describe("ModelRegistry", () => {
 								id: "demo-model",
 								reasoning: true,
 								input: ["text"],
-								cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+								cost: {
+									input: 0,
+									output: 0,
+									cacheRead: 0,
+									cacheWrite: 0,
+								},
 								contextWindow: 1000,
 								maxTokens: 100,
 								thinkingLevelMap: {
@@ -578,107 +740,139 @@ describe("ModelRegistry", () => {
 					},
 				});
 
-				const registry = await createModelRegistry(authStorage, modelsJsonPath);
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
 				const model = registry.find("demo", "demo-model");
 				const compat = model?.compat as OpenAICompletionsCompat | undefined;
 
 				expect(registry.getError()).toBeUndefined();
-				expect(model?.thinkingLevelMap).toEqual({ minimal: null, high: "max" });
+				expect(model?.thinkingLevelMap).toEqual({
+					minimal: null,
+					high: "max",
+				});
 				expect(compat?.supportsStrictMode).toBe(false);
 				expect(compat?.cacheControlFormat).toBe("anthropic");
 			},
 		);
 
-		test("compat schema accepts chat template thinking configuration", async () => {
-			writeRawModelsJson({
-				demo: {
-					baseUrl: "https://example.com/v1",
-					apiKey: "DEMO_KEY",
-					api: "openai-completions",
-					models: [
-						{
-							id: "kwargs-model",
-							reasoning: true,
-							input: ["text"],
-							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-							contextWindow: 1000,
-							maxTokens: 100,
-							compat: {
-								thinkingFormat: "chat-template",
-								chatTemplateKwargs: {
-									preserve_thinking: true,
-									thinking: { $var: "thinking.enabled" },
+		test(
+			"compat schema accepts chat " + "template thinking configuration",
+			async () => {
+				writeRawModelsJson({
+					demo: {
+						baseUrl: "https://example.com/v1",
+						apiKey: "DEMO_KEY",
+						api: "openai-completions",
+						models: [
+							{
+								id: "kwargs-model",
+								reasoning: true,
+								input: ["text"],
+								cost: {
+									input: 0,
+									output: 0,
+									cacheRead: 0,
+									cacheWrite: 0,
+								},
+								contextWindow: 1000,
+								maxTokens: 100,
+								compat: {
+									thinkingFormat: "chat-template",
+									chatTemplateKwargs: {
+										preserve_thinking: true,
+										thinking: { $var: "thinking.enabled" },
+									},
 								},
 							},
-						},
-						{
-							id: "args-model",
-							reasoning: true,
-							input: ["text"],
-							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-							contextWindow: 1000,
-							maxTokens: 100,
-							compat: {
-								thinkingFormat: "baseten",
-								chatTemplateArgs: {
-									enable_thinking: { $var: "thinking.enabled" },
+							{
+								id: "args-model",
+								reasoning: true,
+								input: ["text"],
+								cost: {
+									input: 0,
+									output: 0,
+									cacheRead: 0,
+									cacheWrite: 0,
+								},
+								contextWindow: 1000,
+								maxTokens: 100,
+								compat: {
+									thinkingFormat: "baseten",
+									chatTemplateArgs: {
+										enable_thinking: { $var: "thinking.enabled" },
+									},
 								},
 							},
-						},
-					],
-				},
-			});
-
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const kwargsCompat = registry.find("demo", "kwargs-model")?.compat as
-				| OpenAICompletionsCompat
-				| undefined;
-			const argsCompat = registry.find("demo", "args-model")?.compat as
-				| OpenAICompletionsCompat
-				| undefined;
-
-			expect(registry.getError()).toBeUndefined();
-			expect(kwargsCompat?.thinkingFormat).toBe("chat-template");
-			expect(kwargsCompat?.chatTemplateKwargs).toEqual({
-				preserve_thinking: true,
-				thinking: { $var: "thinking.enabled" },
-			});
-			expect(argsCompat?.thinkingFormat).toBe("baseten");
-			expect(argsCompat?.chatTemplateArgs).toEqual({
-				enable_thinking: { $var: "thinking.enabled" },
-			});
-		});
-
-		test("compat schema accepts Anthropic eager tool input streaming flag", async () => {
-			writeRawModelsJson({
-				demo: {
-					baseUrl: "https://example.com",
-					apiKey: "DEMO_KEY",
-					api: "anthropic-messages",
-					compat: {
-						supportsEagerToolInputStreaming: false,
+						],
 					},
-					models: [
-						{
-							id: "demo-model",
-							reasoning: true,
-							input: ["text"],
-							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-							contextWindow: 1000,
-							maxTokens: 100,
+				});
+
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+				const kwargsCompat = registry.find("demo", "kwargs-model")
+					?.compat as OpenAICompletionsCompat | undefined;
+				const argsCompat = registry.find("demo", "args-model")?.compat as
+					| OpenAICompletionsCompat
+					| undefined;
+
+				expect(registry.getError()).toBeUndefined();
+				expect(kwargsCompat?.thinkingFormat).toBe("chat-template");
+				expect(kwargsCompat?.chatTemplateKwargs).toEqual({
+					preserve_thinking: true,
+					thinking: { $var: "thinking.enabled" },
+				});
+				expect(argsCompat?.thinkingFormat).toBe("baseten");
+				expect(argsCompat?.chatTemplateArgs).toEqual({
+					enable_thinking: { $var: "thinking.enabled" },
+				});
+			},
+		);
+
+		test(
+			"compat schema accepts Anthropic " + "eager tool input streaming flag",
+			async () => {
+				writeRawModelsJson({
+					demo: {
+						baseUrl: "https://example.com",
+						apiKey: "DEMO_KEY",
+						api: "anthropic-messages",
+						compat: {
+							supportsEagerToolInputStreaming: false,
 						},
-					],
-				},
-			});
+						models: [
+							{
+								id: "demo-model",
+								reasoning: true,
+								input: ["text"],
+								cost: {
+									input: 0,
+									output: 0,
+									cacheRead: 0,
+									cacheWrite: 0,
+								},
+								contextWindow: 1000,
+								maxTokens: 100,
+							},
+						],
+					},
+				});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const compat = registry.find("demo", "demo-model")?.compat as
-				| AnthropicMessagesCompat
-				| undefined;
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+				const compat = registry.find("demo", "demo-model")?.compat as
+					| AnthropicMessagesCompat
+					| undefined;
 
-			expect(registry.getError()).toBeUndefined();
-			expect(compat?.supportsEagerToolInputStreaming).toBe(false);
-		});
+				expect(registry.getError()).toBeUndefined();
+				expect(compat?.supportsEagerToolInputStreaming).toBe(false);
+			},
+		);
 
 		test("compat schema accepts long cache retention flag", async () => {
 			writeRawModelsJson({
@@ -702,7 +896,10 @@ describe("ModelRegistry", () => {
 				},
 			});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			const registry = await createModelRegistry(
+				authStorage,
+				modelsJsonPath,
+			);
 			const compat = registry.find("demo", "demo-model")?.compat as
 				| AnthropicMessagesCompat
 				| undefined;
@@ -711,80 +908,111 @@ describe("ModelRegistry", () => {
 			expect(compat?.supportsLongCacheRetention).toBe(false);
 		});
 
-		test("model-level baseUrl overrides provider-level baseUrl for custom models", async () => {
-			writeRawModelsJson({
-				"opencode-go": {
-					baseUrl: "https://opencode.ai/zen/go/v1",
-					apiKey: "TEST_KEY",
-					models: [
-						{
-							id: "minimax-m2.5",
-							api: "anthropic-messages",
-							baseUrl: "https://opencode.ai/zen/go",
-							reasoning: true,
-							input: ["text"],
-							cost: { input: 0.3, output: 1.2, cacheRead: 0.03, cacheWrite: 0 },
-							contextWindow: 204800,
-							maxTokens: 131072,
-						},
-						{
-							id: "glm-5",
-							api: "openai-completions",
-							reasoning: true,
-							input: ["text"],
-							cost: { input: 1, output: 3.2, cacheRead: 0.2, cacheWrite: 0 },
-							contextWindow: 204800,
-							maxTokens: 131072,
-						},
-					],
-				},
-			});
+		test(
+			"model-level baseUrl overrides provider-level baseUrl for custom " +
+				"models",
+			async () => {
+				writeRawModelsJson({
+					"opencode-go": {
+						baseUrl: "https://opencode.ai/zen/go/v1",
+						apiKey: "TEST_KEY",
+						models: [
+							{
+								id: "minimax-m2.5",
+								api: "anthropic-messages",
+								baseUrl: "https://opencode.ai/zen/go",
+								reasoning: true,
+								input: ["text"],
+								cost: {
+									input: 0.3,
+									output: 1.2,
+									cacheRead: 0.03,
+									cacheWrite: 0,
+								},
+								contextWindow: 204800,
+								maxTokens: 131072,
+							},
+							{
+								id: "glm-5",
+								api: "openai-completions",
+								reasoning: true,
+								input: ["text"],
+								cost: {
+									input: 1,
+									output: 3.2,
+									cacheRead: 0.2,
+									cacheWrite: 0,
+								},
+								contextWindow: 204800,
+								maxTokens: 131072,
+							},
+						],
+					},
+				});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const m25 = registry.find("opencode-go", "minimax-m2.5");
-			const glm5 = registry.find("opencode-go", "glm-5");
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+				const m25 = registry.find("opencode-go", "minimax-m2.5");
+				const glm5 = registry.find("opencode-go", "glm-5");
 
-			expect(m25?.baseUrl).toBe("https://opencode.ai/zen/go");
-			expect(glm5?.baseUrl).toBe("https://opencode.ai/zen/go/v1");
-		});
+				expect(m25?.baseUrl).toBe("https://opencode.ai/zen/go");
+				expect(glm5?.baseUrl).toBe("https://opencode.ai/zen/go/v1");
+			},
+		);
 
-		test("modelOverrides still apply when provider also defines models", async () => {
-			writeRawModelsJson({
-				openrouter: {
-					baseUrl: "https://my-proxy.example.com/v1",
-					apiKey: "$OPENROUTER_API_KEY",
-					api: "openai-completions",
-					models: [
-						...catalogModels.openrouter,
-						{
-							id: "custom/openrouter-model",
-							name: "Custom OpenRouter Model",
-							reasoning: false,
-							input: ["text"],
-							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-							contextWindow: 128000,
-							maxTokens: 16384,
-						},
-					],
-					modelOverrides: {
-						"anthropic/claude-sonnet-4": {
-							name: "Overridden Built-in Sonnet",
+		test(
+			"modelOverrides still apply when " + "provider also defines models",
+			async () => {
+				writeRawModelsJson({
+					openrouter: {
+						baseUrl: "https://my-proxy.example.com/v1",
+						apiKey: "$OPENROUTER_API_KEY",
+						api: "openai-completions",
+						models: [
+							...catalogModels.openrouter,
+							{
+								id: "custom/openrouter-model",
+								name: "Custom OpenRouter Model",
+								reasoning: false,
+								input: ["text"],
+								cost: {
+									input: 0,
+									output: 0,
+									cacheRead: 0,
+									cacheWrite: 0,
+								},
+								contextWindow: 128000,
+								maxTokens: 16384,
+							},
+						],
+						modelOverrides: {
+							"anthropic/claude-sonnet-4": {
+								name: "Overridden Built-in Sonnet",
+							},
 						},
 					},
-				},
-			});
+				});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const models = getModelsForProvider(registry, "openrouter");
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+				const models = getModelsForProvider(registry, "openrouter");
 
-			expect(models.some((m) => m.id === "custom/openrouter-model")).toBe(true);
-			expect(
-				models.some(
-					(m) =>
-						m.id === "anthropic/claude-sonnet-4" && m.name === "Overridden Built-in Sonnet",
-				),
-			).toBe(true);
-		});
+				expect(models.some((m) => m.id === "custom/openrouter-model")).toBe(
+					true,
+				);
+				expect(
+					models.some(
+						(m) =>
+							m.id === "anthropic/claude-sonnet-4" &&
+							m.name === "Overridden Built-in Sonnet",
+					),
+				).toBe(true);
+			},
+		);
 
 		test("refresh() reloads merged custom models from disk", async () => {
 			writeModelsJson({
@@ -792,9 +1020,14 @@ describe("ModelRegistry", () => {
 					{ id: "claude-custom" },
 				]),
 			});
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			const registry = await createModelRegistry(
+				authStorage,
+				modelsJsonPath,
+			);
 			expect(
-				getModelsForProvider(registry, "anthropic").some((m) => m.id === "claude-custom"),
+				getModelsForProvider(registry, "anthropic").some(
+					(m) => m.id === "claude-custom",
+				),
 			).toBe(true);
 
 			writeModelsJson({
@@ -805,38 +1038,56 @@ describe("ModelRegistry", () => {
 			await registry.refresh();
 
 			const anthropicModels = getModelsForProvider(registry, "anthropic");
-			expect(anthropicModels.some((m) => m.id === "claude-custom")).toBe(false);
-			expect(anthropicModels.some((m) => m.id === "claude-custom-2")).toBe(true);
+			expect(anthropicModels.some((m) => m.id === "claude-custom")).toBe(
+				false,
+			);
+			expect(anthropicModels.some((m) => m.id === "claude-custom-2")).toBe(
+				true,
+			);
 		});
 
-		test("removing a custom model definition keeps the provider's other models", async () => {
-			writeRawModelsJson({
-				anthropic: {
-					baseUrl: "https://proxy.example.com/v1",
-					apiKey: "$ANTHROPIC_API_KEY",
-					api: "anthropic-messages",
-					models: [...anthropicCatalogModels(), { id: "claude-custom" }],
-				},
-			});
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			expect(
-				getModelsForProvider(registry, "anthropic").some((m) => m.id === "claude-custom"),
-			).toBe(true);
+		test(
+			"removing a custom model definition keeps the provider's other " +
+				"models",
+			async () => {
+				writeRawModelsJson({
+					anthropic: {
+						baseUrl: "https://proxy.example.com/v1",
+						apiKey: "$ANTHROPIC_API_KEY",
+						api: "anthropic-messages",
+						models: [
+							...anthropicCatalogModels(),
+							{ id: "claude-custom" },
+						],
+					},
+				});
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+				expect(
+					getModelsForProvider(registry, "anthropic").some(
+						(m) => m.id === "claude-custom",
+					),
+				).toBe(true);
 
-			writeRawModelsJson({
-				anthropic: {
-					baseUrl: "https://proxy.example.com/v1",
-					apiKey: "$ANTHROPIC_API_KEY",
-					api: "anthropic-messages",
-					models: anthropicCatalogModels(),
-				},
-			});
-			await registry.refresh();
+				writeRawModelsJson({
+					anthropic: {
+						baseUrl: "https://proxy.example.com/v1",
+						apiKey: "$ANTHROPIC_API_KEY",
+						api: "anthropic-messages",
+						models: anthropicCatalogModels(),
+					},
+				});
+				await registry.refresh();
 
-			const anthropicModels = getModelsForProvider(registry, "anthropic");
-			expect(anthropicModels.some((m) => m.id === "claude-custom")).toBe(false);
-			expect(anthropicModels.length).toBe(2);
-		});
+				const anthropicModels = getModelsForProvider(registry, "anthropic");
+				expect(anthropicModels.some((m) => m.id === "claude-custom")).toBe(
+					false,
+				);
+				expect(anthropicModels.length).toBe(2);
+			},
+		);
 	});
 
 	describe("modelOverrides (per-model customization)", () => {
@@ -855,10 +1106,15 @@ describe("ModelRegistry", () => {
 				},
 			});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			const registry = await createModelRegistry(
+				authStorage,
+				modelsJsonPath,
+			);
 			const models = getModelsForProvider(registry, "openrouter");
 
-			const sonnet = models.find((m) => m.id === "anthropic/claude-sonnet-4");
+			const sonnet = models.find(
+				(m) => m.id === "anthropic/claude-sonnet-4",
+			);
 			expect(sonnet?.name).toBe("Custom Sonnet Name");
 
 			const opus = models.find((m) => m.id === "anthropic/claude-opus-4.1");
@@ -885,7 +1141,11 @@ describe("ModelRegistry", () => {
 					api: "anthropic-messages",
 					models: [
 						...anthropicCatalogModels(),
-						{ id: "claude-fable-5", name: "Claude Fable 5", reasoning: true },
+						{
+							id: "claude-fable-5",
+							name: "Claude Fable 5",
+							reasoning: true,
+						},
 					],
 					modelOverrides: {
 						"claude-fable-5": {
@@ -895,7 +1155,10 @@ describe("ModelRegistry", () => {
 				},
 			});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			const registry = await createModelRegistry(
+				authStorage,
+				modelsJsonPath,
+			);
 			const compat = registry.find("anthropic", "claude-fable-5")?.compat as
 				| AnthropicMessagesCompat
 				| undefined;
@@ -904,115 +1167,162 @@ describe("ModelRegistry", () => {
 			expect(compat?.allowedFallbackModels).toEqual(allowedFallbackModels);
 		});
 
-		test("empty allowed fallback model override disables server-side fallback", async () => {
-			writeRawModelsJson({
-				anthropic: {
-					baseUrl: "https://api.anthropic.com",
-					apiKey: "$ANTHROPIC_API_KEY",
-					api: "anthropic-messages",
-					models: [
-						...anthropicCatalogModels(),
-						{ id: "claude-fable-5", name: "Claude Fable 5", reasoning: true },
-					],
-					modelOverrides: {
-						"claude-fable-5": { compat: { allowedFallbackModels: [] } },
-					},
-				},
-			});
-
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const compat = registry.find("anthropic", "claude-fable-5")?.compat as
-				| AnthropicMessagesCompat
-				| undefined;
-
-			expect(registry.getError()).toBeUndefined();
-			expect(compat?.allowedFallbackModels).toEqual([]);
-		});
-
-		test("custom model and model override carry sampling params", async () => {
-			writeRawModelsJson({
-				openrouter: {
-					baseUrl: "https://my-proxy.example.com/v1",
-					apiKey: "$OPENROUTER_API_KEY",
-					api: "openai-completions",
-					models: [
-						...catalogModels.openrouter,
-						{
-							id: "custom/sampling-model",
-							samplingParams: { temperature: 1, top_p: 0.95, top_k: 0 },
-						},
-					],
-					modelOverrides: {
-						"anthropic/claude-sonnet-4": {
-							samplingParams: { top_p: 0.9 },
+		test(
+			"empty allowed fallback model override disables server-side " +
+				"fallback",
+			async () => {
+				writeRawModelsJson({
+					anthropic: {
+						baseUrl: "https://api.anthropic.com",
+						apiKey: "$ANTHROPIC_API_KEY",
+						api: "anthropic-messages",
+						models: [
+							...anthropicCatalogModels(),
+							{
+								id: "claude-fable-5",
+								name: "Claude Fable 5",
+								reasoning: true,
+							},
+						],
+						modelOverrides: {
+							"claude-fable-5": {
+								compat: { allowedFallbackModels: [] },
+							},
 						},
 					},
-				},
-			});
+				});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const models = getModelsForProvider(registry, "openrouter");
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+				const compat = registry.find("anthropic", "claude-fable-5")
+					?.compat as AnthropicMessagesCompat | undefined;
 
-			const custom = models.find((m) => m.id === "custom/sampling-model");
-			expect(custom?.samplingParams).toEqual({ temperature: 1, top_p: 0.95, top_k: 0 });
+				expect(registry.getError()).toBeUndefined();
+				expect(compat?.allowedFallbackModels).toEqual([]);
+			},
+		);
 
-			const sonnet = models.find((m) => m.id === "anthropic/claude-sonnet-4");
-			expect(sonnet?.samplingParams).toEqual({ top_p: 0.9 });
-
-			const opus = models.find((m) => m.id === "anthropic/claude-opus-4.1");
-			expect(opus?.samplingParams).toBeUndefined();
-		});
-
-		test("custom model and model override carry prompt cache lifetimes", async () => {
-			writeRawModelsJson({
-				openrouter: {
-					baseUrl: "https://my-proxy.example.com/v1",
-					apiKey: "$OPENROUTER_API_KEY",
-					api: "openai-completions",
-					models: [
-						...catalogModels.openrouter,
-						{ id: "custom/cached-model", promptCache: { short: 120 } },
-					],
-					modelOverrides: {
-						"anthropic/claude-sonnet-4": { promptCache: { short: 300 } },
-					},
-				},
-				anthropic: {
-					baseUrl: "https://api.anthropic.com",
-					apiKey: "$ANTHROPIC_API_KEY",
-					api: "anthropic-messages",
-					models: [
-						{
-							id: "claude-sonnet-4-6",
-							name: "Claude Sonnet 4.6",
-							reasoning: true,
-							promptCache: { short: 300 },
+		test(
+			"custom model and model " + "override carry sampling params",
+			async () => {
+				writeRawModelsJson({
+					openrouter: {
+						baseUrl: "https://my-proxy.example.com/v1",
+						apiKey: "$OPENROUTER_API_KEY",
+						api: "openai-completions",
+						models: [
+							...catalogModels.openrouter,
+							{
+								id: "custom/sampling-model",
+								samplingParams: {
+									temperature: 1,
+									top_p: 0.95,
+									top_k: 0,
+								},
+							},
+						],
+						modelOverrides: {
+							"anthropic/claude-sonnet-4": {
+								samplingParams: { top_p: 0.9 },
+							},
 						},
-					],
-					modelOverrides: {
-						"claude-sonnet-4-6": { promptCache: { long: 1800 } },
 					},
-				},
-			});
+				});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const openrouter = getModelsForProvider(registry, "openrouter");
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+				const models = getModelsForProvider(registry, "openrouter");
 
-			expect(registry.getError()).toBeUndefined();
-			expect(openrouter.find((m) => m.id === "custom/cached-model")?.promptCache).toEqual({
-				short: 120,
-			});
-			expect(openrouter.find((m) => m.id === "anthropic/claude-sonnet-4")?.promptCache).toEqual({
-				short: 300,
-			});
-			expect(
-				openrouter.find((m) => m.id === "anthropic/claude-opus-4.1")?.promptCache,
-			).toBeUndefined();
-			expect(registry.find("anthropic", "claude-sonnet-4-6")?.promptCache).toEqual({
-				short: 300,
-				long: 1800,
-			});
-		});
+				const custom = models.find((m) => m.id === "custom/sampling-model");
+				expect(custom?.samplingParams).toEqual({
+					temperature: 1,
+					top_p: 0.95,
+					top_k: 0,
+				});
+
+				const sonnet = models.find(
+					(m) => m.id === "anthropic/claude-sonnet-4",
+				);
+				expect(sonnet?.samplingParams).toEqual({ top_p: 0.9 });
+
+				const opus = models.find(
+					(m) => m.id === "anthropic/claude-opus-4.1",
+				);
+				expect(opus?.samplingParams).toBeUndefined();
+			},
+		);
+
+		test(
+			"custom model and model override " + "carry prompt cache lifetimes",
+			async () => {
+				writeRawModelsJson({
+					openrouter: {
+						baseUrl: "https://my-proxy.example.com/v1",
+						apiKey: "$OPENROUTER_API_KEY",
+						api: "openai-completions",
+						models: [
+							...catalogModels.openrouter,
+							{ id: "custom/cached-model", promptCache: { short: 120 } },
+						],
+						modelOverrides: {
+							"anthropic/claude-sonnet-4": {
+								promptCache: { short: 300 },
+							},
+						},
+					},
+					anthropic: {
+						baseUrl: "https://api.anthropic.com",
+						apiKey: "$ANTHROPIC_API_KEY",
+						api: "anthropic-messages",
+						models: [
+							{
+								id: "claude-sonnet-4-6",
+								name: "Claude Sonnet 4.6",
+								reasoning: true,
+								promptCache: { short: 300 },
+							},
+						],
+						modelOverrides: {
+							"claude-sonnet-4-6": { promptCache: { long: 1800 } },
+						},
+					},
+				});
+
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+				const openrouter = getModelsForProvider(registry, "openrouter");
+
+				expect(registry.getError()).toBeUndefined();
+				expect(
+					openrouter.find((m) => m.id === "custom/cached-model")
+						?.promptCache,
+				).toEqual({
+					short: 120,
+				});
+				expect(
+					openrouter.find((m) => m.id === "anthropic/claude-sonnet-4")
+						?.promptCache,
+				).toEqual({
+					short: 300,
+				});
+				expect(
+					openrouter.find((m) => m.id === "anthropic/claude-opus-4.1")
+						?.promptCache,
+				).toBeUndefined();
+				expect(
+					registry.find("anthropic", "claude-sonnet-4-6")?.promptCache,
+				).toEqual({
+					short: 300,
+					long: 1800,
+				});
+			},
+		);
 
 		test("model override deep-merges image resize limits", async () => {
 			writeRawModelsJson({
@@ -1041,14 +1351,23 @@ describe("ModelRegistry", () => {
 					modelOverrides: {
 						"vision-model": {
 							inputLimits: {
-								images: { resize: { maxWidth: 1568, maxBytes: 524288, jpegQuality: 75 } },
+								images: {
+									resize: {
+										maxWidth: 1568,
+										maxBytes: 524288,
+										jpegQuality: 75,
+									},
+								},
 							},
 						},
 					},
 				},
 			});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			const registry = await createModelRegistry(
+				authStorage,
+				modelsJsonPath,
+			);
 			const model = registry.find("test", "vision-model");
 
 			expect(registry.getError()).toBeUndefined();
@@ -1056,7 +1375,12 @@ describe("ModelRegistry", () => {
 				maxRequestBytes: 32 * 1024 * 1024,
 				images: {
 					maxPerRequest: 100,
-					resize: { maxWidth: 1568, maxHeight: 2000, maxBytes: 524288, jpegQuality: 75 },
+					resize: {
+						maxWidth: 1568,
+						maxHeight: 2000,
+						maxBytes: 524288,
+						jpegQuality: 75,
+					},
 				},
 			});
 		});
@@ -1074,38 +1398,58 @@ describe("ModelRegistry", () => {
 				}),
 			});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			const registry = await createModelRegistry(
+				authStorage,
+				modelsJsonPath,
+			);
 			const models = getModelsForProvider(registry, "openrouter");
 
-			const sonnet = models.find((m) => m.id === "anthropic/claude-sonnet-4");
+			const sonnet = models.find(
+				(m) => m.id === "anthropic/claude-sonnet-4",
+			);
 			const compat = sonnet?.compat as OpenAICompletionsCompat | undefined;
-			expect(compat?.openRouterRouting).toEqual({ only: ["amazon-bedrock"] });
-		});
-
-		test("supportsFinishReason can be configured at provider and model levels", async () => {
-			writeRawModelsJson({
-				openrouter: openrouterCatalogEntry({
-					compat: { supportsFinishReason: true },
-					modelOverrides: {
-						"anthropic/claude-sonnet-4": {
-							compat: { supportsFinishReason: false },
-						},
-					},
-				}),
+			expect(compat?.openRouterRouting).toEqual({
+				only: ["amazon-bedrock"],
 			});
-
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const models = getModelsForProvider(registry, "openrouter");
-			const sonnet = models.find((model) => model.id === "anthropic/claude-sonnet-4");
-			const opus = models.find((model) => model.id === "anthropic/claude-opus-4.1");
-
-			expect((sonnet?.compat as OpenAICompletionsCompat | undefined)?.supportsFinishReason).toBe(
-				false,
-			);
-			expect((opus?.compat as OpenAICompletionsCompat | undefined)?.supportsFinishReason).toBe(
-				true,
-			);
 		});
+
+		test(
+			"supportsFinishReason can be configured at provider and model " +
+				"levels",
+			async () => {
+				writeRawModelsJson({
+					openrouter: openrouterCatalogEntry({
+						compat: { supportsFinishReason: true },
+						modelOverrides: {
+							"anthropic/claude-sonnet-4": {
+								compat: { supportsFinishReason: false },
+							},
+						},
+					}),
+				});
+
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+				const models = getModelsForProvider(registry, "openrouter");
+				const sonnet = models.find(
+					(model) => model.id === "anthropic/claude-sonnet-4",
+				);
+				const opus = models.find(
+					(model) => model.id === "anthropic/claude-opus-4.1",
+				);
+
+				expect(
+					(sonnet?.compat as OpenAICompletionsCompat | undefined)
+						?.supportsFinishReason,
+				).toBe(false);
+				expect(
+					(opus?.compat as OpenAICompletionsCompat | undefined)
+						?.supportsFinishReason,
+				).toBe(true);
+			},
+		);
 
 		test("model override deep merges compat settings", async () => {
 			writeRawModelsJson({
@@ -1120,12 +1464,19 @@ describe("ModelRegistry", () => {
 				}),
 			});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			const registry = await createModelRegistry(
+				authStorage,
+				modelsJsonPath,
+			);
 			const models = getModelsForProvider(registry, "openrouter");
-			const sonnet = models.find((m) => m.id === "anthropic/claude-sonnet-4");
+			const sonnet = models.find(
+				(m) => m.id === "anthropic/claude-sonnet-4",
+			);
 
 			const compat = sonnet?.compat as OpenAICompletionsCompat | undefined;
-			expect(compat?.openRouterRouting).toEqual({ order: ["anthropic", "together"] });
+			expect(compat?.openRouterRouting).toEqual({
+				order: ["anthropic", "together"],
+			});
 		});
 
 		test("multiple model overrides on same provider", async () => {
@@ -1133,7 +1484,9 @@ describe("ModelRegistry", () => {
 				openrouter: openrouterCatalogEntry({
 					modelOverrides: {
 						"anthropic/claude-sonnet-4": {
-							compat: { openRouterRouting: { only: ["amazon-bedrock"] } },
+							compat: {
+								openRouterRouting: { only: ["amazon-bedrock"] },
+							},
 						},
 						"anthropic/claude-opus-4.1": {
 							compat: { openRouterRouting: { only: ["anthropic"] } },
@@ -1142,15 +1495,24 @@ describe("ModelRegistry", () => {
 				}),
 			});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			const registry = await createModelRegistry(
+				authStorage,
+				modelsJsonPath,
+			);
 			const models = getModelsForProvider(registry, "openrouter");
 
-			const sonnet = models.find((m) => m.id === "anthropic/claude-sonnet-4");
+			const sonnet = models.find(
+				(m) => m.id === "anthropic/claude-sonnet-4",
+			);
 			const opus = models.find((m) => m.id === "anthropic/claude-opus-4.1");
 
-			const sonnetCompat = sonnet?.compat as OpenAICompletionsCompat | undefined;
+			const sonnetCompat = sonnet?.compat as
+				| OpenAICompletionsCompat
+				| undefined;
 			const opusCompat = opus?.compat as OpenAICompletionsCompat | undefined;
-			expect(sonnetCompat?.openRouterRouting).toEqual({ only: ["amazon-bedrock"] });
+			expect(sonnetCompat?.openRouterRouting).toEqual({
+				only: ["amazon-bedrock"],
+			});
 			expect(opusCompat?.openRouterRouting).toEqual({ only: ["anthropic"] });
 		});
 
@@ -1166,9 +1528,14 @@ describe("ModelRegistry", () => {
 				}),
 			});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			const registry = await createModelRegistry(
+				authStorage,
+				modelsJsonPath,
+			);
 			const models = getModelsForProvider(registry, "openrouter");
-			const sonnet = models.find((m) => m.id === "anthropic/claude-sonnet-4");
+			const sonnet = models.find(
+				(m) => m.id === "anthropic/claude-sonnet-4",
+			);
 
 			expect(sonnet?.baseUrl).toBe("https://my-proxy.example.com/v1");
 			expect(sonnet?.name).toBe("Proxied Sonnet");
@@ -1189,10 +1556,15 @@ describe("ModelRegistry", () => {
 				}),
 			});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			const registry = await createModelRegistry(
+				authStorage,
+				modelsJsonPath,
+			);
 			const models = getModelsForProvider(registry, "openrouter");
 
-			expect(models.find((m) => m.id === "nonexistent/model-id")).toBeUndefined();
+			expect(
+				models.find((m) => m.id === "nonexistent/model-id"),
+			).toBeUndefined();
 			expect(registry.getError()).toBeUndefined();
 		});
 
@@ -1204,9 +1576,16 @@ describe("ModelRegistry", () => {
 							id: "anthropic/claude-sonnet-4",
 							name: "Claude Sonnet 4 (OR)",
 							reasoning: true,
-							cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1.25 },
+							cost: {
+								input: 1,
+								output: 2,
+								cacheRead: 0.1,
+								cacheWrite: 1.25,
+							},
 						},
-						...catalogModels.openrouter.filter((m) => m.id !== "anthropic/claude-sonnet-4"),
+						...catalogModels.openrouter.filter(
+							(m) => m.id !== "anthropic/claude-sonnet-4",
+						),
 					],
 					modelOverrides: {
 						"anthropic/claude-sonnet-4": {
@@ -1216,9 +1595,14 @@ describe("ModelRegistry", () => {
 				}),
 			});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			const registry = await createModelRegistry(
+				authStorage,
+				modelsJsonPath,
+			);
 			const models = getModelsForProvider(registry, "openrouter");
-			const sonnet = models.find((m) => m.id === "anthropic/claude-sonnet-4");
+			const sonnet = models.find(
+				(m) => m.id === "anthropic/claude-sonnet-4",
+			);
 
 			expect(sonnet?.cost.input).toBe(99);
 			expect(sonnet?.cost.output).toBeGreaterThan(0);
@@ -1236,9 +1620,14 @@ describe("ModelRegistry", () => {
 				}),
 			});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			const registry = await createModelRegistry(
+				authStorage,
+				modelsJsonPath,
+			);
 			const models = getModelsForProvider(registry, "openrouter");
-			const sonnet = models.find((m) => m.id === "anthropic/claude-sonnet-4");
+			const sonnet = models.find(
+				(m) => m.id === "anthropic/claude-sonnet-4",
+			);
 			expect(sonnet).toBeDefined();
 
 			const auth = await registry.getApiKeyAndHeaders(sonnet!);
@@ -1259,7 +1648,10 @@ describe("ModelRegistry", () => {
 				}),
 			});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			const registry = await createModelRegistry(
+				authStorage,
+				modelsJsonPath,
+			);
 			expect(
 				getModelsForProvider(registry, "openrouter").find(
 					(m) => m.id === "anthropic/claude-sonnet-4",
@@ -1288,8 +1680,14 @@ describe("ModelRegistry", () => {
 			writeRawModelsJson({
 				openrouter: openrouterCatalogEntry({
 					models: [
-						{ id: "anthropic/claude-sonnet-4", name: "Configured Sonnet", reasoning: true },
-						...catalogModels.openrouter.filter((m) => m.id !== "anthropic/claude-sonnet-4"),
+						{
+							id: "anthropic/claude-sonnet-4",
+							name: "Configured Sonnet",
+							reasoning: true,
+						},
+						...catalogModels.openrouter.filter(
+							(m) => m.id !== "anthropic/claude-sonnet-4",
+						),
 					],
 					modelOverrides: {
 						"anthropic/claude-sonnet-4": {
@@ -1299,7 +1697,10 @@ describe("ModelRegistry", () => {
 				}),
 			});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			const registry = await createModelRegistry(
+				authStorage,
+				modelsJsonPath,
+			);
 			const customName = getModelsForProvider(registry, "openrouter").find(
 				(m) => m.id === "anthropic/claude-sonnet-4",
 			)?.name;
@@ -1308,8 +1709,14 @@ describe("ModelRegistry", () => {
 			writeRawModelsJson({
 				openrouter: openrouterCatalogEntry({
 					models: [
-						{ id: "anthropic/claude-sonnet-4", name: "Configured Sonnet", reasoning: true },
-						...catalogModels.openrouter.filter((m) => m.id !== "anthropic/claude-sonnet-4"),
+						{
+							id: "anthropic/claude-sonnet-4",
+							name: "Configured Sonnet",
+							reasoning: true,
+						},
+						...catalogModels.openrouter.filter(
+							(m) => m.id !== "anthropic/claude-sonnet-4",
+						),
 					],
 				}),
 			});
@@ -1324,224 +1731,27 @@ describe("ModelRegistry", () => {
 	});
 
 	describe("dynamic provider lifecycle", () => {
-		test("getProviderDisplayName resolves registered and fallback names", async () => {
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+		test(
+			"getProviderDisplayName resolves " + "registered and fallback names",
+			async () => {
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
 
-			expect(registry.getProviderDisplayName("unknown-provider")).toBe("unknown-provider");
+				expect(registry.getProviderDisplayName("unknown-provider")).toBe(
+					"unknown-provider",
+				);
 
-			registry.registerProvider("named-provider", {
-				name: "Named Provider",
-				baseUrl: "https://provider.test/v1",
-				apiKey: "test-key",
-				api: "openai-completions",
-				models: [
-					{
-						id: "demo-model",
-						name: "Demo Model",
-						reasoning: false,
-						input: ["text"],
-						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-						contextWindow: 128000,
-						maxTokens: 4096,
-					},
-				],
-			});
-			expect(registry.getProviderDisplayName("named-provider")).toBe("Named Provider");
-		});
-
-		test("modelOverrides apply to dynamically registered provider models", async () => {
-			writeRawModelsJson({
-				"extension-provider": {
-					modelOverrides: {
-						"extension-model": {
-							name: "Overridden Extension Model",
-							thinkingLevelMap: {
-								off: null,
-								minimal: null,
-								low: null,
-								medium: null,
-								xhigh: "max",
-							},
-							headers: { "x-model-override": "enabled" },
-						},
-					},
-				},
-			});
-
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			registry.registerProvider("extension-provider", {
-				baseUrl: "https://provider.test/v1",
-				apiKey: "TEST_EXTENSION_KEY",
-				api: "openai-completions",
-				models: [
-					{
-						id: "extension-model",
-						name: "Extension Model",
-						reasoning: true,
-						input: ["text"],
-						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-						contextWindow: 128000,
-						maxTokens: 4096,
-					},
-				],
-			});
-
-			const model = registry.find("extension-provider", "extension-model");
-			expect(model).toBeDefined();
-			if (!model) {
-				throw new Error("extension model was not registered");
-			}
-			expect(model.name).toBe("Overridden Extension Model");
-			expect(model.thinkingLevelMap).toEqual({
-				off: null,
-				minimal: null,
-				low: null,
-				medium: null,
-				xhigh: "max",
-			});
-			expect(getSupportedThinkingLevels(model)).toEqual(["high", "xhigh"]);
-			expect(await registry.getApiKeyAndHeaders(model)).toMatchObject({
-				ok: true,
-				headers: { "x-model-override": "enabled" },
-			});
-		});
-
-		test("stored API key and its env propagate to request auth and resolve headers", async () => {
-			await authStorage.modify("gateway-provider", async () => ({
-				type: "api_key",
-				key: "stored-gateway-token",
-				env: {
-					GATEWAY_ACCOUNT_ID: "stored-account",
-				},
-			}));
-			writeRawModelsJson({
-				"gateway-provider": {
-					baseUrl: "https://gateway.example.com/v1",
+				registry.registerProvider("named-provider", {
+					name: "Named Provider",
+					baseUrl: "https://provider.test/v1",
+					apiKey: "test-key",
 					api: "openai-completions",
-					models: [{ id: "gateway-model", name: "Gateway Model", reasoning: false }],
-					headers: { "x-account": "$GATEWAY_ACCOUNT_ID" },
-				},
-			});
-
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const model = registry.getAll().find((m) => m.provider === "gateway-provider");
-			expect(model).toBeDefined();
-
-			const auth = await registry.getApiKeyAndHeaders(model!);
-
-			expect(auth).toEqual({
-				ok: true,
-				apiKey: "stored-gateway-token",
-				headers: {
-					"x-account": "stored-account",
-				},
-				env: {
-					GATEWAY_ACCOUNT_ID: "stored-account",
-				},
-			});
-		});
-
-		test("registerProvider treats uppercase apiKey and headers as literals", async () => {
-			const envKeys = ["CUSTOM_NAME", "BEARER", "MODEL_TOKEN"];
-			const savedEnv: Record<string, string | undefined> = {};
-			for (const key of envKeys) {
-				savedEnv[key] = process.env[key];
-				process.env[key] = `env-${key}`;
-			}
-			const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-
-			try {
-				const registry = await createModelRegistry(authStorage, modelsJsonPath);
-
-				registry.registerProvider("literal-provider", {
-					...providerConfig(
-						"https://provider.test/v1",
-						[{ id: "demo-model" }],
-						"openai-completions",
-					),
-					apiKey: "CUSTOM_NAME",
-					headers: { Authorization: "BEARER" },
 					models: [
 						{
 							id: "demo-model",
-							name: "demo-model",
-							reasoning: false,
-							input: ["text"],
-							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-							contextWindow: 100000,
-							maxTokens: 8000,
-							headers: { "x-model-token": "MODEL_TOKEN" },
-						},
-					],
-				});
-
-				expect(await registry.getApiKeyForProvider("literal-provider")).toBe("CUSTOM_NAME");
-				const model = registry.find("literal-provider", "demo-model");
-				expect(model).toBeDefined();
-				expect(await registry.getApiKeyAndHeaders(model!)).toMatchObject({
-					ok: true,
-					apiKey: "CUSTOM_NAME",
-					headers: {
-						Authorization: "BEARER",
-						"x-model-token": "MODEL_TOKEN",
-					},
-				});
-				expect(warnSpy).not.toHaveBeenCalled();
-			} finally {
-				for (const key of envKeys) {
-					if (savedEnv[key] === undefined) {
-						delete process.env[key];
-					} else {
-						process.env[key] = savedEnv[key];
-					}
-				}
-			}
-		});
-
-		test("failed registerProvider does not persist invalid streamSimple config", async () => {
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-
-			expect(() =>
-				registry.registerProvider("broken-provider", {
-					streamSimple: (() => {
-						throw new Error("should not run");
-					}) as any,
-				}),
-			).toThrow("Missing API: broken-provider");
-
-			await expect(registry.refresh()).resolves.toMatchObject({ aborted: false });
-		});
-
-		test("failed registerProvider does not remove existing provider models", async () => {
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-
-			registry.registerProvider("demo-provider", {
-				baseUrl: "https://provider.test/v1",
-				apiKey: "test-key",
-				api: "openai-completions",
-				models: [
-					{
-						id: "demo-model",
-						name: "Demo Model",
-						reasoning: false,
-						input: ["text"],
-						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-						contextWindow: 128000,
-						maxTokens: 4096,
-					},
-				],
-			});
-
-			expect(registry.find("demo-provider", "demo-model")).toBeDefined();
-
-			expect(() =>
-				registry.registerProvider("demo-provider", {
-					baseUrl: "https://provider.test/v2",
-					apiKey: "test-key",
-					models: [
-						{
-							id: "broken-model",
-							name: "Broken Model",
+							name: "Demo Model",
 							reasoning: false,
 							input: ["text"],
 							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -1549,206 +1759,568 @@ describe("ModelRegistry", () => {
 							maxTokens: 4096,
 						},
 					],
-				}),
-			).toThrow("Missing API: demo-provider/broken-model");
+				});
+				expect(registry.getProviderDisplayName("named-provider")).toBe(
+					"Named Provider",
+				);
+			},
+		);
 
-			expect(registry.find("demo-provider", "demo-model")).toBeDefined();
-			await expect(registry.refresh()).resolves.toMatchObject({ aborted: false });
-			expect(registry.find("demo-provider", "demo-model")).toBeDefined();
-		});
-
-		test("unregisterProvider removes the runtime overlay without mutating global state", async () => {
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-
-			registry.registerProvider("custom-provider", {
-				name: "Custom Provider",
-				baseUrl: "https://custom.test/v1",
-				apiKey: "custom-key",
-				api: "openai-completions",
-				models: [
-					{
-						id: "custom-model",
-						name: "Custom Model",
-						reasoning: false,
-						input: ["text"],
-						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-						contextWindow: 128000,
-						maxTokens: 4096,
+		test(
+			"modelOverrides apply to dynamically " + "registered provider models",
+			async () => {
+				writeRawModelsJson({
+					"extension-provider": {
+						modelOverrides: {
+							"extension-model": {
+								name: "Overridden Extension Model",
+								thinkingLevelMap: {
+									off: null,
+									minimal: null,
+									low: null,
+									medium: null,
+									xhigh: "max",
+								},
+								headers: { "x-model-override": "enabled" },
+							},
+						},
 					},
-				],
-			});
+				});
 
-			expect(registry.getRegisteredProviderConfig("custom-provider")?.name).toBe(
-				"Custom Provider",
-			);
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+				registry.registerProvider("extension-provider", {
+					baseUrl: "https://provider.test/v1",
+					apiKey: "TEST_EXTENSION_KEY",
+					api: "openai-completions",
+					models: [
+						{
+							id: "extension-model",
+							name: "Extension Model",
+							reasoning: true,
+							input: ["text"],
+							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+							contextWindow: 128000,
+							maxTokens: 4096,
+						},
+					],
+				});
 
-			registry.unregisterProvider("custom-provider");
+				const model = registry.find(
+					"extension-provider",
+					"extension-model",
+				);
+				expect(model).toBeDefined();
+				if (!model) {
+					throw new Error("extension model was not registered");
+				}
+				expect(model.name).toBe("Overridden Extension Model");
+				expect(model.thinkingLevelMap).toEqual({
+					off: null,
+					minimal: null,
+					low: null,
+					medium: null,
+					xhigh: "max",
+				});
+				expect(getSupportedThinkingLevels(model)).toEqual([
+					"high",
+					"xhigh",
+				]);
+				expect(await registry.getApiKeyAndHeaders(model)).toMatchObject({
+					ok: true,
+					headers: { "x-model-override": "enabled" },
+				});
+			},
+		);
 
-			expect(registry.getRegisteredProviderConfig("custom-provider")).toBeUndefined();
-		});
+		test(
+			"stored API key and its env propagate to request auth and resolve " +
+				"headers",
+			async () => {
+				await authStorage.modify("gateway-provider", async () => ({
+					type: "api_key",
+					key: "stored-gateway-token",
+					env: {
+						GATEWAY_ACCOUNT_ID: "stored-account",
+					},
+				}));
+				writeRawModelsJson({
+					"gateway-provider": {
+						baseUrl: "https://gateway.example.com/v1",
+						api: "openai-completions",
+						models: [
+							{
+								id: "gateway-model",
+								name: "Gateway Model",
+								reasoning: false,
+							},
+						],
+						headers: { "x-account": "$GATEWAY_ACCOUNT_ID" },
+					},
+				});
 
-		test("streamSimple overlays do not mutate the global compat API registry", async () => {
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+				const model = registry
+					.getAll()
+					.find((m) => m.provider === "gateway-provider");
+				expect(model).toBeDefined();
 
-			registry.registerProvider("stream-override-provider", {
-				api: "openai-completions",
-				streamSimple: () => {
-					throw new Error("custom streamSimple override");
-				},
-			});
+				const auth = await registry.getApiKeyAndHeaders(model!);
 
-			let threwCustomOverride = false;
-			try {
-				getApiProvider("openai-completions")?.streamSimple(openAiModel, emptyContext);
-			} catch (error) {
-				threwCustomOverride =
-					error instanceof Error && error.message === "custom streamSimple override";
-			}
-			expect(threwCustomOverride).toBe(false);
+				expect(auth).toEqual({
+					ok: true,
+					apiKey: "stored-gateway-token",
+					headers: {
+						"x-account": "stored-account",
+					},
+					env: {
+						GATEWAY_ACCOUNT_ID: "stored-account",
+					},
+				});
+			},
+		);
 
-			registry.unregisterProvider("stream-override-provider");
+		test(
+			"registerProvider treats uppercase " +
+				"apiKey and headers as literals",
+			async () => {
+				const envKeys = ["CUSTOM_NAME", "BEARER", "MODEL_TOKEN"];
+				const savedEnv: Record<string, string | undefined> = {};
+				for (const key of envKeys) {
+					savedEnv[key] = process.env[key];
+					process.env[key] = `env-${key}`;
+				}
+				const warnSpy = vi
+					.spyOn(console, "warn")
+					.mockImplementation(() => {});
 
-			let threwCustomOverrideAfterUnregister = false;
-			try {
-				getApiProvider("openai-completions")?.streamSimple(openAiModel, emptyContext);
-			} catch (error) {
-				threwCustomOverrideAfterUnregister =
-					error instanceof Error && error.message === "custom streamSimple override";
-			}
-			expect(threwCustomOverrideAfterUnregister).toBe(false);
-		});
+				try {
+					const registry = await createModelRegistry(
+						authStorage,
+						modelsJsonPath,
+					);
+
+					registry.registerProvider("literal-provider", {
+						...providerConfig(
+							"https://provider.test/v1",
+							[{ id: "demo-model" }],
+							"openai-completions",
+						),
+						apiKey: "CUSTOM_NAME",
+						headers: { Authorization: "BEARER" },
+						models: [
+							{
+								id: "demo-model",
+								name: "demo-model",
+								reasoning: false,
+								input: ["text"],
+								cost: {
+									input: 0,
+									output: 0,
+									cacheRead: 0,
+									cacheWrite: 0,
+								},
+								contextWindow: 100000,
+								maxTokens: 8000,
+								headers: { "x-model-token": "MODEL_TOKEN" },
+							},
+						],
+					});
+
+					expect(
+						await registry.getApiKeyForProvider("literal-provider"),
+					).toBe("CUSTOM_NAME");
+					const model = registry.find("literal-provider", "demo-model");
+					expect(model).toBeDefined();
+					expect(await registry.getApiKeyAndHeaders(model!)).toMatchObject(
+						{
+							ok: true,
+							apiKey: "CUSTOM_NAME",
+							headers: {
+								Authorization: "BEARER",
+								"x-model-token": "MODEL_TOKEN",
+							},
+						},
+					);
+					expect(warnSpy).not.toHaveBeenCalled();
+				} finally {
+					for (const key of envKeys) {
+						if (savedEnv[key] === undefined) {
+							delete process.env[key];
+						} else {
+							process.env[key] = savedEnv[key];
+						}
+					}
+				}
+			},
+		);
+
+		test(
+			"failed registerProvider does not persist invalid streamSimple " +
+				"config",
+			async () => {
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+
+				expect(() =>
+					registry.registerProvider("broken-provider", {
+						streamSimple: (() => {
+							throw new Error("should not run");
+						}) as any,
+					}),
+				).toThrow("Missing API: broken-provider");
+
+				await expect(registry.refresh()).resolves.toMatchObject({
+					aborted: false,
+				});
+			},
+		);
+
+		test(
+			"failed registerProvider does not " +
+				"remove existing provider models",
+			async () => {
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+
+				registry.registerProvider("demo-provider", {
+					baseUrl: "https://provider.test/v1",
+					apiKey: "test-key",
+					api: "openai-completions",
+					models: [
+						{
+							id: "demo-model",
+							name: "Demo Model",
+							reasoning: false,
+							input: ["text"],
+							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+							contextWindow: 128000,
+							maxTokens: 4096,
+						},
+					],
+				});
+
+				expect(registry.find("demo-provider", "demo-model")).toBeDefined();
+
+				expect(() =>
+					registry.registerProvider("demo-provider", {
+						baseUrl: "https://provider.test/v2",
+						apiKey: "test-key",
+						models: [
+							{
+								id: "broken-model",
+								name: "Broken Model",
+								reasoning: false,
+								input: ["text"],
+								cost: {
+									input: 0,
+									output: 0,
+									cacheRead: 0,
+									cacheWrite: 0,
+								},
+								contextWindow: 128000,
+								maxTokens: 4096,
+							},
+						],
+					}),
+				).toThrow("Missing API: demo-provider/broken-model");
+
+				expect(registry.find("demo-provider", "demo-model")).toBeDefined();
+				await expect(registry.refresh()).resolves.toMatchObject({
+					aborted: false,
+				});
+				expect(registry.find("demo-provider", "demo-model")).toBeDefined();
+			},
+		);
+
+		test(
+			"unregisterProvider removes the runtime overlay without mutating " +
+				"global state",
+			async () => {
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+
+				registry.registerProvider("custom-provider", {
+					name: "Custom Provider",
+					baseUrl: "https://custom.test/v1",
+					apiKey: "custom-key",
+					api: "openai-completions",
+					models: [
+						{
+							id: "custom-model",
+							name: "Custom Model",
+							reasoning: false,
+							input: ["text"],
+							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+							contextWindow: 128000,
+							maxTokens: 4096,
+						},
+					],
+				});
+
+				expect(
+					registry.getRegisteredProviderConfig("custom-provider")?.name,
+				).toBe("Custom Provider");
+
+				registry.unregisterProvider("custom-provider");
+
+				expect(
+					registry.getRegisteredProviderConfig("custom-provider"),
+				).toBeUndefined();
+			},
+		);
+
+		test(
+			"streamSimple overlays do not mutate the global compat API " +
+				"registry",
+			async () => {
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+
+				registry.registerProvider("stream-override-provider", {
+					api: "openai-completions",
+					streamSimple: () => {
+						throw new Error("custom streamSimple override");
+					},
+				});
+
+				let threwCustomOverride = false;
+				try {
+					getApiProvider("openai-completions")?.streamSimple(
+						openAiModel,
+						emptyContext,
+					);
+				} catch (error) {
+					threwCustomOverride =
+						error instanceof Error &&
+						error.message === "custom streamSimple override";
+				}
+				expect(threwCustomOverride).toBe(false);
+
+				registry.unregisterProvider("stream-override-provider");
+
+				let threwCustomOverrideAfterUnregister = false;
+				try {
+					getApiProvider("openai-completions")?.streamSimple(
+						openAiModel,
+						emptyContext,
+					);
+				} catch (error) {
+					threwCustomOverrideAfterUnregister =
+						error instanceof Error &&
+						error.message === "custom streamSimple override";
+				}
+				expect(threwCustomOverrideAfterUnregister).toBe(false);
+			},
+		);
 
 		describe("dynamic provider override persistence", () => {
-			test("baseUrl-only override keeps registered provider models after refresh", async () => {
-				const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			test(
+				"baseUrl-only override keeps registered provider models after " +
+					"refresh",
+				async () => {
+					const registry = await createModelRegistry(
+						authStorage,
+						modelsJsonPath,
+					);
 
-				registry.registerProvider(
-					"anthropic",
-					providerConfig(
-						"https://api.anthropic.com",
-						[{ id: "claude-a" }, { id: "claude-b" }],
-						"anthropic-messages",
-					),
-				);
-				registry.registerProvider("anthropic", { baseUrl: "https://proxy.test/anthropic" });
-				await registry.refresh();
+					registry.registerProvider(
+						"anthropic",
+						providerConfig(
+							"https://api.anthropic.com",
+							[{ id: "claude-a" }, { id: "claude-b" }],
+							"anthropic-messages",
+						),
+					);
+					registry.registerProvider("anthropic", {
+						baseUrl: "https://proxy.test/anthropic",
+					});
+					await registry.refresh();
 
-				const anthropicModels = getModelsForProvider(registry, "anthropic");
-				expect(anthropicModels.length).toBeGreaterThan(1);
-				expect(anthropicModels.every((m) => m.baseUrl === "https://proxy.test/anthropic")).toBe(
-					true,
-				);
-			});
+					const anthropicModels = getModelsForProvider(
+						registry,
+						"anthropic",
+					);
+					expect(anthropicModels.length).toBeGreaterThan(1);
+					expect(
+						anthropicModels.every(
+							(m) => m.baseUrl === "https://proxy.test/anthropic",
+						),
+					).toBe(true);
+				},
+			);
 
-			test("models-only override replaces registered provider models after refresh", async () => {
-				const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			test(
+				"models-only override replaces registered provider models after " +
+					"refresh",
+				async () => {
+					const registry = await createModelRegistry(
+						authStorage,
+						modelsJsonPath,
+					);
 
-				registry.registerProvider("anthropic", {
-					...providerConfig(
-						"https://custom.test/anthropic",
-						[{ id: "custom-claude" }],
-						"anthropic-messages",
-					),
-					baseUrl: "https://custom.test/anthropic",
-				});
-				await registry.refresh();
+					registry.registerProvider("anthropic", {
+						...providerConfig(
+							"https://custom.test/anthropic",
+							[{ id: "custom-claude" }],
+							"anthropic-messages",
+						),
+						baseUrl: "https://custom.test/anthropic",
+					});
+					await registry.refresh();
 
-				expect(getModelsForProvider(registry, "anthropic").map((m) => m.id)).toEqual([
-					"custom-claude",
-				]);
-				expect(registry.find("anthropic", "custom-claude")?.baseUrl).toBe(
-					"https://custom.test/anthropic",
-				);
-			});
+					expect(
+						getModelsForProvider(registry, "anthropic").map((m) => m.id),
+					).toEqual(["custom-claude"]);
+					expect(
+						registry.find("anthropic", "custom-claude")?.baseUrl,
+					).toBe("https://custom.test/anthropic");
+				},
+			);
 
-			test("models plus baseUrl override replaces registered provider models after refresh", async () => {
-				const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			test(
+				"models plus baseUrl override replaces registered provider " +
+					"models after refresh",
+				async () => {
+					const registry = await createModelRegistry(
+						authStorage,
+						modelsJsonPath,
+					);
 
-				registry.registerProvider("anthropic", {
-					...providerConfig(
-						"https://custom.test/anthropic",
-						[{ id: "custom-claude" }],
-						"anthropic-messages",
-					),
-					baseUrl: "https://custom.test/anthropic",
-				});
-				registry.registerProvider("anthropic", { baseUrl: "https://proxy.test/anthropic" });
-				await registry.refresh();
+					registry.registerProvider("anthropic", {
+						...providerConfig(
+							"https://custom.test/anthropic",
+							[{ id: "custom-claude" }],
+							"anthropic-messages",
+						),
+						baseUrl: "https://custom.test/anthropic",
+					});
+					registry.registerProvider("anthropic", {
+						baseUrl: "https://proxy.test/anthropic",
+					});
+					await registry.refresh();
 
-				expect(getModelsForProvider(registry, "anthropic").map((m) => m.id)).toEqual([
-					"custom-claude",
-				]);
-				expect(registry.find("anthropic", "custom-claude")?.baseUrl).toBe(
-					"https://proxy.test/anthropic",
-				);
-			});
+					expect(
+						getModelsForProvider(registry, "anthropic").map((m) => m.id),
+					).toEqual(["custom-claude"]);
+					expect(
+						registry.find("anthropic", "custom-claude")?.baseUrl,
+					).toBe("https://proxy.test/anthropic");
+				},
+			);
 
-			test("models-only custom provider registration survives refresh", async () => {
-				const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			test(
+				"models-only custom provider " + "registration survives refresh",
+				async () => {
+					const registry = await createModelRegistry(
+						authStorage,
+						modelsJsonPath,
+					);
 
-				registry.registerProvider(
-					"custom-provider",
-					providerConfig(
-						"https://custom.test/v1",
-						[{ id: "custom-a" }, { id: "custom-b" }],
-						"openai-completions",
-					),
-				);
-				await registry.refresh();
+					registry.registerProvider(
+						"custom-provider",
+						providerConfig(
+							"https://custom.test/v1",
+							[{ id: "custom-a" }, { id: "custom-b" }],
+							"openai-completions",
+						),
+					);
+					await registry.refresh();
 
-				expect(getModelsForProvider(registry, "custom-provider").map((m) => m.id)).toEqual([
-					"custom-a",
-					"custom-b",
-				]);
-			});
+					expect(
+						getModelsForProvider(registry, "custom-provider").map(
+							(m) => m.id,
+						),
+					).toEqual(["custom-a", "custom-b"]);
+				},
+			);
 
-			test("baseUrl-only override keeps custom provider models after refresh", async () => {
-				const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			test(
+				"baseUrl-only override keeps custom provider models after " +
+					"refresh",
+				async () => {
+					const registry = await createModelRegistry(
+						authStorage,
+						modelsJsonPath,
+					);
 
-				registry.registerProvider(
-					"custom-provider",
-					providerConfig(
-						"https://custom.test/v1",
-						[{ id: "custom-a" }, { id: "custom-b" }],
-						"openai-completions",
-					),
-				);
-				registry.registerProvider("custom-provider", { baseUrl: "https://proxy.test/custom" });
-				await registry.refresh();
+					registry.registerProvider(
+						"custom-provider",
+						providerConfig(
+							"https://custom.test/v1",
+							[{ id: "custom-a" }, { id: "custom-b" }],
+							"openai-completions",
+						),
+					);
+					registry.registerProvider("custom-provider", {
+						baseUrl: "https://proxy.test/custom",
+					});
+					await registry.refresh();
 
-				expect(getModelsForProvider(registry, "custom-provider").map((m) => m.id)).toEqual([
-					"custom-a",
-					"custom-b",
-				]);
-				expect(
-					getModelsForProvider(registry, "custom-provider").every(
-						(m) => m.baseUrl === "https://proxy.test/custom",
-					),
-				).toBe(true);
-			});
+					expect(
+						getModelsForProvider(registry, "custom-provider").map(
+							(m) => m.id,
+						),
+					).toEqual(["custom-a", "custom-b"]);
+					expect(
+						getModelsForProvider(registry, "custom-provider").every(
+							(m) => m.baseUrl === "https://proxy.test/custom",
+						),
+					).toBe(true);
+				},
+			);
 
-			test("headers-only override keeps custom provider models after refresh", async () => {
-				const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			test(
+				"headers-only override keeps custom provider models after " +
+					"refresh",
+				async () => {
+					const registry = await createModelRegistry(
+						authStorage,
+						modelsJsonPath,
+					);
 
-				registry.registerProvider(
-					"custom-provider",
-					providerConfig(
-						"https://custom.test/v1",
-						[{ id: "custom-a" }, { id: "custom-b" }],
-						"openai-completions",
-					),
-				);
-				registry.registerProvider("custom-provider", { headers: { "x-proxy": "enabled" } });
-				await registry.refresh();
+					registry.registerProvider(
+						"custom-provider",
+						providerConfig(
+							"https://custom.test/v1",
+							[{ id: "custom-a" }, { id: "custom-b" }],
+							"openai-completions",
+						),
+					);
+					registry.registerProvider("custom-provider", {
+						headers: { "x-proxy": "enabled" },
+					});
+					await registry.refresh();
 
-				const models = getModelsForProvider(registry, "custom-provider");
-				expect(models.map((m) => m.id)).toEqual(["custom-a", "custom-b"]);
-				expect(models.every((m) => m.baseUrl === "https://custom.test/v1")).toBe(true);
-				expect(await registry.getApiKeyAndHeaders(models[0])).toMatchObject({
-					ok: true,
-					headers: { "x-proxy": "enabled" },
-				});
-			});
+					const models = getModelsForProvider(registry, "custom-provider");
+					expect(models.map((m) => m.id)).toEqual([
+						"custom-a",
+						"custom-b",
+					]);
+					expect(
+						models.every((m) => m.baseUrl === "https://custom.test/v1"),
+					).toBe(true);
+					expect(
+						await registry.getApiKeyAndHeaders(models[0]),
+					).toMatchObject({
+						ok: true,
+						headers: { "x-proxy": "enabled" },
+					});
+				},
+			);
 		});
 	});
 
@@ -1772,71 +2344,118 @@ describe("ModelRegistry", () => {
 			};
 		}
 
-		test("apiKey with ! prefix executes command and uses stdout", async () => {
-			writeRawModelsJson({
-				"custom-provider": providerWithApiKey("!echo test-api-key-from-command"),
-			});
+		test(
+			"apiKey with ! prefix executes " + "command and uses stdout",
+			async () => {
+				writeRawModelsJson({
+					"custom-provider": providerWithApiKey(
+						"!echo test-api-key-from-command",
+					),
+				});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const apiKey = await registry.getApiKeyForProvider("custom-provider");
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+				const apiKey =
+					await registry.getApiKeyForProvider("custom-provider");
 
-			expect(apiKey).toBe("test-api-key-from-command");
-		});
+				expect(apiKey).toBe("test-api-key-from-command");
+			},
+		);
 
-		test("apiKey with ! prefix trims whitespace from command output", async () => {
-			writeRawModelsJson({
-				"custom-provider": providerWithApiKey("!echo '  spaced-key  '"),
-			});
+		test(
+			"apiKey with ! prefix trims " + "whitespace from command output",
+			async () => {
+				writeRawModelsJson({
+					"custom-provider": providerWithApiKey("!echo '  spaced-key  '"),
+				});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const apiKey = await registry.getApiKeyForProvider("custom-provider");
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+				const apiKey =
+					await registry.getApiKeyForProvider("custom-provider");
 
-			expect(apiKey).toBe("spaced-key");
-		});
+				expect(apiKey).toBe("spaced-key");
+			},
+		);
 
-		test("apiKey with ! prefix handles multiline output (uses trimmed result)", async () => {
-			writeRawModelsJson({
-				"custom-provider": providerWithApiKey("!printf 'line1\\nline2'"),
-			});
+		test(
+			"apiKey with ! prefix handles multiline output (uses trimmed " +
+				"result)",
+			async () => {
+				writeRawModelsJson({
+					"custom-provider": providerWithApiKey("!printf 'line1\\nline2'"),
+				});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const apiKey = await registry.getApiKeyForProvider("custom-provider");
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+				const apiKey =
+					await registry.getApiKeyForProvider("custom-provider");
 
-			expect(apiKey).toBe("line1\nline2");
-		});
+				expect(apiKey).toBe("line1\nline2");
+			},
+		);
 
-		test("apiKey with ! prefix returns undefined on command failure", async () => {
-			writeRawModelsJson({
-				"custom-provider": providerWithApiKey("!exit 1"),
-			});
+		test(
+			"apiKey with ! prefix returns " + "undefined on command failure",
+			async () => {
+				writeRawModelsJson({
+					"custom-provider": providerWithApiKey("!exit 1"),
+				});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const apiKey = await registry.getApiKeyForProvider("custom-provider");
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+				const apiKey =
+					await registry.getApiKeyForProvider("custom-provider");
 
-			expect(apiKey).toBeUndefined();
-		});
+				expect(apiKey).toBeUndefined();
+			},
+		);
 
-		test("apiKey with ! prefix returns undefined on nonexistent command", async () => {
-			writeRawModelsJson({
-				"custom-provider": providerWithApiKey("!nonexistent-command-12345"),
-			});
+		test(
+			"apiKey with ! prefix returns " + "undefined on nonexistent command",
+			async () => {
+				writeRawModelsJson({
+					"custom-provider": providerWithApiKey(
+						"!nonexistent-command-12345",
+					),
+				});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const apiKey = await registry.getApiKeyForProvider("custom-provider");
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+				const apiKey =
+					await registry.getApiKeyForProvider("custom-provider");
 
-			expect(apiKey).toBeUndefined();
-		});
+				expect(apiKey).toBeUndefined();
+			},
+		);
 
-		test("apiKey with ! prefix returns undefined on empty output", async () => {
-			writeRawModelsJson({
-				"custom-provider": providerWithApiKey("!printf ''"),
-			});
+		test(
+			"apiKey with ! prefix returns " + "undefined on empty output",
+			async () => {
+				writeRawModelsJson({
+					"custom-provider": providerWithApiKey("!printf ''"),
+				});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const apiKey = await registry.getApiKeyForProvider("custom-provider");
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+				const apiKey =
+					await registry.getApiKeyForProvider("custom-provider");
 
-			expect(apiKey).toBeUndefined();
-		});
+				expect(apiKey).toBeUndefined();
+			},
+		);
 
 		test("apiKey with $ prefix resolves to env value", async () => {
 			const originalEnv = process.env.TEST_API_KEY_12345;
@@ -1847,8 +2466,12 @@ describe("ModelRegistry", () => {
 					"custom-provider": providerWithApiKey("$TEST_API_KEY_12345"),
 				});
 
-				const registry = await createModelRegistry(authStorage, modelsJsonPath);
-				const apiKey = await registry.getApiKeyForProvider("custom-provider");
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+				const apiKey =
+					await registry.getApiKeyForProvider("custom-provider");
 
 				expect(apiKey).toBe("env-api-key-value");
 			} finally {
@@ -1870,8 +2493,12 @@ describe("ModelRegistry", () => {
 					"custom-provider": providerWithApiKey(bracedKey),
 				});
 
-				const registry = await createModelRegistry(authStorage, modelsJsonPath);
-				const apiKey = await registry.getApiKeyForProvider("custom-provider");
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+				const apiKey =
+					await registry.getApiKeyForProvider("custom-provider");
 
 				expect(apiKey).toBe("braced-env-api-key-value");
 			} finally {
@@ -1883,114 +2510,153 @@ describe("ModelRegistry", () => {
 			}
 		});
 
-		test("apiKey interpolates braced env references inside literals", async () => {
-			const originalPartA = process.env.TEST_INTERPOLATED_PART_A_12345;
-			const originalPartB = process.env.TEST_INTERPOLATED_PART_B_12345;
-			process.env.TEST_INTERPOLATED_PART_A_12345 = "left";
-			process.env.TEST_INTERPOLATED_PART_B_12345 = "right";
-			const interpolatedKey = [
-				"$",
-				"{TEST_INTERPOLATED_PART_A_12345}_$",
-				"{TEST_INTERPOLATED_PART_B_12345}",
-			].join("");
+		test(
+			"apiKey interpolates braced " + "env references inside literals",
+			async () => {
+				const originalPartA = process.env.TEST_INTERPOLATED_PART_A_12345;
+				const originalPartB = process.env.TEST_INTERPOLATED_PART_B_12345;
+				process.env.TEST_INTERPOLATED_PART_A_12345 = "left";
+				process.env.TEST_INTERPOLATED_PART_B_12345 = "right";
+				const interpolatedKey = [
+					"$",
+					"{TEST_INTERPOLATED_PART_A_12345}_$",
+					"{TEST_INTERPOLATED_PART_B_12345}",
+				].join("");
 
-			try {
-				writeRawModelsJson({
-					"custom-provider": providerWithApiKey(interpolatedKey),
-				});
+				try {
+					writeRawModelsJson({
+						"custom-provider": providerWithApiKey(interpolatedKey),
+					});
 
-				const registry = await createModelRegistry(authStorage, modelsJsonPath);
-				const apiKey = await registry.getApiKeyForProvider("custom-provider");
+					const registry = await createModelRegistry(
+						authStorage,
+						modelsJsonPath,
+					);
+					const apiKey =
+						await registry.getApiKeyForProvider("custom-provider");
 
-				expect(apiKey).toBe("left_right");
-			} finally {
-				if (originalPartA === undefined) {
-					delete process.env.TEST_INTERPOLATED_PART_A_12345;
-				} else {
-					process.env.TEST_INTERPOLATED_PART_A_12345 = originalPartA;
+					expect(apiKey).toBe("left_right");
+				} finally {
+					if (originalPartA === undefined) {
+						delete process.env.TEST_INTERPOLATED_PART_A_12345;
+					} else {
+						process.env.TEST_INTERPOLATED_PART_A_12345 = originalPartA;
+					}
+					if (originalPartB === undefined) {
+						delete process.env.TEST_INTERPOLATED_PART_B_12345;
+					} else {
+						process.env.TEST_INTERPOLATED_PART_B_12345 = originalPartB;
+					}
 				}
-				if (originalPartB === undefined) {
-					delete process.env.TEST_INTERPOLATED_PART_B_12345;
-				} else {
-					process.env.TEST_INTERPOLATED_PART_B_12345 = originalPartB;
-				}
-			}
-		});
+			},
+		);
 
 		test("apiKey with $$ prefix escapes a leading dollar", async () => {
 			writeRawModelsJson({
 				"custom-provider": providerWithApiKey("$$TEST_API_KEY_12345"),
 			});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			const registry = await createModelRegistry(
+				authStorage,
+				modelsJsonPath,
+			);
 			const apiKey = await registry.getApiKeyForProvider("custom-provider");
 
 			expect(apiKey).toBe("$TEST_API_KEY_12345");
 		});
 
-		test("apiKey with $! escapes a literal bang and still interpolates later env refs", async () => {
-			const originalEnv = process.env.TEST_API_KEY_12345;
-			process.env.TEST_API_KEY_12345 = "env-api-key-value";
+		test(
+			"apiKey with $! escapes a literal bang and still interpolates " +
+				"later env refs",
+			async () => {
+				const originalEnv = process.env.TEST_API_KEY_12345;
+				process.env.TEST_API_KEY_12345 = "env-api-key-value";
 
-			try {
+				try {
+					writeRawModelsJson({
+						"custom-provider": providerWithApiKey(
+							"$!literal-$TEST_API_KEY_12345",
+						),
+					});
+
+					const registry = await createModelRegistry(
+						authStorage,
+						modelsJsonPath,
+					);
+					const apiKey =
+						await registry.getApiKeyForProvider("custom-provider");
+
+					expect(apiKey).toBe("!literal-env-api-key-value");
+				} finally {
+					if (originalEnv === undefined) {
+						delete process.env.TEST_API_KEY_12345;
+					} else {
+						process.env.TEST_API_KEY_12345 = originalEnv;
+					}
+				}
+			},
+		);
+
+		test(
+			"plain apiKey is used directly " + "even when it matches an env var",
+			async () => {
+				const originalEnv = process.env.TEST_API_KEY_12345;
+				process.env.TEST_API_KEY_12345 = "env-api-key-value";
+
+				try {
+					writeRawModelsJson({
+						"custom-provider": providerWithApiKey("TEST_API_KEY_12345"),
+					});
+
+					const registry = await createModelRegistry(
+						authStorage,
+						modelsJsonPath,
+					);
+					const apiKey =
+						await registry.getApiKeyForProvider("custom-provider");
+
+					expect(apiKey).toBe("TEST_API_KEY_12345");
+				} finally {
+					if (originalEnv === undefined) {
+						delete process.env.TEST_API_KEY_12345;
+					} else {
+						process.env.TEST_API_KEY_12345 = originalEnv;
+					}
+				}
+			},
+		);
+
+		test(
+			"apiKey as literal value is used " + "directly when not an env var",
+			async () => {
+				delete process.env.literal_api_key_value;
+
 				writeRawModelsJson({
-					"custom-provider": providerWithApiKey("$!literal-$TEST_API_KEY_12345"),
+					"custom-provider": providerWithApiKey("literal_api_key_value"),
 				});
 
-				const registry = await createModelRegistry(authStorage, modelsJsonPath);
-				const apiKey = await registry.getApiKeyForProvider("custom-provider");
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
+				const apiKey =
+					await registry.getApiKeyForProvider("custom-provider");
 
-				expect(apiKey).toBe("!literal-env-api-key-value");
-			} finally {
-				if (originalEnv === undefined) {
-					delete process.env.TEST_API_KEY_12345;
-				} else {
-					process.env.TEST_API_KEY_12345 = originalEnv;
-				}
-			}
-		});
-
-		test("plain apiKey is used directly even when it matches an env var", async () => {
-			const originalEnv = process.env.TEST_API_KEY_12345;
-			process.env.TEST_API_KEY_12345 = "env-api-key-value";
-
-			try {
-				writeRawModelsJson({
-					"custom-provider": providerWithApiKey("TEST_API_KEY_12345"),
-				});
-
-				const registry = await createModelRegistry(authStorage, modelsJsonPath);
-				const apiKey = await registry.getApiKeyForProvider("custom-provider");
-
-				expect(apiKey).toBe("TEST_API_KEY_12345");
-			} finally {
-				if (originalEnv === undefined) {
-					delete process.env.TEST_API_KEY_12345;
-				} else {
-					process.env.TEST_API_KEY_12345 = originalEnv;
-				}
-			}
-		});
-
-		test("apiKey as literal value is used directly when not an env var", async () => {
-			delete process.env.literal_api_key_value;
-
-			writeRawModelsJson({
-				"custom-provider": providerWithApiKey("literal_api_key_value"),
-			});
-
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const apiKey = await registry.getApiKeyForProvider("custom-provider");
-
-			expect(apiKey).toBe("literal_api_key_value");
-		});
+				expect(apiKey).toBe("literal_api_key_value");
+			},
+		);
 
 		test("apiKey command can use shell features like pipes", async () => {
 			writeRawModelsJson({
-				"custom-provider": providerWithApiKey("!echo 'hello world' | tr ' ' '-'"),
+				"custom-provider": providerWithApiKey(
+					"!echo 'hello world' | tr ' ' '-'",
+				),
 			});
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
+			const registry = await createModelRegistry(
+				authStorage,
+				modelsJsonPath,
+			);
 			const apiKey = await registry.getApiKeyForProvider("custom-provider");
 
 			expect(apiKey).toBe("hello-world");
@@ -2003,42 +2669,62 @@ describe("ModelRegistry", () => {
 
 				const counterPath = toShPath(counterFile);
 				const command =
-					`!sh -c 'count=$(cat "${counterPath}"); echo $((count + 1)) > "${counterPath}` +
+					`!sh -c 'count=$(cat "${counterPath}"); echo $((count + 1)) > ` +
+					`"${counterPath}` +
 					`"; echo "key-value"'`;
 				writeRawModelsJson({
 					"custom-provider": providerWithApiKey(command),
 				});
 
-				const registry = await createModelRegistry(authStorage, modelsJsonPath);
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
 				await registry.getApiKeyForProvider("custom-provider");
 				await registry.getApiKeyForProvider("custom-provider");
 				await registry.getApiKeyForProvider("custom-provider");
 
-				const count = parseInt(readFileSync(counterFile, "utf-8").trim(), 10);
+				const count = parseInt(
+					readFileSync(counterFile, "utf-8").trim(),
+					10,
+				);
 				expect(count).toBe(3);
 			});
 
-			test("commands are re-executed across registry instances", async () => {
-				const counterFile = join(tempDir, "counter");
-				writeFileSync(counterFile, "0");
+			test(
+				"commands are re-executed " + "across registry instances",
+				async () => {
+					const counterFile = join(tempDir, "counter");
+					writeFileSync(counterFile, "0");
 
-				const counterPath = toShPath(counterFile);
-				const command =
-					`!sh -c 'count=$(cat "${counterPath}"); echo $((count + 1)) > "${counterPath}` +
-					`"; echo "key-value"'`;
-				writeRawModelsJson({
-					"custom-provider": providerWithApiKey(command),
-				});
+					const counterPath = toShPath(counterFile);
+					const command =
+						`!sh -c 'count=$(cat "${counterPath}"); echo $((count + 1)) > ` +
+						`"${counterPath}` +
+						`"; echo "key-value"'`;
+					writeRawModelsJson({
+						"custom-provider": providerWithApiKey(command),
+					});
 
-				const registry1 = await createModelRegistry(authStorage, modelsJsonPath);
-				await registry1.getApiKeyForProvider("custom-provider");
+					const registry1 = await createModelRegistry(
+						authStorage,
+						modelsJsonPath,
+					);
+					await registry1.getApiKeyForProvider("custom-provider");
 
-				const registry2 = await createModelRegistry(authStorage, modelsJsonPath);
-				await registry2.getApiKeyForProvider("custom-provider");
+					const registry2 = await createModelRegistry(
+						authStorage,
+						modelsJsonPath,
+					);
+					await registry2.getApiKeyForProvider("custom-provider");
 
-				const count = parseInt(readFileSync(counterFile, "utf-8").trim(), 10);
-				expect(count).toBe(2);
-			});
+					const count = parseInt(
+						readFileSync(counterFile, "utf-8").trim(),
+						10,
+					);
+					expect(count).toBe(2);
+				},
+			);
 
 			test("different commands resolve independently", async () => {
 				writeRawModelsJson({
@@ -2046,7 +2732,10 @@ describe("ModelRegistry", () => {
 					"provider-b": providerWithApiKey("!echo key-b"),
 				});
 
-				const registry = await createModelRegistry(authStorage, modelsJsonPath);
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
 
 				const keyA = await registry.getApiKeyForProvider("provider-a");
 				const keyB = await registry.getApiKeyForProvider("provider-b");
@@ -2061,128 +2750,178 @@ describe("ModelRegistry", () => {
 
 				const counterPath = toShPath(counterFile);
 				const command =
-					`!sh -c 'count=$(cat "${counterPath}"); echo $((count + 1)) > "${counterPath}` +
+					`!sh -c 'count=$(cat "${counterPath}"); echo $((count + 1)) > ` +
+					`"${counterPath}` +
 					`"; exit 1'`;
 				writeRawModelsJson({
 					"custom-provider": providerWithApiKey(command),
 				});
 
-				const registry = await createModelRegistry(authStorage, modelsJsonPath);
+				const registry = await createModelRegistry(
+					authStorage,
+					modelsJsonPath,
+				);
 				const key1 = await registry.getApiKeyForProvider("custom-provider");
 				const key2 = await registry.getApiKeyForProvider("custom-provider");
 
 				expect(key1).toBeUndefined();
 				expect(key2).toBeUndefined();
 
-				const count = parseInt(readFileSync(counterFile, "utf-8").trim(), 10);
+				const count = parseInt(
+					readFileSync(counterFile, "utf-8").trim(),
+					10,
+				);
 				expect(count).toBe(2);
 			});
 
-			test("provider auth status reports apiKey environment variables from models.json", async () => {
-				const envVarName = "TEST_API_KEY_STATUS_TEST_98765";
-				const originalEnv = process.env[envVarName];
+			test(
+				"provider auth status reports apiKey environment variables from " +
+					"models.json",
+				async () => {
+					const envVarName = "TEST_API_KEY_STATUS_TEST_98765";
+					const originalEnv = process.env[envVarName];
 
-				try {
-					process.env[envVarName] = "status-test-key";
+					try {
+						process.env[envVarName] = "status-test-key";
 
-					writeRawModelsJson({
-						"custom-provider": providerWithApiKey(`$${envVarName}`),
-					});
+						writeRawModelsJson({
+							"custom-provider": providerWithApiKey(`$${envVarName}`),
+						});
 
-					const registry = await createModelRegistry(authStorage, modelsJsonPath);
+						const registry = await createModelRegistry(
+							authStorage,
+							modelsJsonPath,
+						);
 
-					expect(registry.getProviderAuthStatus("custom-provider")).toEqual({
-						configured: true,
-						source: "environment",
-						label: envVarName,
-					});
-				} finally {
-					if (originalEnv === undefined) {
-						delete process.env[envVarName];
-					} else {
-						process.env[envVarName] = originalEnv;
+						expect(
+							registry.getProviderAuthStatus("custom-provider"),
+						).toEqual({
+							configured: true,
+							source: "environment",
+							label: envVarName,
+						});
+					} finally {
+						if (originalEnv === undefined) {
+							delete process.env[envVarName];
+						} else {
+							process.env[envVarName] = originalEnv;
+						}
 					}
-				}
-			});
+				},
+			);
 
-			test("provider auth status reports interpolated apiKey environment variables", async () => {
-				const envVarNameA = "TEST_API_KEY_STATUS_PART_A_98765";
-				const envVarNameB = "TEST_API_KEY_STATUS_PART_B_98765";
-				const originalEnvA = process.env[envVarNameA];
-				const originalEnvB = process.env[envVarNameB];
-				process.env[envVarNameA] = "left";
-				process.env[envVarNameB] = "right";
-				const interpolatedKey = ["$", "{", envVarNameA, "}_$", "{", envVarNameB, "}"].join("");
+			test(
+				"provider auth status reports interpolated apiKey environment " +
+					"variables",
+				async () => {
+					const envVarNameA = "TEST_API_KEY_STATUS_PART_A_98765";
+					const envVarNameB = "TEST_API_KEY_STATUS_PART_B_98765";
+					const originalEnvA = process.env[envVarNameA];
+					const originalEnvB = process.env[envVarNameB];
+					process.env[envVarNameA] = "left";
+					process.env[envVarNameB] = "right";
+					const interpolatedKey = [
+						"$",
+						"{",
+						envVarNameA,
+						"}_$",
+						"{",
+						envVarNameB,
+						"}",
+					].join("");
 
-				try {
-					writeRawModelsJson({
-						"custom-provider": providerWithApiKey(interpolatedKey),
-					});
+					try {
+						writeRawModelsJson({
+							"custom-provider": providerWithApiKey(interpolatedKey),
+						});
 
-					const registry = await createModelRegistry(authStorage, modelsJsonPath);
+						const registry = await createModelRegistry(
+							authStorage,
+							modelsJsonPath,
+						);
 
-					expect(registry.getProviderAuthStatus("custom-provider")).toEqual({
-						configured: true,
-						source: "environment",
-						label: `${envVarNameA}, ${envVarNameB}`,
-					});
-				} finally {
-					if (originalEnvA === undefined) {
-						delete process.env[envVarNameA];
-					} else {
-						process.env[envVarNameA] = originalEnvA;
+						expect(
+							registry.getProviderAuthStatus("custom-provider"),
+						).toEqual({
+							configured: true,
+							source: "environment",
+							label: `${envVarNameA}, ${envVarNameB}`,
+						});
+					} finally {
+						if (originalEnvA === undefined) {
+							delete process.env[envVarNameA];
+						} else {
+							process.env[envVarNameA] = originalEnvA;
+						}
+						if (originalEnvB === undefined) {
+							delete process.env[envVarNameB];
+						} else {
+							process.env[envVarNameB] = originalEnvB;
+						}
 					}
-					if (originalEnvB === undefined) {
-						delete process.env[envVarNameB];
-					} else {
-						process.env[envVarNameB] = originalEnvB;
-					}
-				}
-			});
+				},
+			);
 
 			test(
 				"provider auth status reports non-env apiKey values from " +
 					"models.json as a config key",
 				async () => {
 					writeRawModelsJson({
-						"custom-provider": providerWithApiKey("literal_api_key_value"),
+						"custom-provider": providerWithApiKey(
+							"literal_api_key_value",
+						),
 					});
 
-					const registry = await createModelRegistry(authStorage, modelsJsonPath);
+					const registry = await createModelRegistry(
+						authStorage,
+						modelsJsonPath,
+					);
 
-					expect(registry.getProviderAuthStatus("custom-provider")).toEqual({
+					expect(
+						registry.getProviderAuthStatus("custom-provider"),
+					).toEqual({
 						configured: true,
 						source: "models_json_key",
 					});
 				},
 			);
 
-			test("missing explicit env apiKey keeps provider unavailable", async () => {
-				const envVarName = "TEST_API_KEY_MISSING_TEST_98765";
-				const originalEnv = process.env[envVarName];
-				delete process.env[envVarName];
+			test(
+				"missing explicit env apiKey " + "keeps provider unavailable",
+				async () => {
+					const envVarName = "TEST_API_KEY_MISSING_TEST_98765";
+					const originalEnv = process.env[envVarName];
+					delete process.env[envVarName];
 
-				try {
-					writeRawModelsJson({
-						"custom-provider": providerWithApiKey(`$${envVarName}`),
-					});
+					try {
+						writeRawModelsJson({
+							"custom-provider": providerWithApiKey(`$${envVarName}`),
+						});
 
-					const registry = await createModelRegistry(authStorage, modelsJsonPath);
+						const registry = await createModelRegistry(
+							authStorage,
+							modelsJsonPath,
+						);
 
-					expect(registry.getProviderAuthStatus("custom-provider")).toEqual({
-						configured: false,
-					});
-					expect(
-						registry.getAvailable().some((model) => model.provider === "custom-provider"),
-					).toBe(false);
-				} finally {
-					if (originalEnv === undefined) {
-						delete process.env[envVarName];
-					} else {
-						process.env[envVarName] = originalEnv;
+						expect(
+							registry.getProviderAuthStatus("custom-provider"),
+						).toEqual({
+							configured: false,
+						});
+						expect(
+							registry
+								.getAvailable()
+								.some((model) => model.provider === "custom-provider"),
+						).toBe(false);
+					} finally {
+						if (originalEnv === undefined) {
+							delete process.env[envVarName];
+						} else {
+							process.env[envVarName] = originalEnv;
+						}
 					}
-				}
-			});
+				},
+			);
 
 			test(
 				"provider auth status reports command apiKey values from " +
@@ -2196,9 +2935,14 @@ describe("ModelRegistry", () => {
 						"custom-provider": providerWithApiKey(command),
 					});
 
-					const registry = await createModelRegistry(authStorage, modelsJsonPath);
+					const registry = await createModelRegistry(
+						authStorage,
+						modelsJsonPath,
+					);
 
-					expect(registry.getProviderAuthStatus("custom-provider")).toEqual({
+					expect(
+						registry.getProviderAuthStatus("custom-provider"),
+					).toEqual({
 						configured: true,
 						source: "models_json_command",
 					});
@@ -2206,176 +2950,234 @@ describe("ModelRegistry", () => {
 				},
 			);
 
-			test("environment variables are not cached (changes are picked up)", async () => {
-				const envVarName = "TEST_API_KEY_CACHE_TEST_98765";
-				const originalEnv = process.env[envVarName];
+			test(
+				"environment variables are not " + "cached (changes are picked up)",
+				async () => {
+					const envVarName = "TEST_API_KEY_CACHE_TEST_98765";
+					const originalEnv = process.env[envVarName];
 
-				try {
-					process.env[envVarName] = "first-value";
+					try {
+						process.env[envVarName] = "first-value";
 
+						writeRawModelsJson({
+							"custom-provider": providerWithApiKey(`$${envVarName}`),
+						});
+
+						const registry = await createModelRegistry(
+							authStorage,
+							modelsJsonPath,
+						);
+
+						const key1 =
+							await registry.getApiKeyForProvider("custom-provider");
+						expect(key1).toBe("first-value");
+
+						process.env[envVarName] = "second-value";
+
+						const key2 =
+							await registry.getApiKeyForProvider("custom-provider");
+						expect(key2).toBe("second-value");
+					} finally {
+						if (originalEnv === undefined) {
+							delete process.env[envVarName];
+						} else {
+							process.env[envVarName] = originalEnv;
+						}
+					}
+				},
+			);
+
+			test(
+				"getAvailable does not execute " +
+					"command-backed apiKey resolution",
+				async () => {
+					const counterFile = join(tempDir, "counter");
+					writeFileSync(counterFile, "0");
+
+					const counterPath = toShPath(counterFile);
+					const command =
+						`!sh -c 'count=$(cat "${counterPath}"); echo $((count + 1)) > ` +
+						`"${counterPath}` +
+						`"; echo "key-value"'`;
 					writeRawModelsJson({
-						"custom-provider": providerWithApiKey(`$${envVarName}`),
+						"custom-provider": providerWithApiKey(command),
 					});
 
-					const registry = await createModelRegistry(authStorage, modelsJsonPath);
-
-					const key1 = await registry.getApiKeyForProvider("custom-provider");
-					expect(key1).toBe("first-value");
-
-					process.env[envVarName] = "second-value";
-
-					const key2 = await registry.getApiKeyForProvider("custom-provider");
-					expect(key2).toBe("second-value");
-				} finally {
-					if (originalEnv === undefined) {
-						delete process.env[envVarName];
-					} else {
-						process.env[envVarName] = originalEnv;
-					}
-				}
-			});
-
-			test("getAvailable does not execute command-backed apiKey resolution", async () => {
-				const counterFile = join(tempDir, "counter");
-				writeFileSync(counterFile, "0");
-
-				const counterPath = toShPath(counterFile);
-				const command =
-					`!sh -c 'count=$(cat "${counterPath}"); echo $((count + 1)) > "${counterPath}` +
-					`"; echo "key-value"'`;
-				writeRawModelsJson({
-					"custom-provider": providerWithApiKey(command),
-				});
-
-				const registry = await createModelRegistry(authStorage, modelsJsonPath);
-				const available = registry.getAvailable();
-
-				expect(available.some((m) => m.provider === "custom-provider")).toBe(true);
-				const count = parseInt(readFileSync(counterFile, "utf-8").trim(), 10);
-				expect(count).toBe(0);
-			});
-
-			test("getApiKeyAndHeaders resolves authHeader on every request", async () => {
-				const tokenFile = join(tempDir, "token");
-				writeFileSync(tokenFile, "token-1");
-				const tokenPath = toShPath(tokenFile);
-
-				writeRawModelsJson({
-					"custom-provider": {
-						...providerWithApiKey(`!sh -c 'cat "${tokenPath}"'`),
-						authHeader: true,
-					},
-				});
-
-				const registry = await createModelRegistry(authStorage, modelsJsonPath);
-				const model = registry.find("custom-provider", "test-model");
-				expect(model).toBeDefined();
-
-				const auth1 = await registry.getApiKeyAndHeaders(model!);
-				expect(auth1).toEqual({
-					ok: true,
-					apiKey: "token-1",
-					headers: { Authorization: "Bearer token-1" },
-				});
-
-				writeFileSync(tokenFile, "token-2");
-
-				const auth2 = await registry.getApiKeyAndHeaders(model!);
-				expect(auth2).toEqual({
-					ok: true,
-					apiKey: "token-2",
-					headers: { Authorization: "Bearer token-2" },
-				});
-			});
-
-			test("getApiKeyAndHeaders resolves configured auth exactly once", async () => {
-				const counterFile = join(tempDir, "auth-counter");
-				writeFileSync(counterFile, "0");
-				const counterPath = toShPath(counterFile);
-				writeRawModelsJson({
-					"custom-provider": {
-						...providerWithApiKey(
-							`!sh -c 'count=$(cat "${counterPath}"); count=$((count + 1)); echo "$count" > "` +
-								`${counterPath}"; echo "token-$count"'`,
-						),
-						authHeader: true,
-					},
-				});
-
-				const registry = await createModelRegistry(authStorage, modelsJsonPath);
-				const auth = await registry.getApiKeyAndHeaders(
-					registry.find("custom-provider", "test-model")!,
-				);
-
-				expect(auth).toEqual({
-					ok: true,
-					apiKey: "token-1",
-					headers: { Authorization: "Bearer token-1" },
-				});
-				expect(readFileSync(counterFile, "utf-8").trim()).toBe("1");
-			});
-
-			test("stored credentials bypass lower-priority configured auth commands", async () => {
-				const counterFile = join(tempDir, "fallback-counter");
-				writeFileSync(counterFile, "0");
-				const counterPath = toShPath(counterFile);
-				writeRawModelsJson({
-					"custom-provider": providerWithApiKey(
-						`!sh -c 'echo 1 > "${counterPath}"; echo fallback-key'`,
-					),
-				});
-				await authStorage.modify("custom-provider", async () => ({
-					type: "api_key",
-					key: "stored-key",
-				}));
-
-				const registry = await createModelRegistry(authStorage, modelsJsonPath);
-				const auth = await registry.getApiKeyAndHeaders(
-					registry.find("custom-provider", "test-model")!,
-				);
-
-				expect(auth).toMatchObject({ ok: true, apiKey: "stored-key" });
-				expect(readFileSync(counterFile, "utf-8").trim()).toBe("0");
-			});
-
-			test("getApiKeyAndHeaders preserves the legacy missing-key authHeader error", async () => {
-				writeRawModelsJson({
-					"custom-provider": {
-						baseUrl: "https://example.test/v1",
-						api: "openai-completions",
-						authHeader: true,
-						models: [{ id: "test-model" }],
-					},
-				});
-
-				const registry = await createModelRegistry(authStorage, modelsJsonPath);
-				const auth = await registry.getApiKeyAndHeaders(
-					registry.find("custom-provider", "test-model")!,
-				);
-
-				expect(auth).toEqual({ ok: false, error: 'No API key found for "custom-provider"' });
-			});
-
-			test("getApiKeyAndHeaders returns an error for failed authHeader resolution", async () => {
-				writeRawModelsJson({
-					"custom-provider": {
-						...providerWithApiKey("!exit 1"),
-						authHeader: true,
-					},
-				});
-
-				const registry = await createModelRegistry(authStorage, modelsJsonPath);
-				const model = registry.find("custom-provider", "test-model");
-				expect(model).toBeDefined();
-
-				const auth = await registry.getApiKeyAndHeaders(model!);
-				expect(auth.ok).toBe(false);
-				if (!auth.ok) {
-					expect(auth.error).toContain(
-						'Command failed: API key for provider "custom-provider"',
+					const registry = await createModelRegistry(
+						authStorage,
+						modelsJsonPath,
 					);
-				}
-			});
+					const available = registry.getAvailable();
+
+					expect(
+						available.some((m) => m.provider === "custom-provider"),
+					).toBe(true);
+					const count = parseInt(
+						readFileSync(counterFile, "utf-8").trim(),
+						10,
+					);
+					expect(count).toBe(0);
+				},
+			);
+
+			test(
+				"getApiKeyAndHeaders resolves " + "authHeader on every request",
+				async () => {
+					const tokenFile = join(tempDir, "token");
+					writeFileSync(tokenFile, "token-1");
+					const tokenPath = toShPath(tokenFile);
+
+					writeRawModelsJson({
+						"custom-provider": {
+							...providerWithApiKey(`!sh -c 'cat "${tokenPath}"'`),
+							authHeader: true,
+						},
+					});
+
+					const registry = await createModelRegistry(
+						authStorage,
+						modelsJsonPath,
+					);
+					const model = registry.find("custom-provider", "test-model");
+					expect(model).toBeDefined();
+
+					const auth1 = await registry.getApiKeyAndHeaders(model!);
+					expect(auth1).toEqual({
+						ok: true,
+						apiKey: "token-1",
+						headers: { Authorization: "Bearer token-1" },
+					});
+
+					writeFileSync(tokenFile, "token-2");
+
+					const auth2 = await registry.getApiKeyAndHeaders(model!);
+					expect(auth2).toEqual({
+						ok: true,
+						apiKey: "token-2",
+						headers: { Authorization: "Bearer token-2" },
+					});
+				},
+			);
+
+			test(
+				"getApiKeyAndHeaders resolves " + "configured auth exactly once",
+				async () => {
+					const counterFile = join(tempDir, "auth-counter");
+					writeFileSync(counterFile, "0");
+					const counterPath = toShPath(counterFile);
+					writeRawModelsJson({
+						"custom-provider": {
+							...providerWithApiKey(
+								`!sh -c 'count=$(cat "${counterPath}"); count=$((count + ` +
+									`1)); echo "$count" > "` +
+									`${counterPath}"; echo "token-$count"'`,
+							),
+							authHeader: true,
+						},
+					});
+
+					const registry = await createModelRegistry(
+						authStorage,
+						modelsJsonPath,
+					);
+					const auth = await registry.getApiKeyAndHeaders(
+						registry.find("custom-provider", "test-model")!,
+					);
+
+					expect(auth).toEqual({
+						ok: true,
+						apiKey: "token-1",
+						headers: { Authorization: "Bearer token-1" },
+					});
+					expect(readFileSync(counterFile, "utf-8").trim()).toBe("1");
+				},
+			);
+
+			test(
+				"stored credentials bypass lower-priority configured auth " +
+					"commands",
+				async () => {
+					const counterFile = join(tempDir, "fallback-counter");
+					writeFileSync(counterFile, "0");
+					const counterPath = toShPath(counterFile);
+					writeRawModelsJson({
+						"custom-provider": providerWithApiKey(
+							`!sh -c 'echo 1 > "${counterPath}"; echo fallback-key'`,
+						),
+					});
+					await authStorage.modify("custom-provider", async () => ({
+						type: "api_key",
+						key: "stored-key",
+					}));
+
+					const registry = await createModelRegistry(
+						authStorage,
+						modelsJsonPath,
+					);
+					const auth = await registry.getApiKeyAndHeaders(
+						registry.find("custom-provider", "test-model")!,
+					);
+
+					expect(auth).toMatchObject({ ok: true, apiKey: "stored-key" });
+					expect(readFileSync(counterFile, "utf-8").trim()).toBe("0");
+				},
+			);
+
+			test(
+				"getApiKeyAndHeaders preserves the legacy missing-key " +
+					"authHeader error",
+				async () => {
+					writeRawModelsJson({
+						"custom-provider": {
+							baseUrl: "https://example.test/v1",
+							api: "openai-completions",
+							authHeader: true,
+							models: [{ id: "test-model" }],
+						},
+					});
+
+					const registry = await createModelRegistry(
+						authStorage,
+						modelsJsonPath,
+					);
+					const auth = await registry.getApiKeyAndHeaders(
+						registry.find("custom-provider", "test-model")!,
+					);
+
+					expect(auth).toEqual({
+						ok: false,
+						error: 'No API key for "custom-provider"',
+					});
+				},
+			);
+
+			test(
+				"getApiKeyAndHeaders returns an error for failed authHeader " +
+					"resolution",
+				async () => {
+					writeRawModelsJson({
+						"custom-provider": {
+							...providerWithApiKey("!exit 1"),
+							authHeader: true,
+						},
+					});
+
+					const registry = await createModelRegistry(
+						authStorage,
+						modelsJsonPath,
+					);
+					const model = registry.find("custom-provider", "test-model");
+					expect(model).toBeDefined();
+
+					const auth = await registry.getApiKeyAndHeaders(model!);
+					expect(auth.ok).toBe(false);
+					if (!auth.ok) {
+						expect(auth.error).toContain(
+							'Command failed: API key for provider "custom-provider"',
+						);
+					}
+				},
+			);
 		});
 	});
 });

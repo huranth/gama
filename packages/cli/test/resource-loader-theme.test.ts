@@ -1,7 +1,18 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// RESOURCE LOADER -------------------------------------------------------------
+
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resetCapabilitiesCache, setCapabilityOverrides } from "@huranth/gama-tui";
+import {
+	resetCapabilitiesCache,
+	setCapabilityOverrides,
+} from "@huranth/gama-tui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DefaultResourceLoader } from "../src/core/resource-loader.ts";
 import { SettingsStore } from "../src/core/settings.ts";
@@ -20,7 +31,10 @@ describe("DefaultResourceLoader theme color mode", () => {
 		mkdirSync(cwd, { recursive: true });
 
 		const themeJson = JSON.parse(
-			readFileSync(join(process.cwd(), "src", "term", "theme", "dark.json"), "utf-8"),
+			readFileSync(
+				join(process.cwd(), "src", "term", "theme", "dark.json"),
+				"utf-8",
+			),
 		) as { name: string; colors: Record<string, string | number> };
 		themeJson.name = "capability-test";
 		themeJson.colors.userMessageBg = "#3c3544";
@@ -58,7 +72,9 @@ describe("DefaultResourceLoader theme color mode", () => {
 			const loader = new DefaultResourceLoader({
 				cwd,
 				agentDir,
-				settingsManager: SettingsStore.inMemory({ terminal: { trueColor: setting } }),
+				settingsManager: SettingsStore.inMemory({
+					terminal: { trueColor: setting },
+				}),
 				additionalThemePaths: [themePath],
 				noExtensions: true,
 				noSkills: true,
@@ -74,33 +90,44 @@ describe("DefaultResourceLoader theme color mode", () => {
 		},
 	);
 
-	it("returns to automatic detection after an explicit setting is removed", async () => {
-		vi.stubEnv("GAMA_TRUE_COLOR", "1");
-		setCapabilityOverrides({});
-		resetCapabilitiesCache();
+	it(
+		"returns to automatic detection " +
+			"after an explicit setting is removed",
+		async () => {
+			vi.stubEnv("GAMA_TRUE_COLOR", "1");
+			setCapabilityOverrides({});
+			resetCapabilitiesCache();
 
-		const settingsPath = join(agentDir, "settings.json");
-		writeFileSync(settingsPath, JSON.stringify({ terminal: { trueColor: false } }));
-		const settingsManager = SettingsStore.create(cwd, agentDir);
-		const loader = new DefaultResourceLoader({
-			cwd,
-			agentDir,
-			settingsManager,
-			additionalThemePaths: [themePath],
-			noExtensions: true,
-			noSkills: true,
-			noPromptTemplates: true,
-			noContextFiles: true,
-		});
-		await loader.reload();
-		setCapabilityOverrides(settingsManager.getTerminalCapabilityOverrides());
+			const settingsPath = join(agentDir, "settings.json");
+			writeFileSync(
+				settingsPath,
+				JSON.stringify({ terminal: { trueColor: false } }),
+			);
+			const settingsManager = SettingsStore.create(cwd, agentDir);
+			const loader = new DefaultResourceLoader({
+				cwd,
+				agentDir,
+				settingsManager,
+				additionalThemePaths: [themePath],
+				noExtensions: true,
+				noSkills: true,
+				noPromptTemplates: true,
+				noContextFiles: true,
+			});
+			await loader.reload();
+			setCapabilityOverrides(
+				settingsManager.getTerminalCapabilityOverrides(),
+			);
 
-		writeFileSync(settingsPath, "{}");
-		await loader.reload();
+			writeFileSync(settingsPath, "{}");
+			await loader.reload();
 
-		const loadedTheme = loader
-			.getThemes()
-			.themes.find((theme) => theme.name === "capability-test");
-		expect(loadedTheme?.bg("userMessageBg", "x")).toBe("\x1b[48;2;60;53;68mx\x1b[49m");
-	});
+			const loadedTheme = loader
+				.getThemes()
+				.themes.find((theme) => theme.name === "capability-test");
+			expect(loadedTheme?.bg("userMessageBg", "x")).toBe(
+				"\x1b[48;2;60;53;68mx\x1b[49m",
+			);
+		},
+	);
 });

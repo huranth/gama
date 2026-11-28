@@ -1,3 +1,5 @@
+// RPC PROMPT ------------------------------------------------------------------
+
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,13 +18,20 @@ import { SessionStore } from "../src/core/sessions.ts";
 import { SettingsStore } from "../src/core/settings.ts";
 import { AuthStorage } from "../src/core/vault.ts";
 import { runRpcMode } from "../src/rpc/server.ts";
+import { createAssistantMessage } from "./assistant-fixture.ts";
 import {
 	createInMemoryModelRegistry,
 	getModelRuntime,
 	registerTestAnthropicProvider,
 	testAnthropicModel,
 } from "./model-run-test-utils.ts";
-import { createTestExtensionsResult, createTestResourceLoader } from "./test-helpers.ts";
+import { parseOutputLines } from "./rpc-helpers.ts";
+import {
+	createTestExtensionsResult,
+	createTestResourceLoader,
+} from "./test-helpers.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const rpcIo = vi.hoisted(() => ({
 	outputLines: [] as string[],
@@ -60,7 +69,12 @@ vi.mock("../src/rpc/jsonl.js", () => ({
 	serializeJsonLine: (value: unknown) => `${JSON.stringify(value)}\n`,
 }));
 
-class MockAssistantStream extends EventStream<AssistantMessageEvent, AssistantMessage> {
+// assistant stream
+
+class MockAssistantStream extends EventStream<
+	AssistantMessageEvent,
+	AssistantMessage
+> {
 	constructor() {
 		super(
 			(event) => event.type === "done" || event.type === "error",
@@ -73,44 +87,31 @@ class MockAssistantStream extends EventStream<AssistantMessageEvent, AssistantMe
 	}
 }
 
-function createAssistantMessage(text: string): AssistantMessage {
-	return {
-		role: "assistant",
-		content: [{ type: "text", text }],
-		api: "anthropic-messages",
-		provider: "anthropic",
-		model: "claude-sonnet-4-5",
-		usage: {
-			input: 0,
-			output: 0,
-			cacheRead: 0,
-			cacheWrite: 0,
-			totalTokens: 0,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-		},
-		stopReason: "stop",
-		timestamp: Date.now(),
-	};
-}
+// TYPES -----------------------------------------------------------------------
 
 type ParsedOutputLine = Record<string, unknown>;
 
-function parseOutputLines(outputLines: string[]): ParsedOutputLine[] {
-	return outputLines
-		.flatMap((line) => line.split("\n"))
-		.filter((line) => line.trim().length > 0)
-		.map((line) => JSON.parse(line) as ParsedOutputLine);
-}
+// prompt responses
 
-function getPromptResponses(outputLines: string[], id: string): ParsedOutputLine[] {
+function getPromptResponses(
+	outputLines: string[],
+	id: string,
+): ParsedOutputLine[] {
 	return parseOutputLines(outputLines).filter(
-		(record) => record.id === id && record.type === "response" && record.command === "prompt",
+		(record) =>
+			record.id === id &&
+			record.type === "response" &&
+			record.command === "prompt",
 	);
 }
+
+// sleep
 
 function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
+
+// runtime host
 
 async function createRuntimeHost(options: {
 	withAuth: boolean;
@@ -142,12 +143,19 @@ async function createRuntimeHost(options: {
 		streamFn: (_model, _context, _options) => {
 			const stream = new MockAssistantStream();
 			queueMicrotask(() => {
-				stream.push({ type: "start", partial: createAssistantMessage("") });
+				stream.push({
+					type: "start",
+					partial: createAssistantMessage("", {
+						model: "claude-sonnet-4-5",
+					}),
+				});
 				setTimeout(() => {
 					stream.push({
 						type: "done",
 						reason: "stop",
-						message: createAssistantMessage("done"),
+						message: createAssistantMessage("done", {
+							model: "claude-sonnet-4-5",
+						}),
 					});
 				}, options.responseDelayMs);
 			});
@@ -161,7 +169,10 @@ async function createRuntimeHost(options: {
 	const modelRegistry = await createInMemoryModelRegistry(authStorage);
 	registerTestAnthropicProvider(modelRegistry);
 	if (options.withAuth) {
-		await authStorage.modify("anthropic", async () => ({ type: "api_key", key: "test-key" }));
+		await authStorage.modify("anthropic", async () => ({
+			type: "api_key",
+			key: "test-key",
+		}));
 	}
 
 	const session = new RunSession({
@@ -170,7 +181,9 @@ async function createRuntimeHost(options: {
 		settingsManager,
 		cwd: tempDir,
 		modelRuntime: getModelRuntime(modelRegistry),
-		resourceLoader: createTestResourceLoader({ extensionsResult: options.extensionsResult }),
+		resourceLoader: createTestResourceLoader({
+			extensionsResult: options.extensionsResult,
+		}),
 	});
 
 	const runtimeHost = {
@@ -187,7 +200,9 @@ async function createRuntimeHost(options: {
 		cleanup: async () => {
 			try {
 				await session.abort();
-			} catch {}
+			} catch {
+				// cleanup
+			}
 			session.dispose();
 			if (existsSync(tempDir)) {
 				rmSync(tempDir, { recursive: true });
@@ -196,7 +211,11 @@ async function createRuntimeHost(options: {
 	};
 }
 
-async function startRpcMode(options: Parameters<typeof createRuntimeHost>[0]): Promise<{
+// rpc mode
+
+async function startRpcMode(
+	options: Parameters<typeof createRuntimeHost>[0],
+): Promise<{
 	lineHandler: (line: string) => void;
 	runtimeHost: SessionRuntime;
 	cleanup: () => Promise<void>;
@@ -222,14 +241,21 @@ describe("RPC prompt response semantics", () => {
 	});
 
 	it("keeps reading lines after one line handler throws", async () => {
-		const { lineHandler, cleanup } = await startRpcMode({ withAuth: true, responseDelayMs: 0 });
+		const { lineHandler, cleanup } = await startRpcMode({
+			withAuth: true,
+			responseDelayMs: 0,
+		});
 
 		try {
 			rpcIo.failingWrites = true;
 			lineHandler(JSON.stringify({ id: "boom", type: "get_state" }));
 			await vi.waitFor(() => {
 				expect(parseOutputLines(rpcIo.outputLines)).toContainEqual(
-					expect.objectContaining({ command: "input", success: false, error: "write broke" }),
+					expect.objectContaining({
+						command: "input",
+						success: false,
+						error: "write broke",
+					}),
 				);
 			});
 
@@ -237,7 +263,11 @@ describe("RPC prompt response semantics", () => {
 			lineHandler(JSON.stringify({ id: "after", type: "get_state" }));
 			await vi.waitFor(() => {
 				expect(parseOutputLines(rpcIo.outputLines)).toContainEqual(
-					expect.objectContaining({ id: "after", command: "get_state", success: true }),
+					expect.objectContaining({
+						id: "after",
+						command: "get_state",
+						success: true,
+					}),
 				);
 			});
 		} finally {
@@ -264,7 +294,9 @@ describe("RPC prompt response semantics", () => {
 		});
 
 		try {
-			lineHandler(JSON.stringify({ id: "b1", type: "prompt", message: "Hello" }));
+			lineHandler(
+				JSON.stringify({ id: "b1", type: "prompt", message: "Hello" }),
+			);
 
 			await vi.waitFor(() => {
 				const responses = getPromptResponses(rpcIo.outputLines, "b1");
@@ -274,7 +306,7 @@ describe("RPC prompt response semantics", () => {
 					type: "response",
 					command: "prompt",
 					success: false,
-					error: expect.stringContaining("No API key found for fake-provider."),
+					error: expect.stringContaining("No API key for fake-provider"),
 				});
 			});
 		} finally {
@@ -294,7 +326,9 @@ describe("RPC prompt response semantics", () => {
 		session.prompt = () => Promise.reject("prompt failed");
 
 		try {
-			lineHandler(JSON.stringify({ id: "b2a", type: "prompt", message: "Hello" }));
+			lineHandler(
+				JSON.stringify({ id: "b2a", type: "prompt", message: "Hello" }),
+			);
 
 			await vi.waitFor(() => {
 				const responses = getPromptResponses(rpcIo.outputLines, "b2a");
@@ -314,10 +348,15 @@ describe("RPC prompt response semantics", () => {
 	});
 
 	it("emits one started response when prompt preflight succeeds", async () => {
-		const { lineHandler, cleanup } = await startRpcMode({ withAuth: true, responseDelayMs: 0 });
+		const { lineHandler, cleanup } = await startRpcMode({
+			withAuth: true,
+			responseDelayMs: 0,
+		});
 
 		try {
-			lineHandler(JSON.stringify({ id: "b2", type: "prompt", message: "Hello" }));
+			lineHandler(
+				JSON.stringify({ id: "b2", type: "prompt", message: "Hello" }),
+			);
 
 			await vi.waitFor(() => {
 				const responses = getPromptResponses(rpcIo.outputLines, "b2");
@@ -335,82 +374,103 @@ describe("RPC prompt response semantics", () => {
 		}
 	});
 
-	it("reports extension commands and intercepted input as handled without starting a run", async () => {
-		const { lineHandler, cleanup } = await startRpcMode({
-			withAuth: false,
-			responseDelayMs: 0,
-			extensionsResult: await createTestExtensionsResult([
-				(gama) => {
-					gama.registerCommand("handled", { handler: async () => {} });
-					gama.on("input", (event) => {
-						if (event.text === "handled input") return { action: "handled" };
+	it(
+		"reports extension commands and intercepted input as handled without " +
+			"starting a run",
+		async () => {
+			const { lineHandler, cleanup } = await startRpcMode({
+				withAuth: false,
+				responseDelayMs: 0,
+				extensionsResult: await createTestExtensionsResult([
+					(gama) => {
+						gama.registerCommand("handled", { handler: async () => {} });
+						gama.on("input", (event) => {
+							if (event.text === "handled input")
+								return { action: "handled" };
+						});
+					},
+				]),
+			});
+
+			try {
+				for (const [id, message] of [
+					["command", "/handled"],
+					["input", "handled input"],
+				]) {
+					lineHandler(JSON.stringify({ id, type: "prompt", message }));
+					await vi.waitFor(() => {
+						expect(getPromptResponses(rpcIo.outputLines, id)).toEqual([
+							{
+								id,
+								type: "response",
+								command: "prompt",
+								success: true,
+								data: { disposition: "handled" },
+							},
+						]);
 					});
-				},
-			]),
-		});
-
-		try {
-			for (const [id, message] of [
-				["command", "/handled"],
-				["input", "handled input"],
-			]) {
-				lineHandler(JSON.stringify({ id, type: "prompt", message }));
-				await vi.waitFor(() => {
-					expect(getPromptResponses(rpcIo.outputLines, id)).toEqual([
-						{
-							id,
-							type: "response",
-							command: "prompt",
-							success: true,
-							data: { disposition: "handled" },
-						},
-					]);
-				});
+				}
+				expect(
+					parseOutputLines(rpcIo.outputLines).filter(
+						(line) => line.type === "agent_start",
+					),
+				).toHaveLength(0);
+			} finally {
+				await cleanup();
 			}
-			expect(
-				parseOutputLines(rpcIo.outputLines).filter((line) => line.type === "agent_start"),
-			).toHaveLength(0);
-		} finally {
-			await cleanup();
-		}
-	});
+		},
+	);
 
-	it("emits one success response when prompt is queued during streaming", async () => {
-		const { lineHandler, cleanup } = await startRpcMode({ withAuth: true, responseDelayMs: 100 });
-
-		try {
-			lineHandler(JSON.stringify({ id: "b3-start", type: "prompt", message: "Start" }));
-			await vi.waitFor(() => {
-				expect(getPromptResponses(rpcIo.outputLines, "b3-start")).toHaveLength(1);
+	it(
+		"emits one success response when " + "prompt is queued during streaming",
+		async () => {
+			const { lineHandler, cleanup } = await startRpcMode({
+				withAuth: true,
+				responseDelayMs: 100,
 			});
 
-			rpcIo.outputLines = [];
-			lineHandler(
-				JSON.stringify({
-					id: "b3",
-					type: "prompt",
-					message: "Queue this",
-					streamingBehavior: "followUp",
-				}),
-			);
-
-			await vi.waitFor(() => {
-				const responses = getPromptResponses(rpcIo.outputLines, "b3");
-				expect(responses).toHaveLength(1);
-				expect(responses[0]).toMatchObject({
-					id: "b3",
-					type: "response",
-					command: "prompt",
-					success: true,
-					data: { disposition: "queued" },
+			try {
+				lineHandler(
+					JSON.stringify({
+						id: "b3-start",
+						type: "prompt",
+						message: "Start",
+					}),
+				);
+				await vi.waitFor(() => {
+					expect(
+						getPromptResponses(rpcIo.outputLines, "b3-start"),
+					).toHaveLength(1);
 				});
-			});
 
-			await sleep(150);
-		} finally {
-			await cleanup();
-		}
-	});
+				rpcIo.outputLines = [];
+				lineHandler(
+					JSON.stringify({
+						id: "b3",
+						type: "prompt",
+						message: "Queue this",
+						streamingBehavior: "followUp",
+					}),
+				);
+
+				await vi.waitFor(() => {
+					const responses = getPromptResponses(rpcIo.outputLines, "b3");
+					expect(responses).toHaveLength(1);
+					expect(responses[0]).toMatchObject({
+						id: "b3",
+						type: "response",
+						command: "prompt",
+						success: true,
+						data: { disposition: "queued" },
+					});
+				});
+
+				await sleep(150);
+			} finally {
+				await cleanup();
+			}
+		},
+	);
 
 	it.each(["steer", "follow_up"] as const)(
 		"reports %s as handled even when an extension queues another message",
@@ -433,9 +493,17 @@ describe("RPC prompt response semantics", () => {
 			});
 
 			try {
-				lineHandler(JSON.stringify({ id: "start", type: "prompt", message: "Start" }));
+				lineHandler(
+					JSON.stringify({
+						id: "start",
+						type: "prompt",
+						message: "Start",
+					}),
+				);
 				await vi.waitFor(() =>
-					expect(getPromptResponses(rpcIo.outputLines, "start")).toHaveLength(1),
+					expect(
+						getPromptResponses(rpcIo.outputLines, "start"),
+					).toHaveLength(1),
 				);
 
 				lineHandler(JSON.stringify({ id: "A", type, message: "A" }));
@@ -475,7 +543,8 @@ describe("RPC prompt response semantics", () => {
 				extensionsResult: await createTestExtensionsResult([
 					(gama) => {
 						gama.on("input", (event) => {
-							if (event.text === "A") return { action: "transform", text: "B" };
+							if (event.text === "A")
+								return { action: "transform", text: "B" };
 						});
 					},
 				]),
@@ -504,12 +573,23 @@ describe("RPC prompt response semantics", () => {
 	);
 
 	it("returns and clears queued steering and follow-up messages", async () => {
-		const { lineHandler, cleanup } = await startRpcMode({ withAuth: true, responseDelayMs: 500 });
+		const { lineHandler, cleanup } = await startRpcMode({
+			withAuth: true,
+			responseDelayMs: 500,
+		});
 
 		try {
-			lineHandler(JSON.stringify({ id: "clear-start", type: "prompt", message: "Start" }));
+			lineHandler(
+				JSON.stringify({
+					id: "clear-start",
+					type: "prompt",
+					message: "Start",
+				}),
+			);
 			await vi.waitFor(() => {
-				expect(getPromptResponses(rpcIo.outputLines, "clear-start")).toHaveLength(1);
+				expect(
+					getPromptResponses(rpcIo.outputLines, "clear-start"),
+				).toHaveLength(1);
 			});
 
 			lineHandler(
@@ -521,9 +601,9 @@ describe("RPC prompt response semantics", () => {
 				}),
 			);
 			await vi.waitFor(() => {
-				expect(getPromptResponses(rpcIo.outputLines, "clear-steering")).toMatchObject([
-					{ data: { disposition: "queued" } },
-				]);
+				expect(
+					getPromptResponses(rpcIo.outputLines, "clear-steering"),
+				).toMatchObject([{ data: { disposition: "queued" } }]);
 			});
 
 			lineHandler(
@@ -535,7 +615,9 @@ describe("RPC prompt response semantics", () => {
 				}),
 			);
 			await vi.waitFor(() => {
-				expect(getPromptResponses(rpcIo.outputLines, "clear-follow-up")).toHaveLength(1);
+				expect(
+					getPromptResponses(rpcIo.outputLines, "clear-follow-up"),
+				).toHaveLength(1);
 			});
 
 			lineHandler(JSON.stringify({ id: "clear", type: "clear_queue" }));
@@ -554,181 +636,238 @@ describe("RPC prompt response semantics", () => {
 
 			await sleep(600);
 			expect(
-				parseOutputLines(rpcIo.outputLines).filter((record) => record.type === "agent_start"),
+				parseOutputLines(rpcIo.outputLines).filter(
+					(record) => record.type === "agent_start",
+				),
 			).toHaveLength(1);
 		} finally {
 			await cleanup();
 		}
 	});
 
-	it("binds extensions once when a session command replaces the session", async () => {
-		const sessionStarts: string[] = [];
-		const { lineHandler, runtimeHost, cleanup } = await startRpcMode({
-			withAuth: false,
-			responseDelayMs: 0,
-			extensionsResult: await createTestExtensionsResult([
-				(gama) => {
-					gama.on("session_start", (event) => {
-						sessionStarts.push(event.reason);
-					});
-				},
-			]),
-		});
+	it(
+		"binds extensions once when a " + "session command replaces the session",
+		async () => {
+			const sessionStarts: string[] = [];
+			const { lineHandler, runtimeHost, cleanup } = await startRpcMode({
+				withAuth: false,
+				responseDelayMs: 0,
+				extensionsResult: await createTestExtensionsResult([
+					(gama) => {
+						gama.on("session_start", (event) => {
+							sessionStarts.push(event.reason);
+						});
+					},
+				]),
+			});
 
-		try {
-			await vi.waitFor(() => expect(sessionStarts).toHaveLength(1));
-			// Rebind
-			const rebind = vi.mocked(runtimeHost.setRebindSession).mock.calls[0]![0]!;
-			vi.mocked(runtimeHost.newSession).mockImplementation((async () => {
-				await rebind(runtimeHost.session);
-				return { cancelled: false };
-			}) as never);
+			try {
+				await vi.waitFor(() => expect(sessionStarts).toHaveLength(1));
+				const rebind = vi.mocked(runtimeHost.setRebindSession).mock
+					.calls[0]![0]!;
+				vi.mocked(runtimeHost.newSession).mockImplementation((async () => {
+					await rebind(runtimeHost.session);
+					return { cancelled: false };
+				}) as never);
 
-			lineHandler(JSON.stringify({ id: "ns", type: "new_session" }));
-			await vi.waitFor(() =>
-				expect(parseOutputLines(rpcIo.outputLines)).toContainEqual({
-					id: "ns",
-					type: "response",
-					command: "new_session",
-					success: true,
-					data: { cancelled: false },
-				}),
-			);
-
-			expect(sessionStarts).toHaveLength(2);
-		} finally {
-			await cleanup();
-		}
-	});
-
-	it("waits for an in-flight prompt to settle before shutting down on stdin EOF", async () => {
-		const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
-		const { lineHandler, runtimeHost, cleanup } = await startRpcMode({
-			withAuth: true,
-			responseDelayMs: 150,
-		});
-
-		try {
-			lineHandler(JSON.stringify({ id: "eof", type: "prompt", message: "Hello" }));
-			await vi.waitFor(() => {
-				expect(parseOutputLines(rpcIo.outputLines).some((l) => l.type === "agent_start")).toBe(
-					true,
+				lineHandler(JSON.stringify({ id: "ns", type: "new_session" }));
+				await vi.waitFor(() =>
+					expect(parseOutputLines(rpcIo.outputLines)).toContainEqual({
+						id: "ns",
+						type: "response",
+						command: "new_session",
+						success: true,
+						data: { cancelled: false },
+					}),
 				);
+
+				expect(sessionStarts).toHaveLength(2);
+			} finally {
+				await cleanup();
+			}
+		},
+	);
+
+	it(
+		"waits for an in-flight prompt to settle before shutting down on stdin " +
+			"EOF",
+		async () => {
+			const exit = vi
+				.spyOn(process, "exit")
+				.mockImplementation((() => undefined) as never);
+			const { lineHandler, runtimeHost, cleanup } = await startRpcMode({
+				withAuth: true,
+				responseDelayMs: 150,
 			});
 
-			process.stdin.emit("end");
-			await sleep(50);
-			expect(runtimeHost.dispose).not.toHaveBeenCalled();
+			try {
+				lineHandler(
+					JSON.stringify({ id: "eof", type: "prompt", message: "Hello" }),
+				);
+				await vi.waitFor(() => {
+					expect(
+						parseOutputLines(rpcIo.outputLines).some(
+							(l) => l.type === "agent_start",
+						),
+					).toBe(true);
+				});
 
-			await vi.waitFor(() => expect(runtimeHost.dispose).toHaveBeenCalledTimes(1));
-			expect(parseOutputLines(rpcIo.outputLines).some((l) => l.type === "agent_settled")).toBe(
-				true,
-			);
-			expect(exit).toHaveBeenCalled();
-		} finally {
-			exit.mockRestore();
-			await cleanup();
-		}
-	});
+				process.stdin.emit("end");
+				await sleep(50);
+				expect(runtimeHost.dispose).not.toHaveBeenCalled();
 
-	it("cancels pending extension dialogs on stdin EOF so shutdown completes", async () => {
-		const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
-		const { lineHandler, runtimeHost, cleanup } = await startRpcMode({
-			withAuth: true,
-			responseDelayMs: 0,
-			extensionsResult: await createTestExtensionsResult([
-				(gama) => {
-					gama.on("input", async (_event, ctx) => {
-						await ctx.ui.confirm("Proceed?", "blocked on the client");
-					});
-				},
-			]),
-		});
-
-		try {
-			lineHandler(JSON.stringify({ id: "dlg", type: "prompt", message: "Hello" }));
-			await vi.waitFor(() => {
+				await vi.waitFor(() =>
+					expect(runtimeHost.dispose).toHaveBeenCalledTimes(1),
+				);
 				expect(
-					parseOutputLines(rpcIo.outputLines).some((l) => l.type === "extension_ui_request"),
+					parseOutputLines(rpcIo.outputLines).some(
+						(l) => l.type === "agent_settled",
+					),
 				).toBe(true);
+				expect(exit).toHaveBeenCalled();
+			} finally {
+				exit.mockRestore();
+				await cleanup();
+			}
+		},
+	);
+
+	it(
+		"cancels pending extension dialogs " +
+			"on stdin EOF so shutdown completes",
+		async () => {
+			const exit = vi
+				.spyOn(process, "exit")
+				.mockImplementation((() => undefined) as never);
+			const { lineHandler, runtimeHost, cleanup } = await startRpcMode({
+				withAuth: true,
+				responseDelayMs: 0,
+				extensionsResult: await createTestExtensionsResult([
+					(gama) => {
+						gama.on("input", async (_event, ctx) => {
+							await ctx.ui.confirm("Proceed?", "blocked on the client");
+						});
+					},
+				]),
 			});
 
-			process.stdin.emit("end");
+			try {
+				lineHandler(
+					JSON.stringify({ id: "dlg", type: "prompt", message: "Hello" }),
+				);
+				await vi.waitFor(() => {
+					expect(
+						parseOutputLines(rpcIo.outputLines).some(
+							(l) => l.type === "extension_ui_request",
+						),
+					).toBe(true);
+				});
 
-			await vi.waitFor(() => expect(runtimeHost.dispose).toHaveBeenCalledTimes(1));
-			expect(exit).toHaveBeenCalled();
-		} finally {
-			exit.mockRestore();
-			await cleanup();
-		}
-	});
+				process.stdin.emit("end");
 
-	it("rejects pending extension dialogs when the input stream fails", async () => {
-		const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
-		const rejections: string[] = [];
-		const { lineHandler, runtimeHost, cleanup } = await startRpcMode({
-			withAuth: true,
-			responseDelayMs: 0,
-			extensionsResult: await createTestExtensionsResult([
-				(gama) => {
-					gama.on("input", async (_event, ctx) => {
-						await ctx.ui
-							.confirm("Proceed?", "blocked on the client")
-							.catch((error: unknown) => {
-								rejections.push(error instanceof Error ? error.message : String(error));
-							});
-					});
-				},
-			]),
-		});
+				await vi.waitFor(() =>
+					expect(runtimeHost.dispose).toHaveBeenCalledTimes(1),
+				);
+				expect(exit).toHaveBeenCalled();
+			} finally {
+				exit.mockRestore();
+				await cleanup();
+			}
+		},
+	);
 
-		try {
-			lineHandler(JSON.stringify({ id: "dlg", type: "prompt", message: "Hello" }));
-			await vi.waitFor(() => {
-				expect(
-					parseOutputLines(rpcIo.outputLines).some((l) => l.type === "extension_ui_request"),
-				).toBe(true);
+	it(
+		"rejects pending extension dialogs " + "when the input stream fails",
+		async () => {
+			const exit = vi
+				.spyOn(process, "exit")
+				.mockImplementation((() => undefined) as never);
+			const rejections: string[] = [];
+			const { lineHandler, runtimeHost, cleanup } = await startRpcMode({
+				withAuth: true,
+				responseDelayMs: 0,
+				extensionsResult: await createTestExtensionsResult([
+					(gama) => {
+						gama.on("input", async (_event, ctx) => {
+							await ctx.ui
+								.confirm("Proceed?", "blocked on the client")
+								.catch((error: unknown) => {
+									rejections.push(
+										error instanceof Error
+											? error.message
+											: String(error),
+									);
+								});
+						});
+					},
+				]),
 			});
 
-			rpcIo.inputErrorHandler?.(new Error("stdin broke"));
+			try {
+				lineHandler(
+					JSON.stringify({ id: "dlg", type: "prompt", message: "Hello" }),
+				);
+				await vi.waitFor(() => {
+					expect(
+						parseOutputLines(rpcIo.outputLines).some(
+							(l) => l.type === "extension_ui_request",
+						),
+					).toBe(true);
+				});
 
-			await vi.waitFor(() => expect(rejections).toEqual(["Input stream failed"]));
-			await vi.waitFor(() => expect(runtimeHost.dispose).toHaveBeenCalledTimes(1));
-			expect(exit).toHaveBeenCalledWith(1);
-		} finally {
-			await cleanup();
-			exit.mockRestore();
-		}
-	});
+				rpcIo.inputErrorHandler?.(new Error("stdin broke"));
 
-	it("stops waiting for hung in-flight work after the EOF drain cap", async () => {
-		const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
-		const { lineHandler, runtimeHost, cleanup } = await startRpcMode({
-			withAuth: true,
-			responseDelayMs: 0,
-			extensionsResult: await createTestExtensionsResult([
-				(gama) => {
-					gama.on("input", () => new Promise<void>(() => {}));
-				},
-			]),
-		});
+				await vi.waitFor(() =>
+					expect(rejections).toEqual(["Input stream failed"]),
+				);
+				await vi.waitFor(() =>
+					expect(runtimeHost.dispose).toHaveBeenCalledTimes(1),
+				);
+				expect(exit).toHaveBeenCalledWith(1);
+			} finally {
+				await cleanup();
+				exit.mockRestore();
+			}
+		},
+	);
 
-		try {
-			lineHandler(JSON.stringify({ id: "hung", type: "prompt", message: "Hello" }));
-			await sleep(20);
+	it(
+		"stops waiting for hung in-flight " + "work after the EOF drain cap",
+		async () => {
+			const exit = vi
+				.spyOn(process, "exit")
+				.mockImplementation((() => undefined) as never);
+			const { lineHandler, runtimeHost, cleanup } = await startRpcMode({
+				withAuth: true,
+				responseDelayMs: 0,
+				extensionsResult: await createTestExtensionsResult([
+					(gama) => {
+						gama.on("input", () => new Promise<void>(() => {}));
+					},
+				]),
+			});
 
-			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-			process.stdin.emit("end");
-			await vi.advanceTimersByTimeAsync(29_000);
-			expect(runtimeHost.dispose).not.toHaveBeenCalled();
-			await vi.advanceTimersByTimeAsync(2_000);
-			vi.useRealTimers();
+			try {
+				lineHandler(
+					JSON.stringify({ id: "hung", type: "prompt", message: "Hello" }),
+				);
+				await sleep(20);
 
-			await vi.waitFor(() => expect(runtimeHost.dispose).toHaveBeenCalledTimes(1));
-		} finally {
-			vi.useRealTimers();
-			exit.mockRestore();
-			await cleanup();
-		}
-	});
+				vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+				process.stdin.emit("end");
+				await vi.advanceTimersByTimeAsync(29_000);
+				expect(runtimeHost.dispose).not.toHaveBeenCalled();
+				await vi.advanceTimersByTimeAsync(2_000);
+				vi.useRealTimers();
+
+				await vi.waitFor(() =>
+					expect(runtimeHost.dispose).toHaveBeenCalledTimes(1),
+				);
+			} finally {
+				vi.useRealTimers();
+				exit.mockRestore();
+				await cleanup();
+			}
+		},
+	);
 });

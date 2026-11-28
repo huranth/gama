@@ -1,15 +1,70 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// RPC -------------------------------------------------------------------------
+
+import {
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentEvent } from "@huranth/gama-agent-core";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	test,
+	vi,
+} from "vitest";
 import { RpcClient } from "../src/rpc/client.ts";
-import { type AnthropicMockServer, startAnthropicMockServer } from "./anthropic-mock.ts";
+import {
+	type AnthropicMockServer,
+	startAnthropicMockServer,
+} from "./anthropic-mock.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-// Config
+// session entries
+
+type SessionEntry = {
+	type: string;
+	id?: string;
+	name?: string;
+	summary?: string;
+	message?: { role?: string; output?: string };
+};
+
+async function readSessionEntries(dir: string): Promise<SessionEntry[]> {
+	const sessionsPath = join(dir, "sessions");
+
+	return vi.waitFor(
+		() => {
+			const files = existsSync(sessionsPath)
+				? readdirSync(sessionsPath).filter((name) => name.endsWith(".gama"))
+				: [];
+			expect(files).toHaveLength(1);
+			const entries = readFileSync(join(sessionsPath, files[0]), "utf8")
+				.trim()
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => JSON.parse(line) as SessionEntry);
+			expect(entries.length).toBeGreaterThan(0);
+			return entries;
+		},
+		{ timeout: 5000 },
+	);
+}
+
+// provider config
+
 function writeMockProviderConfig(agentDir: string, baseUrl: string): void {
 	mkdirSync(agentDir, { recursive: true });
 	writeFileSync(
@@ -26,7 +81,12 @@ function writeMockProviderConfig(agentDir: string, baseUrl: string): void {
 							name: "Claude Sonnet 4.5 (mock)",
 							reasoning: true,
 							input: ["text", "image"],
-							cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+							cost: {
+								input: 3,
+								output: 15,
+								cacheRead: 0.3,
+								cacheWrite: 3.75,
+							},
 							contextWindow: 200000,
 							maxTokens: 8192,
 						},
@@ -41,7 +101,9 @@ function writeMockProviderConfig(agentDir: string, baseUrl: string): void {
 	);
 	writeFileSync(
 		join(agentDir, "settings.json"),
-		JSON.stringify({ compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 500 } }),
+		JSON.stringify({
+			compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 500 },
+		}),
 	);
 }
 
@@ -91,31 +153,21 @@ describe("RPC mode", () => {
 	test("save messages to session file", async () => {
 		await client.start();
 
-		const events = await client.promptAndWait("Reply with just the word 'hello'");
+		const events = await client.promptAndWait(
+			"Reply with just the word 'hello'",
+		);
 
 		const messageEndEvents = events.filter((e) => e.type === "message_end");
 		expect(messageEndEvents.length).toBeGreaterThanOrEqual(2);
 
-		await new Promise((resolve) => setTimeout(resolve, 200));
-
-		const sessionsPath = join(sessionDir, "sessions");
-		expect(existsSync(sessionsPath)).toBe(true);
-
-		const sessionFiles = readdirSync(sessionsPath).filter((f) => f.endsWith(".gama"));
-		expect(sessionFiles.length).toBe(1);
-
-		const sessionContent = readFileSync(join(sessionsPath, sessionFiles[0]), "utf8");
-		const entries = sessionContent
-			.trim()
-			.split("\n")
-			.map((line) => JSON.parse(line));
+		const entries = await readSessionEntries(sessionDir);
 
 		expect(entries[0].type).toBe("session");
 
-		const messages = entries.filter((e: { type: string }) => e.type === "message");
+		const messages = entries.filter((entry) => entry.type === "message");
 		expect(messages.length).toBeGreaterThanOrEqual(2);
 
-		const roles = messages.map((m: { message: { role: string } }) => m.message.role);
+		const roles = messages.map((entry) => entry.message?.role);
 		expect(roles).toContain("user");
 		expect(roles).toContain("assistant");
 	}, 90000);
@@ -129,17 +181,11 @@ describe("RPC mode", () => {
 		expect(result.summary).toBeDefined();
 		expect(result.tokensBefore).toBeGreaterThan(0);
 
-		await new Promise((resolve) => setTimeout(resolve, 200));
+		const entries = await readSessionEntries(sessionDir);
 
-		const sessionsPath = join(sessionDir, "sessions");
-		const sessionFiles = readdirSync(sessionsPath).filter((f) => f.endsWith(".gama"));
-		const sessionContent = readFileSync(join(sessionsPath, sessionFiles[0]), "utf8");
-		const entries = sessionContent
-			.trim()
-			.split("\n")
-			.map((line) => JSON.parse(line));
-
-		const compactionEntries = entries.filter((e: { type: string }) => e.type === "compaction");
+		const compactionEntries = entries.filter(
+			(entry) => entry.type === "compaction",
+		);
 		expect(compactionEntries.length).toBe(1);
 		expect(compactionEntries[0].summary).toBeDefined();
 	}, 120000);
@@ -161,22 +207,14 @@ describe("RPC mode", () => {
 		const uniqueValue = `test-${Date.now()}`;
 		await client.bash(`echo ${uniqueValue}`);
 
-		await new Promise((resolve) => setTimeout(resolve, 200));
-
-		const sessionsPath = join(sessionDir, "sessions");
-		const sessionFiles = readdirSync(sessionsPath).filter((f) => f.endsWith(".gama"));
-		const sessionContent = readFileSync(join(sessionsPath, sessionFiles[0]), "utf8");
-		const entries = sessionContent
-			.trim()
-			.split("\n")
-			.map((line) => JSON.parse(line));
+		const entries = await readSessionEntries(sessionDir);
 
 		const bashMessages = entries.filter(
-			(e: { type: string; message?: { role: string } }) =>
-				e.type === "message" && e.message?.role === "bashExecution",
+			(entry) =>
+				entry.type === "message" && entry.message?.role === "bashExecution",
 		);
 		expect(bashMessages.length).toBe(1);
-		expect(bashMessages[0].message.output).toContain(uniqueValue);
+		expect(bashMessages[0].message?.output).toContain(uniqueValue);
 	}, 90000);
 
 	test("include bash output in LLM context", async () => {
@@ -186,18 +224,23 @@ describe("RPC mode", () => {
 		await client.bash(`echo ${uniqueValue}`);
 
 		const events = await client.promptAndWait(
-			"What was the exact output of the echo command I just ran? Reply with just the value, nothing " +
+			"What was the exact output of the echo command I just ran? Reply " +
+				"with just the value, nothing " +
 				"else.",
 		);
 
-		const messageEndEvents = events.filter((e) => e.type === "message_end") as AgentEvent[];
+		const messageEndEvents = events.filter(
+			(e) => e.type === "message_end",
+		) as AgentEvent[];
 		const assistantMessage = messageEndEvents.find(
 			(e) => e.type === "message_end" && e.message?.role === "assistant",
 		) as any;
 
 		expect(assistantMessage).toBeDefined();
 
-		const textContent = assistantMessage.message.content.find((c: any) => c.type === "text");
+		const textContent = assistantMessage.message.content.find(
+			(c: any) => c.type === "text",
+		);
 		expect(textContent?.text).toContain(uniqueValue);
 	}, 90000);
 
@@ -319,10 +362,14 @@ describe("RPC mode", () => {
 		expect(leafId).toBe(entries[entries.length - 1].id);
 
 		const since = await client.getEntries(entries[0].id);
-		expect(since.entries.map((e) => e.id)).toEqual(entries.slice(1).map((e) => e.id));
+		expect(since.entries.map((e) => e.id)).toEqual(
+			entries.slice(1).map((e) => e.id),
+		);
 		expect(since.leafId).toBe(leafId);
 
-		await expect(client.getEntries("nonexistent-id")).rejects.toThrow("Entry not found");
+		await expect(client.getEntries("nonexistent-id")).rejects.toThrow(
+			"Entry not found",
+		);
 	}, 90000);
 
 	test("let session tree", async () => {
@@ -354,9 +401,9 @@ describe("RPC mode", () => {
 		await client.compact();
 
 		const after = await client.getEntries();
-		expect(after.entries.slice(0, before.entries.length).map((e) => e.id)).toEqual(
-			before.entries.map((e) => e.id),
-		);
+		expect(
+			after.entries.slice(0, before.entries.length).map((e) => e.id),
+		).toEqual(before.entries.map((e) => e.id));
 		expect(after.entries.some((e) => e.type === "compaction")).toBe(true);
 	}, 120000);
 
@@ -373,17 +420,11 @@ describe("RPC mode", () => {
 		state = await client.getState();
 		expect(state.sessionName).toBe("my-test-session");
 
-		await new Promise((resolve) => setTimeout(resolve, 200));
+		const entries = await readSessionEntries(sessionDir);
 
-		const sessionsPath = join(sessionDir, "sessions");
-		const sessionFiles = readdirSync(sessionsPath).filter((f) => f.endsWith(".gama"));
-		const sessionContent = readFileSync(join(sessionsPath, sessionFiles[0]), "utf8");
-		const entries = sessionContent
-			.trim()
-			.split("\n")
-			.map((line) => JSON.parse(line));
-
-		const sessionInfoEntries = entries.filter((e: { type: string }) => e.type === "session_info");
+		const sessionInfoEntries = entries.filter(
+			(entry) => entry.type === "session_info",
+		);
 		expect(sessionInfoEntries.length).toBe(1);
 		expect(sessionInfoEntries[0].name).toBe("my-test-session");
 	}, 60000);

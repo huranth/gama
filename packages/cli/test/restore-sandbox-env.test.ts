@@ -1,3 +1,5 @@
+// RESTORE SANDBOX -------------------------------------------------------------
+
 import { describe, expect, it, vi } from "vitest";
 
 const readFileSync = vi.fn();
@@ -10,7 +12,10 @@ const { restoreSandboxEnv } = await import("../src/bun/restore-sandbox-env.ts");
 
 describe("restoreSandboxEnv", () => {
 	it("does nothing when not running under bun", () => {
-		const originalVersions = Object.getOwnPropertyDescriptor(process, "versions");
+		const originalVersions = Object.getOwnPropertyDescriptor(
+			process,
+			"versions",
+		);
 		Object.defineProperty(process, "versions", {
 			value: { node: "20.0.0" },
 		});
@@ -26,7 +31,10 @@ describe("restoreSandboxEnv", () => {
 	});
 
 	it("does nothing when process.env already has entries", () => {
-		const originalVersions = Object.getOwnPropertyDescriptor(process, "versions");
+		const originalVersions = Object.getOwnPropertyDescriptor(
+			process,
+			"versions",
+		);
 		Object.defineProperty(process, "versions", {
 			value: { bun: "1.2.0", node: "20.0.0" },
 		});
@@ -43,33 +51,42 @@ describe("restoreSandboxEnv", () => {
 		}
 	});
 
-	it("restores environment from /proc/self/environ when bun env is empty", () => {
-		const originalVersions = Object.getOwnPropertyDescriptor(process, "versions");
-		Object.defineProperty(process, "versions", {
-			value: { bun: "1.2.0", node: "20.0.0" },
-		});
+	it(
+		"restores environment from " + "/proc/self/environ when bun env is empty",
+		() => {
+			const originalVersions = Object.getOwnPropertyDescriptor(
+				process,
+				"versions",
+			);
+			Object.defineProperty(process, "versions", {
+				value: { bun: "1.2.0", node: "20.0.0" },
+			});
 
-		const envBackup = { ...process.env };
-		for (const key of Object.keys(process.env)) {
-			delete process.env[key];
-		}
+			const envBackup = { ...process.env };
+			for (const key of Object.keys(process.env)) {
+				delete process.env[key];
+			}
 
-		readFileSync.mockReturnValue("FOO=bar\0BAZ=qux\0");
+			readFileSync.mockReturnValue("FOO=bar\0BAZ=qux\0");
 
-		restoreSandboxEnv();
+			restoreSandboxEnv();
 
-		expect(readFileSync).toHaveBeenCalledWith("/proc/self/environ", "utf-8");
-		expect(process.env.FOO).toBe("bar");
-		expect(process.env.BAZ).toBe("qux");
+			expect(readFileSync).toHaveBeenCalledWith(
+				"/proc/self/environ",
+				"utf-8",
+			);
+			expect(process.env.FOO).toBe("bar");
+			expect(process.env.BAZ).toBe("qux");
 
-		for (const key of Object.keys(process.env)) {
-			delete process.env[key];
-		}
-		Object.assign(process.env, envBackup);
+			for (const key of Object.keys(process.env)) {
+				delete process.env[key];
+			}
+			Object.assign(process.env, envBackup);
 
-		if (originalVersions) {
-			Object.defineProperty(process, "versions", originalVersions);
-		}
-		readFileSync.mockReset();
-	});
+			if (originalVersions) {
+				Object.defineProperty(process, "versions", originalVersions);
+			}
+			readFileSync.mockReset();
+		},
+	);
 });
