@@ -1,8 +1,9 @@
 # @huranth/gama-durable
 
-Durable conversations, tasks and documents, with pluggable storage.
+durable conversations, tasks and documents, pluggable storage
 
-Memory, JSONL and SQLite backends, compaction and retry policies, and a small harness for
-defining tools and extensions.
+Memory, JSONL and SQLite backends, compaction and retry policies, plus a small
+harness
+for defining tools and extensions
 
-Internal to the gama monorepo.
+internal to the gama monorepo
