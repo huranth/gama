@@ -1,3 +1,5 @@
+// TOOL ------------------------------------------------------------------------
+
 import type { AgentTool } from "@huranth/gama-agent-core";
 import type { CodemodeJsonSchema, CodemodeTool } from "@huranth/gama-codemode";
 import {
@@ -21,15 +23,25 @@ import { wrapToolDefinition } from "../../core/tools/tool-definition-wrapper.ts"
 import { loadCodemodeExecutor } from "./execute.lazy.ts";
 import { codemodeRenderers } from "./renderer.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 export interface CodemodeStoreEntryData {
 	set: Record<string, unknown>;
 	delete: string[];
 }
 
+// model runtime
+
 export type CodemodeModelRuntime = Pick<
 	ModelRegistry,
-	"getModelsOfType" | "getAvailableOfType" | "getModelOfType" | "classify" | "generateImages"
+	| "getModelsOfType"
+	| "getAvailableOfType"
+	| "getModelOfType"
+	| "classify"
+	| "generateImages"
 >;
+
+// tool options
 
 export interface CodemodeToolOptions {
 	getToolNamespace?: (toolName: string) => ToolNamespace | undefined;
@@ -39,9 +51,15 @@ export interface CodemodeToolOptions {
 	getInlineBudget?: () => number | undefined;
 }
 
+// tool input
+
 export type CodemodeToolInput = Static<typeof codemodeSchema>;
 
+// call status
+
 export type CodemodeNestedCallStatus = "running" | "ok" | "error" | "cancelled";
+
+// nested call
 
 export interface CodemodeNestedCall {
 	id: string;
@@ -53,10 +71,14 @@ export interface CodemodeNestedCall {
 	cost?: number;
 }
 
+// tool details
+
 export interface CodemodeToolDetails {
 	calls: CodemodeNestedCall[];
 	fullOutputPath?: string;
 }
+
+// description options
 
 export interface CodemodeDescriptionOptions {
 	models?: boolean;
@@ -65,16 +87,22 @@ export interface CodemodeDescriptionOptions {
 	inlineBudget?: number;
 }
 
+// catalog entry
+
 interface CatalogEntry {
 	name: string;
 	section: string;
 	cost: number;
 }
 
+// catalog group
+
 interface CatalogGroup {
 	namespace: ToolNamespace | undefined;
 	entries: CatalogEntry[];
 }
+
+// CONSTANTS -------------------------------------------------------------------
 
 export const CODEMODE_TOOL_NAME = "codemode";
 
@@ -84,40 +112,51 @@ const TEXT_OUTPUT_SCHEMA: CodemodeJsonSchema = { type: "string" };
 
 export const codemodeSchema = Type.Object({
 	code: Type.String({
-		description: "Raw JavaScript source.",
+		description: "Raw JavaScript source",
 	}),
 });
 
 export const codemodeToolSystemPromptContribution = {
 	snippet: "Run JavaScript that calls other tools",
 	guidelines: [
-		"Use codemode to batch independent tool calls (Promise.allSettled), chain them, " +
-			"or filter large output, instead of many separate calls.",
+		"Batch independent tool calls (Promise.allSettled), chain them, or " +
+			"filter large " +
+			"output, instead of many separate calls",
 	],
 } as const;
 
 const DESCRIPTION_INTRO =
-	`Run JavaScript that calls other tools. The input is raw JavaScript (not JSON, no code fence), ` +
-	`run as an async function body in a QuickJS sandbox: top-level \`await\` and \`return\` work. ` +
-	`No Node, file system, network, or timers.\n` +
-	`- \`await tools.<name>({ ...args })\` resolves to a string, or an object if the tool's ` +
-	`declaration says so, and rejects with an Error on failure. Calls still running when the ` +
-	`script ends are cancelled.\n` +
-	`- Optional first line: \`// @options: {"max_output_tokens": 10000, "timeout_ms": 60000}\``;
+	`Run JavaScript that calls other tools. The input is raw JavaScript (not ` +
+	`JSON, no code fence), ` +
+	`run as an async function body in a QuickJS sandbox: top-level \`await\` ` +
+	`and \`return\` work. ` +
+	`No Node, file system, network, or timers\n` +
+	`- \`await tools.<name>({ ...args })\` resolves to a string, or an object ` +
+	`if the tool's ` +
+	`declaration says so, and rejects with an Error on failure. Calls still ` +
+	`running when the ` +
+	`script ends are cancelled\n` +
+	`- Optional first line: \`// @options: {"max_output_tokens": 10000, ` +
+	`"timeout_ms": 60000}\``;
+
+// CONSTANTS -------------------------------------------------------------------
 
 function describeGlobals(models: boolean): string {
 	const lines = [
 		"Globals:",
-		"- `text(value)`, `image(dataUrlOrImageBlock)`, `console.log(...)`, and top-level " +
-			"`return` add output; `exit()` ends the script.",
-		"- `store(key, value)` and `load(key)` keep JSON values across codemode calls.",
+		"- `text(value)`, `image(dataUrlOrImageBlock)`, `console.log(...)`, and " +
+			"top-level " +
+			"`return` add output; `exit()` ends the script",
+		"- `store(key, value)` and `load(key)` keep JSON values across codemode " +
+			"calls",
 		"- `ALL_TOOLS`, `searchTools(query, { limit?, namespace? })`, " +
-			"`describeTool(name)`, `describeNamespace(name)`: find unlisted tools, " +
-			"such as MCP tools.",
+			"`describeTool(name)`, `describeNamespace(name)`: find unlisted " +
+			"tools, " +
+			"such as MCP tools",
 	];
 
 	if (models) {
-		lines.push("- `models`: classifiers and image generation.");
+		lines.push("- `models`: classifiers and image generation");
 	}
 
 	return lines.join("\n");
@@ -127,32 +166,55 @@ export const DEFAULT_CODEMODE_INLINE_BUDGET = 3000;
 
 export const CHARS_PER_TOKEN = 4;
 
-export function toCodemodeDeclaration(tool: AgentTool<any>): Omit<CodemodeTool, "execute"> {
+// BUILDERS --------------------------------------------------------------------
+
+export function toCodemodeDeclaration(
+	tool: AgentTool<any>,
+): Omit<CodemodeTool, "execute"> {
 	return {
 		name: tool.name,
 		description: tool.description,
 		inputSchema: tool.parameters as CodemodeJsonSchema,
-		outputSchema: (tool.outputSchema as CodemodeJsonSchema | undefined) ?? TEXT_OUTPUT_SCHEMA,
+		outputSchema:
+			(tool.outputSchema as CodemodeJsonSchema | undefined) ??
+			TEXT_OUTPUT_SCHEMA,
 	};
 }
 
-export function getCodemodeCallableTools(tools: readonly AgentTool<any>[]): AgentTool<any>[] {
+// callable tools
+
+export function getCodemodeCallableTools(
+	tools: readonly AgentTool<any>[],
+): AgentTool<any>[] {
 	return tools.filter((tool) => tool.name !== CODEMODE_TOOL_NAME);
 }
+
+// tool section
 
 function renderToolSection(declaration: Omit<CodemodeTool, "execute">): string {
 	const id = toCodemodeIdentifier(declaration.name);
 	const heading =
-		id === declaration.name ? `### \`${id}\`` : `### \`${id}\` (\`${declaration.name}\`)`;
+		id === declaration.name
+			? `### \`${id}\``
+			: `### \`${id}\` (\`${declaration.name}\`)`;
 	return `${heading}\n${renderToolSample(declaration).trim()}`;
 }
 
-function selectCatalog(groups: readonly CatalogGroup[], budget: number | undefined): Set<string> {
+// HELPERS ---------------------------------------------------------------------
+
+function selectCatalog(
+	groups: readonly CatalogGroup[],
+	budget: number | undefined,
+): Set<string> {
 	if (budget === undefined) {
-		return new Set(groups.flatMap((group) => group.entries.map((entry) => entry.name)));
+		return new Set(
+			groups.flatMap((group) => group.entries.map((entry) => entry.name)),
+		);
 	}
 
-	const queues = groups.map((group) => [...group.entries].sort((a, b) => a.cost - b.cost));
+	const queues = groups.map((group) =>
+		[...group.entries].sort((a, b) => a.cost - b.cost),
+	);
 	const shown = new Set<string>();
 	let remaining = budget;
 	let active = queues.filter((queue) => queue.length > 0);
@@ -173,6 +235,8 @@ function selectCatalog(groups: readonly CatalogGroup[], budget: number | undefin
 	return shown;
 }
 
+// compare groups
+
 function compareGroups(a: CatalogGroup, b: CatalogGroup): number {
 	if (a.namespace === undefined) return -1;
 	if (b.namespace === undefined) return 1;
@@ -180,12 +244,19 @@ function compareGroups(a: CatalogGroup, b: CatalogGroup): number {
 	return a.namespace.name.localeCompare(b.namespace.name);
 }
 
-function listingFor(visible: readonly CatalogEntry[], entries: readonly CatalogEntry[]): string {
+// READER ----------------------------------------------------------------------
+
+function listingFor(
+	visible: readonly CatalogEntry[],
+	entries: readonly CatalogEntry[],
+): string {
 	if (visible.length === entries.length) return "";
 	if (visible.length === 0) return " (tools not listed)";
 
 	return " (some tools not listed)";
 }
+
+// codemode description
 
 export function createCodemodeDescription(
 	tools: readonly AgentTool<any>[],
@@ -194,7 +265,9 @@ export function createCodemodeDescription(
 	const declarations = getCodemodeCallableTools(tools)
 		.filter((tool) => !options.deferred?.has(tool.name))
 		.map(toCodemodeDeclaration);
-	const groups = new Map<string, CatalogGroup>([["", { namespace: undefined, entries: [] }]]);
+	const groups = new Map<string, CatalogGroup>([
+		["", { namespace: undefined, entries: [] }],
+	]);
 	for (const declaration of declarations) {
 		const namespace = options.namespaces?.get(declaration.name);
 		const key = namespace ? `ns:${namespace.name}` : "";
@@ -210,7 +283,10 @@ export function createCodemodeDescription(
 	const ordered = [...groups.values()].sort(compareGroups);
 	const shown = selectCatalog(ordered, options.inlineBudget);
 
-	const sections = [DESCRIPTION_INTRO, describeGlobals(options.models === true)];
+	const sections = [
+		DESCRIPTION_INTRO,
+		describeGlobals(options.models === true),
+	];
 	if (
 		declarations.some(
 			(declaration) =>
@@ -218,7 +294,9 @@ export function createCodemodeDescription(
 				mcpStructuredContentSchema(declaration.outputSchema) !== undefined,
 		)
 	) {
-		sections.push(`Shared MCP Types:\n\`\`\`ts\n${MCP_TYPESCRIPT_PREAMBLE}\n\`\`\``);
+		sections.push(
+			`Shared MCP Types:\n\`\`\`ts\n${MCP_TYPESCRIPT_PREAMBLE}\n\`\`\``,
+		);
 	}
 	if (declarations.length === 0) return sections.join("\n\n");
 
@@ -229,7 +307,8 @@ export function createCodemodeDescription(
 			const listing = listingFor(visible, entries);
 			const description = namespace.description?.trim();
 			toolSections.push(
-				`## ${namespace.name}${listing}${description ? `\n${description}` : ""}`,
+				`## ` +
+					`${namespace.name}${listing}${description ? `\n${description}` : ""}`,
 			);
 		}
 		for (const entry of visible) {
@@ -239,6 +318,8 @@ export function createCodemodeDescription(
 	sections.push(toolSections.join("\n\n"));
 	return sections.join("\n\n");
 }
+
+// describe output
 
 function describeOutput(schema: CodemodeJsonSchema | undefined): string {
 	const type = renderToolOutputType(schema);
@@ -251,7 +332,9 @@ function describeOutput(schema: CodemodeJsonSchema | undefined): string {
 		properties !== null &&
 		mcpStructuredContentSchema(schema) === undefined
 	) {
-		const required = new Set(Array.isArray(object.required) ? object.required : []);
+		const required = new Set(
+			Array.isArray(object.required) ? object.required : [],
+		);
 		const fields = Object.keys(properties).map((name) =>
 			required.has(name) ? name : `${name}?`,
 		);
@@ -260,27 +343,37 @@ function describeOutput(schema: CodemodeJsonSchema | undefined): string {
 	return `\`${type.replace(/\s+/g, " ")}\``;
 }
 
+// script call
+
 function describeScriptCall(tool: AgentTool<any>): string {
 	const call = `tools.${toCodemodeIdentifier(tool.name)}(args)`;
 	const output = describeOutput(toCodemodeDeclaration(tool).outputSchema);
-	return `${tool.description.trim()}\n\nCodemode: \`${call}\` resolves to ${output}.`;
+	return (
+		`${tool.description.trim()}\n\nCodemode: \`${call}\` resolves to ` +
+		`${output}`
+	);
 }
+
+// codemode loadout
 
 function prepareCodemodeLoadout(
 	loadout: ToolLoadout,
 	options: CodemodeToolOptions,
 ): ToolLoadoutChanges {
 	const mode = options.getMode?.() ?? "on";
-	const isDirect = (tool: AgentTool) => loadout.getExposure(tool.name) === "direct";
+	const isDirect = (tool: AgentTool) =>
+		loadout.getExposure(tool.name) === "direct";
 	const callable = getCodemodeCallableTools(loadout.callable);
 	const callableNames = new Set(callable.map((tool) => tool.name));
 	const descriptions: Record<string, string> = {};
 	if (mode === "on") {
 		for (const tool of loadout.declared) {
-			if (callableNames.has(tool.name)) descriptions[tool.name] = describeScriptCall(tool);
+			if (callableNames.has(tool.name))
+				descriptions[tool.name] = describeScriptCall(tool);
 		}
 	}
-	const listed = mode === "only" ? callable : callable.filter((tool) => !isDirect(tool));
+	const listed =
+		mode === "only" ? callable : callable.filter((tool) => !isDirect(tool));
 	const namespaces = new Map(
 		listed.flatMap((tool) => {
 			const namespace = loadout.getNamespace(tool.name);
@@ -295,7 +388,8 @@ function prepareCodemodeLoadout(
 				.filter((tool) => loadout.getExposure(tool.name) === "deferred")
 				.map((tool) => tool.name),
 		),
-		inlineBudget: options.getInlineBudget?.() ?? DEFAULT_CODEMODE_INLINE_BUDGET,
+		inlineBudget:
+			options.getInlineBudget?.() ?? DEFAULT_CODEMODE_INLINE_BUDGET,
 	});
 	const declaredNames = new Set(loadout.declared.map((tool) => tool.name));
 	return {
@@ -303,11 +397,15 @@ function prepareCodemodeLoadout(
 		hiddenDeclarations:
 			mode === "only"
 				? callable
-						.filter((tool) => isDirect(tool) && declaredNames.has(tool.name))
+						.filter(
+							(tool) => isDirect(tool) && declaredNames.has(tool.name),
+						)
 						.map((tool) => tool.name)
 				: [],
 	};
 }
+
+// SETUP -----------------------------------------------------------------------
 
 export function createCodemodeToolDefinition(
 	options: CodemodeToolOptions = {},
@@ -315,13 +413,18 @@ export function createCodemodeToolDefinition(
 	return {
 		name: CODEMODE_TOOL_NAME,
 		label: CODEMODE_TOOL_NAME,
-		description: createCodemodeDescription([], { models: options.models === true }),
+		description: createCodemodeDescription([], {
+			models: options.models === true,
+		}),
 		promptSnippet: codemodeToolSystemPromptContribution.snippet,
 		promptGuidelines: [...codemodeToolSystemPromptContribution.guidelines],
 		parameters: codemodeSchema,
 		exposure: "model-only",
 		prepareLoadout: (loadout) => prepareCodemodeLoadout(loadout, options),
-		constrainedSampling: { type: "grammar", variants: { openai_lark: CODEMODE_SOURCE_GRAMMAR } },
+		constrainedSampling: {
+			type: "grammar",
+			variants: { openai_lark: CODEMODE_SOURCE_GRAMMAR },
+		},
 		execute: async (toolCallId, params, signal, onUpdate, ctx) =>
 			(await loadCodemodeExecutor()).executeCodemode(
 				toolCallId,
@@ -335,6 +438,8 @@ export function createCodemodeToolDefinition(
 	};
 }
 
+// codemode tool
+
 export function createCodemodeTool(
 	tools: readonly AgentTool<any>[] = [],
 	options: CodemodeToolOptions = {},
@@ -342,7 +447,9 @@ export function createCodemodeTool(
 	const definition = createCodemodeToolDefinition(options);
 	const tool = wrapToolDefinition(definition);
 	Object.assign(tool, {
-		description: createCodemodeDescription(tools, { models: options.models === true }),
+		description: createCodemodeDescription(tools, {
+			models: options.models === true,
+		}),
 		promptSnippet: definition.promptSnippet,
 		promptGuidelines: definition.promptGuidelines,
 	});

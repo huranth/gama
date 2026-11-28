@@ -1,9 +1,19 @@
+// RENDERER --------------------------------------------------------------------
+
 import { Container, Spacer, Text } from "@huranth/gama-tui";
-import type { ToolDefinition } from "../../core/ext/types.ts";
-import { getTextOutput, replaceTabs, str } from "../../core/tools/render-utils.ts";
+import type { CallRenderers } from "../../core/ext/types.ts";
+import {
+	getTextOutput,
+	replaceTabs,
+	str,
+} from "../../core/tools/render-utils.ts";
 import { VisualLinePreview } from "../../term/parts/visual-truncate.ts";
 import { highlightCode, type Theme } from "../../term/theme/theme.ts";
+import { formatCost } from "../../utils/cost.ts";
+import { MS_PER_SECOND } from "../../utils/time.ts";
 import type { CodemodeNestedCall, CodemodeToolDetails } from "./tool.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const COLLAPSED_ARGS_CHARS = 80;
 
@@ -13,12 +23,19 @@ const CALL_PREVIEW_COUNT = 8;
 
 const OUTPUT_PREVIEW_LINES = 5;
 
-const SCRIPT_HEADER = /^Script (completed|failed)\nWall time [\d.]+ seconds\nOutput:\n$/;
+const SCRIPT_HEADER =
+	/^Script (completed|failed)\nWall time [\d.]+ seconds\nOutput:\n$/;
+
+// FORMATTING ------------------------------------------------------------------
 
 function formatDuration(ms: number | undefined): string {
 	if (ms === undefined) return "";
-	return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`;
+	return ms < MS_PER_SECOND
+		? `${Math.round(ms)}ms`
+		: `${(ms / MS_PER_SECOND).toFixed(1)}s`;
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 function statusIcon(call: CodemodeNestedCall, theme: Theme): string {
 	switch (call.status) {
@@ -33,15 +50,19 @@ function statusIcon(call: CodemodeNestedCall, theme: Theme): string {
 	}
 }
 
+// expand hint
+
 function expandHint(theme: Theme, label: string): string {
 	return theme.fg("muted", `... (${label})`);
 }
 
-function formatCost(cost: number): string {
-	return `$${cost >= 0.01 ? cost.toFixed(2) : cost.toPrecision(2)}`;
-}
+// format call
 
-function formatCall(call: CodemodeNestedCall, theme: Theme, expanded: boolean): string {
+function formatCall(
+	call: CodemodeNestedCall,
+	theme: Theme,
+	expanded: boolean,
+): string {
 	const args =
 		!expanded && call.args.length > COLLAPSED_ARGS_CHARS
 			? `${call.args.slice(0, COLLAPSED_ARGS_CHARS - 3)}...`
@@ -51,7 +72,7 @@ function formatCall(call: CodemodeNestedCall, theme: Theme, expanded: boolean): 
 
 	if (args) line += ` ${theme.fg("muted", args)}`;
 	if (duration) line += ` ${theme.fg("dim", duration)}`;
-	if (call.cost) line += ` ${theme.fg("dim", formatCost(call.cost))}`;
+	if (call.cost) line += ` ${theme.fg("dim", `$${formatCost(call.cost)}`)}`;
 
 	if (expanded && call.error) {
 		const errorText = call.error.split("\n").join("\n    ");
@@ -61,7 +82,13 @@ function formatCall(call: CodemodeNestedCall, theme: Theme, expanded: boolean): 
 	return line;
 }
 
-function formatCalls(calls: CodemodeNestedCall[], theme: Theme, expanded: boolean): string[] {
+// format calls
+
+function formatCalls(
+	calls: CodemodeNestedCall[],
+	theme: Theme,
+	expanded: boolean,
+): string[] {
 	const shown = expanded ? calls : calls.slice(-CALL_PREVIEW_COUNT);
 	const lines = shown.map((call) => formatCall(call, theme, expanded));
 
@@ -73,23 +100,28 @@ function formatCalls(calls: CodemodeNestedCall[], theme: Theme, expanded: boolea
 	const priced = calls.filter((call) => call.cost);
 	if (priced.length > 1) {
 		const total = priced.reduce((sum, call) => sum + (call.cost ?? 0), 0);
-		lines.push(theme.fg("muted", `Model calls: ${formatCost(total)}`));
+		lines.push(theme.fg("muted", `Model calls: $${formatCost(total)}`));
 	}
 
 	return lines;
 }
 
-export const codemodeRenderers: Pick<
-	ToolDefinition<any, CodemodeToolDetails | undefined>,
-	"renderCall" | "renderResult"
+// API -------------------------------------------------------------------------
+
+export const codemodeRenderers: CallRenderers<
+	any,
+	CodemodeToolDetails | undefined
 > = {
 	renderCall(args, theme, context) {
 		const code = str((args as { code?: unknown } | undefined)?.code);
 		const title = theme.fg("toolTitle", theme.bold("codemode"));
-		const component = (context.lastComponent as Container | undefined) ?? new Container();
+		const component =
+			(context.lastComponent as Container | undefined) ?? new Container();
 		component.clear();
 		if (code === null) {
-			component.addChild(new Text(`${title} ${theme.fg("error", "[invalid arg]")}`, 0, 0));
+			component.addChild(
+				new Text(`${title} ${theme.fg("error", "[invalid arg]")}`, 0, 0),
+			);
 			return component;
 		}
 		component.addChild(new Text(title, 0, 0));
@@ -105,7 +137,8 @@ export const codemodeRenderers: Pick<
 							text: highlighted,
 							maxVisualLines: CODE_PREVIEW_LINES,
 							keep: "start",
-							formatHint: (hidden) => expandHint(theme, `${hidden} more lines`),
+							formatHint: (hidden) =>
+								expandHint(theme, `${hidden} more lines`),
 						}),
 			);
 		}
@@ -113,7 +146,8 @@ export const codemodeRenderers: Pick<
 		return component;
 	},
 	renderResult(result, options, theme, context) {
-		const component = (context.lastComponent as Container | undefined) ?? new Container();
+		const component =
+			(context.lastComponent as Container | undefined) ?? new Container();
 		component.clear();
 		const calls = result.details?.calls ?? [];
 		if (calls.length > 0) {
@@ -124,7 +158,8 @@ export const codemodeRenderers: Pick<
 		}
 
 		const [first, ...rest] = result.content;
-		const hasHeader = first?.type === "text" && SCRIPT_HEADER.test(first.text);
+		const hasHeader =
+			first?.type === "text" && SCRIPT_HEADER.test(first.text);
 		const content = hasHeader ? rest : result.content;
 		const output = options.isPartial
 			? ""
@@ -144,14 +179,18 @@ export const codemodeRenderers: Pick<
 						text: styled,
 						maxVisualLines: OUTPUT_PREVIEW_LINES,
 						keep: "start",
-						formatHint: (hidden) => expandHint(theme, `${hidden} more lines`),
+						formatHint: (hidden) =>
+							expandHint(theme, `${hidden} more lines`),
 					}),
 				);
 
 				const fullOutputPath = result.details?.fullOutputPath;
 
 				if (fullOutputPath) {
-					const label = theme.fg("muted", `Full output: ${fullOutputPath}`);
+					const label = theme.fg(
+						"muted",
+						`Full output: ${fullOutputPath}`,
+					);
 					component.addChild(new Text(label, 0, 0));
 				}
 			}

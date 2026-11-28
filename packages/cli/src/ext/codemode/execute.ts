@@ -1,8 +1,14 @@
+// EXECUTE ---------------------------------------------------------------------
+
 import { randomBytes } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentTool, AgentToolCallOutcome, AgentToolResult } from "@huranth/gama-agent-core";
+import type {
+	AgentTool,
+	AgentToolCallOutcome,
+	AgentToolResult,
+} from "@huranth/gama-agent-core";
 import type {
 	AnyModel,
 	ClassifierContext,
@@ -23,12 +29,28 @@ import {
 	renderToolSample,
 	toCodemodeIdentifier,
 } from "@huranth/gama-codemode";
-import { getCodemodeWorkerSpecifier, getQuickJSWasmPath } from "../../config.ts";
-import type { ExtensionToolContext, ToolNamespace } from "../../core/ext/types.ts";
+import {
+	BRAND,
+	getCodemodeWorkerSpecifier,
+	getQuickJSWasmPath,
+} from "../../config.ts";
+import type {
+	ExtensionToolContext,
+	ToolNamespace,
+} from "../../core/ext/types.ts";
 import type { SessionEntry } from "../../core/sessions.ts";
+import { toolResultText } from "../../core/tool-text.ts";
 import { combineUsage } from "../../core/usage.ts";
+import { errorMessage as toErrorMessage } from "../../utils/errors.ts";
+import { isRecord } from "../../utils/json.ts";
+import { PRIVATE_FILE_MODE } from "../../utils/mode.ts";
 import { pruneTempFiles } from "../../utils/temp-cleanup.ts";
-import { Bm25Ranker, createToolSearchDocument, DEFAULT_TOOL_SEARCH_LIMIT } from "../search/tool.ts";
+import { MS_PER_DAY, MS_PER_SECOND } from "../../utils/time.ts";
+import {
+	Bm25Ranker,
+	createToolSearchDocument,
+	DEFAULT_TOOL_SEARCH_LIMIT,
+} from "../search/tool.ts";
 import {
 	CHARS_PER_TOKEN,
 	CODEMODE_STORE_ENTRY_TYPE,
@@ -42,11 +64,15 @@ import {
 	toCodemodeDeclaration,
 } from "./tool.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 interface ModelCallResult {
 	stopReason: "stop" | "error" | "aborted";
 	errorMessage?: string;
 	usage?: Usage;
 }
+
+// CONSTANTS -------------------------------------------------------------------
 
 const ARGS_PREVIEW_CHARS = 200;
 
@@ -58,40 +84,47 @@ const CODEMODE_MEMORY_LIMIT_BYTES = 256 * 1024 * 1024;
 
 const DEFAULT_SCRIPT_TIMEOUT_MS = 120_000;
 
-const DEFAULT_MAX_OUTPUT_TOKENS = 10_000;
+const DEFAULT_MAX_OUTPUT_TOKENS = Number.POSITIVE_INFINITY;
 
-const SPILL_PREFIX = "gama-codemode-";
+const SPILL_PREFIX = `${BRAND.slug}-codemode-`;
 
-const SPILL_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const SPILL_MAX_AGE_MS = MS_PER_DAY;
 
-const SPILL_MODE = 0o600;
+const SPILL_MODE = PRIVATE_FILE_MODE;
 
-const MODEL_TYPES: ReadonlySet<string> = new Set<ModelType>(["chat", "image", "classifier"]);
+const MODEL_TYPES: ReadonlySet<string> = new Set<ModelType>([
+	"chat",
+	"image",
+	"classifier",
+]);
+
+// PREVIEW HELPERS -------------------------------------------------------------
 
 function truncateText(text: string, maxChars: number): string {
 	return text.length > maxChars ? `${text.slice(0, maxChars - 3)}...` : text;
 }
+
+// preview args
 
 function previewArgs(args: unknown): string {
 	if (args === undefined) return "";
 	try {
 		return truncateText(JSON.stringify(args) ?? "", ARGS_PREVIEW_CHARS);
 	} catch {
+		// preview
 		return "";
 	}
 }
 
-function textOf(result: AgentToolResult<unknown>): string {
-	return (result.content ?? [])
-		.filter((block): block is TextContent => block.type === "text")
-		.map((block) => block.text)
-		.join("\n");
-}
+// model type
 
 function toModelType(value: unknown): ModelType {
-	if (typeof value === "string" && MODEL_TYPES.has(value)) return value as ModelType;
+	if (typeof value === "string" && MODEL_TYPES.has(value))
+		return value as ModelType;
 	throw new Error(`Unknown model type: ${JSON.stringify(value)}`);
 }
+
+// to provider
 
 function toProvider(value: unknown): string | undefined {
 	if (value === undefined || value === null) return undefined;
@@ -99,35 +132,48 @@ function toProvider(value: unknown): string | undefined {
 	return value;
 }
 
+// model info
+
 function toModelInfo(model: AnyModel): Record<string, unknown> {
 	const info: Record<string, unknown> = { ...model };
 	delete info.headers;
 	return info;
 }
 
-function callStatus(reason: ModelCallResult["stopReason"]): CodemodeNestedCall["status"] {
+// call status
+
+function callStatus(
+	reason: ModelCallResult["stopReason"],
+): CodemodeNestedCall["status"] {
 	if (reason === "stop") return "ok";
 	if (reason === "aborted") return "cancelled";
 	return "error";
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+// GUARDS ----------------------------------------------------------------------
+
+// describe value
 
 function describeValue(value: unknown): string {
 	if (value === undefined || value === null) return String(value);
-	if (Array.isArray(value)) return value.length === 0 ? "an empty array" : "an array";
+	if (Array.isArray(value))
+		return value.length === 0 ? "an empty array" : "an array";
 	if (typeof value === "object") {
 		const keys = Object.keys(value);
 		if (keys.length === 0) return "{}";
-		return `{ ${keys.slice(0, 6).join(", ")}${keys.length > 6 ? ", ..." : ""} }`;
+		return (
+			`{ ` +
+			`${keys.slice(0, 6).join(", ")}${keys.length > 6 ? ", ..." : ""} }`
+		);
 	}
 	return typeof value === "string" ? "a string" : `a ${typeof value}`;
 }
 
+// classifier context
+
 function checkClassifierContext(context: unknown): ClassifierContext {
-	const fail = (problem: string) => new Error(`Invalid classify context: ${problem}`);
+	const fail = (problem: string) =>
+		new Error(`Invalid classify context: ${problem}`);
 	if (!isRecord(context)) {
 		const got = describeValue(context);
 		throw fail(`expects a context object as its second argument, got ${got}`);
@@ -141,7 +187,8 @@ function checkClassifierContext(context: unknown): ClassifierContext {
 	const { questions } = context;
 	if (!isRecord(questions) || Object.keys(questions).length === 0) {
 		throw fail(
-			`context.questions must map question IDs to questions, got ${describeValue(questions)}`,
+			`context.questions must map question IDs to questions, got ` +
+				`${describeValue(questions)}`,
 		);
 	}
 	const isStrings = (values: unknown[]) =>
@@ -150,20 +197,24 @@ function checkClassifierContext(context: unknown): ClassifierContext {
 	for (const [id, question] of Object.entries(questions)) {
 		const at = `context.questions.${id}`;
 		if (!isRecord(question))
-			throw fail(`${at} must be a question object, got ${describeValue(question)}`);
+			throw fail(
+				`${at} must be a question object, got ${describeValue(question)}`,
+			);
 		if (typeof question.instructions !== "string")
 			throw fail(`${at}.instructions must be a string`);
 		const { criteria } = question;
 		if (question.type === "choice") {
 			if (!isRecord(criteria) || !isStrings(Object.values(criteria))) {
 				throw fail(
-					`${at} is a "choice" question, so criteria must map each label to its meaning`,
+					`${at} is a "choice" question, so criteria must map each label ` +
+						`to its meaning`,
 				);
 			}
 		} else if (question.type === "score") {
 			if (!Array.isArray(criteria) || !isStrings(criteria)) {
 				throw fail(
-					`${at} is a "score" question, so criteria must list the levels as strings, lowest first`,
+					`${at} is a "score" question, so criteria must list the levels ` +
+						`as strings, lowest first`,
 				);
 			}
 		} else if (question.type === "bool") {
@@ -173,7 +224,8 @@ function checkClassifierContext(context: unknown): ClassifierContext {
 				typeof criteria.false !== "string"
 			) {
 				throw fail(
-					`${at} is a "bool" question, so criteria must be { true: string, false: string }`,
+					`${at} is a "bool" question, so criteria must be { true: ` +
+						`string, false: string }`,
 				);
 			}
 		} else {
@@ -185,18 +237,29 @@ function checkClassifierContext(context: unknown): ClassifierContext {
 	return context as unknown as ClassifierContext;
 }
 
+// images context
+
 function checkImagesContext(context: unknown): ImagesContext {
-	const fail = (problem: string) => new Error(`Invalid image context: ${problem}`);
+	const fail = (problem: string) =>
+		new Error(`Invalid image context: ${problem}`);
 	if (!isRecord(context)) {
 		const got = describeValue(context);
 		throw fail(`expects a context object as its second argument, got ${got}`);
 	}
 	const { input } = context;
 	if (!Array.isArray(input) || input.length === 0) {
-		throw fail(`context.input must be a non-empty array of blocks, got ${describeValue(input)}`);
+		throw fail(
+			`context.input must be a non-empty array of blocks, got ` +
+				`${describeValue(input)}`,
+		);
 	}
 	input.forEach((block: unknown, index) => {
-		if (isRecord(block) && block.type === "text" && typeof block.text === "string") return;
+		if (
+			isRecord(block) &&
+			block.type === "text" &&
+			typeof block.text === "string"
+		)
+			return;
 		if (
 			isRecord(block) &&
 			block.type === "image" &&
@@ -206,17 +269,23 @@ function checkImagesContext(context: unknown): ImagesContext {
 			return;
 		}
 		throw fail(
-			`context.input[${index}] must be a text or image block, got ${describeValue(block)}`,
+			`context.input[${index}] must be a text or image block, got ` +
+				`${describeValue(block)}`,
 		);
 	});
 	return context as unknown as ImagesContext;
 }
 
-function createLimiter(limit: number): <T>(run: () => Promise<T>) => Promise<T> {
+// create limiter
+
+function createLimiter(
+	limit: number,
+): <T>(run: () => Promise<T>) => Promise<T> {
 	let active = 0;
 	const waiting: (() => void)[] = [];
 	return async (run) => {
-		while (active >= limit) await new Promise<void>((resolve) => waiting.push(resolve));
+		while (active >= limit)
+			await new Promise<void>((resolve) => waiting.push(resolve));
 		active++;
 		try {
 			return await run();
@@ -226,6 +295,8 @@ function createLimiter(limit: number): <T>(run: () => Promise<T>) => Promise<T> 
 		}
 	};
 }
+
+// entry data
 
 function isStoreEntryData(data: unknown): data is CodemodeStoreEntryData {
 	if (typeof data !== "object" || data === null) return false;
@@ -238,7 +309,11 @@ function isStoreEntryData(data: unknown): data is CodemodeStoreEntryData {
 	);
 }
 
-export function readCodemodeStore(branch: readonly SessionEntry[]): Record<string, unknown> {
+// EXECUTION -------------------------------------------------------------------
+
+export function readCodemodeStore(
+	branch: readonly SessionEntry[],
+): Record<string, unknown> {
 	const store = new Map<string, unknown>();
 	for (const entry of branch) {
 		if (
@@ -258,16 +333,24 @@ export function readCodemodeStore(branch: readonly SessionEntry[]): Record<strin
 	return Object.fromEntries(store);
 }
 
+// value text
+
 function valueText(value: unknown): string {
 	if (typeof value === "string") return value;
 	return JSON.stringify(value) ?? String(value);
 }
 
+// RENDER ----------------------------------------------------------------------
+
 function formatCallSummary(calls: readonly CodemodeNestedCall[]): string {
 	if (calls.length === 0) return "No tool calls";
-	const listed = calls.map((call) => `${call.name} (${call.status})`).join(", ");
+	const listed = calls
+		.map((call) => `${call.name} (${call.status})`)
+		.join(", ");
 	return `Tool calls made before the failure (they are not undone): ${listed}`;
 }
+
+// error head
 
 function errorHead(error: CodemodeError): string {
 	switch (error.kind) {
@@ -282,6 +365,8 @@ function errorHead(error: CodemodeError): string {
 	}
 }
 
+// format error
+
 function formatError(
 	result: Extract<CodemodeResult, { ok: false }>,
 	calls: readonly CodemodeNestedCall[],
@@ -291,20 +376,29 @@ function formatError(
 	return `${errorHead(error)}\n\n${formatCallSummary(calls)}`;
 }
 
-async function spillOutput(text: string): Promise<{ path: string } | { error: string }> {
+// OUTPUT HELPERS --------------------------------------------------------------
+
+async function spillOutput(
+	text: string,
+): Promise<{ path: string } | { error: string }> {
 	pruneTempFiles({
 		prefix: SPILL_PREFIX,
 		maxAgeMs: SPILL_MAX_AGE_MS,
 		isTarget: (name) => name.endsWith(".txt"),
 	});
-	const path = join(tmpdir(), `${SPILL_PREFIX}${randomBytes(8).toString("hex")}.txt`);
+	const path = join(
+		tmpdir(),
+		`${SPILL_PREFIX}${randomBytes(8).toString("hex")}.txt`,
+	);
 	try {
 		await writeFile(path, text, { mode: SPILL_MODE });
 		return { path };
 	} catch (error) {
-		return { error: error instanceof Error ? error.message : String(error) };
+		return { error: toErrorMessage(error) };
 	}
 }
+
+// truncate output
 
 async function truncateOutput(
 	items: (TextContent | ImageContent)[],
@@ -320,7 +414,6 @@ async function truncateOutput(
 	const tailChars = budget - headChars;
 	let headEnd = headChars;
 
-	// Surrogate safe
 	const isHigh = (code: number) => code >= 0xd800 && code <= 0xdbff;
 	const isLow = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 	if (
@@ -351,32 +444,44 @@ async function truncateOutput(
 	const dropped = Math.ceil(removed / CHARS_PER_TOKEN);
 	let text =
 		`Warning: truncated output (original token count: ${tokenCount})\n` +
-		`Total output lines: ${lineCount}\n\n${head}...${dropped} tokens truncated...${tail}`;
+		`Total output lines: ${lineCount}\n\n${head}...${dropped} tokens ` +
+		`truncated...${tail}`;
 	const spilled = await spillOutput(combined);
 	text +=
 		"path" in spilled
 			? `\n\n[Full output: ${spilled.path} (read with offset/limit)]`
 			: `\n\n[Could not save the full output: ${spilled.error}]`;
 	return {
-		items: [{ type: "text", text }, ...items.filter((item) => item.type === "image")],
+		items: [
+			{ type: "text", text },
+			...items.filter((item) => item.type === "image"),
+		],
 		...("path" in spilled ? { fullOutputPath: spilled.path } : {}),
 	};
 }
 
-function toScriptValue(_tool: AgentTool<any>, outcome: AgentToolCallOutcome): unknown {
+// script value
+
+function toScriptValue(
+	_tool: AgentTool<any>,
+	outcome: AgentToolCallOutcome,
+): unknown {
 	const { result } = outcome;
-	// Structured first
 	if (result.structuredContent !== undefined) return result.structuredContent;
-	const text = textOf(result);
+	const text = toolResultText(result);
 	if (outcome.isError) throw new Error(text || "Tool failed");
 	return text;
 }
+
+// execute codemode
 
 export async function executeCodemode(
 	toolCallId: string,
 	input: CodemodeToolInput,
 	signal: AbortSignal | undefined,
-	onUpdate: ((result: AgentToolResult<CodemodeToolDetails>) => void) | undefined,
+	onUpdate:
+		| ((result: AgentToolResult<CodemodeToolDetails>) => void)
+		| undefined,
 	ctx: ExtensionToolContext | undefined,
 	options: CodemodeToolOptions = {},
 ): Promise<AgentToolResult<CodemodeToolDetails>> {
@@ -392,12 +497,17 @@ export async function executeCodemode(
 		modelUsage = modelUsage ? combineUsage(modelUsage, usage) : usage;
 	};
 
-	const snapshot = (): CodemodeToolDetails => ({ calls: calls.map((call) => ({ ...call })) });
+	const snapshot = (): CodemodeToolDetails => ({
+		calls: calls.map((call) => ({ ...call })),
+	});
 	const publish = () => onUpdate?.({ content: [], details: snapshot() });
 
 	const callable = ctx ? getCodemodeCallableTools(ctx.tools) : [];
 	const samples = new Map(
-		callable.map((tool) => [tool.name, renderToolSample(toCodemodeDeclaration(tool))]),
+		callable.map((tool) => [
+			tool.name,
+			renderToolSample(toCodemodeDeclaration(tool)),
+		]),
 	);
 	const sandboxTools: CodemodeTool[] = callable.map((tool) => ({
 		name: tool.name,
@@ -414,12 +524,14 @@ export async function executeCodemode(
 			const callStartedAt = performance.now();
 			let outcome: AgentToolCallOutcome;
 			try {
-				outcome = await ctx!.executeTool(tool.name, args, { signal: callSignal });
+				outcome = await ctx!.executeTool(tool.name, args, {
+					signal: callSignal,
+				});
 			} catch (error) {
 				record.durationMs = performance.now() - callStartedAt;
 				record.status = callSignal.aborted ? "cancelled" : "error";
 				record.error = truncateText(
-					error instanceof Error ? error.message : String(error),
+					toErrorMessage(error),
 					ERROR_PREVIEW_CHARS,
 				);
 				publish();
@@ -430,7 +542,7 @@ export async function executeCodemode(
 			if (outcome.isError) {
 				record.status = callSignal.aborted ? "cancelled" : "error";
 				record.error = truncateText(
-					textOf(outcome.result) || "Tool failed",
+					toolResultText(outcome.result) || "Tool failed",
 					ERROR_PREVIEW_CHARS,
 				);
 			} else {
@@ -464,7 +576,9 @@ export async function executeCodemode(
 
 	let result: CodemodeResult;
 	try {
-		const store = ctx ? readCodemodeStore(ctx.sessionManager.getBranch()) : {};
+		const store = ctx
+			? readCodemodeStore(ctx.sessionManager.getBranch())
+			: {};
 		result = await sandbox.execute(code, { signal, store });
 	} catch (error) {
 		for (const call of calls) {
@@ -485,18 +599,26 @@ export async function executeCodemode(
 	if (result.ok) {
 		const { set, delete: deleted } = result.storeWrites;
 		if (Object.keys(set).length > 0 || deleted.length > 0) {
-			options.appendEntry?.(CODEMODE_STORE_ENTRY_TYPE, { set, delete: deleted });
+			options.appendEntry?.(CODEMODE_STORE_ENTRY_TYPE, {
+				set,
+				delete: deleted,
+			});
 		}
-		if (result.value !== undefined) items.push({ type: "text", text: valueText(result.value) });
+		if (result.value !== undefined)
+			items.push({ type: "text", text: valueText(result.value) });
 	} else {
-		items.push({ type: "text", text: `Script error:\n${formatError(result, calls)}` });
+		items.push({
+			type: "text",
+			text: `Script error:\n${formatError(result, calls)}`,
+		});
 	}
 	if (generatedImages > 0 && !items.some((item) => item.type === "image")) {
 		items.push({
 			type: "text",
 			text: [
 				`Note: models.generateImages() returned ${generatedImages} `,
-				`image${generatedImages === 1 ? "" : "s"} that the script did not show. `,
+				`image${generatedImages === 1 ? "" : "s"} that the script did not ` +
+					`show. `,
 				"Show each image block of result.output with image(block).",
 			].join(""),
 		});
@@ -506,11 +628,14 @@ export async function executeCodemode(
 		items,
 		sourceOptions.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
 	);
-	const wallTime = ((performance.now() - startedAt) / 1000).toFixed(1);
+	const wallTime = ((performance.now() - startedAt) / MS_PER_SECOND).toFixed(
+		1,
+	);
 	const status = result.ok ? "Script completed" : "Script failed";
 	const header = `${status}\nWall time ${wallTime} seconds\nOutput:\n`;
 	const details = snapshot();
-	if (truncated.fullOutputPath) details.fullOutputPath = truncated.fullOutputPath;
+	if (truncated.fullOutputPath)
+		details.fullOutputPath = truncated.fullOutputPath;
 	return {
 		content: [{ type: "text", text: header }, ...truncated.items],
 		details,
@@ -519,15 +644,22 @@ export async function executeCodemode(
 	};
 }
 
+// namespace name
+
 function isNamespaceName(namespace: string, query: string): boolean {
 	const id = toCodemodeIdentifier(namespace);
 	const queryId = toCodemodeIdentifier(query);
 	const suffix = (name: string) =>
 		name.includes("__") ? name.slice(name.lastIndexOf("__") + 2) : undefined;
 	return (
-		namespace === query || id === queryId || suffix(namespace) === query || suffix(id) === queryId
+		namespace === query ||
+		id === queryId ||
+		suffix(namespace) === query ||
+		suffix(id) === queryId
 	);
 }
+
+// SETUP -----------------------------------------------------------------------
 
 function createDiscoveryGlobals(
 	tools: readonly AgentTool<any>[],
@@ -550,20 +682,34 @@ function createDiscoveryGlobals(
 				];
 				if (typeof query !== "string") throw new Error("Invalid query");
 				const limit = searchOptions?.limit ?? DEFAULT_TOOL_SEARCH_LIMIT;
-				if (typeof limit !== "number" || !Number.isInteger(limit) || limit <= 0) {
+				if (
+					typeof limit !== "number" ||
+					!Number.isInteger(limit) ||
+					limit <= 0
+				) {
 					throw new Error("Invalid limit");
 				}
 				const namespace = searchOptions?.namespace;
-				if (namespace !== undefined && namespace !== null && typeof namespace !== "string") {
+				if (
+					namespace !== undefined &&
+					namespace !== null &&
+					typeof namespace !== "string"
+				) {
 					throw new Error("Invalid namespace");
 				}
 				const documents = tools.flatMap((tool) => {
 					const toolNamespace = options.getToolNamespace?.(tool.name);
-					if (namespace && (!toolNamespace || !isNamespaceName(toolNamespace.name, namespace)))
+					if (
+						namespace &&
+						(!toolNamespace ||
+							!isNamespaceName(toolNamespace.name, namespace))
+					)
 						return [];
 					return [createToolSearchDocument(tool, toolNamespace)];
 				});
-				return ranker.rank(query, documents, limit).map((match) => entry(match.name));
+				return ranker
+					.rank(query, documents, limit)
+					.map((match) => entry(match.name));
 			},
 		},
 		{
@@ -574,7 +720,8 @@ function createDiscoveryGlobals(
 				if (typeof name !== "string") throw new Error("Invalid tool name");
 				const tool = tools.find(
 					(candidate) =>
-						candidate.name === name || toCodemodeIdentifier(candidate.name) === name,
+						candidate.name === name ||
+						toCodemodeIdentifier(candidate.name) === name,
 				);
 				return tool ? samples.get(tool.name) : undefined;
 			},
@@ -589,21 +736,28 @@ function createDiscoveryGlobals(
 				const names: string[] = [];
 				for (const tool of tools) {
 					const toolNamespace = options.getToolNamespace?.(tool.name);
-					if (!toolNamespace || !isNamespaceName(toolNamespace.name, name)) continue;
+					if (!toolNamespace || !isNamespaceName(toolNamespace.name, name))
+						continue;
 					namespace ??= toolNamespace;
 					names.push(toCodemodeIdentifier(tool.name));
 				}
 				if (!namespace) return undefined;
 				return {
 					name: namespace.name,
-					...(namespace.description ? { description: namespace.description } : {}),
-					...(namespace.instructions ? { instructions: namespace.instructions } : {}),
+					...(namespace.description
+						? { description: namespace.description }
+						: {}),
+					...(namespace.instructions
+						? { instructions: namespace.instructions }
+						: {}),
 					tools: names,
 				};
 			},
 		},
 	];
 }
+
+// model globals
 
 function createModelGlobals(
 	models: CodemodeModelRuntime,
@@ -625,9 +779,16 @@ function createModelGlobals(
 		type: TType,
 		[model, context]: unknown[],
 		checkContext: (context: unknown) => TContext,
-		run: (resolved: ModelTypeMap[TType], context: TContext) => Promise<TResult>,
+		run: (
+			resolved: ModelTypeMap[TType],
+			context: TContext,
+		) => Promise<TResult>,
 	): Promise<TResult> => {
-		if (!isRecord(model) || typeof model.provider !== "string" || typeof model.id !== "string") {
+		if (
+			!isRecord(model) ||
+			typeof model.provider !== "string" ||
+			typeof model.id !== "string"
+		) {
 			throw new Error(`Invalid model: ${name}`);
 		}
 		const { provider, id } = model;
@@ -653,7 +814,7 @@ function createModelGlobals(
 			record.durationMs = performance.now() - startedAt;
 			record.status = "error";
 			record.error = truncateText(
-				error instanceof Error ? error.message : String(error),
+				toErrorMessage(error),
 				ERROR_PREVIEW_CHARS,
 			);
 			publish();
@@ -674,7 +835,9 @@ function createModelGlobals(
 	const implementations: Record<string, CodemodeTool["execute"]> = {
 		"models.getModelsOfType": (args) => {
 			const [type, provider] = args as unknown[];
-			return models.getModelsOfType(toModelType(type), toProvider(provider)).map(toModelInfo);
+			return models
+				.getModelsOfType(toModelType(type), toProvider(provider))
+				.map(toModelInfo);
 		},
 		"models.getAvailableOfType": async (args, { signal }) => {
 			const [type, provider] = args as unknown[];
@@ -699,7 +862,8 @@ function createModelGlobals(
 				"classifier",
 				args as unknown[],
 				checkClassifierContext,
-				(resolved, context) => models.classify(resolved, context, { signal }),
+				(resolved, context) =>
+					models.classify(resolved, context, { signal }),
 			),
 		"models.generateImages": (args, { signal }) =>
 			runModelCall(
@@ -708,8 +872,13 @@ function createModelGlobals(
 				args as unknown[],
 				checkImagesContext,
 				async (resolved, context) => {
-					const result = await models.generateImages(resolved, context, { signal });
-					addGeneratedImages(result.output.filter((block) => block.type === "image").length);
+					const result = await models.generateImages(resolved, context, {
+						signal,
+					});
+					addGeneratedImages(
+						result.output.filter((block) => block.type === "image")
+							.length,
+					);
 					return result;
 				},
 			),
