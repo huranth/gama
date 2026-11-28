@@ -1,24 +1,38 @@
+// ACTIVITY --------------------------------------------------------------------
+
+import type { AssistantMessage } from "@huranth/gama-ai";
 import type { TUI, TuiMouseEvent } from "@huranth/gama-tui";
 import chalk from "chalk";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { READ_BEFORE_CHANGE_MESSAGE } from "../src/core/tools/file-read-tracker.ts";
+import { ActionsBlockComponent } from "../src/term/parts/actions.ts";
 import {
 	ActivityLineComponent,
 	type ActivityRecord,
-	ActivityTickerComponent,
 	activityKind,
 	activityTargetPath,
 	formatActivityLine,
 } from "../src/term/parts/activity.ts";
+import { AssistantMessageComponent } from "../src/term/parts/assistant-message.ts";
 import { initTheme, theme } from "../src/term/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
 
+// tui
+
 function tui(rows = 18): { ui: TUI; requestRender: ReturnType<typeof vi.fn> } {
 	const requestRender = vi.fn();
-	return { ui: { terminal: { rows }, requestRender } as unknown as TUI, requestRender };
+	return {
+		ui: { terminal: { rows }, requestRender } as unknown as TUI,
+		requestRender,
+	};
 }
 
-function record(toolCallId: string, overrides: Partial<ActivityRecord> = {}): ActivityRecord {
+// record
+
+function record(
+	toolCallId: string,
+	overrides: Partial<ActivityRecord> = {},
+): ActivityRecord {
 	return {
 		toolCallId,
 		name: "read",
@@ -29,9 +43,13 @@ function record(toolCallId: string, overrides: Partial<ActivityRecord> = {}): Ac
 	};
 }
 
+// mouse
+
 function mouse(type: TuiMouseEvent["type"], y: number, x = 1): TuiMouseEvent {
 	return { ...click(y, x), type, button: "none" };
 }
+
+// click
 
 function click(y: number, x = 1): TuiMouseEvent {
 	return {
@@ -49,76 +67,323 @@ function click(y: number, x = 1): TuiMouseEvent {
 	};
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 const plain = (lines: string[]) => lines.map(stripAnsi).join("\n");
 
-describe("ActivityTickerComponent", () => {
+describe("ActionsBlockComponent", () => {
 	beforeAll(() => initTheme("dark"));
 
-	it("renders one sentence per call as soon as it arrives", () => {
+	it("opens a tool summary first and details after Show more", () => {
 		const { ui } = tui();
-		const ticker = new ActivityTickerComponent({ ui });
-		ticker.add(record("one", { name: "read", args: { path: "src/main.ts" }, status: "success" }));
-		ticker.add(record("two", { name: "bash", args: { command: "npm test" }, status: "pending" }));
-		const rows = ticker.render(80);
-		expect(rows).toHaveLength(2);
-		const text = plain(rows);
-		expect(text).toContain("read src/main.ts");
-		expect(text).toContain("running npm test");
-	});
-
-	it("stays stable after settle; the turn never folds rows away", () => {
-		const { ui } = tui();
-		const ticker = new ActivityTickerComponent({ ui });
-		ticker.add(record("one", { name: "read", args: { path: "a.ts" }, status: "success" }));
-		ticker.add(record("two", { name: "edit", args: { path: "c.ts" }, status: "success" }));
-		ticker.settle();
-		const text = plain(ticker.render(80));
-		expect(text).toContain("a.ts");
-		expect(text).toContain("c.ts");
-		expect(ticker.recordCount).toBe(2);
-	});
-
-	it("keeps errors visible after settle", () => {
-		const { ui } = tui();
-		const ticker = new ActivityTickerComponent({ ui });
-		ticker.add(record("one", { name: "bash", args: { command: "x" }, status: "error" }));
-		ticker.settle();
-		expect(ticker.recordCount).toBe(1);
-		expect(plain(ticker.render(80))).toContain("failed to run x");
-	});
-
-	it("resets cleanly for the next prompt via reset()", () => {
-		const { ui } = tui();
-		const ticker = new ActivityTickerComponent({ ui });
-		ticker.add(record("one", { status: "success" }));
-		ticker.reset();
-		expect(ticker.render(80)).toEqual([]);
-	});
-
-	it("updates replace records by id and never leak tool arguments", () => {
-		const { ui } = tui();
-		const ticker = new ActivityTickerComponent({ ui });
-		ticker.add(record("one", { args: { path: "a.ts", apiKey: "hidden-secret" } }));
-		ticker.update(record("one", { status: "success" }));
-		expect(ticker.recordCount).toBe(1);
-		expect(plain(ticker.render(80))).not.toContain("hidden-secret");
-		ticker.update(record("missing"));
-		expect(ticker.recordCount).toBe(1);
-	});
-
-	it("stays within any width and hides gracefully at zero", () => {
-		const { ui } = tui();
-		const ticker = new ActivityTickerComponent({ ui });
-		ticker.add(
-			record("one", {
-				args: { path: "a-very-long-path/that/keeps/going/and going and going.ts" },
+		const block = new ActionsBlockComponent(ui);
+		block.add(
+			new ActivityLineComponent({
+				record: record("one", {
+					name: "bash",
+					args: { command: "npm test" },
+					status: "success",
+				}),
+				cwd: () => process.cwd(),
 			}),
 		);
-		for (const width of [0, 1, 4, 12, 80]) {
-			for (const line of ticker.render(width)) {
-				expect(stripAnsi(line).length).toBeLessThanOrEqual(Math.max(width, 1));
-			}
-		}
+
+		expect(plain(block.render(80))).toContain("Actions");
+		expect(plain(block.render(80))).not.toContain("npm test");
+
+		const header = block
+			.render(80)
+			.findIndex((line) => stripAnsi(line).includes("Actions"));
+		expect(header).toBeGreaterThanOrEqual(0);
+		expect(block.handleMouse(click(header, 2))?.handled).toBe(true);
+		expect(plain(block.render(80))).toContain("Show more");
+		expect(plain(block.render(80))).toContain("Bash 1");
+		expect(plain(block.render(80))).not.toContain("npm test");
+
+		const more = block
+			.render(80)
+			.findIndex((line) => stripAnsi(line).includes("Show more"));
+		expect(more).toBeGreaterThanOrEqual(0);
+		expect(block.handleMouse(click(more, 2))?.handled).toBe(true);
+		expect(plain(block.render(80))).toContain("bash npm test");
+		expect(plain(block.render(80))).not.toContain("Show less");
+	});
+
+	it("keeps the real start time across a retry", () => {
+		const { ui } = tui();
+		const block = new ActionsBlockComponent(ui, false, 1_000);
+
+		block.setFinished(true, 301_000);
+		expect(plain(block.render(80))).toContain("Stopped 5m");
+
+		block.resume();
+		expect(plain(block.render(80))).toContain("Actions");
+
+		block.setFinished(false, 366_000);
+		expect(plain(block.render(80))).toContain("Worked 6m 5s");
+	});
+
+	it("labels a provider error as failed rather than stopped", () => {
+		const { ui } = tui();
+		const block = new ActionsBlockComponent(ui, false, 1_000);
+
+		block.setFinished(true, 61_000, true);
+
+		expect(plain(block.render(80))).toContain("Failed 1m");
+		expect(plain(block.render(80))).not.toContain("Stopped");
+	});
+
+	it(
+		"uses a compact header, then the " + "arrow and bottom-right Show more",
+		() => {
+			const { ui } = tui();
+			const block = new ActionsBlockComponent(ui);
+
+			const closed = block.render(80).map(stripAnsi);
+			const header = closed.findIndex((line) => line.includes("Actions"));
+			expect(header).toBeGreaterThanOrEqual(0);
+			expect(closed[header]?.trimEnd()).toHaveLength(11);
+			expect(closed[header]?.trim()).toContain("Actions");
+			expect(closed[header]?.trim()).toContain("▼");
+
+			expect(block.handleMouse(click(header, 2))?.handled).toBe(true);
+
+			const open = block.render(80).map(stripAnsi);
+			expect(open.join("\n")).toContain("▲");
+			expect(open[header]?.trimEnd()).toHaveLength(78);
+			expect(open.at(-1)?.trimEnd().endsWith("Show more")).toBe(true);
+			expect(open.join("\n")).not.toContain("Show less");
+
+			expect(block.handleMouse(click(header, 2))?.handled).toBe(true);
+			const closedAgain = block.render(80).map(stripAnsi);
+			expect(closedAgain[header]?.trimEnd()).toHaveLength(11);
+			expect(closedAgain.join("\n")).toContain("▼");
+			expect(closedAgain.join("\n")).not.toContain("Show more");
+		},
+	);
+
+	it("gaps the header card and the first detail item", () => {
+		const { ui } = tui();
+		const block = new ActionsBlockComponent(ui, true);
+		const message = {
+			role: "assistant",
+			content: [{ type: "thinking", thinking: "deep thought" }],
+			stopReason: "stop",
+			timestamp: 0,
+		} as unknown as AssistantMessage;
+		block.add(
+			new AssistantMessageComponent(
+				message,
+				false,
+				undefined,
+				"Thinking",
+				1,
+				[],
+				undefined,
+				undefined,
+				false,
+				"thinkingOnly",
+			),
+		);
+
+		const lines = block.render(80).map(stripAnsi);
+		const chip = lines.findIndex((line) => line.includes("Thought"));
+		expect(chip).toBeGreaterThan(0);
+		expect(lines[chip - 1]).toBe("");
+	});
+
+	it("counts hands by batch and merges hand-run tools", () => {
+		const { ui } = tui();
+		const block = new ActionsBlockComponent(ui);
+		block.add(
+			new ActivityLineComponent({
+				record: record("h1", {
+					name: "hands",
+					args: {
+						action: "start",
+						hands: [{ kind: "builder" }, { kind: "builder" }],
+					},
+					status: "success",
+				}),
+				cwd: () => process.cwd(),
+			}),
+		);
+		block.add(
+			new ActivityLineComponent({
+				record: record("r1", { status: "success" }),
+				cwd: () => process.cwd(),
+			}),
+		);
+
+		const header = block
+			.render(80)
+			.findIndex((line) => stripAnsi(line).includes("Actions"));
+		expect(header).toBeGreaterThanOrEqual(0);
+		expect(block.handleMouse(click(header, 2))?.handled).toBe(true);
+
+		const opened = plain(block.render(80));
+		expect(opened).toContain("Hands 2");
+		expect(opened).not.toContain("Hands 1");
+		expect(opened).toContain("Read 1");
+
+		block.setHandTools(
+			"h1",
+			new Map([
+				["bash", 3],
+				["read", 2],
+			]),
+		);
+		const merged = plain(block.render(80));
+		expect(merged).toContain("Hands 2");
+		expect(merged).toContain("Bash 3");
+		expect(merged).toContain("Read 3");
+	});
+
+	it("counts one hand when the agent only waits on it", () => {
+		const { ui } = tui();
+		const block = new ActionsBlockComponent(ui);
+		block.add(
+			new ActivityLineComponent({
+				record: record("w", {
+					name: "hands",
+					args: { action: "wait", hand: "Hand 1" },
+					status: "success",
+				}),
+				cwd: () => process.cwd(),
+			}),
+		);
+
+		const header = block
+			.render(80)
+			.findIndex((line) => stripAnsi(line).includes("Actions"));
+		expect(header).toBeGreaterThanOrEqual(0);
+		expect(block.handleMouse(click(header, 2))?.handled).toBe(true);
+
+		const opened = plain(block.render(80));
+		expect(opened).toContain("Hands 1");
+	});
+
+	it("keeps action counts monotonic and deduplicated across setItems", () => {
+		const { ui } = tui();
+		const block = new ActionsBlockComponent(ui);
+		const line = (toolCallId: string) =>
+			new ActivityLineComponent({
+				record: record(toolCallId, { status: "success" }),
+				cwd: () => process.cwd(),
+			});
+		const first = line("r1");
+		const second = line("r2");
+		const third = line("r3");
+
+		block.setItems([first, second, third]);
+		const header = block
+			.render(80)
+			.findIndex((row) => stripAnsi(row).includes("Actions"));
+		expect(header).toBeGreaterThanOrEqual(0);
+		expect(block.handleMouse(click(header, 2))?.handled).toBe(true);
+		expect(plain(block.render(80))).toContain("Read 3");
+
+		block.setItems([second]);
+		expect(plain(block.render(80))).toContain("Read 3");
+		expect(plain(block.render(80))).not.toContain("Read 2");
+
+		block.setItems([first, second, third, line("r4")]);
+		expect(plain(block.render(80))).toContain("Read 4");
+
+		block.setItems([first, second, third]);
+		const repeated = plain(block.render(80));
+		expect(repeated).toContain("Read 4");
+		expect(repeated).not.toContain("Read 5");
+	});
+
+	it("sums hand tools without double counting across repeated renders", () => {
+		const { ui } = tui();
+		const block = new ActionsBlockComponent(ui);
+		block.add(
+			new ActivityLineComponent({
+				record: record("r1", { status: "success" }),
+				cwd: () => process.cwd(),
+			}),
+		);
+		block.setHandTools("h1", new Map([["bash", 2]]));
+
+		const header = block
+			.render(80)
+			.findIndex((row) => stripAnsi(row).includes("Actions"));
+		expect(header).toBeGreaterThanOrEqual(0);
+		expect(block.handleMouse(click(header, 2))?.handled).toBe(true);
+
+		const opened = plain(block.render(80));
+		expect(opened).toContain("Bash 2");
+		expect(opened).toContain("Read 1");
+
+		block.setItems([
+			new ActivityLineComponent({
+				record: record("r1", { status: "success" }),
+				cwd: () => process.cwd(),
+			}),
+		]);
+		block.setHandTools("h1", new Map([["bash", 2]]));
+		const repeated = plain(block.render(80));
+		expect(repeated).toContain("Bash 2");
+		expect(repeated).toContain("Read 1");
+		expect(repeated).not.toContain("Bash 4");
+	});
+
+	it("toggles every thought in Actions from one click", () => {
+		const { ui } = tui();
+		const block = new ActionsBlockComponent(ui, true);
+		const thinking = (text: string) => {
+			const message = {
+				role: "assistant",
+				content: [{ type: "thinking", thinking: text }],
+				stopReason: "stop",
+				timestamp: 0,
+			} as unknown as AssistantMessage;
+			return new AssistantMessageComponent(
+				message,
+				false,
+				undefined,
+				"Thinking",
+				1,
+				[],
+				undefined,
+				undefined,
+				false,
+				"thinkingOnly",
+			);
+		};
+		const first = thinking("deep thought");
+		const second = thinking("another thought");
+		let hidden = false;
+		const toggle = () => {
+			hidden = !hidden;
+			block.setHideThinkingBlock(hidden);
+		};
+		first.setOnToggleThinkingVisibility(toggle);
+		second.setOnToggleThinkingVisibility(toggle);
+		block.add(first);
+		block.add(second);
+
+		const clickThought = () => {
+			const row = block
+				.render(80)
+				.map(stripAnsi)
+				.findIndex(
+					(line) => line.includes("Thought") || line.includes("Thinking"),
+				);
+			expect(row).toBeGreaterThanOrEqual(0);
+			expect(block.handleMouse(click(row, 2))?.handled).toBe(true);
+		};
+
+		expect(plain(block.render(80))).toContain("deep thought");
+		clickThought();
+		expect(plain(block.render(80))).not.toContain("deep thought");
+		expect(plain(block.render(80))).not.toContain("another thought");
+
+		clickThought();
+		expect(plain(block.render(80))).toContain("deep thought");
+		expect(plain(block.render(80))).toContain("another thought");
 	});
 });
 
@@ -137,28 +402,21 @@ describe("activity helpers", () => {
 	});
 
 	it("extracts the target path from common argument shapes", () => {
-		expect(activityTargetPath(record("x", { args: { path: "a.ts" } }))).toBe("a.ts");
-		expect(activityTargetPath(record("x", { args: { file_path: "b.ts" } }))).toBe("b.ts");
-		expect(activityTargetPath(record("x", { args: { url: "https://example.com" } }))).toBe(
-			"https://example.com",
+		expect(activityTargetPath(record("x", { args: { path: "a.ts" } }))).toBe(
+			"a.ts",
 		);
-		expect(activityTargetPath(record("x", { args: { command: "npm test" } }))).toBe("");
+		expect(
+			activityTargetPath(record("x", { args: { file_path: "b.ts" } })),
+		).toBe("b.ts");
+		expect(
+			activityTargetPath(
+				record("x", { args: { url: "https://example.com" } }),
+			),
+		).toBe("https://example.com");
+		expect(
+			activityTargetPath(record("x", { args: { command: "npm test" } })),
+		).toBe("");
 		expect(activityTargetPath(record("x", { args: "junk" }))).toBe("");
-	});
-
-	it("names the target while running and keeps it after settle", () => {
-		const ticker = new ActivityTickerComponent({ ui: tui().ui });
-		ticker.add(record("one", { name: "read", args: { path: "src/one.ts" }, status: "success" }));
-		ticker.add(record("two", { name: "bash", args: { command: "npm test" }, status: "pending" }));
-		ticker.add(
-			record("three", { name: "edit", args: { path: "src/three.ts" }, status: "running" }),
-		);
-		const rows = ticker.render(80);
-		const text = plain(rows);
-		expect(text).toContain("read src/one.ts");
-		expect(text).toContain("running npm test");
-		expect(text).toContain("editing src/three.ts");
-		expect(rows).toHaveLength(3);
 	});
 });
 
@@ -168,13 +426,21 @@ describe("ActivityLineComponent", () => {
 	it("formats one plain sentence per tool", () => {
 		const read = stripAnsi(
 			formatActivityLine(
-				record("one", { name: "read", args: { path: "a.ts" }, status: "running" }),
+				record("one", {
+					name: "read",
+					args: { path: "a.ts" },
+					status: "running",
+				}),
 				process.cwd(),
 			),
 		);
 		const bash = stripAnsi(
 			formatActivityLine(
-				record("two", { name: "bash", args: { command: "x" }, status: "success" }),
+				record("two", {
+					name: "bash",
+					args: { command: "x" },
+					status: "success",
+				}),
 				process.cwd(),
 			),
 		);
@@ -193,38 +459,45 @@ describe("ActivityLineComponent", () => {
 		expect(fetch).toContain("fetch https://example.com");
 	});
 
-	it("labels a write as create for a new file and edit for an overwrite", () => {
-		const created = stripAnsi(
-			formatActivityLine(
-				record("c", {
-					name: "write",
-					args: { path: "new.ts" },
-					status: "success",
-					result: { content: [], details: { created: true } },
-				}),
-				process.cwd(),
-			),
-		);
-		const overwritten = stripAnsi(
-			formatActivityLine(
-				record("o", {
-					name: "write",
-					args: { path: "old.ts" },
-					status: "success",
-					result: { content: [], details: { created: false } },
-				}),
-				process.cwd(),
-			),
-		);
-		expect(created).toContain("create new.ts");
-		expect(overwritten).toContain("edit old.ts");
-		expect(overwritten).not.toContain("create");
-	});
+	it(
+		"labels a write as create for a " + "new file and edit for an overwrite",
+		() => {
+			const created = stripAnsi(
+				formatActivityLine(
+					record("c", {
+						name: "write",
+						args: { path: "new.ts" },
+						status: "success",
+						result: { content: [], details: { created: true } },
+					}),
+					process.cwd(),
+				),
+			);
+			const overwritten = stripAnsi(
+				formatActivityLine(
+					record("o", {
+						name: "write",
+						args: { path: "old.ts" },
+						status: "success",
+						result: { content: [], details: { created: false } },
+					}),
+					process.cwd(),
+				),
+			);
+			expect(created).toContain("create new.ts");
+			expect(overwritten).toContain("edit old.ts");
+			expect(overwritten).not.toContain("create");
+		},
+	);
 
 	it("labels an edit as edit", () => {
 		const edited = stripAnsi(
 			formatActivityLine(
-				record("e", { name: "edit", args: { path: "a.ts" }, status: "success" }),
+				record("e", {
+					name: "edit",
+					args: { path: "a.ts" },
+					status: "success",
+				}),
 				process.cwd(),
 			),
 		);
@@ -232,7 +505,7 @@ describe("ActivityLineComponent", () => {
 		expect(edited).not.toContain("create");
 	});
 
-	it("shows hand reads and closures without exposing artifacts", () => {
+	it("shows hand reads and collections without exposing artifacts", () => {
 		const readRecord = record("h-read", {
 			name: "hands",
 			args: { action: "read", hand: "Hand 2" },
@@ -242,31 +515,25 @@ describe("ActivityLineComponent", () => {
 				details: { hands: [{ result: '{"files":["secret.ts"]}' }] },
 			},
 		});
-		expect(stripAnsi(formatActivityLine(readRecord, process.cwd()))).toContain("read Hand 2");
+		expect(
+			stripAnsi(formatActivityLine(readRecord, process.cwd())),
+		).toContain("read Hand 2");
 
 		const running = record("h-running", {
 			name: "hands",
 			args: { action: "read", hand: "Hand 2" },
 			status: "running",
 		});
-		expect(stripAnsi(formatActivityLine(running, process.cwd()))).toContain("reading Hand 2");
+		expect(stripAnsi(formatActivityLine(running, process.cwd()))).toContain(
+			"reading Hand 2",
+		);
 
-		const line = new ActivityLineComponent({ record: readRecord, cwd: () => process.cwd() });
+		const line = new ActivityLineComponent({
+			record: readRecord,
+			cwd: () => process.cwd(),
+		});
 		line.setExpanded(true);
 		expect(plain(line.render(80))).not.toContain("secret.ts");
-
-		const closed = stripAnsi(
-			formatActivityLine(
-				record("h-close", {
-					name: "hands",
-					args: { action: "finish" },
-					status: "success",
-					result: { content: [], details: { hands: [{}, {}] } },
-				}),
-				process.cwd(),
-			),
-		);
-		expect(closed).toContain("closed 2 hands");
 
 		const collected = stripAnsi(
 			formatActivityLine(
@@ -278,8 +545,18 @@ describe("ActivityLineComponent", () => {
 						content: [],
 						details: {
 							hands: [
-								{ id: "hand-1", title: "Hand 1", kind: "scout", status: "done" },
-								{ id: "hand-2", title: "Hand 2", kind: "builder", status: "running" },
+								{
+									id: "hand-1",
+									title: "Hand 1",
+									kind: "scout",
+									status: "done",
+								},
+								{
+									id: "hand-2",
+									title: "Hand 2",
+									kind: "builder",
+									status: "running",
+								},
 							],
 							delivered: ["hand-1"],
 						},
@@ -299,8 +576,18 @@ describe("ActivityLineComponent", () => {
 					content: [],
 					details: {
 						hands: [
-							{ id: "hand-1", title: "Hand 1", kind: "scout", status: "done" },
-							{ id: "hand-2", title: "Hand 2", kind: "builder", status: "running" },
+							{
+								id: "hand-1",
+								title: "Hand 1",
+								kind: "scout",
+								status: "done",
+							},
+							{
+								id: "hand-2",
+								title: "Hand 2",
+								kind: "builder",
+								status: "running",
+							},
 						],
 						delivered: ["hand-1"],
 					},
@@ -328,9 +615,24 @@ describe("ActivityLineComponent", () => {
 					content: [],
 					details: {
 						hands: [
-							{ id: "hand-1", title: "Hand 1", kind: "scout", status: "done" },
-							{ id: "hand-2", title: "Hand 2", kind: "builder", status: "done" },
-							{ id: "hand-3", title: "Hand 3", kind: "runner", status: "running" },
+							{
+								id: "hand-1",
+								title: "Hand 1",
+								kind: "scout",
+								status: "done",
+							},
+							{
+								id: "hand-2",
+								title: "Hand 2",
+								kind: "builder",
+								status: "done",
+							},
+							{
+								id: "hand-3",
+								title: "Hand 3",
+								kind: "runner",
+								status: "running",
+							},
 						],
 						delivered: ["hand-2"],
 						collected: ["hand-1", "hand-2"],
@@ -345,6 +647,216 @@ describe("ActivityLineComponent", () => {
 		expect(secondText).toContain("Hand 1, Hand 2");
 		expect(secondText).not.toContain("1 of 3");
 
+		const singleHandCard = new ActivityLineComponent({
+			record: record("h-wait-card-single", {
+				name: "hands",
+				args: { action: "wait", hand: "Hand 2" },
+				status: "success",
+				result: {
+					content: [],
+					details: {
+						hands: [
+							{
+								id: "hand-2",
+								title: "Hand 2",
+								kind: "builder",
+								status: "done",
+							},
+						],
+						delivered: ["hand-2"],
+						collected: ["hand-2"],
+						total: 3,
+						collectedCount: 2,
+						collectedHands: [
+							{
+								id: "hand-1",
+								title: "Hand 1",
+								kind: "scout",
+								status: "done",
+								chars: 10,
+							},
+							{
+								id: "hand-2",
+								title: "Hand 2",
+								kind: "builder",
+								status: "done",
+								chars: 20,
+							},
+						],
+					},
+				},
+			}),
+			cwd: () => process.cwd(),
+		});
+		const singleHandText = plain(singleHandCard.render(80));
+		expect(singleHandText).toContain("2 of 3 collected");
+		expect(singleHandText).toContain("Hand 1, Hand 2");
+		expect(singleHandText).not.toContain("1 of 1");
+
+		const nextBatchCard = new ActivityLineComponent({
+			record: record("h-wait-card-next-batch", {
+				name: "hands",
+				args: { action: "wait", hand: "Hand 2" },
+				status: "success",
+				result: {
+					content: [],
+					details: {
+						hands: [
+							{
+								id: "hand-2",
+								title: "Hand 2",
+								kind: "scout",
+								status: "done",
+							},
+						],
+						delivered: ["hand-2"],
+						collected: ["hand-2"],
+						total: 8,
+						collectedCount: 1,
+						collectedHands: [
+							{
+								id: "hand-2",
+								title: "Hand 2",
+								kind: "scout",
+								status: "done",
+								chars: 10,
+							},
+						],
+					},
+				},
+			}),
+			cwd: () => process.cwd(),
+		});
+		const nextBatchText = plain(nextBatchCard.render(80));
+		expect(nextBatchText).toContain("1 of 8 collected");
+		expect(nextBatchText).toContain("Hand 2");
+		expect(nextBatchText).not.toContain("Hand 1");
+
+		const manyHandsCard = new ActivityLineComponent({
+			record: record("h-wait-card-many", {
+				name: "hands",
+				args: { action: "wait" },
+				status: "success",
+				result: {
+					content: [],
+					details: {
+						hands: [
+							{
+								id: "hand-4",
+								title: "Hand 4",
+								kind: "critic",
+								status: "done",
+							},
+						],
+						delivered: ["hand-4"],
+						collected: ["hand-4"],
+						total: 4,
+						collectedCount: 4,
+						collectedHands: [
+							{
+								id: "hand-1",
+								title: "Hand 1",
+								kind: "scout",
+								status: "done",
+								chars: 1,
+							},
+							{
+								id: "hand-2",
+								title: "Hand 2",
+								kind: "builder",
+								status: "done",
+								chars: 2,
+							},
+							{
+								id: "hand-3",
+								title: "Hand 3",
+								kind: "runner",
+								status: "done",
+								chars: 3,
+							},
+							{
+								id: "hand-4",
+								title: "Hand 4",
+								kind: "critic",
+								status: "done",
+								chars: 4,
+							},
+						],
+					},
+				},
+			}),
+			cwd: () => process.cwd(),
+		});
+		const manyHandsText = plain(manyHandsCard.render(80));
+		expect(manyHandsText).toContain("4 of 4 collected");
+		expect(manyHandsText).toContain("Hand 1, Hand 2, Hand 3, +1");
+
+		const repeatWaitCard = new ActivityLineComponent({
+			record: record("h-wait-repeat", {
+				name: "hands",
+				args: { action: "wait" },
+				status: "success",
+				result: {
+					content: [],
+					details: {
+						hands: [
+							{
+								id: "hand-3",
+								title: "Hand 3",
+								kind: "digger",
+								status: "done",
+							},
+							{
+								id: "hand-4",
+								title: "Hand 4",
+								kind: "digger",
+								status: "running",
+							},
+							{
+								id: "hand-5",
+								title: "Hand 5",
+								kind: "digger",
+								status: "running",
+							},
+						],
+						delivered: [],
+						collected: ["hand-3"],
+						total: 5,
+						collectedCount: 3,
+						collectedHands: [
+							{
+								id: "hand-1",
+								title: "Hand 1",
+								kind: "scout",
+								status: "done",
+								chars: 10,
+							},
+							{
+								id: "hand-2",
+								title: "Hand 2",
+								kind: "digger",
+								status: "done",
+								chars: 20,
+							},
+							{
+								id: "hand-3",
+								title: "Hand 3",
+								kind: "digger",
+								status: "done",
+								chars: 30,
+							},
+						],
+					},
+				},
+			}),
+			cwd: () => process.cwd(),
+		});
+		const repeatText = plain(repeatWaitCard.render(80));
+		expect(repeatText).toContain("3 of 5 collected");
+		expect(repeatText).toContain("Hand 1, Hand 2, Hand 3");
+		expect(repeatText).not.toContain("No new results");
+		expect(repeatText).not.toContain("still running");
+
 		const waitingCard = new ActivityLineComponent({
 			record: record("h-wait-running", {
 				name: "hands",
@@ -354,8 +866,18 @@ describe("ActivityLineComponent", () => {
 					content: [],
 					details: {
 						hands: [
-							{ id: "hand-1", title: "Hand 1", kind: "scout", status: "running" },
-							{ id: "hand-2", title: "Hand 2", kind: "builder", status: "running" },
+							{
+								id: "hand-1",
+								title: "Hand 1",
+								kind: "scout",
+								status: "running",
+							},
+							{
+								id: "hand-2",
+								title: "Hand 2",
+								kind: "builder",
+								status: "running",
+							},
 						],
 					},
 				},
@@ -364,7 +886,7 @@ describe("ActivityLineComponent", () => {
 		});
 		const waitingText = plain(waitingCard.render(80));
 		expect(waitingText).toContain("Waiting");
-		expect(waitingText).toContain("0 of 2");
+		expect(waitingText).not.toContain("0 of 2");
 		expect(waitingText).not.toContain("0/2");
 		expect(waitingText).not.toContain("hands live");
 
@@ -396,8 +918,18 @@ describe("ActivityLineComponent", () => {
 					content: [],
 					details: {
 						hands: [
-							{ id: "hand-1", title: "Hand 1", kind: "scout", status: "running" },
-							{ id: "hand-2", title: "Hand 2", kind: "builder", status: "running" },
+							{
+								id: "hand-1",
+								title: "Hand 1",
+								kind: "scout",
+								status: "running",
+							},
+							{
+								id: "hand-2",
+								title: "Hand 2",
+								kind: "builder",
+								status: "running",
+							},
 						],
 					},
 				},
@@ -433,7 +965,9 @@ describe("ActivityLineComponent", () => {
 
 		const text = plain(startCard.render(80));
 		expect(text).toContain("10 hands started");
-		expect(text).toContain("Scout, Scout, Digger, Digger, Digger, Digger, +4");
+		expect(text).toContain(
+			"Scout, Scout, Digger, Digger, Digger, Digger, +4",
+		);
 	});
 
 	it("expands a failed hands row into Reason and Next", () => {
@@ -457,14 +991,14 @@ describe("ActivityLineComponent", () => {
 		});
 
 		const collapsed = plain(line.render(80));
-		expect(collapsed).toContain("failed to start 3 hands");
+		expect(collapsed).toContain("hands start 3 hands");
 		expect(collapsed).not.toContain("Reason:");
 
 		expect(line.handleMouse?.(click(0, 2))?.handled).toBe(true);
 		const expanded = plain(line.render(80));
-		expect(expanded).toContain("Reason: invalid hand payload");
-		expect(expanded).toContain('Next: Retry action "start"');
-		expect(expanded.match(/Reason:/g)).toHaveLength(1);
+		expect(expanded).toContain("Invalid hand payload");
+		expect(expanded).not.toContain("Reason:");
+		expect(expanded).not.toContain("Next:");
 	});
 
 	it("does not duplicate a formatted failed hands body", () => {
@@ -474,7 +1008,12 @@ describe("ActivityLineComponent", () => {
 				args: { action: "start", hands: [{ kind: "scout", input: {} }] },
 				status: "error",
 				result: {
-					content: [{ type: "text", text: "Reason: bad role\nNext: Use a valid role." }],
+					content: [
+						{
+							type: "text",
+							text: "Reason: bad role\nNext: Use a valid role.",
+						},
+					],
 				},
 			}),
 			cwd: () => process.cwd(),
@@ -482,14 +1021,21 @@ describe("ActivityLineComponent", () => {
 
 		line.setExpanded(true);
 		const text = plain(line.render(80));
-		expect(text).toContain("Reason: bad role");
-		expect(text).toContain("Next: Use a valid role.");
-		expect(text.match(/Reason:/g)).toHaveLength(1);
+		expect(text).toContain("Bad role");
+		expect(text).not.toContain("Reason:");
+		expect(text).not.toContain("Next:");
 	});
 
 	it("refreshes in place as the record status changes", () => {
-		const rec = record("one", { name: "read", args: { path: "a.ts" }, status: "running" });
-		const line = new ActivityLineComponent({ record: rec, cwd: () => process.cwd() });
+		const rec = record("one", {
+			name: "read",
+			args: { path: "a.ts" },
+			status: "running",
+		});
+		const line = new ActivityLineComponent({
+			record: rec,
+			cwd: () => process.cwd(),
+		});
 		expect(stripAnsi(line.render(80).join("\n"))).toContain("reading a.ts");
 		rec.status = "success";
 		rec.result = { content: [{ type: "text", text: "body" }] };
@@ -497,10 +1043,19 @@ describe("ActivityLineComponent", () => {
 	});
 
 	it("keeps one sentence row on a collapsed card", () => {
-		const body = Array.from({ length: 15 }, (_, i) => `line ${i + 1}`).join("\n");
-		const rec = record("one", { name: "read", args: { path: "a.ts" }, status: "success" });
+		const body = Array.from({ length: 15 }, (_, i) => `line ${i + 1}`).join(
+			"\n",
+		);
+		const rec = record("one", {
+			name: "read",
+			args: { path: "a.ts" },
+			status: "success",
+		});
 		rec.result = { content: [{ type: "text", text: body }] };
-		const line = new ActivityLineComponent({ record: rec, cwd: () => process.cwd() });
+		const line = new ActivityLineComponent({
+			record: rec,
+			cwd: () => process.cwd(),
+		});
 		const collapsed = line.render(80);
 		expect(collapsed).toHaveLength(3);
 		expect(plain(collapsed)).toContain("read a.ts");
@@ -527,7 +1082,10 @@ describe("ActivityLineComponent", () => {
 			status: "success",
 			result: { content: [{ type: "text", text: "word ".repeat(80) }] },
 		});
-		const line = new ActivityLineComponent({ record: rec, cwd: () => process.cwd() });
+		const line = new ActivityLineComponent({
+			record: rec,
+			cwd: () => process.cwd(),
+		});
 		line.setExpanded(true);
 		const rows = line.render(60);
 
@@ -536,27 +1094,66 @@ describe("ActivityLineComponent", () => {
 		}
 		const text = plain(rows);
 		expect(text).toContain("word word");
-		expect(text.split("\n").filter((row) => row.includes("word")).length).toBeGreaterThan(1);
+		expect(
+			text.split("\n").filter((row) => row.includes("word")).length,
+		).toBeGreaterThan(1);
 	});
 
 	it("caps wrapped body rows and counts hidden rows after wrapping", () => {
-		const body = Array.from({ length: 120 }, () => "word ".repeat(40).trim()).join("\n");
+		const body = Array.from({ length: 120 }, () =>
+			"word ".repeat(40).trim(),
+		).join("\n");
 		const rec = record("long", {
 			name: "fetch",
 			args: { url: "https://example.com" },
 			status: "success",
 			result: { content: [{ type: "text", text: body }] },
 		});
-		const line = new ActivityLineComponent({ record: rec, cwd: () => process.cwd() });
+		const line = new ActivityLineComponent({
+			record: rec,
+			cwd: () => process.cwd(),
+		});
 		line.setExpanded(true);
 
 		expect(plain(line.render(40))).toContain("more lines");
 	});
 
+	it("caps huge read bodies before highlighting", () => {
+		const body = Array.from(
+			{ length: 5000 },
+			(_, index) => `line ${index + 1}`,
+		).join("\n");
+		const rec = record("huge", {
+			name: "read",
+			args: { path: "a.ts" },
+			status: "success",
+			result: { content: [{ type: "text", text: body }] },
+		});
+		const line = new ActivityLineComponent({
+			record: rec,
+			cwd: () => process.cwd(),
+		});
+		line.setExpanded(true);
+		const rows = line.render(80);
+		const text = plain(rows);
+
+		expect(text).toContain("line 200");
+		expect(text).not.toContain("line 201");
+		expect(text).toContain("more lines");
+		expect(rows.length).toBeLessThan(500);
+	});
+
 	it("keeps short content on one line until expanded", () => {
-		const rec = record("one", { name: "read", args: { path: "a.ts" }, status: "success" });
+		const rec = record("one", {
+			name: "read",
+			args: { path: "a.ts" },
+			status: "success",
+		});
 		rec.result = { content: [{ type: "text", text: "line one\nline two" }] };
-		const line = new ActivityLineComponent({ record: rec, cwd: () => process.cwd() });
+		const line = new ActivityLineComponent({
+			record: rec,
+			cwd: () => process.cwd(),
+		});
 		const collapsed = plain(line.render(80));
 		expect(collapsed).not.toContain("line one");
 		line.setExpanded(true);
@@ -565,54 +1162,77 @@ describe("ActivityLineComponent", () => {
 		expect(expanded).toContain("line two");
 	});
 
-	it("shows the written code on an expanded write card, not the result stub", () => {
-		const rec = record("w", {
-			name: "write",
-			args: { path: "a.py", content: "import secrets\nimport string\n" },
-			status: "success",
-			result: { content: [{ type: "text", text: "Successfully wrote to a.py" }] },
-		});
-		const line = new ActivityLineComponent({ record: rec, cwd: () => process.cwd() });
-		expect(plain(line.render(80))).not.toContain("import secrets");
-		line.setExpanded(true);
-		const expanded = plain(line.render(80));
-		expect(expanded).toContain("import secrets");
-		expect(expanded).toContain("import string");
-		expect(expanded).not.toContain("Successfully wrote");
-	});
+	it(
+		"shows the written code on an expanded " +
+			"write card, not the result stub",
+		() => {
+			const rec = record("w", {
+				name: "write",
+				args: { path: "a.py", content: "import secrets\nimport string\n" },
+				status: "success",
+				result: {
+					content: [{ type: "text", text: "Successfully wrote to a.py" }],
+				},
+			});
+			const line = new ActivityLineComponent({
+				record: rec,
+				cwd: () => process.cwd(),
+			});
+			expect(plain(line.render(80))).not.toContain("import secrets");
+			line.setExpanded(true);
+			const expanded = plain(line.render(80));
+			expect(expanded).toContain("import secrets");
+			expect(expanded).toContain("import string");
+			expect(expanded).not.toContain("Successfully wrote");
+		},
+	);
 
-	it("shows removed and added counts on an edit row and the diff when expanded", () => {
-		const diff = "-1 old line\n+1 new line\n 1 context line";
-		const rec = record("e", {
-			name: "edit",
-			args: { path: "a.ts" },
-			status: "success",
-			result: {
-				content: [{ type: "text", text: "Successfully replaced 1 block(s)." }],
-				details: { diff },
-			},
-		});
-		const line = new ActivityLineComponent({ record: rec, cwd: () => process.cwd() });
-		const collapsed = plain(line.render(80));
-		expect(collapsed).toContain("edit a.ts");
-		expect(collapsed).toContain("+1");
-		expect(collapsed).toContain("-1");
-		expect(collapsed).not.toContain("old line");
-		line.setExpanded(true);
-		const expanded = plain(line.render(80));
-		expect(expanded).toContain("-1 old line");
-		expect(expanded).toContain("+1 new line");
-		expect(expanded).not.toContain("Successfully replaced");
-	});
+	it(
+		"shows removed and added counts on an edit row and the diff when " +
+			"expanded",
+		() => {
+			const diff = "-1 old line\n+1 new line\n 1 context line";
+			const rec = record("e", {
+				name: "edit",
+				args: { path: "a.ts" },
+				status: "success",
+				result: {
+					content: [
+						{ type: "text", text: "Successfully replaced 1 block(s)." },
+					],
+					details: { diff },
+				},
+			});
+			const line = new ActivityLineComponent({
+				record: rec,
+				cwd: () => process.cwd(),
+			});
+			const collapsed = plain(line.render(80));
+			expect(collapsed).toContain("edit a.ts");
+			expect(collapsed).toContain("+1");
+			expect(collapsed).toContain("-1");
+			expect(collapsed).not.toContain("old line");
+			line.setExpanded(true);
+			const expanded = plain(line.render(80));
+			expect(expanded).toContain("-1 old line");
+			expect(expanded).toContain("+1 new line");
+			expect(expanded).not.toContain("Successfully replaced");
+		},
+	);
 
 	it("keeps running bash output out of the row until it is expanded", () => {
 		const rec = record("b", {
 			name: "bash",
 			args: { command: "npm test" },
 			status: "running",
-			result: { content: [{ type: "text", text: "12 passed\n3,180 tests passed" }] },
+			result: {
+				content: [{ type: "text", text: "12 passed\n3,180 tests passed" }],
+			},
 		});
-		const line = new ActivityLineComponent({ record: rec, cwd: () => process.cwd() });
+		const line = new ActivityLineComponent({
+			record: rec,
+			cwd: () => process.cwd(),
+		});
 		const collapsed = line.render(80);
 		expect(collapsed).toHaveLength(3);
 		expect(plain(collapsed)).toContain("running npm test");
@@ -630,7 +1250,10 @@ describe("ActivityLineComponent", () => {
 			status: "success",
 			result: { content: [{ type: "text", text: "12 passed\n0 failed" }] },
 		});
-		const line = new ActivityLineComponent({ record: rec, cwd: () => process.cwd() });
+		const line = new ActivityLineComponent({
+			record: rec,
+			cwd: () => process.cwd(),
+		});
 		const collapsed = plain(line.render(80));
 		expect(collapsed).toContain("bash npm test");
 		expect(collapsed).not.toContain("0 failed");
@@ -638,35 +1261,56 @@ describe("ActivityLineComponent", () => {
 		expect(plain(line.render(80))).toContain("0 failed");
 	});
 
-	it("uses progressive verbs while running and settled verbs when done", () => {
-		const running = (name: string, args: unknown) =>
-			plain(
-				new ActivityLineComponent({
-					record: record("x", { name, args, status: "running" }),
-					cwd: () => process.cwd(),
-				}).render(80),
+	it(
+		"uses progressive verbs while " + "running and settled verbs when done",
+		() => {
+			const running = (name: string, args: unknown) =>
+				plain(
+					new ActivityLineComponent({
+						record: record("x", { name, args, status: "running" }),
+						cwd: () => process.cwd(),
+					}).render(80),
+				);
+			expect(running("write", { path: "a.ts", content: "x" })).toContain(
+				"writing a.ts",
 			);
-		expect(running("write", { path: "a.ts", content: "x" })).toContain("writing a.ts");
-		expect(running("edit", { path: "a.ts" })).toContain("editing a.ts");
-		expect(running("read", { path: "a.ts" })).toContain("reading a.ts");
+			expect(running("edit", { path: "a.ts" })).toContain("editing a.ts");
+			expect(running("read", { path: "a.ts" })).toContain("reading a.ts");
 
-		const done = (name: string, args: unknown) =>
-			plain(
-				new ActivityLineComponent({
-					record: record("x", { name, args, status: "success", result: { content: [] } }),
-					cwd: () => process.cwd(),
-				}).render(80),
+			const done = (name: string, args: unknown) =>
+				plain(
+					new ActivityLineComponent({
+						record: record("x", {
+							name,
+							args,
+							status: "success",
+							result: { content: [] },
+						}),
+						cwd: () => process.cwd(),
+					}).render(80),
+				);
+			expect(done("write", { path: "a.ts", content: "x" })).toContain(
+				"write a.ts",
 			);
-		expect(done("write", { path: "a.ts", content: "x" })).toContain("write a.ts");
-		expect(done("write", { path: "a.ts", content: "x" })).not.toContain("writing");
-		expect(done("edit", { path: "a.ts" })).toContain("edit a.ts");
-		expect(done("read", { path: "a.ts" })).toContain("read a.ts");
-	});
+			expect(done("write", { path: "a.ts", content: "x" })).not.toContain(
+				"writing",
+			);
+			expect(done("edit", { path: "a.ts" })).toContain("edit a.ts");
+			expect(done("read", { path: "a.ts" })).toContain("read a.ts");
+		},
+	);
 
 	it("names the target even before the tool has produced anything", () => {
-		const rec = record("w", { name: "write", args: { path: "a.ts" }, status: "running" });
+		const rec = record("w", {
+			name: "write",
+			args: { path: "a.ts" },
+			status: "running",
+		});
 		const collapsed = plain(
-			new ActivityLineComponent({ record: rec, cwd: () => process.cwd() }).render(80),
+			new ActivityLineComponent({
+				record: rec,
+				cwd: () => process.cwd(),
+			}).render(80),
 		);
 		expect(collapsed.trim()).toBe("writing a.ts");
 		expect(collapsed).not.toContain("Running...");
@@ -679,7 +1323,10 @@ describe("ActivityLineComponent", () => {
 			args: { content: "const a = 1;\nconst b = 2;\n" },
 			status: "running",
 		});
-		const line = new ActivityLineComponent({ record: rec, cwd: () => process.cwd() });
+		const line = new ActivityLineComponent({
+			record: rec,
+			cwd: () => process.cwd(),
+		});
 		expect(line.render(80)).toEqual([]);
 
 		rec.args = { path: "src/a.txt", content: "const a = 1;\nconst b = 2;\n" };
@@ -710,7 +1357,10 @@ describe("ActivityLineComponent", () => {
 			args: { path: "a.ts", content: "const a = 1;\n" },
 			status: "running",
 		});
-		const line = new ActivityLineComponent({ record: rec, cwd: () => process.cwd() });
+		const line = new ActivityLineComponent({
+			record: rec,
+			cwd: () => process.cwd(),
+		});
 		expect(plain(line.render(80))).toContain("writing a.ts");
 		expect(plain(line.render(80))).toContain("+1");
 		rec.args = { path: "a.ts", content: "const a = 1;\nconst b = 2;\n" };
@@ -720,33 +1370,40 @@ describe("ActivityLineComponent", () => {
 		expect(plain(updated)).toContain("+2");
 	});
 
-	it("counts removals as the old text streams, before the new text arrives", () => {
-		const rec = record("e", {
-			name: "edit",
-			args: { path: "a.ts", edits: [{ oldText: "one\ntwo\nthree\n" }] },
-			status: "running",
-		});
-		const line = new ActivityLineComponent({ record: rec, cwd: () => process.cwd() });
-		expect(plain(line.render(80))).toContain("editing a.ts");
-		expect(plain(line.render(80))).toContain("+0");
-		expect(plain(line.render(80))).toContain("-3");
+	it(
+		"counts removals as the old text " +
+			"streams, before the new text arrives",
+		() => {
+			const rec = record("e", {
+				name: "edit",
+				args: { path: "a.ts", edits: [{ oldText: "one\ntwo\nthree\n" }] },
+				status: "running",
+			});
+			const line = new ActivityLineComponent({
+				record: rec,
+				cwd: () => process.cwd(),
+			});
+			expect(plain(line.render(80))).toContain("editing a.ts");
+			expect(plain(line.render(80))).toContain("+0");
+			expect(plain(line.render(80))).toContain("-3");
 
-		rec.args = {
-			path: "a.ts",
-			edits: [{ oldText: "one\ntwo\nthree\n", newText: "uno\n" }],
-		};
-		expect(plain(line.render(80))).toContain("editing a.ts");
-		expect(plain(line.render(80))).toContain("+1");
-		expect(plain(line.render(80))).toContain("-3");
+			rec.args = {
+				path: "a.ts",
+				edits: [{ oldText: "one\ntwo\nthree\n", newText: "uno\n" }],
+			};
+			expect(plain(line.render(80))).toContain("editing a.ts");
+			expect(plain(line.render(80))).toContain("+1");
+			expect(plain(line.render(80))).toContain("-3");
 
-		rec.args = {
-			path: "a.ts",
-			edits: [{ oldText: "one\ntwo\nthree\n", newText: "uno\ndos\n" }],
-		};
-		expect(plain(line.render(80))).toContain("editing a.ts");
-		expect(plain(line.render(80))).toContain("+2");
-		expect(plain(line.render(80))).toContain("-3");
-	});
+			rec.args = {
+				path: "a.ts",
+				edits: [{ oldText: "one\ntwo\nthree\n", newText: "uno\ndos\n" }],
+			};
+			expect(plain(line.render(80))).toContain("editing a.ts");
+			expect(plain(line.render(80))).toContain("+2");
+			expect(plain(line.render(80))).toContain("-3");
+		},
+	);
 
 	it("counts added and removed lines as an edit streams", () => {
 		const rec = record("e", {
@@ -762,14 +1419,19 @@ describe("ActivityLineComponent", () => {
 			},
 			status: "running",
 		});
-		const line = new ActivityLineComponent({ record: rec, cwd: () => process.cwd() });
+		const line = new ActivityLineComponent({
+			record: rec,
+			cwd: () => process.cwd(),
+		});
 		expect(plain(line.render(80))).toContain("editing a.ts");
 		expect(plain(line.render(80))).toContain("+2");
 		expect(plain(line.render(80))).toContain("-1");
 
 		rec.args = {
 			path: "a.ts",
-			edits: [{ oldText: "keep\nold line\nkeep two", newText: "keep\nkeep two" }],
+			edits: [
+				{ oldText: "keep\nold line\nkeep two", newText: "keep\nkeep two" },
+			],
 		};
 		expect(plain(line.render(80))).toContain("editing a.ts");
 		expect(plain(line.render(80))).toContain("+0");
@@ -782,7 +1444,10 @@ describe("ActivityLineComponent", () => {
 			args: { path: "package.json", content: "{}\n" },
 			status: "running",
 		});
-		const line = new ActivityLineComponent({ record: rec, cwd: () => process.cwd() });
+		const line = new ActivityLineComponent({
+			record: rec,
+			cwd: () => process.cwd(),
+		});
 		expect(plain(line.render(80))).toContain("editing package.json");
 		expect(plain(line.render(80))).toContain("+1");
 	});
@@ -808,7 +1473,10 @@ describe("ActivityLineComponent", () => {
 			expect(plain(line.render(80))).toContain("-1");
 
 			rec.status = "success";
-			rec.result = { content: [], details: { diff: "-1 old\n+1 new one\n+2 new two" } };
+			rec.result = {
+				content: [],
+				details: { diff: "-1 old\n+1 new one\n+2 new two" },
+			};
 			const during = plain(line.render(80));
 			expect(during).toContain("editing a.ts");
 			expect(during).not.toContain("edit a.ts");
@@ -857,7 +1525,10 @@ describe("ActivityLineComponent", () => {
 			status: "success",
 			result: { content: [], details: { diff: "-1 old\n+1 new" } },
 		});
-		const line = new ActivityLineComponent({ record: rec, cwd: () => process.cwd() });
+		const line = new ActivityLineComponent({
+			record: rec,
+			cwd: () => process.cwd(),
+		});
 		expect(plain(line.render(80))).toContain("edit a.ts");
 		expect(plain(line.render(80))).toContain("+1");
 		expect(plain(line.render(80))).toContain("-1");
@@ -894,14 +1565,17 @@ describe("ActivityLineComponent", () => {
 		const previousLevel = chalk.level;
 		chalk.level = 3;
 		try {
-			const rec = record("one", { name: "read", args: { path: "a.ts" }, status: "running" });
+			const rec = record("one", {
+				name: "read",
+				args: { path: "a.ts" },
+				status: "running",
+			});
 			const line = new ActivityLineComponent({
 				record: rec,
 				cwd: () => process.cwd(),
 				ui: { requestRender: vi.fn() } as unknown as TUI,
 			});
 			const first = line.render(80)[1] ?? "";
-			// Two steps
 			vi.advanceTimersByTime(220);
 			const second = line.render(80)[1] ?? "";
 			expect(second).not.toBe(first);
@@ -913,37 +1587,44 @@ describe("ActivityLineComponent", () => {
 		}
 	});
 
-	it("holds the light on the settled word for a beat and then goes dim", () => {
-		vi.useFakeTimers();
-		const previousLevel = chalk.level;
-		chalk.level = 3;
-		try {
-			const rec = record("one", { name: "read", args: { path: "a.ts" }, status: "running" });
-			const line = new ActivityLineComponent({
-				record: rec,
-				cwd: () => process.cwd(),
-				ui: { requestRender: vi.fn() } as unknown as TUI,
-			});
-			line.render(80);
-			rec.status = "success";
-			rec.result = { content: [{ type: "text", text: "body" }] };
-			const lit = line.render(80)[1] ?? "";
-			vi.advanceTimersByTime(600);
-			const dim = line.render(80)[1] ?? "";
+	it(
+		"holds the light on the settled " + "word for a beat and then goes dim",
+		() => {
+			vi.useFakeTimers();
+			const previousLevel = chalk.level;
+			chalk.level = 3;
+			try {
+				const rec = record("one", {
+					name: "read",
+					args: { path: "a.ts" },
+					status: "running",
+				});
+				const line = new ActivityLineComponent({
+					record: rec,
+					cwd: () => process.cwd(),
+					ui: { requestRender: vi.fn() } as unknown as TUI,
+				});
+				line.render(80);
+				rec.status = "success";
+				rec.result = { content: [{ type: "text", text: "body" }] };
+				const lit = line.render(80)[1] ?? "";
+				vi.advanceTimersByTime(600);
+				const dim = line.render(80)[1] ?? "";
 
-			const fresh = new ActivityLineComponent({
-				record: { ...rec },
-				cwd: () => process.cwd(),
-			}).render(80)[1];
-			expect(lit).not.toBe(dim);
-			expect(dim).toBe(fresh);
-			expect(stripAnsi(dim)).toContain("read a.ts");
-			expect(stripAnsi(dim)).toContain("1 line");
-		} finally {
-			chalk.level = previousLevel;
-			vi.useRealTimers();
-		}
-	});
+				const fresh = new ActivityLineComponent({
+					record: { ...rec },
+					cwd: () => process.cwd(),
+				}).render(80)[1];
+				expect(lit).not.toBe(dim);
+				expect(dim).toBe(fresh);
+				expect(stripAnsi(dim)).toContain("read a.ts");
+				expect(stripAnsi(dim)).toContain("1 line");
+			} finally {
+				chalk.level = previousLevel;
+				vi.useRealTimers();
+			}
+		},
+	);
 
 	it("renders a dim sentence inside the card fill", () => {
 		const previousLevel = chalk.level;
@@ -953,11 +1634,16 @@ describe("ActivityLineComponent", () => {
 				name: "write",
 				args: { path: "index.html", content: "<h1>hi</h1>" },
 				status: "success",
-				result: { content: [{ type: "text", text: "Successfully wrote to index.html" }] },
+				result: {
+					content: [
+						{ type: "text", text: "Successfully wrote to index.html" },
+					],
+				},
 			});
-			const lines = new ActivityLineComponent({ record: rec, cwd: () => process.cwd() }).render(
-				80,
-			);
+			const lines = new ActivityLineComponent({
+				record: rec,
+				cwd: () => process.cwd(),
+			}).render(80);
 			const rendered = lines.join("\n");
 			expect(rendered).not.toContain(theme.getFgAnsi("accent"));
 			expect(stripAnsi(rendered)).toContain("write index.html");
@@ -970,45 +1656,65 @@ describe("ActivityLineComponent", () => {
 		}
 	});
 
-	it("reports a failed call as a plain proud Error without a glyph", () => {
+	it("shows the exact command in red without failure wording", () => {
 		const failed = new ActivityLineComponent({
 			record: record("f", {
 				name: "bash",
 				args: { command: "npm test" },
 				status: "error",
-				result: { content: [{ type: "text", text: "Command exited with code 1" }] },
+				result: {
+					content: [
+						{
+							type: "text",
+							text:
+								"Command exited with code 1\n\nCommand " +
+								"failed\nReason: Exit 1\nNext: Fix the failure",
+						},
+					],
+				},
 			}),
 			cwd: () => process.cwd(),
 		})
 			.render(80)
 			.join("\n");
-		expect(stripAnsi(failed)).toContain("failed to run npm test");
-		expect(stripAnsi(failed)).not.toContain("Command exited");
+		expect(failed).toContain(theme.getFgAnsi("error"));
+		expect(stripAnsi(failed)).toContain("bash npm test");
+		expect(stripAnsi(failed)).not.toContain("Command exited with code 1");
+		expect(stripAnsi(failed)).not.toContain("failed to run");
 	});
 
-	it("keeps a failed call collapsed on hover and reveals the full message on click", () => {
-		const rec = record("f", {
-			name: "write",
-			args: { path: "a.ts" },
-			status: "error",
-			result: { content: [{ type: "text", text: READ_BEFORE_CHANGE_MESSAGE }] },
-		});
-		const line = new ActivityLineComponent({ record: rec, cwd: () => process.cwd() });
-		const collapsed = plain(line.render(80));
-		expect(collapsed).toContain("failed to write a.ts");
-		expect(collapsed).not.toContain("Read before writing");
+	it(
+		"keeps a failed call collapsed on hover and reveals the full message on " +
+			"click",
+		() => {
+			const rec = record("f", {
+				name: "write",
+				args: { path: "a.ts" },
+				status: "error",
+				result: {
+					content: [{ type: "text", text: READ_BEFORE_CHANGE_MESSAGE }],
+				},
+			});
+			const line = new ActivityLineComponent({
+				record: rec,
+				cwd: () => process.cwd(),
+			});
+			const collapsed = plain(line.render(80));
+			expect(collapsed).toContain("write a.ts");
+			expect(collapsed).not.toContain("Read before writing");
 
-		line.handleMouse(mouse("move", 0));
-		expect(plain(line.render(80))).toBe(collapsed);
+			line.handleMouse(mouse("move", 0));
+			expect(plain(line.render(80))).toBe(collapsed);
 
-		line.handleMouse(mouse("leave", 0));
-		expect(plain(line.render(80))).toBe(collapsed);
+			line.handleMouse(mouse("leave", 0));
+			expect(plain(line.render(80))).toBe(collapsed);
 
-		line.handleMouse(click(0));
-		const expanded = plain(line.render(200));
-		expect(expanded).toContain("failed to write a.ts");
-		expect(expanded).toContain(READ_BEFORE_CHANGE_MESSAGE);
-	});
+			line.handleMouse(click(0));
+			const expanded = plain(line.render(200));
+			expect(expanded).toContain("write a.ts");
+			expect(expanded).toContain(READ_BEFORE_CHANGE_MESSAGE);
+		},
+	);
 
 	it("shows only the reason on an expanded failed read card", () => {
 		const rec = record("f", {
@@ -1019,16 +1725,21 @@ describe("ActivityLineComponent", () => {
 				content: [
 					{
 						type: "text",
-						text: "Could not read packages/agent/src, it is a directory, use ls",
+						text:
+							"Could not read packages/agent/src, it is a " +
+							"directory, use ls",
 					},
 				],
 			},
 		});
-		const line = new ActivityLineComponent({ record: rec, cwd: () => process.cwd() });
+		const line = new ActivityLineComponent({
+			record: rec,
+			cwd: () => process.cwd(),
+		});
 		line.setExpanded(true);
 		const rows = line.render(80);
 		const expanded = plain(rows);
-		expect(expanded).toContain("failed to read packages/agent/src");
+		expect(expanded).toContain("read packages/agent/src");
 		expect(expanded).toContain("it is a directory, use ls");
 		expect(expanded).not.toContain("Could not read");
 		expect(expanded.split("packages/agent/src")).toHaveLength(2);
@@ -1038,9 +1749,10 @@ describe("ActivityLineComponent", () => {
 	});
 
 	it("shows the whole body the moment a running card is expanded", () => {
-		const body = Array.from({ length: 10 }, (_, index) => `M${index + 1} ${"x".repeat(90)}`).join(
-			"\n",
-		);
+		const body = Array.from(
+			{ length: 10 },
+			(_, index) => `M${index + 1} ${"x".repeat(90)}`,
+		).join("\n");
 		const rec = record("w", {
 			name: "write",
 			args: { path: "a.ts", content: `${body}\n` },
@@ -1062,11 +1774,11 @@ describe("ActivityLineComponent", () => {
 		expect(plain(line.render(80))).toContain("write a.ts");
 	});
 
-	it("shows no match count when grep found nothing", () => {
+	it("shows the grep pattern instead of its search path", () => {
 		const line = new ActivityLineComponent({
 			record: record("grep", {
 				name: "grep",
-				args: { pattern: "x", path: "src" },
+				args: { pattern: "x", path: "." },
 				status: "success",
 				result: {
 					content: [{ type: "text", text: "No matches found" }],
@@ -1077,7 +1789,47 @@ describe("ActivityLineComponent", () => {
 		});
 
 		const text = plain(line.render(80));
-		expect(text).toContain("search src");
+		expect(text).toContain("search x");
+		expect(text).not.toContain("search .");
 		expect(text).not.toContain("1 match");
+	});
+
+	it(
+		"separates bare line-count searches by path and shows when the match " +
+			"cap was hit",
+		() => {
+			const line = new ActivityLineComponent({
+				record: record("grep-cap", {
+					name: "grep",
+					args: { pattern: "^", path: "src/main.rs" },
+					status: "success",
+					result: {
+						content: [{ type: "text", text: "..." }],
+						details: { matchCount: 100, matchLimitReached: 100 },
+					},
+				}),
+				cwd: () => process.cwd(),
+			});
+
+			const text = plain(line.render(80));
+			expect(text).toContain("search ^ in src/main.rs");
+			expect(text).toContain("100+ matches");
+		},
+	);
+
+	it("shows the find pattern instead of its search path", () => {
+		const line = new ActivityLineComponent({
+			record: record("find", {
+				name: "find",
+				args: { pattern: "*.ts", path: "src" },
+				status: "success",
+				result: { content: [{ type: "text", text: "a.ts\nb.ts" }] },
+			}),
+			cwd: () => process.cwd(),
+		});
+
+		const text = plain(line.render(80));
+		expect(text).toContain("search *.ts");
+		expect(text).not.toContain("search src");
 	});
 });

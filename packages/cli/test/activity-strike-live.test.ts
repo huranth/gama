@@ -1,3 +1,5 @@
+// ACTIVITY STRIKE -------------------------------------------------------------
+
 import type { Component, TUI } from "@huranth/gama-tui";
 import type { Terminal as XtermTerminalType } from "@xterm/headless";
 import { describe, expect, it } from "vitest";
@@ -6,15 +8,21 @@ import { VirtualTerminal } from "../../ui/test/virtual-terminal.ts";
 import { ActivityLineComponent } from "../src/term/parts/activity.ts";
 import { initTheme } from "../src/term/theme/theme.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const command = [
 	"printf 'export const x = missingSymbol + 1;\\n' > /tmp/undef.ts",
 	"npx tsc --noEmit --strict /tmp/undef.ts 2>&1 | tail -n 5",
 	'echo "exit=$?"',
 ].join("\n");
 
-const output = "=== 1: self-SIGKILL, reported through the shell ===\nnode exited with 1\nexit=1";
+const output =
+	"=== 1: self-SIGKILL, reported through the shell ===\nnode exited with " +
+	"1\nexit=1";
 
-function failedBashCard(): ActivityLineComponent {
+// bash card
+
+function failedBashCard(expanded = false): ActivityLineComponent {
 	const card = new ActivityLineComponent({
 		record: {
 			toolCallId: "failed-bash",
@@ -25,14 +33,16 @@ function failedBashCard(): ActivityLineComponent {
 			result: { content: [{ type: "text", text: output }] },
 		},
 	});
-	card.setExpanded(true);
+	card.setExpanded(expanded);
 	return card;
 }
 
-async function renderCard(width: number, height: number) {
+// render card
+
+async function renderCard(width: number, height: number, expanded = false) {
 	const terminal = new VirtualTerminal(width, height);
 	const tui: TUI = new MainScreen(terminal);
-	tui.addChild(new Wrapper(failedBashCard()));
+	tui.addChild(new Wrapper(failedBashCard(expanded)));
 	tui.start();
 	tui.requestRender(true);
 	await new Promise<void>((resolve) => process.nextTick(resolve));
@@ -40,7 +50,11 @@ async function renderCard(width: number, height: number) {
 	return { terminal, tui };
 }
 
-function rowsOf(terminal: VirtualTerminal): Array<{ text: string; struck: number[] }> {
+// rows of
+
+function rowsOf(
+	terminal: VirtualTerminal,
+): Array<{ text: string; struck: number[] }> {
 	const xterm = (terminal as unknown as { xterm: XtermTerminalType }).xterm;
 	const buffer = xterm.buffer.active;
 	const rows: Array<{ text: string; struck: number[] }> = [];
@@ -58,9 +72,7 @@ function rowsOf(terminal: VirtualTerminal): Array<{ text: string; struck: number
 	return rows;
 }
 
-function lastTextColumn(text: string): number {
-	return text.trimEnd().length - 1;
-}
+// wrapper
 
 class Wrapper implements Component {
 	private readonly inner: Component;
@@ -79,39 +91,36 @@ class Wrapper implements Component {
 describe("failed command card", () => {
 	initTheme("dark");
 
-	it("says the command failed instead of reading as a pass", async () => {
+	it("shows the exact command without failure wording", async () => {
 		const { terminal, tui } = await renderCard(80, 30);
 		const screen = rowsOf(terminal)
 			.map((row) => row.text)
 			.join("\n");
 
-		expect(screen).toContain("failed to run");
+		expect(screen).toContain("bash printf 'export const");
+		expect(screen).not.toContain("failed to run");
+		expect(screen).not.toContain("node exited with 1");
 		tui.stop();
 	});
 
-	it("never strikes the card fill past the command text", async () => {
+	it("draws no strikethrough on the failed card", async () => {
 		const { terminal, tui } = await renderCard(80, 30);
 
 		for (const row of rowsOf(terminal)) {
-			expect(row.struck.every((column) => column <= lastTextColumn(row.text))).toBe(true);
+			expect(row.struck).toHaveLength(0);
 		}
 
 		tui.stop();
 	});
 
-	it("keeps the strike on the command rows only", async () => {
-		const { terminal, tui } = await renderCard(80, 30);
-		const rows = rowsOf(terminal);
+	it("keeps the captured output visible under the command", async () => {
+		const { terminal, tui } = await renderCard(80, 30, true);
+		const screen = rowsOf(terminal)
+			.map((row) => row.text)
+			.join("\n");
 
-		const commandRows = rows.filter((row) => row.text.includes("printf 'export const"));
-		const outputRows = rows.filter(
-			(row) => row.text.includes("node exited with 1") || row.text.includes("self-SIGKILL"),
-		);
-
-		expect(commandRows.length).toBeGreaterThan(0);
-		expect(commandRows.every((row) => row.struck.length > 0)).toBe(true);
-		expect(outputRows.length).toBeGreaterThan(0);
-		expect(outputRows.every((row) => row.struck.length === 0)).toBe(true);
+		expect(screen).toContain("node exited with 1");
+		expect(screen).toContain("self-SIGKILL");
 
 		tui.stop();
 	});

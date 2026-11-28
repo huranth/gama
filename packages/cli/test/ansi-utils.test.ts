@@ -1,14 +1,21 @@
+// ANSI UTILS ------------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import { stripAnsi } from "../src/utils/ansi.ts";
+
+// ansi regex
 
 function referenceAnsiRegex(): RegExp {
 	const ST = "(?:\\u0007|\\u001B\\u005C|\\u009C)";
 	const osc = `(?:\\u001B\\][\\s\\S]*?${ST})`;
-	const csi = "[\\u001B\\u009B][[\\]()#;?]*(?:\\d{1,4}(?:[;:]\\d{0,4})*)?[\\dA-PR-TZcf-nq-uy=><~]";
+	const csi =
+		"[\\u001B\\u009B][[\\]()#;?]*(?:\\d{1,4}(?:[;:]\\d{0,4})*)?[\\dA-PR-TZcf-nq-uy=><~]";
 	return new RegExp(`${osc}|${csi}`, "g");
 }
 
 const referenceRegex = referenceAnsiRegex();
+
+// strip ansi
 
 function referenceStripAnsi(value: string): string {
 	if (!value.includes("\u001B") && !value.includes("\u009B")) {
@@ -16,6 +23,8 @@ function referenceStripAnsi(value: string): string {
 	}
 	return value.replace(referenceRegex, "");
 }
+
+// compatibility inputs
 
 function getCompatibilityInputs(): string[] {
 	const inputs = [
@@ -80,15 +89,19 @@ describe("stripAnsi", () => {
 		}
 	});
 
-	it("throws the same TypeError as chalk strip-ansi for non-string values", () => {
-		const stripAnsiUnknown = stripAnsi as (value: unknown) => string;
+	it(
+		"throws the same TypeError as chalk " +
+			"strip-ansi for non-string values",
+		() => {
+			const stripAnsiUnknown = stripAnsi as (value: unknown) => string;
 
-		for (const value of [undefined, null, 123, {}, Object("x")]) {
-			const message = `Expected a \`string\`, got \`${typeof value}\``;
-			expect(() => stripAnsiUnknown(value)).toThrow(TypeError);
-			expect(() => stripAnsiUnknown(value)).toThrow(message);
-		}
-	});
+			for (const value of [undefined, null, 123, {}, Object("x")]) {
+				const message = `Expected a \`string\`, got \`${typeof value}\``;
+				expect(() => stripAnsiUnknown(value)).toThrow(TypeError);
+				expect(() => stripAnsiUnknown(value)).toThrow(message);
+			}
+		},
+	);
 
 	it("strips RIS without leaking the final byte", () => {
 		expect(stripAnsi("\x1bcdone")).toBe("done");
@@ -104,7 +117,8 @@ describe("stripAnsi", () => {
 	});
 
 	it("strips common ANSI sequences used in tool output", () => {
-		const input = "a\x1b[31mred\x1b[0m\x1b]8;;https://example.com\x07link\x1b]8;;\x07z";
+		const input =
+			"a\x1b[31mred\x1b[0m\x1b]8;;https://example.com\x07link\x1b]8;;\x07z";
 		expect(stripAnsi(input)).toBe("aredlinkz");
 	});
 });

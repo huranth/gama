@@ -1,3 +1,5 @@
+// BASH EXECUTION --------------------------------------------------------------
+
 import { visibleWidth } from "@huranth/gama-tui";
 import chalk from "chalk";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -5,6 +7,8 @@ import { DEFAULT_MAX_BYTES, truncateTail } from "../src/core/tools/truncate.ts";
 import { BashExecutionComponent } from "../src/term/parts/bash-execution.ts";
 import { initTheme } from "../src/term/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
+
+// tui stub
 
 function createTuiStub(columns: number): { columns: number; stub: any } {
 	const state = { columns };
@@ -29,25 +33,32 @@ describe("BashExecutionComponent width handling (#2569)", () => {
 		initTheme(undefined, false);
 	});
 
-	it("collapsed preview lines respect render-time width, not construction-time width", () => {
-		const wideWidth = 200;
-		const narrowWidth = 80;
+	it(
+		"collapsed preview lines respect render-time width, not " +
+			"construction-time width",
+		() => {
+			const wideWidth = 200;
+			const narrowWidth = 80;
 
-		const { stub } = createTuiStub(wideWidth);
-		const component = new BashExecutionComponent("pwd", stub);
+			const { stub } = createTuiStub(wideWidth);
+			const component = new BashExecutionComponent("pwd", stub);
 
-		const longLine = "x".repeat(150);
-		component.appendOutput(`${longLine}\n${longLine}\n`);
+			const longLine = "x".repeat(150);
+			component.appendOutput(`${longLine}\n${longLine}\n`);
 
-		component.setComplete(0, false);
+			component.setComplete(0, false);
 
-		const lines = component.render(narrowWidth);
+			const lines = component.render(narrowWidth);
 
-		for (let i = 0; i < lines.length; i++) {
-			const w = visibleWidth(lines[i]);
-			expect(w, `Line ${i} visibleWidth=${w} > ${narrowWidth}`).toBeLessThanOrEqual(narrowWidth);
-		}
-	});
+			for (let i = 0; i < lines.length; i++) {
+				const w = visibleWidth(lines[i]);
+				expect(
+					w,
+					`Line ${i} visibleWidth=${w} > ${narrowWidth}`,
+				).toBeLessThanOrEqual(narrowWidth);
+			}
+		},
+	);
 
 	it("re-computes lines when width changes between renders", () => {
 		const { stub } = createTuiStub(200);
@@ -69,38 +80,57 @@ describe("BashExecutionComponent width handling (#2569)", () => {
 		}
 	});
 
-	it("renders a bordered command panel with bold header and streams output", () => {
-		const previousLevel = chalk.level;
-		chalk.level = 3;
-		try {
-			const { stub } = createTuiStub(80);
-			const component = new BashExecutionComponent("echo hello", stub);
-			const initial = component.render(80).join("\n");
-			expect(stripAnsi(initial)).toContain("$ echo hello");
-			expect(stripAnsi(initial)).not.toContain("Running...");
+	it(
+		"renders a bordered command panel " +
+			"with bold header and streams output",
+		() => {
+			const previousLevel = chalk.level;
+			chalk.level = 3;
+			try {
+				const { stub } = createTuiStub(80);
+				const component = new BashExecutionComponent("echo hello", stub);
+				const initial = component.render(80).join("\n");
+				expect(stripAnsi(initial)).toContain("$ echo hello");
+				expect(stripAnsi(initial)).not.toContain("Running...");
 
-			component.appendOutput("first\r\nsec");
-			component.appendOutput("ond\n");
-			const running = component.render(80).join("\n");
-			expect(stripAnsi(running)).toMatch(/first\s+second/);
-			expect(component.getOutput()).toBe("first\nsecond\n");
-			expect(running).toMatch(/\x1b\[1m/);
-			expect(stripAnsi(running)).toContain("─");
+				component.appendOutput("first\r\nsec");
+				component.appendOutput("ond\n");
+				const running = component.render(80).join("\n");
+				expect(stripAnsi(running)).toMatch(/first\s+second/);
+				expect(component.getOutput()).toBe("first\nsecond\n");
+				expect(running).toMatch(/\x1b\[1m/);
+				expect(stripAnsi(running)).toContain("─");
 
-			component.setComplete(0, false);
-			expect(stripAnsi(component.render(80).join("\n"))).not.toContain("Running...");
-		} finally {
-			chalk.level = previousLevel;
-		}
+				component.setComplete(0, false);
+				expect(stripAnsi(component.render(80).join("\n"))).not.toContain(
+					"Running...",
+				);
+			} finally {
+				chalk.level = previousLevel;
+			}
+		},
+	);
+
+	it("strips 8-bit control sequences from streamed output", () => {
+		const { stub } = createTuiStub(80);
+		const component = new BashExecutionComponent("printf test", stub);
+
+		component.appendOutput("safe \u009d52;c;cHduZWQ=\u009c text\n");
+		component.setComplete(0, false);
+
+		expect(component.getOutput()).toBe("safe  text\n");
 	});
 
 	it(
-		"keeps cancellation, failures, and truncation visible as " + "text within narrow widths",
+		"keeps cancellation, failures, and truncation visible as " +
+			"text within narrow widths",
 		() => {
 			const { stub } = createTuiStub(80);
 			const cancelled = new BashExecutionComponent("long command", stub);
 			cancelled.setComplete(undefined, true);
-			expect(stripAnsi(cancelled.render(24).join("\n"))).toContain("Cancelled");
+			expect(stripAnsi(cancelled.render(24).join("\n"))).toContain(
+				"Cancelled",
+			);
 
 			const failed = new BashExecutionComponent("echo failure", stub, true);
 			failed.appendOutput("failed output\n");
@@ -116,7 +146,9 @@ describe("BashExecutionComponent width handling (#2569)", () => {
 			expect(text).toContain("failed output");
 			expect(text).toContain("Command failed");
 			expect(text).not.toContain("Command failed with exit");
-			expect(text.replace(/\s+/g, "")).toContain("Outputtruncated:/tmp/full-output.log");
+			expect(text.replace(/\s+/g, "")).toContain(
+				"Outputtruncated:/tmp/full-output.log",
+			);
 			for (const line of lines) {
 				expect(visibleWidth(line)).toBeLessThanOrEqual(24);
 			}
@@ -138,7 +170,8 @@ describe("BashExecutionComponent width handling (#2569)", () => {
 	});
 
 	it(
-		"expands and collapses hidden output via setExpanded " + "without losing the width bound",
+		"expands and collapses hidden output via setExpanded " +
+			"without losing the width bound",
 		() => {
 			const { stub } = createTuiStub(80);
 			const component = new BashExecutionComponent("echo entries", stub);
@@ -161,7 +194,9 @@ describe("BashExecutionComponent width handling (#2569)", () => {
 				expect(visibleWidth(line)).toBeLessThanOrEqual(width);
 			}
 			component.setExpanded(false);
-			expect(stripAnsi(component.render(width).join("\n"))).not.toContain("entry-00");
+			expect(stripAnsi(component.render(width).join("\n"))).not.toContain(
+				"entry-00",
+			);
 		},
 	);
 });

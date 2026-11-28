@@ -1,4 +1,7 @@
+// ATOMIC WRITE ----------------------------------------------------------------
+
 import {
+	chmodSync,
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
@@ -11,11 +14,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { saveProviderBaseUrl } from "../src/core/custom-provider.ts";
-import { ProjectTrustStore } from "../src/core/trust-manager.ts";
 import { FileAuthStorageBackend } from "../src/core/vault.ts";
 import { writeFileAtomicSync } from "../src/utils/atomic-write.ts";
 
-// Inode
+// inode
+
 function inode(path: string): number {
 	return statSync(path).ino;
 }
@@ -31,18 +34,22 @@ describe("atomic config writes", () => {
 		rmSync(dir, { recursive: true, force: true });
 	});
 
-	it("writeFileAtomicSync replaces the file without leaving a temp file", () => {
-		const path = join(dir, "data.json");
-		writeFileSync(path, "old", { mode: 0o640 });
-		const before = inode(path);
+	it(
+		"writeFileAtomicSync replaces the " + "file without leaving a temp file",
+		() => {
+			const path = join(dir, "data.json");
+			writeFileSync(path, "old", { mode: 0o640 });
+			const before = inode(path);
 
-		writeFileAtomicSync(path, "new");
+			writeFileAtomicSync(path, "new");
 
-		expect(readFileSync(path, "utf-8")).toBe("new");
-		expect(inode(path)).not.toBe(before);
-		if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o640);
-		expect(readdirSync(dir)).toEqual(["data.json"]);
-	});
+			expect(readFileSync(path, "utf-8")).toBe("new");
+			expect(inode(path)).not.toBe(before);
+			if (process.platform !== "win32")
+				expect(statSync(path).mode & 0o777).toBe(0o640);
+			expect(readdirSync(dir)).toEqual(["data.json"]);
+		},
+	);
 
 	it("a failed replace keeps the target and removes the temp file", () => {
 		const target = join(dir, "target-dir");
@@ -64,21 +71,8 @@ describe("atomic config writes", () => {
 
 		expect(readFileSync(authPath, "utf-8")).toBe('{"a":2}');
 		expect(inode(authPath)).not.toBe(before);
-		if (process.platform !== "win32") expect(statSync(authPath).mode & 0o777).toBe(0o600);
-		expect(readdirSync(dir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
-	});
-
-	it("trust.json is replaced atomically", () => {
-		const store = new ProjectTrustStore(dir);
-		const project = join(dir, "project");
-		mkdirSync(project);
-		store.set(project, true);
-		const before = inode(join(dir, "trust.json"));
-
-		store.set(project, false);
-
-		expect(store.get(project)).toBe(false);
-		expect(inode(join(dir, "trust.json"))).not.toBe(before);
+		if (process.platform !== "win32")
+			expect(statSync(authPath).mode & 0o777).toBe(0o600);
 		expect(readdirSync(dir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
 	});
 
@@ -94,5 +88,25 @@ describe("atomic config writes", () => {
 		});
 		expect(inode(modelsPath)).not.toBe(before);
 		expect(readdirSync(dir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
+	});
+
+	it("creates models.json with mode 0600", async () => {
+		const modelsPath = join(dir, "models.json");
+
+		await saveProviderBaseUrl(modelsPath, "p", "https://example.test/v1");
+
+		if (process.platform !== "win32")
+			expect(statSync(modelsPath).mode & 0o777).toBe(0o600);
+	});
+
+	it("tightens an existing models.json to mode 0600", async () => {
+		const modelsPath = join(dir, "models.json");
+		writeFileSync(modelsPath, "{}\n");
+		if (process.platform !== "win32") chmodSync(modelsPath, 0o666);
+
+		await saveProviderBaseUrl(modelsPath, "p", "https://example.test/v1");
+
+		if (process.platform !== "win32")
+			expect(statSync(modelsPath).mode & 0o777).toBe(0o600);
 	});
 });

@@ -1,12 +1,17 @@
+// ANTHROPIC MOCK --------------------------------------------------------------
+
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
+// mock server
+
 export interface AnthropicMockServer {
 	baseUrl: string;
-	// Requests
 	requests: unknown[];
 	close: () => Promise<void>;
 }
+
+// collect text
 
 function collectText(value: unknown, output: string[]): void {
 	if (typeof value === "string") {
@@ -27,12 +32,16 @@ function collectText(value: unknown, output: string[]): void {
 	}
 }
 
+// request text
+
 function extractRequestText(body: unknown): string {
 	const messages = (body as { messages?: unknown } | undefined)?.messages;
 	const collected: string[] = [];
 	collectText(messages, collected);
 	return collected.join("\n").slice(0, 4000);
 }
+
+// text reply
 
 function textReply(text: string): unknown[] {
 	return [
@@ -47,13 +56,27 @@ function textReply(text: string): unknown[] {
 				usage: { input_tokens: 10, output_tokens: 0 },
 			},
 		},
-		{ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-		{ type: "content_block_delta", index: 0, delta: { type: "text_delta", text } },
+		{
+			type: "content_block_start",
+			index: 0,
+			content_block: { type: "text", text: "" },
+		},
+		{
+			type: "content_block_delta",
+			index: 0,
+			delta: { type: "text_delta", text },
+		},
 		{ type: "content_block_stop", index: 0 },
-		{ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 8 } },
+		{
+			type: "message_delta",
+			delta: { stop_reason: "end_turn" },
+			usage: { output_tokens: 8 },
+		},
 		{ type: "message_stop" },
 	];
 }
+
+// mock server
 
 export async function startAnthropicMockServer(
 	options: { reply?: (text: string) => string } = {},
@@ -73,7 +96,8 @@ export async function startAnthropicMockServer(
 			response.setHeader("content-type", "text/event-stream");
 			for (const event of textReply(reply(extractRequestText(body)))) {
 				response.write(
-					`event: ${(event as { type: string }).type}\ndata: ${JSON.stringify(event)}\n\n`,
+					`event: ${(event as { type: string }).type}\ndata: ` +
+						`${JSON.stringify(event)}\n\n`,
 				);
 			}
 			response.end();
@@ -86,6 +110,7 @@ export async function startAnthropicMockServer(
 	return {
 		baseUrl: `http://127.0.0.1:${address.port}`,
 		requests,
-		close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+		close: () =>
+			new Promise<void>((resolve) => server.close(() => resolve())),
 	};
 }
