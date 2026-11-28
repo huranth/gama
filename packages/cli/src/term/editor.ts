@@ -1,9 +1,15 @@
+// EDITOR ----------------------------------------------------------------------
+
 import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { BRAND } from "../config.ts";
 import { spawnProcess } from "../utils/child-process.ts";
+import { PRIVATE_FILE_MODE } from "../utils/mode.ts";
 import { stripBom } from "../utils/text.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 export interface ExternalEditorOptions {
 	command: string;
@@ -12,13 +18,19 @@ export interface ExternalEditorOptions {
 	signal?: AbortSignal;
 }
 
+// editor result
+
 export type ExternalEditorResult =
 	| { status: "complete"; content: string }
 	| { status: "failed"; reason?: "timeout" | "aborted" };
 
+// CONSTANTS -------------------------------------------------------------------
+
 const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 
-const FILE_MODE = 0o600;
+const FILE_MODE = PRIVATE_FILE_MODE;
+
+// EDITING ---------------------------------------------------------------------
 
 export function parseEditorCommand(command: string): string[] {
 	const tokens: string[] = [];
@@ -55,6 +67,8 @@ export function parseEditorCommand(command: string): string[] {
 	return tokens;
 }
 
+// API -------------------------------------------------------------------------
+
 export async function editInExternalEditor(
 	options: ExternalEditorOptions,
 ): Promise<ExternalEditorResult> {
@@ -63,16 +77,22 @@ export async function editInExternalEditor(
 		return { status: "failed" };
 	}
 
-	const directory = mkdtempSync(join(tmpdir(), "gama-editor-"));
+	const directory = mkdtempSync(join(tmpdir(), `${BRAND.slug}-editor-`));
 	const filePath = join(directory, "prompt.md");
 
 	try {
-		writeFileSync(filePath, options.content, { encoding: "utf-8", mode: FILE_MODE });
+		writeFileSync(filePath, options.content, {
+			encoding: "utf-8",
+			mode: FILE_MODE,
+		});
 		process.stdout.write(
-			`Launching external editor: ${options.command}\nGama will resume when the editor exits.\n`,
+			`Launching editor: ${options.command}\n${BRAND.displayName} ` +
+				`resumes on exit\n`,
 		);
 
-		const child = spawnProcess(editor, [...editorArgs, filePath], { stdio: "inherit" });
+		const child = spawnProcess(editor, [...editorArgs, filePath], {
+			stdio: "inherit",
+		});
 		const exit = await waitForEditor(
 			child,
 			options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
@@ -96,14 +116,20 @@ export async function editInExternalEditor(
 	} finally {
 		try {
 			rmSync(directory, { recursive: true, force: true });
-		} catch {}
+		} catch {
+			// cleanup
+		}
 	}
 }
+
+// editor exit
 
 type EditorExit =
 	| { status: "exited"; code: number | null }
 	| { status: "timeout" }
 	| { status: "aborted" };
+
+// for editor
 
 function waitForEditor(
 	child: ChildProcess,

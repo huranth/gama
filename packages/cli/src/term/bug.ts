@@ -1,5 +1,8 @@
+// BUG -------------------------------------------------------------------------
+
 import * as path from "node:path";
 import type { Container, EditorComponent, TUI } from "@huranth/gama-tui";
+import { BRAND } from "../config.ts";
 import {
 	BUG_REPORT_CUSTOM_ENTRY_TYPE,
 	type BugReportBundle,
@@ -13,11 +16,14 @@ import { clearCrashLog, readCrashLog } from "../core/crash-log.ts";
 import { serializeSessionBranch } from "../core/dump.ts";
 import type { Keymap } from "../core/hotkeys.ts";
 import type { RunSession } from "../core/session/session.ts";
+import { errorMessage } from "../utils/errors.ts";
 import { BorderedLoader } from "./parts/bordered-loader.ts";
 import { ExtensionEditorComponent } from "./parts/extension-editor.ts";
 import { ExtensionSelectorComponent } from "./parts/extension-selector.ts";
 import { createShareTrailingEntries } from "./share.ts";
 import { theme } from "./theme/theme.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 interface BugReportContext {
 	session: RunSession;
@@ -29,23 +35,25 @@ interface BugReportContext {
 	showError: (message: string) => void;
 }
 
+// report options
+
 interface BugReportOptions {
 	hint?: string;
 	includeSession: boolean;
 	includeSummary: boolean;
 }
 
+// overlay
+
 type Overlay = Container & { dispose?: () => void };
 
-const disclaimer =
-	"This report goes to the Gama developers and is not shared publicly. It includes " +
-	"your gama version, operating system, the current model and provider configuration " +
-	"(without API keys), loaded extensions, settings, and provider error diagnostics " +
-	"from this session.";
+// STATE -----------------------------------------------------------------------
 
-const transcriptNote =
-	"The transcript contains your messages, model output, tool calls and their results, " +
-	"including file contents and command output read during this session.";
+const disclaimer = `Sent to ${BRAND.displayName} developers only`;
+
+const transcriptNote = "Includes messages, files and output";
+
+// HELPERS ---------------------------------------------------------------------
 
 async function promptForOptions(
 	context: BugReportContext,
@@ -54,7 +62,7 @@ async function promptForOptions(
 	const hint = await input(
 		context,
 		"Report a bug",
-		`${disclaimer}\n\nWhat went wrong? (optional)`,
+		`${disclaimer}\n\nWhat went wrong, optional`,
 		initialHint,
 	);
 	if (hint === null) return undefined;
@@ -71,14 +79,11 @@ async function promptForOptions(
 	let includeSummary = false;
 
 	if (!includeSession) {
-		const model = context.session.model;
 		const summary = await choose(
 			context,
-			`Attach a summary written by ${model?.name ?? "the current model"} instead?`,
+			"Attach a summary instead?",
 			["Yes, generate a summary", "No"],
-			`The transcript is sent to ${model?.provider ?? "your provider"} with your ` +
-				"credentials and tokens. Only the generated summary is attached; the transcript " +
-				"stays on your machine.",
+			"Only the summary is attached",
 		);
 		if (!summary) return undefined;
 
@@ -95,9 +100,14 @@ async function promptForOptions(
 		`Transcript: ${transcriptState}`,
 		`Summary: ${summarySource}`,
 		"",
-		"Export writes a zip archive to the current directory.",
+		"Writes zip to current folder",
 	].join("\n");
-	const delivery = await choose(context, "Bug report", ["Export as Zip", "Cancel"], deliveryNote);
+	const delivery = await choose(
+		context,
+		"Bug report",
+		["Export as Zip", "Cancel"],
+		deliveryNote,
+	);
 	if (!delivery || delivery === "Cancel") return undefined;
 	return {
 		hint: description || undefined,
@@ -105,6 +115,8 @@ async function promptForOptions(
 		includeSummary,
 	};
 }
+
+// RENDER ----------------------------------------------------------------------
 
 function buildBundle(
 	session: RunSession,
@@ -128,27 +140,49 @@ function buildBundle(
 			globalSettings: session.settingsManager.getGlobalSettings(),
 			projectSettings: session.settingsManager.getProjectSettings(),
 		}),
-		diagnostics: collectBugReportDiagnostics(session.sessionManager, readCrashLog()),
+		diagnostics: collectBugReportDiagnostics(
+			session.sessionManager,
+			readCrashLog(),
+		),
 		summary,
 		sessionJsonl: options.includeSession
-			? serializeSessionBranch(session.sessionManager, (parentId, timestamp) =>
-					createShareTrailingEntries(session, parentId, timestamp),
+			? serializeSessionBranch(
+					session.sessionManager,
+					(parentId, timestamp) =>
+						createShareTrailingEntries(session, parentId, timestamp),
 				)
 			: undefined,
 	};
 }
 
-async function exportZip(context: BugReportContext, bundle: BugReportBundle): Promise<void> {
-	const archivePath = path.join(process.cwd(), bugReportArchiveFileName(bundle.metadata.id));
+// export zip
+
+async function exportZip(
+	context: BugReportContext,
+	bundle: BugReportBundle,
+): Promise<void> {
+	const archivePath = path.join(
+		process.cwd(),
+		bugReportArchiveFileName(bundle.metadata.id),
+	);
 	try {
 		await writeBugReportArchive(bundle, archivePath);
 	} catch (error: unknown) {
-		context.showError(`Report write failed: ${errorMessage(error)}`);
+		context.showError(
+			`Report write failed: ${errorMessage(error, "Unknown error")}`,
+		);
 		return;
 	}
-	recordInSession(context.session, bundle, { delivery: "zip", path: archivePath });
-	context.showStatus(`Report exported: ${archivePath}\nID: ${bundle.metadata.id}`);
+	recordInSession(context.session, bundle, {
+		delivery: "zip",
+		path: archivePath,
+	});
+	context.showStatus(
+		`Report exported: ${archivePath}\nID: ${bundle.metadata.id}`,
+	);
 }
+
+// INTERNAL HELPERS ------------------------------------------------------------
 
 function recordInSession(
 	session: RunSession,
@@ -166,6 +200,8 @@ function recordInSession(
 	} satisfies BugReportSessionEntryData);
 	if (bundle.diagnostics.crashes.length > 0) clearCrashLog();
 }
+
+// input
 
 function input(
 	context: BugReportContext,
@@ -193,6 +229,8 @@ function input(
 	});
 }
 
+// choose
+
 function choose(
 	context: BugReportContext,
 	title: string,
@@ -205,19 +243,32 @@ function choose(
 			restoreEditor(context, component);
 			resolve(value);
 		};
-		component = new ExtensionSelectorComponent(title, options, finish, () => finish(), {
-			tui: context.ui,
-			description,
-		});
+		component = new ExtensionSelectorComponent(
+			title,
+			options,
+			finish,
+			() => finish(),
+			{
+				tui: context.ui,
+				description,
+			},
+		);
 		showOverlay(context, component);
 	});
 }
 
-function showLoader(context: BugReportContext, message: string): BorderedLoader {
+// show loader
+
+function showLoader(
+	context: BugReportContext,
+	message: string,
+): BorderedLoader {
 	const loader = new BorderedLoader(context.ui, theme, message);
 	showOverlay(context, loader);
 	return loader;
 }
+
+// show overlay
 
 function showOverlay(context: BugReportContext, component: Overlay): void {
 	context.editorContainer.clear();
@@ -225,6 +276,8 @@ function showOverlay(context: BugReportContext, component: Overlay): void {
 	context.ui.setFocus(component);
 	context.ui.requestRender();
 }
+
+// restore editor
 
 function restoreEditor(context: BugReportContext, component: Overlay): void {
 	component.dispose?.();
@@ -234,11 +287,12 @@ function restoreEditor(context: BugReportContext, component: Overlay): void {
 	context.ui.requestRender();
 }
 
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : "Unknown error";
-}
+// FLOW ------------------------------------------------------------------------
 
-export async function reportBug(context: BugReportContext, initialHint?: string): Promise<void> {
+export async function reportBug(
+	context: BugReportContext,
+	initialHint?: string,
+): Promise<void> {
 	const options = await promptForOptions(context, initialHint);
 	if (!options) {
 		context.showStatus("Report cancelled");
@@ -249,7 +303,8 @@ export async function reportBug(context: BugReportContext, initialHint?: string)
 	if (options.includeSummary) {
 		const loader = showLoader(
 			context,
-			`Writing summary with ${context.session.model?.name ?? "the current model"}...`,
+			`Writing summary with ` +
+				`${context.session.model?.name ?? "the current model"}...`,
 		);
 		try {
 			summary = await context.session.summarizeForBugReport({
@@ -259,7 +314,10 @@ export async function reportBug(context: BugReportContext, initialHint?: string)
 		} catch (error: unknown) {
 			restoreEditor(context, loader);
 			if (loader.signal.aborted) context.showStatus("Report cancelled");
-			else context.showError(`Summary write failed: ${errorMessage(error)}`);
+			else
+				context.showError(
+					`Summary write failed: ${errorMessage(error, "Unknown error")}`,
+				);
 			return;
 		}
 		restoreEditor(context, loader);
@@ -274,7 +332,9 @@ export async function reportBug(context: BugReportContext, initialHint?: string)
 	try {
 		bundle = buildBundle(context.session, options, summary);
 	} catch (error: unknown) {
-		context.showError(`Report build failed: ${errorMessage(error)}`);
+		context.showError(
+			`Report build failed: ${errorMessage(error, "Unknown error")}`,
+		);
 		return;
 	}
 	await exportZip(context, bundle);

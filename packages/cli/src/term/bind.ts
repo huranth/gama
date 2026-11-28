@@ -1,10 +1,11 @@
+// BIND ------------------------------------------------------------------------
+
 import type { ExtensionCommandContext } from "../core/ext/index.ts";
 import { MissingSessionCwdError } from "../core/session-cwd.ts";
+import { errorMessage } from "../utils/errors.ts";
 import type { TermApp } from "./app.ts";
 
-function messageOf(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
+// BINDING ---------------------------------------------------------------------
 
 export function subscribeToAgent(mode: TermApp): void {
 	let queue: Promise<void> = Promise.resolve();
@@ -13,10 +14,12 @@ export function subscribeToAgent(mode: TermApp): void {
 		queue = queue
 			.then(() => mode.handleEvent(event))
 			.catch((error: unknown) => {
-				mode.showError(`Event failed: ${messageOf(error)}`);
+				mode.showError(`Event failed: ${errorMessage(error)}`);
 			});
 	});
 }
+
+// RENDER ----------------------------------------------------------------------
 
 export function renderCurrentSessionState(mode: TermApp): void {
 	mode.closeHand();
@@ -30,15 +33,32 @@ export function renderCurrentSessionState(mode: TermApp): void {
 	mode.compactionQueuedMessages = [];
 	mode.streamingComponent = undefined;
 	mode.streamingMessage = undefined;
+	mode.streamingSpacer = null;
+	mode.streamingInActions = false;
+	mode.currentActionsSpacer = null;
+	mode.actionsHaveWork = false;
+	mode.failedAttemptComponent = undefined;
+	mode.failedAttemptActions = undefined;
+	mode.failedAttemptSpacer = null;
+	mode.failedAttemptAnswerComponent = undefined;
+	mode.failedAttemptAnswerSpacer = null;
 	mode.pendingToolCalls.clear();
 	mode.renderInitialMessages();
 }
 
+// API -------------------------------------------------------------------------
+
 export function rebuildChatFromMessages(mode: TermApp): void {
 	mode.resetActivity();
 	mode.chatContainer.clear();
-	mode.renderSessionEntries(mode.sessionManager.buildContextEntries());
+	mode.renderSessionEntries(
+		mode.sessionManager
+			.getBranch()
+			.filter((entry) => entry.type !== "compaction"),
+	);
 }
+
+// current session
 
 export async function rebindCurrentSession(
 	mode: TermApp,
@@ -71,6 +91,8 @@ export async function rebindCurrentSession(
 	mode.updateTerminalTitle();
 }
 
+// resume session
+
 export async function handleResumeSession(
 	mode: TermApp,
 	sessionPath: string,
@@ -80,7 +102,6 @@ export async function handleResumeSession(
 	try {
 		const result = await mode.runtimeHost.switchSession(sessionPath, {
 			withSession: options?.withSession,
-			projectTrustContextFactory: (cwd) => mode.createProjectTrustContext(cwd),
 		});
 		if (result.cancelled) {
 			return result;
@@ -97,7 +118,6 @@ export async function handleResumeSession(
 			const result = await mode.runtimeHost.switchSession(sessionPath, {
 				cwdOverride: selectedCwd,
 				withSession: options?.withSession,
-				projectTrustContextFactory: (cwd) => mode.createProjectTrustContext(cwd),
 			});
 			if (result.cancelled) {
 				return result;

@@ -1,3 +1,5 @@
+// LOADED RESOURCES ------------------------------------------------------------
+
 import type { Container } from "@huranth/gama-tui";
 import { Spacer } from "@huranth/gama-tui";
 import type { PluginHost } from "../core/ext/index.ts";
@@ -5,6 +7,8 @@ import type { SourceInfo } from "../core/origin.ts";
 import type { ResourceDiagnostic } from "../core/resource-loader.ts";
 import type { RunSession } from "../core/session/session.ts";
 import { BUILTIN_SLASH_COMMANDS } from "../core/slash-commands.ts";
+import { stripAnsi } from "../utils/ansi.ts";
+import { sanitizeBinaryOutput } from "../utils/shell.ts";
 import { ExpandableText } from "./chat.ts";
 import { ThemedText } from "./parts/themed-text.ts";
 import {
@@ -20,7 +24,14 @@ import {
 } from "./resource-paths.ts";
 import { type ThemeColor, theme } from "./theme/theme.ts";
 
-type ResourcesSession = Pick<RunSession, "extensionRunner" | "promptTemplates" | "resourceLoader">;
+// TYPES -----------------------------------------------------------------------
+
+type ResourcesSession = Pick<
+	RunSession,
+	"extensionRunner" | "promptTemplates" | "resourceLoader"
+>;
+
+// resources context
 
 export type LoadedResourcesContext = {
 	container: Container;
@@ -30,11 +41,19 @@ export type LoadedResourcesContext = {
 	expanded: boolean;
 };
 
+// resources options
+
 export type LoadedResourcesOptions = {
 	extensions?: Array<{ path: string; sourceInfo?: SourceInfo }>;
 	force?: boolean;
 	showDiagnosticsWhenQuiet?: boolean;
 };
+
+// FORMATTING ------------------------------------------------------------------
+
+function cleanDisplay(value: string): string {
+	return sanitizeBinaryOutput(stripAnsi(value));
+}
 
 export function formatDiagnostics(
 	diagnostics: readonly ResourceDiagnostic[],
@@ -58,7 +77,7 @@ export function formatDiagnostics(
 	for (const [name, collisionList] of collisions) {
 		const first = collisionList[0]?.collision;
 		if (!first) continue;
-		lines.push(theme.fg("warning", `  "${name}" collision:`));
+		lines.push(theme.fg("warning", `  "${cleanDisplay(name)}" collision:`));
 		const winnerSource = findSourceInfoForPath(first.winnerPath, sourceInfos);
 		const winner = formatPathWithSource(first.winnerPath, winnerSource);
 		lines.push(theme.fg("dim", `    ${winner} (kept)`));
@@ -77,30 +96,48 @@ export function formatDiagnostics(
 				d.path,
 				findSourceInfoForPath(d.path, sourceInfos),
 			);
-			lines.push(theme.fg(d.type === "error" ? "error" : "warning", `  ${formattedPath}`));
-			lines.push(theme.fg(d.type === "error" ? "error" : "warning", `    ${d.message}`));
+			lines.push(
+				theme.fg(
+					d.type === "error" ? "error" : "warning",
+					`  ${formattedPath}`,
+				),
+			);
+			lines.push(
+				theme.fg(
+					d.type === "error" ? "error" : "warning",
+					`    ${cleanDisplay(d.message)}`,
+				),
+			);
 		} else {
-			lines.push(theme.fg(d.type === "error" ? "error" : "warning", `  ${d.message}`));
+			lines.push(
+				theme.fg(
+					d.type === "error" ? "error" : "warning",
+					`  ${cleanDisplay(d.message)}`,
+				),
+			);
 		}
 	}
 
 	return lines.join("\n");
 }
 
+// READER ----------------------------------------------------------------------
+
 export function getBuiltInCommandConflictDiagnostics(
 	extensionRunner: PluginHost,
 ): ResourceDiagnostic[] {
-	const builtinNames = new Set(BUILTIN_SLASH_COMMANDS.map((command) => command.name));
+	const builtinNames = new Set(
+		BUILTIN_SLASH_COMMANDS.map((command) => command.name),
+	);
 	return extensionRunner
 		.getRegisteredCommands()
 		.filter((command) => builtinNames.has(command.name))
 		.map((command) => {
-			const clash = "conflicts with built-in interactive command.";
-			const conflict = `Extension command '/${command.name}' ${clash}`;
+			const conflict = `Built-in clash: /${command.name}`;
 			const message =
 				command.invocationName === command.name
-					? `${conflict} Skipping in autocomplete.`
-					: `${conflict} Available as '/${command.invocationName}'.`;
+					? conflict
+					: `${conflict}, use /${command.invocationName}`;
 			return {
 				type: "warning" as const,
 				message,
@@ -109,6 +146,8 @@ export function getBuiltInCommandConflictDiagnostics(
 		});
 }
 
+// DISPLAY ---------------------------------------------------------------------
+
 export function renderLoadedResources(
 	context: LoadedResourcesContext,
 	options?: LoadedResourcesOptions,
@@ -116,16 +155,22 @@ export function renderLoadedResources(
 	context.container.clear();
 
 	const showListing = options?.force || context.showDetails;
-	const showDiagnostics = showListing || options?.showDiagnosticsWhenQuiet === true;
+	const showDiagnostics =
+		showListing || options?.showDiagnosticsWhenQuiet === true;
 	if (!showListing && !showDiagnostics) {
 		return;
 	}
 
 	const sectionHeader = (name: string, color: ThemeColor = "mdHeading") =>
 		theme.fg(color, `[${name}]`);
-	const formatCompactList = (items: string[], options?: { sort?: boolean }): string => {
-		const labels = items.map((item) => item.trim()).filter((item) => item.length > 0);
-		if (options?.sort !== false) {
+	const formatCompactList = (
+		items: string[],
+		listOptions?: { sort?: boolean },
+	): string => {
+		const labels = items
+			.map((item) => cleanDisplay(item).trim())
+			.filter((item) => item.length > 0);
+		if (listOptions?.sort !== false) {
 			labels.sort((a, b) => a.localeCompare(b));
 		}
 		return theme.fg("dim", `  ${labels.join(", ")}`);
@@ -181,8 +226,26 @@ export function renderLoadedResources(
 		}
 	}
 
+	const addDiagnosticSection = (
+		name: string,
+		diagnostics: readonly ResourceDiagnostic[],
+	): void => {
+		if (diagnostics.length === 0) return;
+
+		const warningLines = () => formatDiagnostics(diagnostics, sourceInfos);
+		context.container.addChild(
+			new ThemedText(
+				() => `${theme.fg("warning", `[${name}]`)}\n${warningLines()}`,
+				0,
+				0,
+			),
+		);
+		context.container.addChild(new Spacer(1));
+	};
+
 	if (showListing) {
-		const systemPromptSource = context.session.resourceLoader.getSystemPromptSource();
+		const systemPromptSource =
+			context.session.resourceLoader.getSystemPromptSource();
 		const contextFiles = [
 			...(systemPromptSource ? [systemPromptSource] : []),
 			...context.session.resourceLoader.getAppendSystemPromptSources(),
@@ -191,10 +254,14 @@ export function renderLoadedResources(
 		if (contextFiles.length > 0) {
 			context.container.addChild(new Spacer(1));
 			const contextList = () =>
-				contextFiles.map((f) => theme.fg("dim", `  ${formatDisplayPath(f.path)}`)).join("\n");
+				contextFiles
+					.map((f) => theme.fg("dim", `  ${formatDisplayPath(f.path)}`))
+					.join("\n");
 			const contextCompactList = () =>
 				formatCompactList(
-					contextFiles.map((contextFile) => formatContextPath(contextFile.path, context.cwd)),
+					contextFiles.map((contextFile) =>
+						formatContextPath(contextFile.path, context.cwd),
+					),
 					{ sort: false },
 				);
 			addLoadedSection("Context", contextCompactList, contextList);
@@ -203,14 +270,19 @@ export function renderLoadedResources(
 		const skills = skillsResult.skills;
 		if (skills.length > 0) {
 			const groups = buildScopeGroups(
-				skills.map((skill) => ({ path: skill.filePath, sourceInfo: skill.sourceInfo })),
+				skills.map((skill) => ({
+					path: skill.filePath,
+					sourceInfo: skill.sourceInfo,
+				})),
 			);
 			const skillList = () =>
 				formatScopeGroups(groups, {
 					formatPath: (item) => formatDisplayPath(item.path),
-					formatPackagePath: (item) => getShortPath(item.path, item.sourceInfo),
+					formatPackagePath: (item) =>
+						getShortPath(item.path, item.sourceInfo),
 				});
-			const skillCompactList = () => formatCompactList(skills.map((skill) => skill.name));
+			const skillCompactList = () =>
+				formatCompactList(skills.map((skill) => skill.name));
 			addLoadedSection("Skills", skillCompactList, skillList);
 		}
 
@@ -227,11 +299,15 @@ export function renderLoadedResources(
 				formatScopeGroups(groups, {
 					formatPath: (item) => {
 						const template = templateByPath.get(item.path);
-						return template ? `/${template.name}` : formatDisplayPath(item.path);
+						return template
+							? `/${cleanDisplay(template.name)}`
+							: formatDisplayPath(item.path);
 					},
 					formatPackagePath: (item) => {
 						const template = templateByPath.get(item.path);
-						return template ? `/${template.name}` : formatDisplayPath(item.path);
+						return template
+							? `/${cleanDisplay(template.name)}`
+							: formatDisplayPath(item.path);
 					},
 				});
 			const promptCompactList = () =>
@@ -245,45 +321,33 @@ export function renderLoadedResources(
 				formatScopeGroups(groups, {
 					formatPath: (item) => formatExtensionDisplayPath(item.path),
 					formatPackagePath: (item) =>
-						formatExtensionDisplayPath(getShortPath(item.path, item.sourceInfo)),
+						formatExtensionDisplayPath(
+							getShortPath(item.path, item.sourceInfo),
+						),
 				});
 			const extensionLabels = getCompactExtensionLabels(extensions);
 			const extensionCompactList = () => formatCompactList(extensionLabels);
-			addLoadedSection("Extensions", extensionCompactList, extList, "mdHeading");
+			addLoadedSection(
+				"Extensions",
+				extensionCompactList,
+				extList,
+				"mdHeading",
+			);
 		}
 	}
 
 	if (showDiagnostics) {
-		const skillDiagnostics = skillsResult.diagnostics;
-		if (skillDiagnostics.length > 0) {
-			const warningLines = () => formatDiagnostics(skillDiagnostics, sourceInfos);
-			context.container.addChild(
-				new ThemedText(
-					() => `${theme.fg("warning", "[Skill conflicts]")}\n${warningLines()}`,
-					0,
-					0,
-				),
-			);
-			context.container.addChild(new Spacer(1));
-		}
-
-		const promptDiagnostics = promptsResult.diagnostics;
-		if (promptDiagnostics.length > 0) {
-			const warningLines = () => formatDiagnostics(promptDiagnostics, sourceInfos);
-			context.container.addChild(
-				new ThemedText(
-					() => `${theme.fg("warning", "[Prompt conflicts]")}\n${warningLines()}`,
-					0,
-					0,
-				),
-			);
-			context.container.addChild(new Spacer(1));
-		}
+		addDiagnosticSection("Skill conflicts", skillsResult.diagnostics);
+		addDiagnosticSection("Prompt conflicts", promptsResult.diagnostics);
 
 		const extensionDiagnostics: ResourceDiagnostic[] = [];
 		const extensionsResult = context.session.resourceLoader.getExtensions();
 		for (const error of extensionsResult.errors) {
-			extensionDiagnostics.push({ type: "error", message: error.error, path: error.path });
+			extensionDiagnostics.push({
+				type: "error",
+				message: error.error,
+				path: error.path,
+			});
 		}
 		for (const warning of extensionsResult.warnings ?? []) {
 			extensionDiagnostics.push({
@@ -293,38 +357,20 @@ export function renderLoadedResources(
 			});
 		}
 
-		const commandDiagnostics = context.session.extensionRunner.getCommandDiagnostics();
+		const commandDiagnostics =
+			context.session.extensionRunner.getCommandDiagnostics();
 		extensionDiagnostics.push(...commandDiagnostics);
 		extensionDiagnostics.push(
-			...getBuiltInCommandConflictDiagnostics(context.session.extensionRunner),
+			...getBuiltInCommandConflictDiagnostics(
+				context.session.extensionRunner,
+			),
 		);
 
-		const shortcutDiagnostics = context.session.extensionRunner.getShortcutDiagnostics();
+		const shortcutDiagnostics =
+			context.session.extensionRunner.getShortcutDiagnostics();
 		extensionDiagnostics.push(...shortcutDiagnostics);
 
-		if (extensionDiagnostics.length > 0) {
-			const warningLines = () => formatDiagnostics(extensionDiagnostics, sourceInfos);
-			context.container.addChild(
-				new ThemedText(
-					() => `${theme.fg("warning", "[Extension issues]")}\n${warningLines()}`,
-					0,
-					0,
-				),
-			);
-			context.container.addChild(new Spacer(1));
-		}
-
-		const themeDiagnostics = themesResult.diagnostics;
-		if (themeDiagnostics.length > 0) {
-			const warningLines = () => formatDiagnostics(themeDiagnostics, sourceInfos);
-			context.container.addChild(
-				new ThemedText(
-					() => `${theme.fg("warning", "[Theme conflicts]")}\n${warningLines()}`,
-					0,
-					0,
-				),
-			);
-			context.container.addChild(new Spacer(1));
-		}
+		addDiagnosticSection("Extension issues", extensionDiagnostics);
+		addDiagnosticSection("Theme conflicts", themesResult.diagnostics);
 	}
 }

@@ -1,31 +1,84 @@
+// EVENTS ----------------------------------------------------------------------
+
 import type { AssistantMessage } from "@huranth/gama-ai/compat";
-import { Spacer } from "@huranth/gama-tui";
-import { createCompactionSummaryMessage, createCustomMessage } from "../core/msg.ts";
-import { formatNotice } from "../core/notices.ts";
+import type { Component } from "@huranth/gama-tui";
+import { createCustomMessage, lastAssistantMessage } from "../core/msg.ts";
 import type { SessionEvent } from "../core/session/session.ts";
 import type { TermApp } from "./app.ts";
-import { hasAssistantToolCalls } from "./chat.ts";
 import {
-	AssistantMessageComponent,
+	assistantStopText,
+	completeAnswerReveal,
+	finishAnswer,
+	finishAssistantMessage,
+	releaseAnswer,
+	settleAnswer,
+	startAssistantMessage,
+} from "./chat.ts";
+import { stripUnsettledDraft } from "./final.ts";
+import {
 	hasVisibleAssistantContent,
+	hasVisibleThinking,
 } from "./parts/assistant-message.ts";
+import { formatTokens } from "./parts/footer.ts";
 import {
 	BranchSummaryStatusIndicator,
 	CompactionStatusIndicator,
 	RetryStatusIndicator,
 } from "./parts/status-indicator.ts";
-import { ThemedText } from "./parts/themed-text.ts";
-import { theme } from "./theme/theme.ts";
 
-// Event slice
-export type AgentEventOf<T extends SessionEvent["type"]> = Extract<SessionEvent, { type: T }>;
+// TYPES -----------------------------------------------------------------------
 
-// Bell delay
+export type AgentEventOf<T extends SessionEvent["type"]> = Extract<
+	SessionEvent,
+	{ type: T }
+>;
+
+// CONSTANTS -------------------------------------------------------------------
+
 const TURN_NOTIFY_MIN_MS = 20_000;
 
+const CHARS_PER_TOKEN = 4;
+
+const DEFERRED_REASONING_APIS = new Set([
+	"openai-completions",
+	"openai-responses",
+	"azure-openai-responses",
+	"openai-codex-responses",
+]);
+
+// HELPERS ---------------------------------------------------------------------
+
+function reasoningKey(message: AssistantMessage): string {
+	return `${message.provider}/${message.model}`;
+}
+
+// deferred thinking
+
+function expectsDeferredThinking(
+	mode: TermApp,
+	message: AssistantMessage,
+): boolean {
+	if (mode.deferredReasoning.has(reasoningKey(message))) return true;
+	if (mode.session.thinkingLevel === "off") return false;
+	if (!DEFERRED_REASONING_APIS.has(message.api)) return false;
+
+	const model =
+		mode.session.modelRuntime.getModel(message.provider, message.model) ??
+		mode.session.model;
+	return model?.reasoning !== false;
+}
+
+// API -------------------------------------------------------------------------
+
 export function handleAgentStart(mode: TermApp): void {
-	// Time run
 	mode.agentRunStartedAt ??= Date.now();
+	if (mode.currentActions && mode.session.retryAttempt === 0) {
+		mode.currentActions.setFinished(mode.agentRunAborted);
+		mode.currentActions = undefined;
+		mode.currentActionsSpacer = null;
+		mode.actionsHaveWork = false;
+		mode.streamingInActions = false;
+	}
 	mode.pendingToolCalls.clear();
 	mode.clearStatusIndicator("retry");
 	if (mode.retryEscapeHandler) {
@@ -33,6 +86,8 @@ export function handleAgentStart(mode: TermApp): void {
 		mode.retryEscapeHandler = undefined;
 	}
 }
+
+// turn
 
 export function handleTurnStart(mode: TermApp): void {
 	if (mode.settingsManager.getShowTerminalProgress()) {
@@ -44,10 +99,14 @@ export function handleTurnStart(mode: TermApp): void {
 	mode.ui.requestRender();
 }
 
+// queue update
+
 export function handleQueueUpdate(mode: TermApp): void {
 	mode.updatePendingMessagesDisplay();
 	mode.ui.requestRender();
 }
+
+// info changed
 
 export function handleSessionInfoChanged(mode: TermApp): void {
 	mode.updateTerminalTitle();
@@ -55,11 +114,17 @@ export function handleSessionInfoChanged(mode: TermApp): void {
 	mode.ui.requestRender();
 }
 
+// level changed
+
 export function handleThinkingLevelChanged(mode: TermApp): void {
 	mode.refreshModelIndicators();
 }
 
-export function estimateStreamingOutputTokens(message: AssistantMessage): number {
+// output tokens
+
+export function estimateStreamingOutputTokens(
+	message: AssistantMessage,
+): number {
 	let chars = 0;
 
 	for (const block of message.content) {
@@ -67,10 +132,15 @@ export function estimateStreamingOutputTokens(message: AssistantMessage): number
 		else if (block.type === "thinking") chars += block.thinking.length;
 	}
 
-	return Math.ceil(chars / 4);
+	return Math.ceil(chars / CHARS_PER_TOKEN);
 }
 
-export function maybeWarnAboutCacheCold(mode: TermApp, isAssistant: boolean): void {
+// cache cold
+
+export function maybeWarnAboutCacheCold(
+	mode: TermApp,
+	isAssistant: boolean,
+): void {
 	if (!isAssistant || mode.cacheColdWarningShown) return;
 	const health = mode.session.cacheHealth();
 	if (health.status !== "cold" || !health.message) return;
@@ -78,7 +148,35 @@ export function maybeWarnAboutCacheCold(mode: TermApp, isAssistant: boolean): vo
 	mode.showWarning(health.message);
 }
 
-export function handleMessageStart(mode: TermApp, event: AgentEventOf<"message_start">): void {
+// failed attempt
+
+function clearFailedAttempt(mode: TermApp): void {
+	if (!mode.failedAttemptComponent && !mode.failedAttemptAnswerComponent)
+		return;
+
+	if (mode.failedAttemptComponent) {
+		mode.failedAttemptActions?.remove(mode.failedAttemptComponent);
+		mode.dropChatChild(mode.failedAttemptComponent, mode.failedAttemptSpacer);
+	}
+	if (mode.failedAttemptAnswerComponent) {
+		mode.dropChatChild(
+			mode.failedAttemptAnswerComponent,
+			mode.failedAttemptAnswerSpacer,
+		);
+	}
+	mode.failedAttemptComponent = undefined;
+	mode.failedAttemptActions = undefined;
+	mode.failedAttemptSpacer = null;
+	mode.failedAttemptAnswerComponent = undefined;
+	mode.failedAttemptAnswerSpacer = null;
+}
+
+// message
+
+export function handleMessageStart(
+	mode: TermApp,
+	event: AgentEventOf<"message_start">,
+): void {
 	if (event.message.role === "custom") {
 		mode.addMessageToChat(event.message);
 		mode.ui.requestRender();
@@ -87,92 +185,122 @@ export function handleMessageStart(mode: TermApp, event: AgentEventOf<"message_s
 		mode.updatePendingMessagesDisplay();
 		mode.ui.requestRender();
 	} else if (event.message.role === "assistant") {
-		mode.streamingComponent = new AssistantMessageComponent(
-			undefined,
-			mode.hideThinkingBlock,
-			mode.getMarkdownThemeWithSettings(),
-			mode.hiddenThinkingLabel,
-			mode.outputPad,
-			mode.getMarkdownTransformers(),
-			() => mode.ui.requestRender(),
-			() => mode.toggleThinkingBlockVisibility(),
+		completeAnswerReveal(mode);
+		releaseAnswer(mode);
+		if (mode.session.retryAttempt > 0) clearFailedAttempt(mode);
+		startAssistantMessage(
+			mode,
+			event.message,
+			expectsDeferredThinking(mode, event.message),
+			{
+				deferActions: true,
+			},
 		);
-		mode.streamingMessage = event.message;
 		mode.footer.setStreamingUsage(
 			event.message.usage,
 			mode.estimateStreamingOutputTokens(event.message),
 		);
-		mode.streamingSpacer = mode.addChatChild(mode.streamingComponent);
-		mode.streamingComponent.updateContent(event.message, true);
 		mode.ui.requestRender();
 	}
 }
 
-export function handleMessageUpdate(mode: TermApp, event: AgentEventOf<"message_update">): void {
-	if (mode.streamingComponent && event.message.role === "assistant") {
-		mode.streamingMessage = event.message;
-		mode.footer.setStreamingUsage(
-			event.message.usage,
-			mode.estimateStreamingOutputTokens(event.message),
-		);
-		mode.streamingComponent.updateContent(event.message, true);
+// message update
 
-		for (const content of event.message.content) {
-			if (content.type === "toolCall") {
-				if (!mode.activityByToolId.has(content.id)) {
-					mode.trackActivity(content.id, content.name, content.arguments);
-				} else {
-					// Update args
-					mode.updateActivity(content.id, { args: content.arguments });
-				}
-				if (!mode.isSilentTool(content.name)) mode.pendingToolCalls.add(content.id);
+export function handleMessageUpdate(
+	mode: TermApp,
+	event: AgentEventOf<"message_update">,
+): void {
+	if (event.message.role !== "assistant") return;
+
+	if (mode.streamingComponent) mode.ensureActions();
+	mode.streamingMessage = event.message;
+	mode.footer.setStreamingUsage(
+		event.message.usage,
+		mode.estimateStreamingOutputTokens(event.message),
+	);
+	mode.streamingComponent?.updateContent(event.message, true);
+	mode.currentActions?.refreshSummary();
+	for (const content of event.message.content) {
+		if (content.type === "toolCall") {
+			if (!mode.activityByToolId.has(content.id)) {
+				mode.trackActivity(content.id, content.name, content.arguments);
+			} else {
+				mode.updateActivity(content.id, { args: content.arguments });
 			}
+			if (!mode.isSilentTool(content.name))
+				mode.pendingToolCalls.add(content.id);
 		}
-		mode.ui.requestRender();
 	}
-}
-
-export function handleMessageEnd(mode: TermApp, event: AgentEventOf<"message_end">): void {
-	if (event.message.role === "user") return;
-	if (mode.streamingComponent && event.message.role === "assistant") {
-		const message = event.message;
-		mode.streamingMessage = message;
-		let errorMessage: string | undefined;
-		if (message.stopReason === "aborted") {
-			const retryAttempt = mode.session.retryAttempt;
-			errorMessage = retryAttempt > 0 ? `Aborted: ${retryAttempt}` : "Aborted";
-			message.errorMessage = errorMessage;
-		}
-		mode.streamingComponent.updateContent(message, false);
-		if (
-			hasAssistantToolCalls(message) &&
-			!hasVisibleAssistantContent(message) &&
-			message.stopReason !== "aborted" &&
-			message.stopReason !== "error"
-		) {
-			mode.dropChatChild(mode.streamingComponent, mode.streamingSpacer);
-		}
-
-		if (message.stopReason === "aborted" || message.stopReason === "error") {
-			if (!errorMessage) {
-				errorMessage = message.errorMessage || "Error";
-			}
-			mode.settleRunningActivities(errorMessage);
-			mode.pendingToolCalls.clear();
-		} else {
-			mode.maybeShowThinkingDropNotice(message);
-		}
-		mode.streamingComponent = undefined;
-		mode.streamingMessage = undefined;
-		mode.streamingSpacer = null;
-		mode.footer.clearStreamingUsage();
-		mode.footer.invalidate();
-	}
-	mode.maybeWarnAboutCacheCold(event.message.role === "assistant");
 	mode.ui.requestRender();
 }
 
-export function handleEntryAppended(mode: TermApp, event: AgentEventOf<"entry_appended">): void {
+// message end
+
+export function handleMessageEnd(
+	mode: TermApp,
+	event: AgentEventOf<"message_end">,
+): void {
+	if (event.message.role === "user") return;
+	if (event.message.role !== "assistant") {
+		mode.ui.requestRender();
+		return;
+	}
+
+	const message = event.message;
+	const failed =
+		message.stopReason === "aborted" || message.stopReason === "error";
+	const failedBeforeStart =
+		message.content.length === 0 &&
+		(message.stopReason === "error" || message.stopReason === "aborted");
+	if (!failedBeforeStart) mode.ensureActions();
+	const settled = failed ? stripUnsettledDraft(message) : message;
+	if (mode.streamingComponent) {
+		if (hasVisibleThinking(message))
+			mode.deferredReasoning.add(reasoningKey(message));
+		mode.streamingMessage = message;
+		const stopText = assistantStopText(message, mode.session.retryAttempt);
+		if (message.stopReason === "aborted" && stopText) {
+			message.errorMessage = stopText;
+		}
+		mode.streamingComponent.updateContent(settled, false);
+		mode.currentActions?.refreshSummary();
+		const finished = finishAssistantMessage(mode, settled);
+
+		if (message.stopReason === "aborted" || message.stopReason === "error") {
+			if (message.stopReason === "aborted") {
+				mode.settleRunningActivities(stopText ?? "Aborted", true);
+			} else {
+				mode.settleRunningActivities(stopText ?? "Error");
+			}
+			mode.pendingToolCalls.clear();
+			if (message.stopReason === "error" && finished) {
+				mode.failedAttemptComponent = finished.component;
+				mode.failedAttemptSpacer = finished.spacer;
+				mode.failedAttemptActions = mode.currentActions;
+			}
+		} else {
+			mode.maybeShowThinkingDropNotice(message);
+		}
+	}
+
+	const settledAnswer = finishAnswer(mode, settled);
+	if (message.stopReason === "error") {
+		mode.failedAttemptAnswerComponent = settledAnswer?.component;
+		mode.failedAttemptAnswerSpacer = settledAnswer?.spacer ?? null;
+	}
+	mode.footer.clearStreamingUsage();
+	mode.footer.invalidate();
+	mode.maybeWarnAboutCacheCold(true);
+	mode.ui.requestRender();
+}
+
+// entry appended
+
+export function handleEntryAppended(
+	mode: TermApp,
+	event: AgentEventOf<"entry_appended">,
+): void {
+	if (event.entry.type === "compaction") return;
 	if (mode.entriesRenderedByBoundaryCompaction.delete(event.entry.id)) return;
 	if (event.entry.type === "custom") {
 		mode.addCustomEntryToChat(event.entry);
@@ -188,43 +316,10 @@ export function handleEntryAppended(mode: TermApp, event: AgentEventOf<"entry_ap
 			),
 		);
 		mode.ui.requestRender();
-	} else if (event.entry.type === "compaction") {
-		const entries = mode.sessionManager.buildContextEntries();
-		if (entries[0]?.id !== event.entry.id) return;
-		mode.resetActivity();
-		mode.chatContainer.clear();
-		const branch = mode.sessionManager.getBranch();
-		const compactionIndex = branch.findIndex((entry) => entry.id === event.entry.id);
-		const entriesAfterCompaction = new Set(
-			branch.slice(compactionIndex + 1).map((entry) => entry.id),
-		);
-		const retainedEntries = entries.slice(1);
-		mode.renderSessionEntries(
-			retainedEntries.filter((entry) => !entriesAfterCompaction.has(entry.id)),
-		);
-		mode.addMessageToChat(
-			createCompactionSummaryMessage(
-				event.entry.summary,
-				event.entry.tokensBefore,
-				event.entry.timestamp,
-			),
-		);
-		if (event.entry.usage) {
-			mode.addCompactionCostNotice({
-				type: "compaction_cost",
-				kind: "compaction",
-				usage: event.entry.usage,
-			});
-		}
-		mode.renderSessionEntries(
-			retainedEntries.filter((entry) => entriesAfterCompaction.has(entry.id)),
-		);
-		for (const entryId of entriesAfterCompaction)
-			mode.entriesRenderedByBoundaryCompaction.add(entryId);
-		mode.footer.invalidate();
-		mode.ui.requestRender();
 	}
 }
+
+// tool execution
 
 export function handleToolExecutionStart(
 	mode: TermApp,
@@ -234,10 +329,16 @@ export function handleToolExecutionStart(
 	if (!mode.activityByToolId.has(event.toolCallId)) {
 		mode.trackActivity(event.toolCallId, event.toolName, event.args);
 	}
-	if (!mode.isSilentTool(event.toolName)) mode.pendingToolCalls.add(event.toolCallId);
-	mode.updateActivity(event.toolCallId, { status: "running", args: event.args });
+	if (!mode.isSilentTool(event.toolName))
+		mode.pendingToolCalls.add(event.toolCallId);
+	mode.updateActivity(event.toolCallId, {
+		status: "running",
+		args: event.args,
+	});
 	mode.ui.requestRender();
 }
+
+// execution update
 
 export function handleToolExecutionUpdate(
 	mode: TermApp,
@@ -251,50 +352,113 @@ export function handleToolExecutionUpdate(
 	mode.ui.requestRender();
 }
 
+// PUBLIC API ------------------------------------------------------------------
+
 export function handleToolExecutionEnd(
 	mode: TermApp,
 	event: AgentEventOf<"tool_execution_end">,
 ): void {
 	if (event.parentToolCallId) return;
-	// Fail closed
 	const failed = event.isError === true || event.result.isError === true;
+	const aborted =
+		typeof event.result.details === "object" &&
+		event.result.details !== null &&
+		(event.result.details as { aborted?: unknown }).aborted === true;
 	mode.updateActivity(event.toolCallId, {
 		status: failed ? "error" : "success",
-		result: { content: event.result.content ?? [], details: event.result.details },
+		...(aborted ? { aborted: true } : {}),
+		result: {
+			content: event.result.content ?? [],
+			details: event.result.details,
+		},
 	});
 	mode.pendingToolCalls.delete(event.toolCallId);
 	mode.ui.requestRender();
 }
 
-export function handleAgentEnd(mode: TermApp, event: AgentEventOf<"agent_end">): void {
-	const last = event.messages.at(-1);
-	mode.agentRunAborted = last?.role === "assistant" && last.stopReason === "aborted";
+// agent end
+
+export function handleAgentEnd(
+	mode: TermApp,
+	event: AgentEventOf<"agent_end">,
+): void {
+	const last = lastAssistantMessage(event.messages);
+	mode.agentRunAborted = last?.stopReason === "aborted";
 	if (mode.settingsManager.getShowTerminalProgress()) {
 		mode.ui.terminal.setProgress(false);
 	}
 	mode.clearStatusIndicator("working");
+	let settledLiveStream = false;
 	if (mode.streamingComponent) {
-		const leftover = mode.streamingMessage;
-		const drop =
-			!leftover ||
-			(leftover.stopReason !== "aborted" &&
-				leftover.stopReason !== "error" &&
-				(hasAssistantToolCalls(leftover) || !hasVisibleAssistantContent(leftover)));
-		if (drop) {
-			mode.dropChatChild(mode.streamingComponent, mode.streamingSpacer);
+		const streaming = mode.streamingMessage;
+		if (streaming) {
+			const settled = stripUnsettledDraft(streaming);
+			mode.streamingComponent.updateContent(settled, false);
+			mode.currentActions?.refreshSummary();
+			finishAssistantMessage(mode, settled);
+			finishAnswer(mode, settled);
+			settledLiveStream = true;
+		} else {
+			mode.streamingComponent.dispose();
+			mode.streamingComponent = undefined;
+			mode.streamingMessage = undefined;
+			mode.streamingSpacer = null;
 		}
-		mode.streamingComponent = undefined;
-		mode.streamingMessage = undefined;
-		mode.streamingSpacer = null;
 	}
-	mode.settleRunningActivities("Tool call skipped");
-	mode.settleCurrentActivity();
+	mode.streamingInActions = false;
+	mode.settleRunningActivities("Tool call skipped", mode.agentRunAborted);
 	mode.pendingToolCalls.clear();
+
+	if (!event.willRetry) {
+		const stopped = mode.agentRunAborted || last?.stopReason === "error";
+		mode.currentActions?.setFinished(
+			stopped,
+			undefined,
+			last?.stopReason === "error",
+		);
+		mode.currentActions = undefined;
+		mode.currentActionsSpacer = null;
+		mode.actionsHaveWork = false;
+
+		if (last && !settledLiveStream) settleAnswer(mode, last);
+		else if (!last) releaseAnswer(mode);
+
+		if (
+			last?.stopReason === "error" &&
+			(!last.content || !hasVisibleAssistantContent(last))
+		) {
+			mode.showError(last.errorMessage || "The model run failed");
+		}
+	} else {
+		releaseAnswer(mode);
+	}
 
 	mode.ui.requestRender();
 }
 
+// editor focus
+
+function restoreEditorFocus(mode: TermApp): void {
+	if (mode.handViewId) return;
+	const renderer = mode.renderer as
+		| { getFocusedComponent?: () => Component | null }
+		| undefined;
+	if (typeof renderer?.getFocusedComponent !== "function") return;
+
+	const focused = renderer.getFocusedComponent();
+	if (
+		focused &&
+		("focused" in focused || typeof focused.handleInput === "function")
+	) {
+		return;
+	}
+	if (typeof mode.ui.setFocus === "function") mode.ui.setFocus(mode.editor);
+}
+
+// agent settled
+
 export async function handleAgentSettled(mode: TermApp): Promise<void> {
+	restoreEditorFocus(mode);
 	if (
 		mode.agentRunStartedAt !== undefined &&
 		!mode.agentRunAborted &&
@@ -308,23 +472,47 @@ export async function handleAgentSettled(mode: TermApp): Promise<void> {
 	await mode.checkShutdownRequested();
 }
 
+// limit reached
+
+export function handleContextLimitReached(
+	mode: TermApp,
+	event: AgentEventOf<"context_limit_reached">,
+): void {
+	mode.showWarning(
+		`Context limit reached (${formatTokens(event.limitTokens)}), run /compact`,
+	);
+	mode.ui.requestRender();
+}
+
+// compaction
+
 export function handleCompactionStart(
 	mode: TermApp,
 	event: AgentEventOf<"compaction_start">,
 ): void {
-	if (mode.settingsManager.getShowTerminalProgress()) {
+	const manual = event.reason === "manual";
+	if (event.reason === "overflow") {
+		clearFailedAttempt(mode);
+	}
+	if (manual && mode.settingsManager.getShowTerminalProgress()) {
 		mode.ui.terminal.setProgress(true);
 	}
 	mode.autoCompactionEscapeHandler = mode.defaultEditor.onEscape;
 	mode.defaultEditor.onEscape = () => {
 		mode.session.abortCompaction();
 	};
-	mode.showStatusIndicator(new CompactionStatusIndicator(mode.ui, event.reason));
-	mode.ui.requestRender();
 }
 
-export function handleCompactionEnd(mode: TermApp, event: AgentEventOf<"compaction_end">): void {
-	if (mode.settingsManager.getShowTerminalProgress()) {
+// compaction end
+
+export function handleCompactionEnd(
+	mode: TermApp,
+	event: AgentEventOf<"compaction_end">,
+): void {
+	if (
+		event.reason === "manual" &&
+		mode.settingsManager.getShowTerminalProgress()
+	) {
 		mode.ui.terminal.setProgress(false);
 	}
 	if (mode.autoCompactionEscapeHandler) {
@@ -332,77 +520,71 @@ export function handleCompactionEnd(mode: TermApp, event: AgentEventOf<"compacti
 		mode.autoCompactionEscapeHandler = undefined;
 	}
 	mode.clearStatusIndicator("compaction");
-	if (event.aborted) {
-		if (event.reason === "manual") {
-			mode.showError("Compaction cancelled");
-		} else {
-			mode.showStatus("Compaction cancelled");
-		}
-	} else if (event.result) {
-		const entries = mode.sessionManager.buildContextEntries();
-		if (entries[0]?.type !== "compaction") {
-			throw new Error("Missing compaction");
-		}
-		mode.resetActivity();
-		mode.chatContainer.clear();
-		mode.renderSessionEntries(entries.slice(1));
-		mode.addMessageToChat(
-			createCompactionSummaryMessage(
-				event.result.summary,
-				event.result.tokensBefore,
-				new Date().toISOString(),
-			),
-		);
-		if (event.result.usage) {
-			mode.addCompactionCostNotice({
-				type: "compaction_cost",
-				kind: "compaction",
-				usage: event.result.usage,
-			});
-		}
-		mode.footer.invalidate();
-	} else if (event.errorMessage) {
-		if (event.reason === "manual") {
-			mode.showError(event.errorMessage);
-		} else {
-			mode.chatContainer.addChild(new Spacer(1));
-			const errorMessage = formatNotice(event.errorMessage);
-			mode.chatContainer.addChild(new ThemedText(() => theme.fg("error", errorMessage), 1, 0));
-		}
-	}
+	if (event.result) mode.footer.invalidate();
 	void mode.flushCompactionQueue({ willRetry: event.willRetry });
 	mode.ui.requestRender();
 }
 
-export function handleAutoRetryStart(mode: TermApp, event: AgentEventOf<"auto_retry_start">): void {
+// STATUS AND RETRIES ----------------------------------------------------------
+
+export function handleAutoRetryStart(
+	mode: TermApp,
+	event: AgentEventOf<"auto_retry_start">,
+): void {
+	clearFailedAttempt(mode);
+	mode.currentActions?.resume();
 	mode.retryEscapeHandler = mode.defaultEditor.onEscape;
 	mode.defaultEditor.onEscape = () => {
 		mode.session.abortRetry();
 	};
-	mode.showStatusIndicator(new RetryStatusIndicator(mode.ui, event.attempt, event.maxAttempts));
+	mode.showStatusIndicator(
+		new RetryStatusIndicator(mode.ui, event.attempt, event.maxAttempts),
+	);
 	mode.ui.requestRender();
 }
 
-export function handleAutoRetryEnd(mode: TermApp, event: AgentEventOf<"auto_retry_end">): void {
+// retry end
+
+export function handleAutoRetryEnd(
+	mode: TermApp,
+	event: AgentEventOf<"auto_retry_end">,
+): void {
 	if (mode.retryEscapeHandler) {
 		mode.defaultEditor.onEscape = mode.retryEscapeHandler;
 		mode.retryEscapeHandler = undefined;
 	}
 	mode.clearStatusIndicator("retry");
 	if (!event.success) {
-		mode.showError(`Retry failed: ${event.attempt}`);
+		mode.currentActions?.setFinished(true);
+		mode.currentActions = undefined;
+		mode.currentActionsSpacer = null;
+		mode.actionsHaveWork = false;
+	}
+	if (!event.success && event.finalError === "Retry cancelled") {
+		mode.showStatus("Retry cancelled");
 	}
 	mode.ui.requestRender();
 }
+
+// retry scheduled
 
 export function handleSummarizationRetryScheduled(
 	mode: TermApp,
 	event: AgentEventOf<"summarization_retry_scheduled">,
 ): void {
-	mode.showError(event.errorMessage);
-	mode.showStatusIndicator(new RetryStatusIndicator(mode.ui, event.attempt, event.maxAttempts));
-	mode.ui.requestRender();
+	const automatic =
+		event.source === "branchSummary" ||
+		(event.source === "compaction" && event.reason !== "manual");
+	if (!automatic) {
+		mode.showError(event.errorMessage);
+		mode.showStatusIndicator(
+			new RetryStatusIndicator(mode.ui, event.attempt, event.maxAttempts),
+		);
+		mode.ui.requestRender();
+	}
 }
+
+// retry attempt
 
 export function handleSummarizationRetryAttemptStart(
 	mode: TermApp,
@@ -411,18 +593,27 @@ export function handleSummarizationRetryAttemptStart(
 	mode.clearStatusIndicator("retry");
 	if (event.source === "branchSummary") {
 		mode.showStatusIndicator(new BranchSummaryStatusIndicator(mode.ui));
-	} else {
-		mode.showStatusIndicator(new CompactionStatusIndicator(mode.ui, event.reason));
+	} else if (event.reason === "manual") {
+		mode.showStatusIndicator(
+			new CompactionStatusIndicator(mode.ui, event.reason),
+		);
 	}
 	mode.ui.requestRender();
 }
+
+// retry finished
 
 export function handleSummarizationRetryFinished(mode: TermApp): void {
 	mode.clearStatusIndicator("retry");
 	mode.ui.requestRender();
 }
 
-export async function handleEvent(mode: TermApp, event: SessionEvent): Promise<void> {
+// MESSAGE FLOW ----------------------------------------------------------------
+
+export async function handleEvent(
+	mode: TermApp,
+	event: SessionEvent,
+): Promise<void> {
 	if (!mode.isInitialized) {
 		await mode.init();
 	}
@@ -498,7 +689,11 @@ export async function handleEvent(mode: TermApp, event: SessionEvent): Promise<v
 			break;
 
 		case "agent_settled":
-			mode.handleAgentSettled();
+			await mode.handleAgentSettled();
+			break;
+
+		case "context_limit_reached":
+			handleContextLimitReached(mode, event);
 			break;
 
 		case "compaction_start":

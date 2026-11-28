@@ -1,9 +1,17 @@
+// APP -------------------------------------------------------------------------
+
+import { spawn } from "node:child_process";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import type { AgentMessage, ThinkingLevel } from "@huranth/gama-agent-core";
-import type { AssistantMessage, ImageContent, Message, Model } from "@huranth/gama-ai/compat";
+import type {
+	AssistantMessage,
+	ImageContent,
+	Message,
+	Model,
+} from "@huranth/gama-ai/compat";
 import type {
 	AutocompleteItem,
 	AutocompleteProvider,
@@ -26,6 +34,8 @@ import {
 	Markdown,
 	MouseRegion,
 	matchesKey,
+	PASTE_END,
+	PASTE_START,
 	Spacer,
 	setCapabilityOverrides,
 	setKeybindings,
@@ -34,36 +44,27 @@ import {
 	type TUI,
 	visibleWidth,
 } from "@huranth/gama-tui";
-import { spawn } from "child_process";
-import { spawn as crossSpawn } from "cross-spawn";
 import {
 	APP_NAME,
 	APP_TITLE,
+	BRAND,
 	getAgentDir,
 	getAuthPath,
 	getDebugLogPath,
 	getModelsPath,
-	getSelfUpdateCommand,
-	getSelfUpdateUnavailableInstruction,
-	PACKAGE_NAME,
 	VERSION,
 } from "../config.ts";
 import { formatNoModelsAvailableMessage } from "../core/auth-guidance.ts";
-import { findExtensionStackMatches, recordCrash, takeUnnotifiedCrash } from "../core/crash-log.ts";
 import {
-	CUSTOM_PROVIDER_API,
-	deleteCustomProvider,
-	deriveProviderId,
-	fetchEndpointModels,
-	fetchModelsDevCatalog,
-	NO_PRICE,
+	findExtensionStackMatches,
+	recordCrash,
+	takeUnnotifiedCrash,
+} from "../core/crash-log.ts";
+import {
+	BASE_URL_REQUIRED_MESSAGE,
 	normalizeBaseUrl,
 	rememberCustomProviderModel,
-	resolveModels,
-	saveCustomProviderModels,
-	saveModelOverride,
 	saveProviderBaseUrl,
-	uniqueProviderId,
 } from "../core/custom-provider.ts";
 import { REASONING_LEVELS } from "../core/defaults.ts";
 import { getInstallPingUrl } from "../core/endpoints.ts";
@@ -77,8 +78,6 @@ import type {
 	ExtensionWidgetOptions,
 	MarkdownTransformer,
 	PluginHost,
-	ProjectTrustContext,
-	UserBashEventResult,
 	WorkingIndicatorOptions,
 } from "../core/ext/index.ts";
 import {
@@ -92,36 +91,50 @@ import { formatNotice } from "../core/notices.ts";
 import type { SourceInfo } from "../core/origin.ts";
 import { DefaultPackageManager } from "../core/package-manager.ts";
 import { findExactModelReferenceMatch } from "../core/pick.ts";
-import { isInstallTelemetryEnabled } from "../core/ping.ts";
+import { isInstallTelemetryEnabled, isTruthyEnvFlag } from "../core/ping.ts";
 import type { SessionRuntime } from "../core/session/runtime.ts";
 import type { AgentSessionRuntimeDiagnostic } from "../core/session/services.ts";
 import type { RunSession, SessionEvent } from "../core/session/session.ts";
-import { formatMissingSessionCwdPrompt, type MissingSessionCwdError } from "../core/session-cwd.ts";
+import {
+	formatMissingSessionCwdPrompt,
+	type MissingSessionCwdError,
+} from "../core/session-cwd.ts";
 import { type SessionEntry, SessionStore } from "../core/sessions.ts";
 import type { FullscreenExitOutput, TuiMode } from "../core/settings.ts";
 import { BUILTIN_SLASH_COMMANDS } from "../core/slash-commands.ts";
-import type { TruncationResult } from "../core/tools/truncate.ts";
-import { hasTrustRequiringProjectResources, ProjectTrustStore } from "../core/trust-manager.ts";
 import { AuthStorage } from "../core/vault.ts";
 import { stripAnsi } from "../utils/ansi.ts";
 import {
 	compareVersions,
-	fetchChangelogForVersion,
-	findChangelogEntry,
 	getChangelogPath,
 	getNewEntries,
 	normalizeChangelogLinks,
 	parseChangelog,
 } from "../utils/changelog.ts";
-import { copyToClipboard, readClipboardFilePaths, readClipboardText } from "../utils/clipboard.ts";
-import { extensionForImageMimeType, readClipboardImage } from "../utils/clipboard-image.ts";
+import {
+	copyToClipboard,
+	readClipboardFilePaths,
+	readClipboardText,
+} from "../utils/clipboard.ts";
+import {
+	extensionForImageMimeType,
+	readClipboardImage,
+} from "../utils/clipboard-image.ts";
+import { errorMessage } from "../utils/errors.ts";
 import { getGamaUserAgent } from "../utils/gama-user-agent.ts";
 import { parseGitUrl } from "../utils/git.ts";
 import { ensurePngTranscoder } from "../utils/image-convert.ts";
+import { PRIVATE_DIR_MODE, PRIVATE_FILE_MODE } from "../utils/mode.ts";
+import { sanitizeBinaryOutput } from "../utils/shell.ts";
 import { loadAllHighlightLanguages } from "../utils/syntax-highlight.ts";
 import { pruneTempFiles } from "../utils/temp-cleanup.ts";
+import { MS_PER_DAY } from "../utils/time.ts";
 import { ensureTool } from "../utils/tools-manager.ts";
-import { checkForNewGamaVersion, type LatestGamaRelease } from "../utils/version-check.ts";
+import {
+	checkForNewGamaVersion,
+	type LatestGamaRelease,
+} from "../utils/version-check.ts";
+import type { AnswerPacer } from "./answer-pacer.ts";
 import {
 	handleResumeSession,
 	rebindCurrentSession,
@@ -129,17 +142,17 @@ import {
 	renderCurrentSessionState,
 	subscribeToAgent,
 } from "./bind.ts";
-import { refreshModelCatalogs } from "./catalog.ts";
+import { CATALOG_TIMEOUT_MS, refreshModelCatalogs } from "./catalog.ts";
 import {
+	type AddMessageToChatOptions,
 	addChatChild,
 	addCompactionCostNotice,
 	addCustomEntryToChat,
 	addMessageToChat,
-	addToolLine,
 	type CompactionCostNotice,
 	configurePromptSummary,
 	dropChatChild,
-	ensureCurrentActivity,
+	ensureActions,
 	getMarkdownThemeWithSettings,
 	getMarkdownTransformers,
 	getUserMessageText,
@@ -148,11 +161,9 @@ import {
 	maybeShowThinkingDropNotice,
 	type RenderSessionItem,
 	renderInitialMessages,
-	renderProjectTrustWarningIfNeeded,
 	renderSessionEntries,
 	renderSessionItems,
 	resetActivity,
-	settleCurrentActivity,
 	settleRunningActivities,
 	showError,
 	showStatus,
@@ -167,7 +178,6 @@ import {
 	handleDequeue,
 	handleFollowUp,
 	handleReasonCommand,
-	parseContextWindowInput,
 	parseDeliveryPrefix,
 	setToolsExpanded,
 	showCachePanel,
@@ -205,6 +215,10 @@ import {
 	handleTurnStart,
 	maybeWarnAboutCacheCold,
 } from "./events.ts";
+import { runBashCommand } from "./handlers/bash.ts";
+import { connectProvider, deleteProvider } from "./handlers/provider.ts";
+import { runReloadCommand } from "./handlers/reload.ts";
+import { installRelease } from "./handlers/update.ts";
 import {
 	closeHand,
 	handleHandsFinished,
@@ -212,17 +226,21 @@ import {
 	handleHandsUpdated,
 	openHand,
 } from "./hands.ts";
-import { type LoadedResourcesOptions, renderLoadedResources } from "./loaded-resources.ts";
+import {
+	type LoadedResourcesOptions,
+	renderLoadedResources,
+} from "./loaded-resources.ts";
 import { getModelSearchText } from "./model-search.ts";
+import type { ActionsBlockComponent } from "./parts/actions.ts";
 import type {
 	ActivityLineComponent,
 	ActivityRecord,
-	ActivityTickerComponent,
 } from "./parts/activity.ts";
 import { AssistantMessageComponent } from "./parts/assistant-message.ts";
-import { BashExecutionComponent } from "./parts/bash-execution.ts";
+import type { BashExecutionComponent } from "./parts/bash-execution.ts";
 import { BorderedLoader } from "./parts/bordered-loader.ts";
 import { CenteredColumn } from "./parts/centered-column.ts";
+import { chip } from "./parts/chip.ts";
 import {
 	ConnectProviderDialogComponent,
 	type ConnectProviderInput,
@@ -232,7 +250,7 @@ import { DynamicBorder } from "./parts/dynamic-border.ts";
 import { ExtensionEditorComponent } from "./parts/extension-editor.ts";
 import { ExtensionInputComponent } from "./parts/extension-input.ts";
 import { ExtensionSelectorComponent } from "./parts/extension-selector.ts";
-import { FooterComponent, formatTokens } from "./parts/footer.ts";
+import { FooterComponent } from "./parts/footer.ts";
 import { GamaAsciiLogo } from "./parts/gama-ascii-logo.ts";
 import type { HandCardComponent } from "./parts/hand-card.ts";
 import type { HandGridComponent } from "./parts/hand-grid.ts";
@@ -240,14 +258,20 @@ import type { HandViewComponent } from "./parts/hand-view.ts";
 import { formatKeyText, keyText } from "./parts/keybinding-hints.ts";
 import { createMermaidMarkdownTransformer } from "./parts/mermaid.ts";
 import { ModelSelectorComponent } from "./parts/model-selector.ts";
-import { type ProviderChoice, ProviderSelectorComponent } from "./parts/provider-selector.ts";
+import {
+	type ProviderChoice,
+	ProviderSelectorComponent,
+} from "./parts/provider-selector.ts";
 import { QueuedMessagesComponent } from "./parts/queued-messages.ts";
 import { SessionSelectorComponent } from "./parts/session-selector.ts";
 import { IdleStatus, type StatusIndicator } from "./parts/status-indicator.ts";
 import { ThemedText } from "./parts/themed-text.ts";
 import { UserMessageComponent } from "./parts/user-message.ts";
 import { UserMessageSelectorComponent } from "./parts/user-message-selector.ts";
-import { createInteractiveTui, createInteractiveTuiReference } from "./screen.ts";
+import {
+	createInteractiveTui,
+	createInteractiveTuiReference,
+} from "./screen.ts";
 import {
 	type CompactionQueuedMessage,
 	checkShutdownRequested,
@@ -260,12 +284,13 @@ import {
 	handleCtrlZ,
 	isExtensionCommand,
 	queueCompactionMessage,
-	quoteIfNeeded,
+	quoteCommandArgument,
 	registerSignalHandlers,
 	shutdown,
 	uncaughtCrash,
 	unregisterSignalHandlers,
 } from "./shutdown.ts";
+import { termSlashHandlers } from "./slash-handlers.ts";
 import {
 	getAvailableThemesWithPaths,
 	getEditorTheme,
@@ -279,31 +304,49 @@ import {
 import { InteractiveThemeController } from "./theme/theme-controller.ts";
 import { createChatViewport } from "./viewport.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 export { type DeliveryMode, parseDeliveryPrefix } from "./commands.ts";
-export { createInteractiveTui, createInteractiveTuiReference } from "./screen.ts";
+export {
+	createInteractiveTui,
+	createInteractiveTuiReference,
+} from "./screen.ts";
 export { formatCrashExtensionHint, formatResumeCommand } from "./shutdown.ts";
+export { TERM_SLASH_COMMANDS } from "./slash-handlers.ts";
+
+// active editor
 
 interface ActiveEditor extends EditorComponent {
 	getCursor?(): { line: number; col: number };
 }
+
+// status editor
 
 interface WorkingStatusEditor extends EditorComponent {
 	readonly embedWorkingStatus: boolean;
 	setWorkingStatusIndicator(indicator: StatusIndicator | undefined): void;
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 const TMUX_LOOKUP_TIMEOUT_MS = 2000;
-const CATALOG_TIMEOUT_MS = 15_000;
 
 const INSTALL_PING_TIMEOUT_MS = 5000;
 
 const EDITOR_COLUMN_MAX_WIDTH = 100;
 
+const SKILL_DESCRIPTION_MAX = 60;
+
+const DOUBLE_ESCAPE_MS = 500;
+
+const CLIPBOARD_TEMP_MAX_AGE_MS = MS_PER_DAY;
+
+// mode options
+
 export interface InteractiveModeOptions {
 	migratedProviders?: string[];
 	startupDiagnostics?: AgentSessionRuntimeDiagnostic[];
 	modelFallbackMessage?: string;
-	autoTrustOnReloadCwd?: string;
 	initialMessage?: string;
 	initialImages?: ImageContent[];
 	initialMessages?: string[];
@@ -313,7 +356,11 @@ export interface InteractiveModeOptions {
 	terminal?: Terminal;
 }
 
-function isWorkingStatusEditor(editor: EditorComponent): editor is WorkingStatusEditor {
+// status editor
+
+function isWorkingStatusEditor(
+	editor: EditorComponent,
+): editor is WorkingStatusEditor {
 	return (
 		"embedWorkingStatus" in editor &&
 		editor.embedWorkingStatus === true &&
@@ -322,22 +369,52 @@ function isWorkingStatusEditor(editor: EditorComponent): editor is WorkingStatus
 	);
 }
 
+// usable model
+
 function hasUsableModel(model: Model<any> | undefined): boolean {
 	return model !== undefined && model.api !== "unknown";
 }
 
-const ANTHROPIC_USAGE_URL = "https://claude.ai/settings/usage";
-
 const ANTHROPIC_SUBSCRIPTION_KEY = "sk-ant-oat";
 
-const ANTHROPIC_SUBSCRIPTION_AUTH_WARNING =
-	"Anthropic subscription auth is active. Third-party harness usage draws from extra " +
-	"usage and is billed per token, not your Claude plan limits. Manage extra usage at " +
-	`${ANTHROPIC_USAGE_URL}. Disable this warning in /settings`;
+const ANTHROPIC_SUBSCRIPTION_AUTH_WARNING = "Subscription auth bills per token";
+
+// auth key
 
 function isAnthropicSubscriptionAuthKey(apiKey: string | undefined): boolean {
-	return typeof apiKey === "string" && apiKey.startsWith(ANTHROPIC_SUBSCRIPTION_KEY);
+	return (
+		typeof apiKey === "string" &&
+		apiKey.startsWith(ANTHROPIC_SUBSCRIPTION_KEY)
+	);
 }
+
+// filter completions
+
+// model list
+
+function availableModelsFor(session: {
+	scopedModels: readonly { model: Model<any> }[];
+	modelRuntime: { getAvailableSnapshot(): readonly Model<any>[] };
+}): readonly Model<any>[] {
+	const scoped = session.scopedModels;
+
+	return scoped.length > 0
+		? scoped.map((entry) => entry.model)
+		: session.modelRuntime.getAvailableSnapshot();
+}
+
+function filterCompletions<T extends { value: string }>(
+	items: T[],
+	prefix: string,
+): T[] | null {
+	const filtered = prefix
+		? items.filter((item) => item.value.startsWith(prefix.toLowerCase()))
+		: items;
+
+	return filtered.length > 0 ? filtered : null;
+}
+
+// autocomplete items
 
 function createFuzzyAutocompleteItems<T>(
 	items: T[],
@@ -350,10 +427,7 @@ function createFuzzyAutocompleteItems<T>(
 	return filtered.map(toAutocompleteItem);
 }
 
-function chip(content: string): string {
-	const bgAnsi = theme.getBgAnsi("userMessageBg");
-	return theme.bg("userMessageBg", ` ${content.replace(/\x1b\[0m/g, `\x1b[0m${bgAnsi}`)} `);
-}
+// SURFACE ---------------------------------------------------------------------
 
 export class TermApp {
 	private static readonly MAX_WIDGET_LINES = 10;
@@ -367,6 +441,7 @@ export class TermApp {
 	handCards = new Map<string, HandCardComponent>();
 	handGrid: HandGridComponent | undefined;
 	handSnapshots = new Map<string, HandSnapshot>();
+	handToolBlocks = new Map<string, ActionsBlockComponent>();
 	handViewContainer: Container | undefined;
 	handViewComponent: HandViewComponent | undefined;
 	handViewId: string | undefined;
@@ -398,7 +473,7 @@ export class TermApp {
 	footer: FooterComponent;
 	private footerContainer: Container;
 	private footerDataProvider: FooterDataProvider;
-	private keybindings: Keymap;
+	keybindings: Keymap;
 	isInitialized = false;
 	private onInputCallback?: (text: string) => void;
 	private pendingUserInputs: string[] = [];
@@ -415,10 +490,10 @@ export class TermApp {
 	agentRunAborted = false;
 	private lastEscapeTime = 0;
 	private changelogMarkdown: string | undefined;
-	private availableRelease: LatestGamaRelease | undefined;
-	private updateNoticeVersion: string | undefined;
-	private updateNoticeCard: ThemedText | undefined;
-	private updateInProgress = false;
+	availableRelease: LatestGamaRelease | undefined;
+	updateNoticeVersion: string | undefined;
+	updateNoticeCard: ThemedText | undefined;
+	updateInProgress = false;
 	private welcomeLogo: GamaAsciiLogo | undefined;
 	private startupNoticesShown = false;
 	private anthropicSubscriptionWarningShown = false;
@@ -426,31 +501,55 @@ export class TermApp {
 
 	lastStatusSpacer: Spacer | undefined;
 	lastStatusText: ThemedText | undefined;
+	lastErrorSpacer: Spacer | undefined;
+	lastErrorText: ThemedText | undefined;
+	lastErrorMessage = "";
 	lastStatusMessage = "";
 	lastStatusTone: "dim" | "success" | "warning" | "error" = "dim";
 
 	streamingComponent: AssistantMessageComponent | undefined;
+	answerComponent: AssistantMessageComponent | undefined;
+	answerSpacer: Spacer | null = null;
+	answerPacer: AnswerPacer | undefined;
+	answerPacerTimer: ReturnType<typeof setInterval> | undefined;
+	answerPacerMessage: AssistantMessage | undefined;
+	renderedAnswerComponent: AssistantMessageComponent | undefined;
+	renderedAnswerMessage: AssistantMessage | undefined;
+	failedAttemptComponent: AssistantMessageComponent | undefined;
+	failedAttemptActions: ActionsBlockComponent | undefined;
+	failedAttemptAnswerComponent: AssistantMessageComponent | undefined;
 	readonly entriesRenderedByBoundaryCompaction = new Set<string>();
 	streamingMessage: AssistantMessage | undefined;
 	streamingSpacer: Spacer | null = null;
+	streamingInActions = false;
+	failedAttemptSpacer: Spacer | null = null;
+	failedAttemptAnswerSpacer: Spacer | null = null;
 
 	promptSummaries = new Map<string, string>();
 	promptSummarySessionId: string | undefined;
 
 	pendingToolCalls = new Set<string>();
-	currentActivity?: ActivityTickerComponent;
+	currentActions?: ActionsBlockComponent;
+	currentActionsSpacer: Spacer | null = null;
+	actionsHaveWork = false;
+
+	deferredReasoning = new Set<string>();
 	activityByToolId = new Map<
 		string,
-		{ record: ActivityRecord; ticker: ActivityTickerComponent; line?: ActivityLineComponent }
+		{
+			record: ActivityRecord;
+			line?: ActivityLineComponent;
+		}
 	>();
 	toolOutputExpanded = false;
 
 	hideThinkingBlock = false;
 	outputPad = 1;
-	readonly mermaidMarkdownTransformer: MarkdownTransformer = createMermaidMarkdownTransformer({
-		getMode: () => this.settingsManager.getMermaidRenderingMode(),
-		theme,
-	});
+	readonly mermaidMarkdownTransformer: MarkdownTransformer =
+		createMermaidMarkdownTransformer({
+			getMode: () => this.settingsManager.getMermaidRenderingMode(),
+			theme,
+		});
 
 	private skillCommands = new Map<string, string>();
 
@@ -459,7 +558,7 @@ export class TermApp {
 
 	private isBashMode = false;
 
-	private bashComponent: BashExecutionComponent | undefined;
+	bashComponent: BashExecutionComponent | undefined;
 
 	pendingBashComponents: BashExecutionComponent[] = [];
 
@@ -475,12 +574,20 @@ export class TermApp {
 	private extensionInput: ExtensionInputComponent | undefined;
 	private extensionEditor: ExtensionEditorComponent | undefined;
 	private extensionTerminalInputSubscriptions = new Set<{
-		handler: (data: string) => { consume?: boolean; data?: string } | undefined;
+		handler: (
+			data: string,
+		) => { consume?: boolean; data?: string } | undefined;
 		unsubscribe: () => void;
 	}>();
 
-	private extensionWidgetsAbove = new Map<string, Component & { dispose?(): void }>();
-	private extensionWidgetsBelow = new Map<string, Component & { dispose?(): void }>();
+	private extensionWidgetsAbove = new Map<
+		string,
+		Component & { dispose?(): void }
+	>();
+	private extensionWidgetsBelow = new Map<
+		string,
+		Component & { dispose?(): void }
+	>();
 	private widgetContainerAbove!: Container;
 	private widgetContainerBelow!: Container;
 
@@ -496,7 +603,6 @@ export class TermApp {
 	private readonly onRightClickPaste = (): void => {
 		void this.handleRightClickPaste();
 	};
-	private autoTrustOnReloadCwd: string | undefined;
 	themeController: InteractiveThemeController;
 
 	get session(): RunSession {
@@ -509,12 +615,16 @@ export class TermApp {
 		return this.session.settingsManager;
 	}
 
-	constructor(runtimeHost: SessionRuntime, options: InteractiveModeOptions = {}) {
+	constructor(
+		runtimeHost: SessionRuntime,
+		options: InteractiveModeOptions = {},
+	) {
 		this.runtimeHost = runtimeHost;
-		setCapabilityOverrides(this.settingsManager.getTerminalCapabilityOverrides());
+		setCapabilityOverrides(
+			this.settingsManager.getTerminalCapabilityOverrides(),
+		);
 		const tuiMode = options.tuiMode ?? this.settingsManager.getTuiMode();
 		this.options = { ...options, tuiMode };
-		this.autoTrustOnReloadCwd = options.autoTrustOnReloadCwd;
 		this.runtimeHost.setBeforeSessionInvalidate(() => {
 			this.resetExtensionUI();
 		});
@@ -529,8 +639,10 @@ export class TermApp {
 			logDirectory: getAgentDir(),
 			terminal: options.terminal,
 			onRightClickPaste: this.onRightClickPaste,
-			fullscreenCopyOnSelect: this.settingsManager.getFullscreenCopyOnSelect(),
-			fullscreenWheelScrollLines: this.settingsManager.getFullscreenWheelScrollLines(),
+			fullscreenCopyOnSelect:
+				this.settingsManager.getFullscreenCopyOnSelect(),
+			fullscreenWheelScrollLines:
+				this.settingsManager.getFullscreenWheelScrollLines(),
 		});
 		this.ui = createInteractiveTuiReference(() => this.renderer);
 		this.ui.setClearOnShrink(this.settingsManager.getClearOnShrink());
@@ -550,17 +662,22 @@ export class TermApp {
 		this.keybindings = Keymap.create();
 		setKeybindings(this.keybindings);
 		const editorPaddingX = this.settingsManager.getEditorPaddingX();
-		const autocompleteMaxVisible = this.settingsManager.getAutocompleteMaxVisible();
-		this.defaultEditor = new CustomEditor(this.ui, getEditorTheme(), this.keybindings, {
-			paddingX: editorPaddingX,
-			autocompleteMaxVisible,
-			embedWorkingStatus: false,
-		});
+		const autocompleteMaxVisible =
+			this.settingsManager.getAutocompleteMaxVisible();
+		this.defaultEditor = new CustomEditor(
+			this.ui,
+			getEditorTheme(),
+			this.keybindings,
+			{
+				paddingX: editorPaddingX,
+				autocompleteMaxVisible,
+				embedWorkingStatus: false,
+			},
+		);
 		this.editor = this.defaultEditor;
 		this.editorContainer = new Container();
 		this.editorContainer.addChild(this.editor as Component);
 
-		// Centered column
 		this.transcriptColumn = new CenteredColumn(EDITOR_COLUMN_MAX_WIDTH);
 		this.transcriptColumn.addChild(this.documentContainer);
 		this.dockPendingColumn = new CenteredColumn(EDITOR_COLUMN_MAX_WIDTH);
@@ -574,9 +691,10 @@ export class TermApp {
 		this.dockEditorColumn = new CenteredColumn(EDITOR_COLUMN_MAX_WIDTH);
 		this.dockEditorColumn.addChild(this.editorContainer);
 
-		this.footerDataProvider = new FooterDataProvider(this.sessionManager.getCwd());
+		this.footerDataProvider = new FooterDataProvider(
+			this.sessionManager.getCwd(),
+		);
 		this.footer = new FooterComponent(this.session, this.footerDataProvider);
-		this.footer.setAutoCompactEnabled(this.session.autoCompactionEnabled);
 		this.footerContainer = new Container();
 		this.footerContainer.addChild(this.footer);
 
@@ -592,15 +710,20 @@ export class TermApp {
 		});
 	}
 
-	private getAutocompleteSourceTag(sourceInfo?: SourceInfo): string | undefined {
+	private getAutocompleteSourceTag(
+		sourceInfo?: SourceInfo,
+	): string | undefined {
 		if (!sourceInfo || sourceInfo.source === "builtin") {
 			return undefined;
 		}
 
 		const scopePrefix =
-			({ user: "u", project: "p", temporary: "t" } as Record<string, string>)[
-				sourceInfo.scope ?? ""
-			] ?? "t";
+			(
+				{ user: "u", project: "p", temporary: "t" } as Record<
+					string,
+					string
+				>
+			)[sourceInfo.scope ?? ""] ?? "t";
 		const source = sourceInfo.source.trim();
 
 		if (source === "auto" || source === "local" || source === "cli") {
@@ -631,36 +754,44 @@ export class TermApp {
 		return description ? `[${sourceTag}] ${description}` : `[${sourceTag}]`;
 	}
 
-	// Short menu
-	private shortenSkillDescription(description: string | undefined): string | undefined {
+	private shortenSkillDescription(
+		description: string | undefined,
+	): string | undefined {
 		if (!description) return undefined;
-		const firstSentence = description.split(/(?<=[.!?])\s|\n|;/)[0]?.trim() || description;
-		const shortened = firstSentence.split(/\s+—\s+|\s+-\s+|\s+\(/)[0]?.trim() || firstSentence;
-		const maxSkillDescriptionLength = 60;
-		if (shortened.length <= maxSkillDescriptionLength) {
+		const firstSentence =
+			description.split(/(?<=[.!?])\s|\n|;/)[0]?.trim() || description;
+		const shortened =
+			firstSentence.split(/\s+\u2014\s+|\s+-\s+|\s+\(/)[0]?.trim() ||
+			firstSentence;
+		if (shortened.length <= SKILL_DESCRIPTION_MAX) {
 			return shortened.replace(/[.]$/, "");
 		}
-		const cut = shortened.slice(0, maxSkillDescriptionLength + 1);
+		const cut = shortened.slice(0, SKILL_DESCRIPTION_MAX + 1);
 		const lastSpace = cut.lastIndexOf(" ");
 		const capped = (
-			lastSpace > 0 ? cut.slice(0, lastSpace) : cut.slice(0, maxSkillDescriptionLength)
+			lastSpace > 0
+				? cut.slice(0, lastSpace)
+				: cut.slice(0, SKILL_DESCRIPTION_MAX)
 		).trimEnd();
 		return `${capped}...`;
 	}
 
 	private createBaseAutocompleteProvider(): AutocompleteProvider {
-		const slashCommands: SlashCommand[] = BUILTIN_SLASH_COMMANDS.map((command) => ({
-			name: command.name,
-			description: command.description,
-		}));
+		const slashCommands: SlashCommand[] = BUILTIN_SLASH_COMMANDS.map(
+			(command) => ({
+				name: command.name,
+				description: command.description,
+			}),
+		);
 
-		const modelCommand = slashCommands.find((command) => command.name === "model");
+		const modelCommand = slashCommands.find(
+			(command) => command.name === "model",
+		);
 		if (modelCommand) {
-			modelCommand.getArgumentCompletions = (prefix: string): AutocompleteItem[] | null => {
-				const models =
-					this.session.scopedModels.length > 0
-						? this.session.scopedModels.map((s) => s.model)
-						: this.session.modelRuntime.getAvailableSnapshot();
+			modelCommand.getArgumentCompletions = (
+				prefix: string,
+			): AutocompleteItem[] | null => {
+				const models = availableModelsFor(this.session);
 
 				if (models.length === 0) return null;
 
@@ -671,36 +802,95 @@ export class TermApp {
 					label: `${m.provider}/${m.id}`,
 				}));
 
-				return createFuzzyAutocompleteItems(items, prefix, getModelSearchText, (item) => ({
-					value: item.label,
-					label: item.id,
-					description: item.provider,
-				}));
+				return createFuzzyAutocompleteItems(
+					items,
+					prefix,
+					getModelSearchText,
+					(item) => ({
+						value: item.label,
+						label: item.id,
+						description: item.provider,
+					}),
+				);
 			};
 		}
 
-		const reasonCommand = slashCommands.find((command) => command.name === "reason");
+		const autoCompactCommand = slashCommands.find(
+			(command) => command.name === "autocompact",
+		);
+		if (autoCompactCommand) {
+			autoCompactCommand.getArgumentCompletions = (
+				prefix: string,
+			): AutocompleteItem[] | null => {
+				const items = [
+					{
+						value: "on",
+						label: "on",
+						description: "Enable automatic compaction",
+					},
+					{
+						value: "off",
+						label: "off",
+						description: "Disable automatic compaction",
+					},
+					{
+						value: "status",
+						label: "status",
+						description: "Show the current trigger",
+					},
+				];
+				return filterCompletions(items, prefix);
+			};
+		}
+
+		const compactAtCommand = slashCommands.find(
+			(command) => command.name === "compact-at",
+		);
+		if (compactAtCommand) {
+			compactAtCommand.getArgumentCompletions = (
+				prefix: string,
+			): AutocompleteItem[] | null => {
+				const items = ["1", "8", "16", "32", "64", "128", "default"].map(
+					(value) => ({
+						value,
+						label: value === "default" ? value : `${value}k`,
+						description:
+							value === "default"
+								? "Use the reserve-based default"
+								: `${value}k tokens`,
+					}),
+				);
+				return filterCompletions(items, prefix);
+			};
+		}
+
+		const reasonCommand = slashCommands.find(
+			(command) => command.name === "reason",
+		);
 
 		if (reasonCommand) {
-			reasonCommand.getArgumentCompletions = (prefix: string): AutocompleteItem[] | null => {
+			reasonCommand.getArgumentCompletions = (
+				prefix: string,
+			): AutocompleteItem[] | null => {
 				const items = REASONING_LEVELS.map((preset) => ({
 					value: preset.name,
 					label: preset.name,
 					description: preset.hint,
 				}));
-				const filtered = prefix
-					? items.filter((item) => item.value.startsWith(prefix.toLowerCase()))
-					: items;
-
-				return filtered.length > 0 ? filtered : null;
+				return filterCompletions(items, prefix);
 			};
 		}
 
-		const templateCommands: SlashCommand[] = this.session.promptTemplates.map((cmd) => ({
-			name: cmd.name,
-			description: this.prefixAutocompleteDescription(cmd.description, cmd.sourceInfo),
-			...(cmd.argumentHint && { argumentHint: cmd.argumentHint }),
-		}));
+		const templateCommands: SlashCommand[] = this.session.promptTemplates.map(
+			(cmd) => ({
+				name: cmd.name,
+				description: this.prefixAutocompleteDescription(
+					cmd.description,
+					cmd.sourceInfo,
+				),
+				...(cmd.argumentHint && { argumentHint: cmd.argumentHint }),
+			}),
+		);
 
 		const builtinCommandNames = new Set(slashCommands.map((c) => c.name));
 		const extensionCommands: SlashCommand[] = this.session.extensionRunner
@@ -708,7 +898,10 @@ export class TermApp {
 			.filter((cmd) => !builtinCommandNames.has(cmd.name))
 			.map((cmd) => ({
 				name: cmd.invocationName,
-				description: this.prefixAutocompleteDescription(cmd.description, cmd.sourceInfo),
+				description: this.prefixAutocompleteDescription(
+					cmd.description,
+					cmd.sourceInfo,
+				),
 				getArgumentCompletions: cmd.getArgumentCompletions,
 			}));
 
@@ -726,13 +919,18 @@ export class TermApp {
 		}
 
 		return new CombinedAutocompleteProvider(
-			[...slashCommands, ...templateCommands, ...extensionCommands, ...skillCommandList],
+			[
+				...slashCommands,
+				...templateCommands,
+				...extensionCommands,
+				...skillCommandList,
+			],
 			this.sessionManager.getCwd(),
 			this.fdPath,
 		);
 	}
 
-	private setupAutocompleteProvider(): void {
+	setupAutocompleteProvider(): void {
 		let provider = this.createBaseAutocompleteProvider();
 		const triggerCharacters: string[] = [];
 		for (const wrapProvider of this.autocompleteProviderWrappers) {
@@ -750,6 +948,8 @@ export class TermApp {
 		}
 	}
 
+	// helpers --------------------------------------------------------------------
+
 	private showStartupNoticesIfNeeded(): void {
 		if (this.startupNoticesShown) {
 			return;
@@ -758,7 +958,10 @@ export class TermApp {
 
 		this.showWelcome();
 
-		if (!this.changelogMarkdown || this.settingsManager.getCollapseChangelog()) {
+		if (
+			!this.changelogMarkdown ||
+			this.settingsManager.getCollapseChangelog()
+		) {
 			return;
 		}
 
@@ -766,25 +969,33 @@ export class TermApp {
 			this.chatContainer.addChild(new Spacer(1));
 		}
 		this.chatContainer.addChild(new DynamicBorder());
-		this.chatContainer.addChild(new ThemedText(() => theme.fg("accent", "What's New"), 1, 0));
+		this.chatContainer.addChild(
+			new ThemedText(() => theme.fg("accent", "What's New"), 1, 0),
+		);
 		this.chatContainer.addChild(new Spacer(1));
 		this.chatContainer.addChild(
-			new Markdown(this.changelogMarkdown.trim(), 1, 0, this.getMarkdownThemeWithSettings()),
+			new Markdown(
+				this.changelogMarkdown.trim(),
+				1,
+				0,
+				this.getMarkdownThemeWithSettings(),
+			),
 		);
 		this.chatContainer.addChild(new Spacer(1));
 		this.chatContainer.addChild(new DynamicBorder());
 	}
 
 	private showWelcome(): void {
-		// Top spacing
-		const sky = Math.min(3, Math.max(1, Math.floor(this.ui.terminal.rows / 16)));
+		const sky = Math.min(
+			3,
+			Math.max(1, Math.floor(this.ui.terminal.rows / 16)),
+		);
 		this.chatContainer.addChild(new Spacer(sky));
 		this.welcomeLogo = new GamaAsciiLogo(this.ui);
 		this.chatContainer.addChild(this.welcomeLogo);
 		this.chatContainer.addChild(new Spacer(1));
 	}
 
-	// Dismiss logo
 	private dismissWelcomeLogo(): void {
 		const logo = this.welcomeLogo;
 		if (!logo) return;
@@ -809,19 +1020,27 @@ export class TermApp {
 		}
 	}
 
-	private stopInteractiveTui(fullscreenExitOutput: FullscreenExitOutput): void {
-		if (this.renderer.mode === "fullscreen" && fullscreenExitOutput === "transcript") {
+	private stopInteractiveTui(
+		fullscreenExitOutput: FullscreenExitOutput,
+	): void {
+		if (
+			this.renderer.mode === "fullscreen" &&
+			fullscreenExitOutput === "transcript"
+		) {
 			while (this.renderer.hasOverlayEntries) {
 				this.renderer.hideOverlay();
 			}
 			this.switchTuiMode("regular", false, false);
 			this.renderer.renderNow();
 		}
-		// Inline stop
 		this.ui.stop({ preserveScreen: this.renderer.mode === "fullscreen" });
 	}
 
-	private switchTuiMode(mode: TuiMode, restoreProgress = true, startRenderer = true): boolean {
+	private switchTuiMode(
+		mode: TuiMode,
+		restoreProgress = true,
+		startRenderer = true,
+	): boolean {
 		const previousUi = this.renderer;
 		if (mode === previousUi.mode) return true;
 		if (previousUi.hasOverlayEntries) return false;
@@ -839,7 +1058,8 @@ export class TermApp {
 		previousUi.stop({ preserveScreen: true });
 		previousUi.setFocus(null);
 		previousUi.clear();
-		if (TuiLayouts.isViewportTUI(previousUi)) previousUi.setLayoutRoot(undefined);
+		if (TuiLayouts.isViewportTUI(previousUi))
+			previousUi.setLayoutRoot(undefined);
 
 		const nextUi = createInteractiveTui({
 			tuiMode: mode,
@@ -847,8 +1067,10 @@ export class TermApp {
 			logDirectory: getAgentDir(),
 			terminal,
 			onRightClickPaste: this.onRightClickPaste,
-			fullscreenCopyOnSelect: this.settingsManager.getFullscreenCopyOnSelect(),
-			fullscreenWheelScrollLines: this.settingsManager.getFullscreenWheelScrollLines(),
+			fullscreenCopyOnSelect:
+				this.settingsManager.getFullscreenCopyOnSelect(),
+			fullscreenWheelScrollLines:
+				this.settingsManager.getFullscreenWheelScrollLines(),
 		});
 		nextUi.setClearOnShrink(clearOnShrink);
 		nextUi.onDebug = onDebug;
@@ -881,10 +1103,15 @@ export class TermApp {
 
 		this.changelogMarkdown = this.getChangelogForDisplay();
 
-		if (this.session.scopedModels.length > 0 && this.shouldShowStartupDetails()) {
+		if (
+			this.session.scopedModels.length > 0 &&
+			this.shouldShowStartupDetails()
+		) {
 			const modelList = this.session.scopedModels
 				.map((sm) => {
-					const thinkingStr = sm.thinkingLevel ? `:${sm.thinkingLevel}` : "";
+					const thinkingStr = sm.thinkingLevel
+						? `:${sm.thinkingLevel}`
+						: "";
 					return `${sm.model.id}${thinkingStr}`;
 				})
 				.join(", ");
@@ -893,7 +1120,9 @@ export class TermApp {
 				cycleKeys.length > 0
 					? theme.fg(
 							"muted",
-							` (${formatKeyText(cycleKeys.join("/"), { capitalize: true })} to cycle)`,
+							` ` +
+								`(${formatKeyText(cycleKeys.join("/"), { capitalize: true })} ` +
+								`to cycle)`,
 						)
 					: "";
 			console.log(theme.fg("dim", `Model scope: ${modelList}${cycleHint}`));
@@ -935,7 +1164,6 @@ export class TermApp {
 		this.themeController.applyFromSettings();
 		await this.themeController.waitForTerminalColors();
 
-		// Title slot
 		this.builtInHeader = new Text("", 0, 0);
 		this.headerContainer.addChild(this.builtInHeader);
 		if (this.shouldShowStartupHeader()) {
@@ -978,7 +1206,9 @@ export class TermApp {
 		const cwdBasename = path.basename(this.sessionManager.getCwd());
 		const sessionName = this.sessionManager.getSessionName();
 		if (sessionName) {
-			this.ui.terminal.setTitle(`${APP_TITLE} - ${sessionName} - ${cwdBasename}`);
+			this.ui.terminal.setTitle(
+				`${APP_TITLE} - ${sessionName} - ${cwdBasename}`,
+			);
 		} else {
 			this.ui.terminal.setTitle(`${APP_TITLE} - ${cwdBasename}`);
 		}
@@ -987,16 +1217,23 @@ export class TermApp {
 	async run(): Promise<void> {
 		await this.init();
 
-		if (!process.env.GAMA_OFFLINE) {
+		if (!isTruthyEnvFlag(process.env[BRAND.env.offline])) {
 			const controller = new AbortController();
-			const timeout = setTimeout(() => controller.abort(), CATALOG_TIMEOUT_MS);
+			const timeout = setTimeout(
+				() => controller.abort(),
+				CATALOG_TIMEOUT_MS,
+			);
 			void refreshModelCatalogs(this.session.modelRuntime, controller.signal)
-				.then(() => this.updateAvailableProviderCount())
-				.catch(() => {})
+				.then(() => {
+					this.session.refreshModel();
+					this.updateAvailableProviderCount();
+				})
+				.catch(() => {
+					// offline
+				})
 				.finally(() => clearTimeout(timeout));
 		}
 
-		// Update check
 		this.checkForGamaUpdate();
 
 		this.checkForPackageUpdates()
@@ -1058,10 +1295,11 @@ export class TermApp {
 
 		if (initialMessage) {
 			try {
-				await this.session.prompt(initialMessage, { images: initialImages });
+				await this.session.prompt(initialMessage, {
+					images: initialImages,
+				});
 			} catch (error: unknown) {
-				const errorMessage = error instanceof Error ? error.message : "Unknown error";
-				this.showError(errorMessage);
+				this.showError(errorMessage(error, "Unknown error"));
 			}
 		}
 
@@ -1070,8 +1308,7 @@ export class TermApp {
 				try {
 					await this.session.prompt(message);
 				} catch (error: unknown) {
-					const errorMessage = error instanceof Error ? error.message : "Unknown error";
-					this.showError(errorMessage);
+					this.showError(errorMessage(error, "Unknown error"));
 				}
 			}
 		}
@@ -1081,25 +1318,30 @@ export class TermApp {
 			try {
 				await this.session.prompt(userInput);
 			} catch (error: unknown) {
-				const errorMessage = error instanceof Error ? error.message : "Unknown error";
-				this.showError(errorMessage);
+				this.showError(errorMessage(error, "Unknown error"));
 			}
 		}
 	}
 
 	private checkForGamaUpdate(): void {
-		if (process.env.GAMA_OFFLINE || process.env.GAMA_SKIP_VERSION_CHECK) return;
+		if (
+			isTruthyEnvFlag(process.env[BRAND.env.offline]) ||
+			isTruthyEnvFlag(process.env[BRAND.env.skipVersionCheck])
+		)
+			return;
 		void checkForNewGamaVersion(VERSION)
 			.then((release) => {
 				if (!release) return;
 				this.availableRelease = release;
 				this.showNewVersionNotification(release);
 			})
-			.catch(() => {});
+			.catch(() => {
+				// offline
+			});
 	}
 
 	private async checkForPackageUpdates(): Promise<string[]> {
-		if (process.env.GAMA_OFFLINE) {
+		if (isTruthyEnvFlag(process.env[BRAND.env.offline])) {
 			return [];
 		}
 
@@ -1112,9 +1354,14 @@ export class TermApp {
 			const updates = await packageManager.checkForAvailableUpdates();
 			return updates.map((update) => update.displayName);
 		} catch {
+			// offline
 			return [];
 		}
 	}
+
+	// ----------------------------------------------------------------------------
+	// INTERNAL HELPERS
+	// ----------------------------------------------------------------------------
 
 	private async checkTmuxKeyboardSetup(): Promise<string | undefined> {
 		if (!process.env.TMUX) return undefined;
@@ -1152,17 +1399,11 @@ export class TermApp {
 		if (extendedKeys === undefined) return undefined;
 
 		if (extendedKeys !== "on" && extendedKeys !== "always") {
-			return [
-				"tmux extended-keys is off. Modified Enter keys may not work",
-				"Add `set -g extended-keys on` to ~/.tmux.conf and restart tmux",
-			].join(" ");
+			return "Enable extended-keys in tmux config";
 		}
 
 		if (extendedKeysFormat === "xterm") {
-			return [
-				"tmux extended-keys-format is xterm. Gama works best with csi-u",
-				"Add `set -g extended-keys-format csi-u` to ~/.tmux.conf and restart tmux",
-			].join(" ");
+			return "Set extended-keys-format to csi-u";
 		}
 
 		return undefined;
@@ -1183,8 +1424,15 @@ export class TermApp {
 			return undefined;
 		}
 
-		const [major, minor, patch] = VERSION.split("-")[0].split(".").map(Number);
-		const currentEntry = { major: major || 0, minor: minor || 0, patch: patch || 0, content: "" };
+		const [major, minor, patch] = VERSION.split("-")[0]
+			.split(".")
+			.map(Number);
+		const currentEntry = {
+			major: major || 0,
+			minor: minor || 0,
+			patch: patch || 0,
+			content: "",
+		};
 		const newEntries = getNewEntries(entries, lastVersion).filter(
 			(entry) => compareVersions(entry, currentEntry) <= 0,
 		);
@@ -1199,9 +1447,8 @@ export class TermApp {
 		return undefined;
 	}
 
-	// Install ping
 	private reportInstallTelemetry(version: string): void {
-		if (process.env.GAMA_OFFLINE) return;
+		if (isTruthyEnvFlag(process.env[BRAND.env.offline])) return;
 		if (!isInstallTelemetryEnabled(this.settingsManager)) return;
 
 		void fetch(getInstallPingUrl(version), {
@@ -1209,7 +1456,10 @@ export class TermApp {
 			signal: AbortSignal.timeout(INSTALL_PING_TIMEOUT_MS),
 		})
 			.then(() => undefined)
-			.catch(() => undefined);
+			.catch(() => {
+				// offline
+				return undefined;
+			});
 	}
 
 	getMarkdownThemeWithSettings(): MarkdownTheme {
@@ -1225,23 +1475,34 @@ export class TermApp {
 	}
 
 	private shouldShowStartupHeader(): boolean {
-		return this.options.verbose === true || this.settingsManager.getQuietStartup() !== true;
+		return (
+			this.options.verbose === true ||
+			this.settingsManager.getQuietStartup() !== true
+		);
 	}
 
-	// Session card
 	private addSessionCard(): void {
-		// Needs branch
 		const branch = this.footerDataProvider.getGitBranch();
 		if (!branch) return;
-		this.chatContainer.addChild(new ThemedText(() => theme.fg("dim", `Branch: ${branch}`), 1, 0));
+		const displayBranch = sanitizeBinaryOutput(stripAnsi(branch));
+		this.chatContainer.addChild(
+			new ThemedText(
+				() => theme.fg("dim", `Branch: ${displayBranch}`),
+				1,
+				0,
+			),
+		);
 		this.chatContainer.addChild(new Spacer(1));
 	}
 
 	private shouldShowStartupDetails(): boolean {
-		return this.options.verbose === true || this.settingsManager.getQuietStartup() === false;
+		return (
+			this.options.verbose === true ||
+			this.settingsManager.getQuietStartup() === false
+		);
 	}
 
-	private showLoadedResources(options?: LoadedResourcesOptions): void {
+	showLoadedResources(options?: LoadedResourcesOptions): void {
 		renderLoadedResources(
 			{
 				container: this.loadedResourcesContainer,
@@ -1309,7 +1570,7 @@ export class TermApp {
 					return this.handleResumeSession(sessionPath, options);
 				},
 				reload: async () => {
-					await this.handleReloadCommand();
+					await runReloadCommand(this);
 				},
 			},
 			shutdownHandler: () => {
@@ -1328,12 +1589,17 @@ export class TermApp {
 
 		const extensionRunner = this.session.extensionRunner;
 		this.setupExtensionShortcuts(extensionRunner);
-		this.showLoadedResources({ force: false, showDiagnosticsWhenQuiet: true });
+		this.showLoadedResources({
+			force: false,
+			showDiagnosticsWhenQuiet: true,
+		});
 		this.showStartupNoticesIfNeeded();
 	}
 
 	private applyFullscreenScrollbarSetting(): void {
-		this.transcriptScrollView?.setScrollbar(this.settingsManager.getFullscreenScrollbar());
+		this.transcriptScrollView?.setScrollbar(
+			this.settingsManager.getFullscreenScrollbar(),
+		);
 	}
 
 	private ensurePngTranscoder(): void {
@@ -1344,27 +1610,35 @@ export class TermApp {
 	}
 
 	applyRuntimeSettings(): void {
-		setCapabilityOverrides(this.settingsManager.getTerminalCapabilityOverrides());
+		setCapabilityOverrides(
+			this.settingsManager.getTerminalCapabilityOverrides(),
+		);
 		this.ensurePngTranscoder();
 		configureHttpDispatcher(this.settingsManager.getHttpIdleTimeoutMs());
 		this.applyFullscreenScrollbarSetting();
 		if (this.renderer instanceof AltScreen) {
-			this.renderer.setCopyOnSelect(this.settingsManager.getFullscreenCopyOnSelect());
-			this.renderer.setWheelScrollLines(this.settingsManager.getFullscreenWheelScrollLines());
+			this.renderer.setCopyOnSelect(
+				this.settingsManager.getFullscreenCopyOnSelect(),
+			);
+			this.renderer.setWheelScrollLines(
+				this.settingsManager.getFullscreenWheelScrollLines(),
+			);
 		}
 		this.footer.setSession(this.session);
-		this.footer.setAutoCompactEnabled(this.session.autoCompactionEnabled);
 		this.footerDataProvider.setCwd(this.sessionManager.getCwd());
 		this.hideThinkingBlock = this.settingsManager.getHideThinkingBlock();
 		this.outputPad = this.settingsManager.getOutputPad();
-		this.ui.setShowHardwareCursor(this.settingsManager.getShowHardwareCursor());
+		this.ui.setShowHardwareCursor(
+			this.settingsManager.getShowHardwareCursor(),
+		);
 		const clearOnShrink = this.settingsManager.getClearOnShrink();
 		this.ui.setClearOnShrink(clearOnShrink);
 		if (!clearOnShrink && !this.activeStatusIndicator) {
 			this.statusContainer.clear();
 		}
 		const editorPaddingX = this.settingsManager.getEditorPaddingX();
-		const autocompleteMaxVisible = this.settingsManager.getAutocompleteMaxVisible();
+		const autocompleteMaxVisible =
+			this.settingsManager.getAutocompleteMaxVisible();
 		this.defaultEditor.setPaddingX(editorPaddingX);
 		this.defaultEditor.setAutocompleteMaxVisible(autocompleteMaxVisible);
 		if (this.editor !== this.defaultEditor) {
@@ -1373,17 +1647,26 @@ export class TermApp {
 		}
 	}
 
-	private async rebindCurrentSession(options: { renderBeforeBind?: boolean } = {}): Promise<void> {
+	private async rebindCurrentSession(
+		options: { renderBeforeBind?: boolean } = {},
+	): Promise<void> {
 		return rebindCurrentSession(this, options);
 	}
 
-	async handleFatalRuntimeError(prefix: string, error: unknown): Promise<never> {
-		const message = error instanceof Error ? error.message : String(error);
+	async handleFatalRuntimeError(
+		prefix: string,
+		error: unknown,
+	): Promise<never> {
+		const message = errorMessage(error);
 		this.showError(`${prefix}: ${message}`);
 		const extensionHint = this.getCrashExtensionHint(error);
 		if (extensionHint) {
 			this.chatContainer.addChild(
-				new ThemedText(() => theme.fg("warning", extensionHint), this.outputPad, 0),
+				new ThemedText(
+					() => theme.fg("warning", extensionHint),
+					this.outputPad,
+					0,
+				),
 			);
 		}
 		this.recordCrash("fatal_error", error);
@@ -1401,11 +1684,15 @@ export class TermApp {
 				),
 			);
 		} catch {
+			// no hint
 			return undefined;
 		}
 	}
 
-	recordCrash(kind: "uncaught_exception" | "fatal_error", error: unknown): boolean {
+	recordCrash(
+		kind: "uncaught_exception" | "fatal_error",
+		error: unknown,
+	): boolean {
 		try {
 			return (
 				recordCrash({
@@ -1416,6 +1703,7 @@ export class TermApp {
 				}) !== undefined
 			);
 		} catch {
+			// no crash
 			return false;
 		}
 	}
@@ -1428,8 +1716,12 @@ export class TermApp {
 		return getMarkdownTransformers(this);
 	}
 
-	private setupExtensionShortcuts(extensionRunner: PluginHost): void {
-		const shortcuts = extensionRunner.getShortcuts(this.keybindings.getEffectiveConfig());
+	// writer ---------------------------------------------------------------------
+
+	setupExtensionShortcuts(extensionRunner: PluginHost): void {
+		const shortcuts = extensionRunner.getShortcuts(
+			this.keybindings.getEffectiveConfig(),
+		);
 		if (shortcuts.size === 0) return;
 
 		const createContext = (): ExtensionContext => ({
@@ -1443,7 +1735,6 @@ export class TermApp {
 			scopedModels: this.session.scopedModels,
 			thinkingLevel: this.session.thinkingLevel,
 			isIdle: () => this.session.isIdle,
-			isProjectTrusted: () => this.settingsManager.isProjectTrusted(),
 			signal: this.session.agent.signal,
 			abort: () => {
 				this.restoreQueuedMessagesToEditor({ abort: true });
@@ -1456,10 +1747,13 @@ export class TermApp {
 			compact: (options) => {
 				void (async () => {
 					try {
-						const result = await this.session.compact(options?.customInstructions);
+						const result = await this.session.compact(
+							options?.customInstructions,
+						);
 						options?.onComplete?.(result);
 					} catch (error) {
-						const err = error instanceof Error ? error : new Error(String(error));
+						const err =
+							error instanceof Error ? error : new Error(String(error));
 						options?.onError?.(err);
 					}
 				})();
@@ -1470,11 +1764,11 @@ export class TermApp {
 		this.defaultEditor.onExtensionShortcut = (data: string) => {
 			for (const [shortcutStr, shortcut] of shortcuts) {
 				if (matchesKey(data, shortcutStr as KeyId)) {
-					Promise.resolve(shortcut.handler(createContext())).catch((err) => {
-						this.showError(
-							`Shortcut failed: ${err instanceof Error ? err.message : String(err)}`,
-						);
-					});
+					Promise.resolve(shortcut.handler(createContext())).catch(
+						(err) => {
+							this.showError(`Shortcut failed: ${errorMessage(err)}`);
+						},
+					);
 					return true;
 				}
 			}
@@ -1487,7 +1781,9 @@ export class TermApp {
 		this.ui.requestRender();
 	}
 
-	private setEditorWorkingStatusIndicator(indicator: StatusIndicator | undefined): boolean {
+	private setEditorWorkingStatusIndicator(
+		indicator: StatusIndicator | undefined,
+	): boolean {
 		this.defaultEditor.setWorkingStatusIndicator(undefined);
 		if (!isWorkingStatusEditor(this.editor)) return false;
 		this.editor.setWorkingStatusIndicator(indicator);
@@ -1553,7 +1849,9 @@ export class TermApp {
 			}
 		}
 		if (this.streamingComponent) {
-			this.streamingComponent.setHiddenThinkingLabel(this.hiddenThinkingLabel);
+			this.streamingComponent.setHiddenThinkingLabel(
+				this.hiddenThinkingLabel,
+			);
 		}
 		this.handViewComponent?.setHiddenThinkingLabel(this.hiddenThinkingLabel);
 		this.ui.requestRender();
@@ -1561,11 +1859,16 @@ export class TermApp {
 
 	private setExtensionWidget(
 		key: string,
-		content: string[] | ((tui: TUI, thm: Theme) => Component & { dispose?(): void }) | undefined,
+		content:
+			| string[]
+			| ((tui: TUI, thm: Theme) => Component & { dispose?(): void })
+			| undefined,
 		options?: ExtensionWidgetOptions,
 	): void {
 		const placement = options?.placement ?? "aboveEditor";
-		const removeExisting = (map: Map<string, Component & { dispose?(): void }>) => {
+		const removeExisting = (
+			map: Map<string, Component & { dispose?(): void }>,
+		) => {
 			const existing = map.get(key);
 			if (existing?.dispose) existing.dispose();
 			map.delete(key);
@@ -1588,7 +1891,11 @@ export class TermApp {
 			}
 			if (content.length > TermApp.MAX_WIDGET_LINES) {
 				container.addChild(
-					new ThemedText(() => theme.fg("muted", "... (widget truncated)"), 1, 0),
+					new ThemedText(
+						() => theme.fg("muted", "... (widget truncated)"),
+						1,
+						0,
+					),
 				);
 			}
 			component = container;
@@ -1597,7 +1904,9 @@ export class TermApp {
 		}
 
 		const targetMap =
-			placement === "belowEditor" ? this.extensionWidgetsBelow : this.extensionWidgetsAbove;
+			placement === "belowEditor"
+				? this.extensionWidgetsBelow
+				: this.extensionWidgetsAbove;
 		targetMap.set(key, component);
 		this.renderWidgets();
 	}
@@ -1614,7 +1923,11 @@ export class TermApp {
 		this.renderWidgets();
 	}
 
-	private resetExtensionUI(): void {
+	rebuildChatFromMessages(): void {
+		rebuildChatFromMessages(this);
+	}
+
+	resetExtensionUI(): void {
 		if (this.extensionSelector) {
 			this.hideExtensionSelector();
 		}
@@ -1640,7 +1953,8 @@ export class TermApp {
 		this.setWorkingIndicator();
 		if (this.activeStatusIndicator?.kind === "working") {
 			this.activeStatusIndicator.setMessage(
-				`${this.defaultWorkingMessage} (${keyText("app.interrupt")} to interrupt)`,
+				`${this.defaultWorkingMessage} (${keyText("app.interrupt")} to ` +
+					`interrupt)`,
 			);
 		}
 		this.setHiddenThinkingLabel();
@@ -1648,7 +1962,12 @@ export class TermApp {
 
 	private renderWidgets(): void {
 		if (!this.widgetContainerAbove || !this.widgetContainerBelow) return;
-		this.renderWidgetContainer(this.widgetContainerAbove, this.extensionWidgetsAbove, true, true);
+		this.renderWidgetContainer(
+			this.widgetContainerAbove,
+			this.extensionWidgetsAbove,
+			true,
+			true,
+		);
 		this.renderWidgetContainer(
 			this.widgetContainerBelow,
 			this.extensionWidgetsBelow,
@@ -1707,7 +2026,9 @@ export class TermApp {
 	}
 
 	private setExtensionHeader(
-		factory: ((tui: TUI, thm: Theme) => Component & { dispose?(): void }) | undefined,
+		factory:
+			| ((tui: TUI, thm: Theme) => Component & { dispose?(): void })
+			| undefined,
 	): void {
 		if (!this.builtInHeader) {
 			return;
@@ -1736,9 +2057,14 @@ export class TermApp {
 	}
 
 	private addExtensionTerminalInputListener(
-		handler: (data: string) => { consume?: boolean; data?: string } | undefined,
+		handler: (
+			data: string,
+		) => { consume?: boolean; data?: string } | undefined,
 	): () => void {
-		const subscription = { handler, unsubscribe: this.ui.addInputListener(handler) };
+		const subscription = {
+			handler,
+			unsubscribe: this.ui.addInputListener(handler),
+		};
 		this.extensionTerminalInputSubscriptions.add(subscription);
 		return () => {
 			subscription.unsubscribe();
@@ -1749,7 +2075,9 @@ export class TermApp {
 	private rebindExtensionTerminalInputListeners(): void {
 		for (const subscription of this.extensionTerminalInputSubscriptions) {
 			subscription.unsubscribe();
-			subscription.unsubscribe = this.ui.addInputListener(subscription.handler);
+			subscription.unsubscribe = this.ui.addInputListener(
+				subscription.handler,
+			);
 		}
 	}
 
@@ -1760,51 +2088,47 @@ export class TermApp {
 		this.extensionTerminalInputSubscriptions.clear();
 	}
 
-	createProjectTrustContext(cwd: string): ProjectTrustContext {
-		const ui = this.createExtensionUIContext();
-		return {
-			cwd,
-			mode: "tui",
-			hasUI: true,
-			ui: {
-				select: ui.select,
-				confirm: ui.confirm,
-				input: ui.input,
-				notify: ui.notify,
-			},
-		};
-	}
-
 	private createExtensionUIContext(): ExtensionUIContext {
 		return {
-			select: (title, options, opts) => this.showExtensionSelector(title, options, opts),
-			confirm: (title, message, opts) => this.showExtensionConfirm(title, message, opts),
-			input: (title, placeholder, opts) => this.showExtensionInput(title, placeholder, opts),
+			select: (title, options, opts) =>
+				this.showExtensionSelector(title, options, opts),
+			confirm: (title, message, opts) =>
+				this.showExtensionConfirm(title, message, opts),
+			input: (title, placeholder, opts) =>
+				this.showExtensionInput(title, placeholder, opts),
 			notify: (message, type) => this.showExtensionNotify(message, type),
-			onTerminalInput: (handler) => this.addExtensionTerminalInputListener(handler),
+			onTerminalInput: (handler) =>
+				this.addExtensionTerminalInputListener(handler),
 			setStatus: (key, text) => this.setExtensionStatus(key, text),
 			setWorkingMessage: (message) => {
 				if (this.activeStatusIndicator?.kind === "working") {
-					this.activeStatusIndicator.setMessage(message ?? this.defaultWorkingMessage);
+					this.activeStatusIndicator.setMessage(
+						message ?? this.defaultWorkingMessage,
+					);
 				}
 			},
 			setWorkingVisible: (visible) => this.setWorkingVisible(visible),
 			setWorkingIndicator: (options) => this.setWorkingIndicator(options),
 			setHiddenThinkingLabel: (label) => this.setHiddenThinkingLabel(label),
-			setWidget: (key, content, options) => this.setExtensionWidget(key, content, options),
+			setWidget: (key, content, options) =>
+				this.setExtensionWidget(key, content, options),
 			setFooter: (factory) => this.setExtensionFooter(factory),
 			setHeader: (factory) => this.setExtensionHeader(factory),
 			setTitle: (title) => this.ui.terminal.setTitle(title),
-			custom: (factory, options) => this.showExtensionCustom(factory, options),
-			pasteToEditor: (text) => this.editor.handleInput(`\x1b[200~${text}\x1b[201~`),
+			custom: (factory, options) =>
+				this.showExtensionCustom(factory, options),
+			pasteToEditor: (text) =>
+				this.editor.handleInput(`${PASTE_START}${text}${PASTE_END}`),
 			setEditorText: (text) => this.editor.setText(text),
-			getEditorText: () => this.editor.getExpandedText?.() ?? this.editor.getText(),
+			getEditorText: () =>
+				this.editor.getExpandedText?.() ?? this.editor.getText(),
 			editor: (title, prefill) => this.showExtensionEditor(title, prefill),
 			addAutocompleteProvider: (factory) => {
 				this.autocompleteProviderWrappers.push(factory);
 				this.setupAutocompleteProvider();
 			},
-			setEditorComponent: (factory) => this.setCustomEditorComponent(factory),
+			setEditorComponent: (factory) =>
+				this.setCustomEditorComponent(factory),
 			getEditorComponent: () => this.editorComponentFactory,
 			get theme() {
 				return theme;
@@ -1873,13 +2197,17 @@ export class TermApp {
 		});
 	}
 
-	private hideExtensionSelector(): void {
-		this.extensionSelector?.dispose();
+	private restoreEditor(): void {
 		this.editorContainer.clear();
 		this.editorContainer.addChild(this.editor);
-		this.extensionSelector = undefined;
 		this.ui.setFocus(this.editor);
 		this.ui.requestRender();
+	}
+
+	private hideExtensionSelector(): void {
+		this.extensionSelector?.dispose();
+		this.extensionSelector = undefined;
+		this.restoreEditor();
 	}
 
 	private async showExtensionConfirm(
@@ -1887,11 +2215,17 @@ export class TermApp {
 		message: string,
 		opts?: ExtensionUIDialogOptions,
 	): Promise<boolean> {
-		const result = await this.showExtensionSelector(`${title}\n${message}`, ["Yes", "No"], opts);
+		const result = await this.showExtensionSelector(
+			`${title}\n${message}`,
+			["Yes", "No"],
+			opts,
+		);
 		return result === "Yes";
 	}
 
-	async promptForMissingSessionCwd(error: MissingSessionCwdError): Promise<string | undefined> {
+	async promptForMissingSessionCwd(
+		error: MissingSessionCwdError,
+	): Promise<string | undefined> {
 		const confirmed = await this.showExtensionConfirm(
 			"Session cwd not found",
 			formatMissingSessionCwdPrompt(error.issue),
@@ -1942,14 +2276,14 @@ export class TermApp {
 
 	private hideExtensionInput(): void {
 		this.extensionInput?.dispose();
-		this.editorContainer.clear();
-		this.editorContainer.addChild(this.editor);
 		this.extensionInput = undefined;
-		this.ui.setFocus(this.editor);
-		this.ui.requestRender();
+		this.restoreEditor();
 	}
 
-	private showExtensionEditor(title: string, prefill?: string): Promise<string | undefined> {
+	private showExtensionEditor(
+		title: string,
+		prefill?: string,
+	): Promise<string | undefined> {
 		return new Promise((resolve) => {
 			this.extensionEditor = new ExtensionEditorComponent(
 				this.ui,
@@ -2007,7 +2341,9 @@ export class TermApp {
 				newEditor.setPaddingX(this.defaultEditor.getPaddingX());
 			}
 			if (newEditor.setAutocompleteMaxVisible !== undefined) {
-				newEditor.setAutocompleteMaxVisible(this.defaultEditor.getAutocompleteMaxVisible());
+				newEditor.setAutocompleteMaxVisible(
+					this.defaultEditor.getAutocompleteMaxVisible(),
+				);
 			}
 
 			if (newEditor.setAutocompleteProvider && this.autocompleteProvider) {
@@ -2015,7 +2351,10 @@ export class TermApp {
 			}
 
 			const customEditor = newEditor as unknown as Record<string, unknown>;
-			if ("actionHandlers" in customEditor && customEditor.actionHandlers instanceof Map) {
+			if (
+				"actionHandlers" in customEditor &&
+				customEditor.actionHandlers instanceof Map
+			) {
 				if (!customEditor.onEscape) {
 					customEditor.onEscape = () => this.defaultEditor.onEscape?.();
 				}
@@ -2023,14 +2362,18 @@ export class TermApp {
 					customEditor.onCtrlD = () => this.defaultEditor.onCtrlD?.();
 				}
 				if (!customEditor.onPasteImage) {
-					customEditor.onPasteImage = () => this.defaultEditor.onPasteImage?.();
+					customEditor.onPasteImage = () =>
+						this.defaultEditor.onPasteImage?.();
 				}
 				if (!customEditor.onExtensionShortcut) {
 					customEditor.onExtensionShortcut = (data: string) =>
 						this.defaultEditor.onExtensionShortcut?.(data);
 				}
 				for (const [action, handler] of this.defaultEditor.actionHandlers) {
-					(customEditor.actionHandlers as Map<string, () => void>).set(action, handler);
+					(customEditor.actionHandlers as Map<string, () => void>).set(
+						action,
+						handler,
+					);
 				}
 			}
 
@@ -2043,9 +2386,8 @@ export class TermApp {
 		this.editorContainer.addChild(this.editor as Component);
 		if (this.activeStatusIndicator) {
 			this.statusContainer.clear();
-			this.activeWorkingIndicatorEmbedded = this.setEditorWorkingStatusIndicator(
-				this.activeStatusIndicator,
-			);
+			this.activeWorkingIndicatorEmbedded =
+				this.setEditorWorkingStatusIndicator(this.activeStatusIndicator);
 			if (!this.activeWorkingIndicatorEmbedded) {
 				this.statusContainer.addChild(this.activeStatusIndicator);
 			}
@@ -2054,7 +2396,10 @@ export class TermApp {
 		this.ui.requestRender();
 	}
 
-	private showExtensionNotify(message: string, type?: "info" | "warning" | "error"): void {
+	private showExtensionNotify(
+		message: string,
+		type?: "info" | "warning" | "error",
+	): void {
 		if (type === "error") {
 			this.showError(message);
 		} else if (type === "warning") {
@@ -2070,7 +2415,9 @@ export class TermApp {
 			theme: Theme,
 			keybindings: Keymap,
 			done: (result: T) => void,
-		) => (Component & { dispose?(): void }) | Promise<Component & { dispose?(): void }>,
+		) =>
+			| (Component & { dispose?(): void })
+			| Promise<Component & { dispose?(): void }>,
 		options?: {
 			overlay?: boolean;
 			overlayOptions?: OverlayOptions | (() => OverlayOptions);
@@ -2100,7 +2447,9 @@ export class TermApp {
 				resolve(result);
 				try {
 					component?.dispose?.();
-				} catch {}
+				} catch {
+					// cleanup
+				}
 			};
 
 			Promise.resolve(factory(this.ui, theme, this.keybindings, close))
@@ -2116,10 +2465,16 @@ export class TermApp {
 										: options.overlayOptions;
 								return opts;
 							}
-							const componentWidth = (component as { width?: number }).width;
-							return componentWidth ? { width: componentWidth } : undefined;
+							const componentWidth = (component as { width?: number })
+								.width;
+							return componentWidth
+								? { width: componentWidth }
+								: undefined;
 						};
-						const handle = this.ui.showOverlay(component, resolveOptions());
+						const handle = this.ui.showOverlay(
+							component,
+							resolveOptions(),
+						);
 						options?.onHandle?.(handle);
 					} else {
 						this.disposeActiveSelector();
@@ -2160,7 +2515,7 @@ export class TermApp {
 				const action = this.settingsManager.getDoubleEscapeAction();
 				if (action !== "none") {
 					const now = Date.now();
-					if (now - this.lastEscapeTime < 500) {
+					if (now - this.lastEscapeTime < DOUBLE_ESCAPE_MS) {
 						this.showUserMessageSelector();
 						this.lastEscapeTime = 0;
 					} else {
@@ -2173,13 +2528,23 @@ export class TermApp {
 		this.defaultEditor.onAction("app.clear", () => this.handleCtrlC());
 		this.defaultEditor.onCtrlD = () => this.handleCtrlD();
 		this.defaultEditor.onAction("app.suspend", () => this.handleCtrlZ());
-		this.defaultEditor.onAction("app.thinking.cycle", () => this.cycleThinkingLevel());
-		this.defaultEditor.onAction("app.model.cycleForward", () => this.cycleModel("forward"));
-		this.defaultEditor.onAction("app.model.cycleBackward", () => this.cycleModel("backward"));
+		this.defaultEditor.onAction("app.thinking.cycle", () =>
+			this.cycleThinkingLevel(),
+		);
+		this.defaultEditor.onAction("app.model.cycleForward", () =>
+			this.cycleModel("forward"),
+		);
+		this.defaultEditor.onAction("app.model.cycleBackward", () =>
+			this.cycleModel("backward"),
+		);
 
 		this.ui.onDebug = () => this.handleDebugCommand();
-		this.defaultEditor.onAction("app.model.select", () => this.showModelSelector());
-		this.defaultEditor.onAction("app.tools.expand", () => this.toggleToolOutputExpansion());
+		this.defaultEditor.onAction("app.model.select", () =>
+			this.showModelSelector(),
+		);
+		this.defaultEditor.onAction("app.tools.expand", () =>
+			this.toggleToolOutputExpansion(),
+		);
 		this.defaultEditor.onAction("app.thinking.toggle", () =>
 			this.toggleThinkingBlockVisibility(),
 		);
@@ -2189,13 +2554,27 @@ export class TermApp {
 		);
 		this.defaultEditor.onAction(
 			"app.message.copy",
-			() => void this.handleCopyCommand({ flashConfirmation: true, preferSelection: true }),
+			() =>
+				void this.handleCopyCommand({
+					flashConfirmation: true,
+					preferSelection: true,
+				}),
 		);
-		this.defaultEditor.onAction("app.message.followUp", () => this.handleFollowUp());
-		this.defaultEditor.onAction("app.message.dequeue", () => this.handleDequeue());
-		this.defaultEditor.onAction("app.session.new", () => this.handleClearCommand());
-		this.defaultEditor.onAction("app.session.fork", () => this.showUserMessageSelector());
-		this.defaultEditor.onAction("app.session.resume", () => this.showSessionSelector());
+		this.defaultEditor.onAction("app.message.followUp", () =>
+			this.handleFollowUp(),
+		);
+		this.defaultEditor.onAction("app.message.dequeue", () =>
+			this.handleDequeue(),
+		);
+		this.defaultEditor.onAction("app.session.new", () =>
+			this.handleClearCommand(),
+		);
+		this.defaultEditor.onAction("app.session.fork", () =>
+			this.showUserMessageSelector(),
+		);
+		this.defaultEditor.onAction("app.session.resume", () =>
+			this.showSessionSelector(),
+		);
 
 		this.defaultEditor.onChange = (text: string) => {
 			const wasBashMode = this.isBashMode;
@@ -2217,9 +2596,11 @@ export class TermApp {
 		try {
 			const text = await readClipboardText();
 			if (!text || this.renderer.getFocusedComponent() !== target) return;
-			handleInput.call(target, `\x1b[200~${text}\x1b[201~`);
+			handleInput.call(target, `${PASTE_START}${text}${PASTE_END}`);
 			this.ui.requestRender();
-		} catch {}
+		} catch {
+			// best effort
+		}
 	}
 
 	private async handleClipboardPaste(): Promise<void> {
@@ -2230,7 +2611,9 @@ export class TermApp {
 					throw new Error("Invalid clipboard path");
 				}
 				const paths = this.isBashMode
-					? filePaths.map(quoteIfNeeded).join(" ")
+					? filePaths
+							.map((filePath) => quoteCommandArgument(filePath, "posix"))
+							.join(" ")
 					: filePaths.join("\n");
 				const cursor = this.editor.getCursor?.();
 				const currentLine = cursor
@@ -2240,10 +2623,16 @@ export class TermApp {
 					cursor && cursor.col > 0 ? currentLine[cursor.col - 1] : "";
 				const characterAfterCursor = cursor ? currentLine[cursor.col] : "";
 				const leadingSpace =
-					characterBeforeCursor && !/\s/.test(characterBeforeCursor) ? " " : "";
+					characterBeforeCursor && !/\s/.test(characterBeforeCursor)
+						? " "
+						: "";
 				const trailingSpace =
-					characterAfterCursor && !/\s/.test(characterAfterCursor) ? " " : "";
-				this.editor.insertTextAtCursor?.(`${leadingSpace}${paths}${trailingSpace}`);
+					characterAfterCursor && !/\s/.test(characterAfterCursor)
+						? " "
+						: "";
+				this.editor.insertTextAtCursor?.(
+					`${leadingSpace}${paths}${trailingSpace}`,
+				);
 				this.ui.requestRender();
 				return;
 			}
@@ -2251,15 +2640,17 @@ export class TermApp {
 			const image = await readClipboardImage();
 			if (image) {
 				pruneTempFiles({
-					prefix: "gama-clipboard-",
-					maxAgeMs: 24 * 60 * 60 * 1000,
+					prefix: `${BRAND.slug}-clipboard-`,
+					maxAgeMs: CLIPBOARD_TEMP_MAX_AGE_MS,
 					isTarget: (name) => /\.(png|jpe?g|webp|gif)$/i.test(name),
 				});
 				const tmpDir = tmpdir();
 				const ext = extensionForImageMimeType(image.mimeType) ?? "png";
-				const fileName = `gama-clipboard-${crypto.randomUUID()}.${ext}`;
+				const fileName = `${BRAND.slug}-clipboard-${crypto.randomUUID()}.${ext}`;
 				const filePath = path.join(tmpDir, fileName);
-				fs.writeFileSync(filePath, Buffer.from(image.bytes), { mode: 0o600 });
+				fs.writeFileSync(filePath, Buffer.from(image.bytes), {
+					mode: PRIVATE_FILE_MODE,
+				});
 
 				this.editor.insertTextAtCursor?.(filePath);
 				this.ui.requestRender();
@@ -2272,7 +2663,7 @@ export class TermApp {
 				this.ui.requestRender();
 			}
 		} catch (error) {
-			this.showError(`Paste failed: ${error instanceof Error ? error.message : String(error)}`);
+			this.showError(`Paste failed: ${errorMessage(error)}`);
 		}
 	}
 
@@ -2284,16 +2675,18 @@ export class TermApp {
 	async routeBuiltinInput(text: string): Promise<boolean> {
 		if (text.startsWith("!")) {
 			const isExcluded = text.startsWith("!!");
-			const bashCommand = isExcluded ? text.slice(2).trim() : text.slice(1).trim();
+			const bashCommand = isExcluded
+				? text.slice(2).trim()
+				: text.slice(1).trim();
 			if (bashCommand) {
 				if (this.session.isBashRunning) {
-					this.showWarning("A bash command is already running. Press Esc to cancel it first");
+					this.showWarning("Bash is running, press Esc");
 					this.editor.setText(text);
 					return true;
 				}
 				this.editor.setText("");
 				this.editor.addToHistory?.(text);
-				await this.handleBashCommand(bashCommand, isExcluded);
+				await runBashCommand(this, bashCommand, isExcluded);
 				this.isBashMode = false;
 				this.updateEditorBorderColor();
 				return true;
@@ -2302,97 +2695,27 @@ export class TermApp {
 
 		const separator = text.indexOf(" ");
 		const name = separator === -1 ? text : text.slice(0, separator);
-		const argument = separator === -1 ? undefined : text.slice(separator + 1).trim();
+		const argument =
+			separator === -1 ? undefined : text.slice(separator + 1).trim();
 
-		switch (name) {
-			case "/model":
-				this.editor.setText("");
-				await this.handleModelCommand(argument);
-				return true;
-			case "/history":
-				this.editor.setText("");
-				this.showSessionSelector();
-				return true;
-			case "/provider":
-				this.editor.setText("");
-				await this.handleProviderCommand(argument || undefined);
-				return true;
-			case "/context":
-				this.editor.setText("");
-				await this.handleContextCommand(argument || undefined);
-				return true;
-			case "/stats":
-				if (argument !== undefined) return false;
-				this.editor.setText("");
-				this.showStatsPanel();
-				return true;
-			case "/cache":
-				if (argument !== undefined) return false;
-				this.editor.setText("");
-				this.showCachePanel();
-				return true;
-			case "/changelog":
-				if (argument !== undefined) return false;
-				this.editor.setText("");
-				await this.handleChangelogCommand();
-				return true;
-			case "/update":
-				if (argument !== undefined) return false;
-				this.editor.setText("");
-				this.handleUpdateCommand();
-				return true;
-			case "/summaries": {
-				const value = (argument ?? "").toLowerCase();
-				this.editor.setText("");
-				if (value !== "" && value !== "on" && value !== "off") {
-					this.showStatus("Usage summaries");
-					return true;
-				}
-				const enabled =
-					value === "" ? !this.settingsManager.getPromptSummaries() : value === "on";
-				this.settingsManager.setPromptSummaries(enabled);
-				this.showStatus(`Summaries ${enabled ? "on" : "off"}`);
-				return true;
-			}
-			case "/bell": {
-				const value = (argument ?? "").toLowerCase();
-				this.editor.setText("");
-				if (value !== "" && value !== "on" && value !== "off") {
-					this.showStatus("Usage: /bell [on|off]");
-					return true;
-				}
-				const enabled =
-					value === "" ? !this.settingsManager.getNotifyOnTurnEnd() : value === "on";
-				this.settingsManager.setNotifyOnTurnEnd(enabled);
-				this.showStatus(`Turn bell ${enabled ? "on" : "off"}`);
-				return true;
-			}
-			case "/compact": {
-				const instructions = (argument ?? "").trim();
-				this.editor.setText("");
-				if (this.session.isStreaming || this.session.isPreparingPrompt) {
-					this.showWarning("Response in progress");
-					return true;
-				}
-				if (this.session.isCompacting) {
-					this.showWarning("Compaction in progress");
-					return true;
-				}
-				try {
-					await this.session.compact(instructions || undefined);
-				} catch {
-					// Rendered
-				}
-				return true;
-			}
-			case "/reason":
-				this.editor.setText("");
-				this.handleReasonCommand(argument || undefined);
-				return true;
+		if (!name.startsWith("/")) return false;
+
+		const handler = termSlashHandlers(this).get(name.slice(1));
+		if (!handler) return false;
+
+		this.editor.setText("");
+
+		try {
+			return await handler(argument);
+		} catch (error) {
+			this.showError(`Command failed: ${errorMessage(error)}`);
+			return true;
 		}
-
-		return false;
 	}
+
+	// ----------------------------------------------------------------------------
+	// WRITERS
+	// ----------------------------------------------------------------------------
 
 	private setupEditorSubmitHandler(): void {
 		this.defaultEditor.onSubmit = async (text: string) => {
@@ -2405,7 +2728,11 @@ export class TermApp {
 				this.settingsManager.setDefaultDeliveryMode(parsed.setDefault);
 				this.editor.addToHistory?.(text);
 				this.editor.setText("");
-				this.showStatus(parsed.setDefault === "steer" ? "Default: steering" : "Default: queue");
+				this.showStatus(
+					parsed.setDefault === "steer"
+						? "Default: steering"
+						: "Default: queue",
+				);
 				this.ui.requestRender();
 				return;
 			}
@@ -2431,7 +2758,8 @@ export class TermApp {
 				} else {
 					this.queueCompactionMessage(
 						text,
-						parsed.delivery ?? this.settingsManager.getDefaultDeliveryMode(),
+						parsed.delivery ??
+							this.settingsManager.getDefaultDeliveryMode(),
 					);
 				}
 				return;
@@ -2443,7 +2771,8 @@ export class TermApp {
 				try {
 					await this.session.prompt(text, {
 						streamingBehavior:
-							parsed.delivery ?? this.settingsManager.getDefaultDeliveryMode(),
+							parsed.delivery ??
+							this.settingsManager.getDefaultDeliveryMode(),
 					});
 				} catch (error) {
 					this.reportPromptFailure(text, error);
@@ -2541,7 +2870,9 @@ export class TermApp {
 		handleToolExecutionStart(this, event);
 	}
 
-	handleToolExecutionUpdate(event: AgentEventOf<"tool_execution_update">): void {
+	handleToolExecutionUpdate(
+		event: AgentEventOf<"tool_execution_update">,
+	): void {
 		handleToolExecutionUpdate(this, event);
 	}
 
@@ -2573,7 +2904,9 @@ export class TermApp {
 		handleAutoRetryEnd(this, event);
 	}
 
-	handleSummarizationRetryScheduled(event: AgentEventOf<"summarization_retry_scheduled">): void {
+	handleSummarizationRetryScheduled(
+		event: AgentEventOf<"summarization_retry_scheduled">,
+	): void {
 		handleSummarizationRetryScheduled(this, event);
 	}
 
@@ -2591,11 +2924,16 @@ export class TermApp {
 		return getUserMessageText(message);
 	}
 
-	showStatus(message: string, tone: "dim" | "success" | "warning" | "error" = "dim"): void {
+	showStatus(
+		message: string,
+		tone: "dim" | "success" | "warning" | "error" = "dim",
+	): void {
 		showStatus(this, message, tone);
 	}
 
-	addCustomEntryToChat(entry: Extract<SessionEntry, { type: "custom" }>): void {
+	addCustomEntryToChat(
+		entry: Extract<SessionEntry, { type: "custom" }>,
+	): void {
 		addCustomEntryToChat(this, entry);
 	}
 
@@ -2607,7 +2945,12 @@ export class TermApp {
 		resetActivity(this);
 	}
 
-	trackActivity(toolCallId: string, name: string, args: unknown, timestamp = Date.now()): void {
+	trackActivity(
+		toolCallId: string,
+		name: string,
+		args: unknown,
+		timestamp = Date.now(),
+	): void {
 		trackActivity(this, toolCallId, name, args, timestamp);
 	}
 
@@ -2619,27 +2962,22 @@ export class TermApp {
 		dropChatChild(this, component, spacer);
 	}
 
-	addToolLine(line: ActivityLineComponent): void {
-		addToolLine(this, line);
+	ensureActions(startedAt?: number): void {
+		ensureActions(this, startedAt);
 	}
 
-	ensureCurrentActivity(): void {
-		ensureCurrentActivity(this);
-	}
-
-	settleRunningActivities(message: string): void {
-		settleRunningActivities(this, message);
-	}
-
-	settleCurrentActivity(): void {
-		settleCurrentActivity(this);
+	settleRunningActivities(message: string, aborted = false): void {
+		settleRunningActivities(this, message, aborted);
 	}
 
 	updateActivity(toolCallId: string, update: Partial<ActivityRecord>): void {
 		updateActivity(this, toolCallId, update);
 	}
 
-	addMessageToChat(message: AgentMessage, options?: { populateHistory?: boolean }): void {
+	addMessageToChat(
+		message: AgentMessage,
+		options?: AddMessageToChatOptions,
+	): void {
 		addMessageToChat(this, message, options);
 	}
 
@@ -2669,10 +3007,6 @@ export class TermApp {
 		renderInitialMessages(this);
 	}
 
-	renderProjectTrustWarningIfNeeded(): void {
-		renderProjectTrustWarningIfNeeded(this);
-	}
-
 	async getUserInput(): Promise<string> {
 		const queuedInput = this.pendingUserInputs.shift();
 		if (queuedInput !== undefined) {
@@ -2687,10 +3021,6 @@ export class TermApp {
 		});
 	}
 
-	private rebuildChatFromMessages(): void {
-		rebuildChatFromMessages(this);
-	}
-
 	handleCtrlC(): void {
 		handleCtrlC(this);
 	}
@@ -2701,7 +3031,10 @@ export class TermApp {
 
 	isShuttingDown = false;
 
-	async shutdown(options?: { fromSignal?: boolean; signal?: NodeJS.Signals }): Promise<void> {
+	async shutdown(options?: {
+		fromSignal?: boolean;
+		signal?: NodeJS.Signals;
+	}): Promise<void> {
 		return shutdown(this, options);
 	}
 
@@ -2748,14 +3081,13 @@ export class TermApp {
 		this.ui.requestRender();
 	}
 
-	// Model indicators
 	refreshModelIndicators(): void {
 		this.footer.invalidate();
 		this.updateEditorBorderColor();
 	}
 
-	private handleReasonCommand(argument: string | undefined): void {
-		handleReasonCommand(this, argument);
+	async handleReasonCommand(argument: string | undefined): Promise<void> {
+		await handleReasonCommand(this, argument);
 	}
 
 	applyReasoningLevel(level: ThinkingLevel): void {
@@ -2816,7 +3148,6 @@ export class TermApp {
 		this.editor.setText("");
 		const component = new UserMessageComponent(
 			text,
-			this.getMarkdownThemeWithSettings(),
 			this.outputPad,
 			this.getMarkdownTransformers(),
 		);
@@ -2841,26 +3172,36 @@ export class TermApp {
 				: theme.bold(theme.fg("warning", "Update Available"));
 		const updateInstruction = () =>
 			isInstalled()
-				? theme.fg("success", `Updated to ${release.version}. Restart ${APP_NAME}`)
-				: theme.fg("muted", `New version ${release.version} is available. Run `) +
+				? theme.fg(
+						"success",
+						`Updated to ${release.version}. Restart ${APP_NAME}`,
+					)
+				: theme.fg("muted", `New version ${release.version}, run `) +
 					theme.fg("accent", `${APP_NAME} update`);
 		const changelogLine = () =>
 			theme.fg("muted", "Run ") +
 			theme.fg("accent", "/changelog") +
-			theme.fg("muted", " to see what changed.");
+			theme.fg("muted", " for details");
 		const note = release.note?.trim();
 
-		const card = new ThemedText(() => `${title()}\n${updateInstruction()}`, 1, 0);
+		const card = new ThemedText(
+			() => `${title()}\n${updateInstruction()}`,
+			1,
+			0,
+		);
 		this.updateNoticeCard = card;
 
 		this.chatContainer.addChild(new Spacer(1));
 		this.chatContainer.addChild(
-			new DynamicBorder((line) => theme.fg(isInstalled() ? "success" : "warning", line)),
+			new DynamicBorder((line) =>
+				theme.fg(isInstalled() ? "success" : "warning", line),
+			),
 		);
 		this.chatContainer.addChild(
 			new MouseRegion(card, (event) => {
-				if (event.type !== "click" || event.button !== "left") return undefined;
-				void this.installRelease(release);
+				if (event.type !== "click" || event.button !== "left")
+					return undefined;
+				void installRelease(this, release);
 				return { handled: true };
 			}),
 		);
@@ -2875,133 +3216,42 @@ export class TermApp {
 		}
 		this.chatContainer.addChild(new ThemedText(changelogLine, 1, 0));
 		this.chatContainer.addChild(
-			new DynamicBorder((line) => theme.fg(isInstalled() ? "success" : "warning", line)),
+			new DynamicBorder((line) =>
+				theme.fg(isInstalled() ? "success" : "warning", line),
+			),
 		);
 		this.ui.requestRender();
 	}
 
-	private handleUpdateCommand(): void {
+	handleUpdateCommand(): void {
 		const release = this.availableRelease;
 		if (!release) {
 			this.showStatus("No update available");
 			return;
 		}
-		void this.installRelease(release);
+		void installRelease(this, release);
 	}
 
-	private async installRelease(release: LatestGamaRelease): Promise<boolean> {
-		if (this.updateInProgress) return false;
-
-		const command = getSelfUpdateCommand(PACKAGE_NAME, undefined, {
-			packageName: PACKAGE_NAME,
-			installSpec: `${PACKAGE_NAME}@${release.version}`,
-		});
-		if (!command) {
-			this.showWarning(getSelfUpdateUnavailableInstruction(PACKAGE_NAME));
-			return false;
-		}
-
-		this.updateInProgress = true;
-		const output: string[] = [];
-		const panel = new ThemedText(() => output.join("\n"), 1, 0);
-		this.chatContainer.addChild(new Spacer(1));
-		this.chatContainer.addChild(panel);
-
-		const write = (line: string) => {
-			output.push(line);
-			panel.invalidate();
-			this.ui.requestRender();
-		};
-
-		try {
-			write(theme.bold(`Updating ${APP_NAME} ${VERSION} -> ${release.version}`));
-			write(theme.fg("dim", command.display));
-
-			let buffer = "";
-			const read = (chunk: string) => {
-				buffer += stripAnsi(chunk).replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-				const lines = buffer.split("\n");
-				buffer = lines.pop() ?? "";
-				for (const line of lines) {
-					if (line.trim()) write(theme.fg("muted", line));
-				}
-			};
-
-			for (const step of command.steps ?? [command]) {
-				const exitCode = await new Promise<number>((resolve) => {
-					const child = crossSpawn(step.command, step.args, {
-						stdio: ["ignore", "pipe", "pipe"],
-					});
-					child.stdout?.on("data", (chunk) => read(chunk.toString()));
-					child.stderr?.on("data", (chunk) => read(chunk.toString()));
-					child.on("error", () => resolve(1));
-					child.on("close", (code) => resolve(code ?? 1));
-				});
-
-				if (buffer.trim()) {
-					write(theme.fg("muted", buffer.trim()));
-					buffer = "";
-				}
-				if (exitCode !== 0) {
-					write(theme.fg("error", `Update failed: ${exitCode}`));
-					return false;
-				}
-			}
-
-			this.availableRelease = undefined;
-			this.updateNoticeVersion = release.version;
-			this.updateNoticeCard?.invalidate();
-			this.ui.requestRender();
-			return true;
-		} catch (error) {
-			const message = error instanceof Error && error.message ? error.message : String(error);
-			write(theme.fg("error", `Update failed: ${message}`));
-			return false;
-		} finally {
-			this.updateInProgress = false;
-		}
-	}
-
-	private async handleChangelogCommand(): Promise<void> {
-		const release = this.availableRelease;
-		const version = release?.version;
-
-		const entries = parseChangelog(getChangelogPath());
-		let markdown = release?.note?.trim();
-		if (!markdown && version) {
-			const localEntry = findChangelogEntry(entries, version);
-			if (localEntry) markdown = normalizeChangelogLinks(localEntry.content, localEntry);
-		}
-		if (!markdown && version) {
-			markdown = await fetchChangelogForVersion(PACKAGE_NAME, version);
-		}
-		if (!markdown && !version) {
-			const currentEntry = findChangelogEntry(entries, VERSION);
-			if (currentEntry) markdown = normalizeChangelogLinks(currentEntry.content, currentEntry);
-		}
-
-		if (!markdown) {
-			this.showWarning(version ? `No changelog: ${version}` : "No changelog");
-			return;
-		}
-
-		this.showChangelogPanel(version, markdown);
-	}
-
-	private showChangelogPanel(version: string | undefined, markdown: string): void {
-		const body = markdown.replace(/^##\s+\[?\d+\.\d+\.\d+\]?[^\n]*\n?/, "").trim();
+	showChangelogPanel(version: string | undefined, markdown: string): void {
+		const body = markdown
+			.replace(/^##\s+\[?\d+\.\d+\.\d+\]?[^\n]*\n?/, "")
+			.trim();
 		const label = version ?? VERSION;
 		this.chatContainer.addChild(new Spacer(1));
 		this.chatContainer.addChild(new DynamicBorder());
 		this.chatContainer.addChild(
 			new ThemedText(
-				() => `${theme.fg("accent", "Changelog")}  ${chip(theme.fg("accent", label))}`,
+				() =>
+					`${theme.fg("accent", "Changelog")}  ` +
+					`${chip(theme.fg("accent", label))}`,
 				1,
 				0,
 			),
 		);
 		this.chatContainer.addChild(new Spacer(1));
-		this.chatContainer.addChild(new Markdown(body, 1, 0, this.getMarkdownThemeWithSettings()));
+		this.chatContainer.addChild(
+			new Markdown(body, 1, 0, this.getMarkdownThemeWithSettings()),
+		);
 		this.chatContainer.addChild(new Spacer(1));
 		this.chatContainer.addChild(new DynamicBorder());
 		this.ui.requestRender();
@@ -3009,16 +3259,20 @@ export class TermApp {
 
 	showPackageUpdateNotification(packages: string[]): void {
 		const updateInstruction = () =>
-			theme.fg("muted", "Package updates are available. Run ") +
+			theme.fg("muted", "Package updates ready, run ") +
 			theme.fg("accent", `${APP_NAME} update --extensions`);
 		const packageLines = packages.map((pkg) => `- ${pkg}`).join("\n");
 
 		this.chatContainer.addChild(new Spacer(1));
-		this.chatContainer.addChild(new DynamicBorder((text) => theme.fg("warning", text)));
+		this.chatContainer.addChild(
+			new DynamicBorder((text) => theme.fg("warning", text)),
+		);
 		this.chatContainer.addChild(
 			new ThemedText(
 				() => {
-					const title = theme.bold(theme.fg("warning", "Package Updates Available"));
+					const title = theme.bold(
+						theme.fg("warning", "Package Updates Available"),
+					);
 					const packagesLabel = theme.fg("muted", "Packages:");
 					return `${title}\n${updateInstruction()}\n${packagesLabel}\n${packageLines}`;
 				},
@@ -3026,35 +3280,35 @@ export class TermApp {
 				0,
 			),
 		);
-		this.chatContainer.addChild(new DynamicBorder((text) => theme.fg("warning", text)));
+		this.chatContainer.addChild(
+			new DynamicBorder((text) => theme.fg("warning", text)),
+		);
 		this.ui.requestRender();
+	}
+
+	private compactionQueuedTexts(mode: "steer" | "followUp"): string[] {
+		return this.compactionQueuedMessages
+			.filter((msg) => msg.mode === mode)
+			.map((msg) => msg.text);
 	}
 
 	private getAllQueuedMessages(): { steering: string[]; followUp: string[] } {
 		return {
 			steering: [
 				...this.session.getSteeringMessages(),
-				...this.compactionQueuedMessages
-					.filter((msg) => msg.mode === "steer")
-					.map((msg) => msg.text),
+				...this.compactionQueuedTexts("steer"),
 			],
 			followUp: [
 				...this.session.getFollowUpMessages(),
-				...this.compactionQueuedMessages
-					.filter((msg) => msg.mode === "followUp")
-					.map((msg) => msg.text),
+				...this.compactionQueuedTexts("followUp"),
 			],
 		};
 	}
 
 	private clearAllQueues(): { steering: string[]; followUp: string[] } {
 		const { steering, followUp } = this.session.clearQueue();
-		const compactionSteering = this.compactionQueuedMessages
-			.filter((msg) => msg.mode === "steer")
-			.map((msg) => msg.text);
-		const compactionFollowUp = this.compactionQueuedMessages
-			.filter((msg) => msg.mode === "followUp")
-			.map((msg) => msg.text);
+		const compactionSteering = this.compactionQueuedTexts("steer");
+		const compactionFollowUp = this.compactionQueuedTexts("followUp");
 		this.compactionQueuedMessages = [];
 		return {
 			steering: [...steering, ...compactionSteering],
@@ -3062,10 +3316,8 @@ export class TermApp {
 		};
 	}
 
-	// Docked prompts
 	updatePendingMessagesDisplay(): void {
 		this.pendingMessagesContainer.clear();
-		// Hand view
 		if (this.handViewId !== undefined) return;
 		for (const component of this.pendingBashComponents) {
 			this.pendingMessagesContainer.addChild(component);
@@ -3074,7 +3326,10 @@ export class TermApp {
 		const { steering, followUp } = this.getAllQueuedMessages();
 		const addSpacer = () => {
 			const children = this.pendingMessagesContainer.children;
-			if (children.length === 0 || !(children[children.length - 1] instanceof Spacer)) {
+			if (
+				children.length === 0 ||
+				!(children[children.length - 1] instanceof Spacer)
+			) {
 				this.pendingMessagesContainer.addChild(new Spacer(1));
 			}
 		};
@@ -3084,7 +3339,6 @@ export class TermApp {
 			this.pendingMessagesContainer.addChild(
 				new UserMessageComponent(
 					message,
-					this.getMarkdownThemeWithSettings(),
 					this.outputPad,
 					this.getMarkdownTransformers(),
 				),
@@ -3093,19 +3347,28 @@ export class TermApp {
 
 		if (followUp.length === 0) return;
 		addSpacer();
-		this.pendingMessagesContainer.addChild(this.getQueuedMessagesComponent(followUp));
+		this.pendingMessagesContainer.addChild(
+			this.getQueuedMessagesComponent(followUp),
+		);
 	}
 
-	private getQueuedMessagesComponent(messages: string[]): QueuedMessagesComponent {
+	private getQueuedMessagesComponent(
+		messages: string[],
+	): QueuedMessagesComponent {
 		if (!this.queuedMessagesComponent) {
-			this.queuedMessagesComponent = new QueuedMessagesComponent(() => this.ui.requestRender());
+			this.queuedMessagesComponent = new QueuedMessagesComponent(() =>
+				this.ui.requestRender(),
+			);
 		}
 
 		this.queuedMessagesComponent.setMessages(messages);
 		return this.queuedMessagesComponent;
 	}
 
-	restoreQueuedMessagesToEditor(options?: { abort?: boolean; currentText?: string }): number {
+	restoreQueuedMessagesToEditor(options?: {
+		abort?: boolean;
+		currentText?: string;
+	}): number {
 		const { steering, followUp } = this.clearAllQueues();
 		const allQueued = [...steering, ...followUp];
 		if (allQueued.length === 0) {
@@ -3117,7 +3380,9 @@ export class TermApp {
 		}
 		const queuedText = allQueued.join("\n\n");
 		const currentText = options?.currentText ?? this.editor.getText();
-		const combinedText = [queuedText, currentText].filter((t) => t.trim()).join("\n\n");
+		const combinedText = [queuedText, currentText]
+			.filter((t) => t.trim())
+			.join("\n\n");
 		this.editor.setText(combinedText);
 		this.updatePendingMessagesDisplay();
 		if (options?.abort) {
@@ -3126,9 +3391,8 @@ export class TermApp {
 		return allQueued.length;
 	}
 
-	// Prompt failure
 	reportPromptFailure(text: string, error: unknown): void {
-		this.showError(error instanceof Error ? error.message : "Unknown error");
+		this.showError(errorMessage(error, "Unknown error"));
 		const current = this.editor.getText().trim();
 		this.editor.setText(current ? `${text}\n\n${current}` : text);
 		this.ui.requestRender();
@@ -3142,7 +3406,9 @@ export class TermApp {
 		return isExtensionCommand(this, text);
 	}
 
-	async flushCompactionQueue(options?: { willRetry?: boolean }): Promise<void> {
+	async flushCompactionQueue(options?: {
+		willRetry?: boolean;
+	}): Promise<void> {
 		return flushCompactionQueue(this, options);
 	}
 
@@ -3151,7 +3417,8 @@ export class TermApp {
 	}
 
 	private setModalMouse(active: boolean): void {
-		if (this.renderer instanceof MainScreen) this.renderer.setMouseTracking(active);
+		if (this.renderer instanceof MainScreen)
+			this.renderer.setMouseTracking(active);
 	}
 
 	private disposeActiveSelector(): void {
@@ -3179,6 +3446,7 @@ export class TermApp {
 			this.editorContainer.addChild(this.editor);
 			this.ui.setFocus(this.editor);
 			this.setModalMouse(false);
+			this.ui.requestRender();
 		};
 		const created = create(done);
 		dispose = created.dispose;
@@ -3192,111 +3460,20 @@ export class TermApp {
 		this.ui.requestRender();
 	}
 
-	private async handleModelCommand(searchTerm?: string): Promise<void> {
-		if (searchTerm === "connect" || searchTerm === "add") {
-			this.showConnectProviderDialog();
-			return;
-		}
-		if (!searchTerm) {
-			if (this.session.modelRuntime.getAvailableSnapshot().length > 0) {
-				await this.fetchModelCatalogsWithLoader();
-				this.showModelSelector(undefined, undefined, { skipInitialRefresh: true });
-			} else this.showConnectProviderDialog();
-			return;
-		}
-
-		const model = await this.findExactModelMatch(searchTerm);
-		if (model) {
-			try {
-				await this.session.setModel(model, { persist: false });
-				this.refreshModelIndicators();
-				this.showStatus(`Model: ${model.id}`);
-				void this.maybeWarnAboutAnthropicSubscriptionAuth(model);
-			} catch (error) {
-				this.showError(error instanceof Error ? error.message : String(error));
-			}
-			return;
-		}
-
-		this.showModelSelector(searchTerm, undefined, { skipInitialRefresh: true });
-	}
-
 	showContextPanel(rows: ReadonlyArray<[string, string]>): void {
 		showContextPanel(this, rows);
 	}
 
-	private showCachePanel(): void {
+	showCachePanel(): void {
 		showCachePanel(this);
 	}
 
-	private showStatsPanel(): void {
+	showStatsPanel(): void {
 		showStatsPanel(this);
 	}
 
-	private parseContextWindowInput(raw: string): number | undefined {
-		return parseContextWindowInput(raw);
-	}
-
-	private async handleContextCommand(argument?: string): Promise<void> {
-		const model = this.session.model;
-		if (!model) {
-			this.showWarning("No model selected");
-			return;
-		}
-
-		const modelsPath = getModelsPath();
-
-		if (argument) {
-			const tokens = this.parseContextWindowInput(argument);
-			if (tokens === undefined) {
-				this.showWarning(
-					`Invalid context window "${argument}". Use a token count like 200000 or 1m.`,
-				);
-				return;
-			}
-			try {
-				await saveModelOverride(modelsPath, model.provider, model.id, {
-					contextWindow: tokens,
-				});
-				await this.session.modelRuntime.refresh({ allowNetwork: false });
-				const updated = this.session.modelRuntime
-					.getAvailableSnapshot()
-					.find(
-						(candidate) => candidate.provider === model.provider && candidate.id === model.id,
-					);
-				if (updated) {
-					await this.session.setModel(updated, { persist: false });
-				}
-				this.footer.invalidate();
-				this.showContextPanel([
-					["model", `${model.provider}/${model.id}`],
-					["context window", `${formatTokens(tokens)} tokens`],
-					["change with", "/context <tokens>"],
-					["stored in", modelsPath],
-				]);
-			} catch (error) {
-				this.showError(error instanceof Error ? error.message : String(error));
-			}
-			return;
-		}
-
-		const currentWindow = model.contextWindow ?? 0;
-		const windowLabel = currentWindow > 0 ? `${formatTokens(currentWindow)} tokens` : "unknown";
-		this.showContextPanel([
-			["model", `${model.provider}/${model.id}`],
-			["context window", windowLabel],
-			[
-				"max output",
-				model.maxTokens > 0 ? `${formatTokens(model.maxTokens)} tokens` : "unknown",
-			],
-			["change with", "/context <tokens>  e.g. /context 1m"],
-			["stored in", modelsPath],
-		]);
-	}
-
-	// Fetch catalogs
-	private async fetchModelCatalogsWithLoader(): Promise<void> {
-		const loader = new BorderedLoader(this.ui, theme, "Fetching models...", {
+	async fetchModelCatalogsWithLoader(): Promise<void> {
+		const loader = new BorderedLoader(this.ui, theme, "Fetching models", {
 			cancellable: false,
 		});
 		const controller = new AbortController();
@@ -3309,10 +3486,15 @@ export class TermApp {
 		this.editorContainer.addChild(loader);
 		this.ui.requestRender();
 		try {
-			await refreshModelCatalogs(this.session.modelRuntime, controller.signal);
+			await refreshModelCatalogs(
+				this.session.modelRuntime,
+				controller.signal,
+			);
 		} catch (error) {
-			const failure = error instanceof Error ? error.message : String(error);
-			const message = timedOut ? "Refresh timed out" : `Refresh failed: ${failure}`;
+			const failure = errorMessage(error);
+			const message = timedOut
+				? "Refresh timed out"
+				: `Refresh failed: ${failure}`;
 			this.showWarning(message);
 		} finally {
 			clearTimeout(timeout);
@@ -3324,20 +3506,17 @@ export class TermApp {
 		}
 	}
 
-	private async findExactModelMatch(searchTerm: string): Promise<Model<any> | undefined> {
+	async findExactModelMatch(
+		searchTerm: string,
+	): Promise<Model<any> | undefined> {
 		await this.fetchModelCatalogsWithLoader();
-		const models =
-			this.session.scopedModels.length > 0
-				? this.session.scopedModels.map((scoped) => scoped.model)
-				: [...this.session.modelRuntime.getAvailableSnapshot()];
-		return findExactModelReferenceMatch(searchTerm, models);
+		return findExactModelReferenceMatch(searchTerm, [
+			...availableModelsFor(this.session),
+		]);
 	}
 
 	updateAvailableProviderCount(): void {
-		const models =
-			this.session.scopedModels.length > 0
-				? this.session.scopedModels.map((scoped) => scoped.model)
-				: this.session.modelRuntime.getAvailableSnapshot();
+		const models = availableModelsFor(this.session);
 		const uniqueProviders = new Set(models.map((model) => model.provider));
 		this.footerDataProvider.setAvailableProviderCount(uniqueProviders.size);
 	}
@@ -3356,45 +3535,25 @@ export class TermApp {
 		}
 
 		try {
-			const apiKey = (await this.session.modelRuntime.getAuth(model.provider))?.auth.apiKey;
+			const apiKey = (
+				await this.session.modelRuntime.getAuth(model.provider)
+			)?.auth.apiKey;
 			if (!isAnthropicSubscriptionAuthKey(apiKey)) {
 				return;
 			}
 			this.anthropicSubscriptionWarningShown = true;
 			this.showWarning(ANTHROPIC_SUBSCRIPTION_AUTH_WARNING);
-		} catch {}
-	}
-
-	private maybeSaveImplicitProjectTrustAfterReload(): boolean {
-		const cwd = this.sessionManager.getCwd();
-		if (this.autoTrustOnReloadCwd !== cwd) {
-			return false;
-		}
-		if (!this.settingsManager.isProjectTrusted() || !hasTrustRequiringProjectResources(cwd)) {
-			return false;
-		}
-
-		const trustStore = new ProjectTrustStore(this.runtimeHost.services.agentDir);
-		try {
-			if (trustStore.get(cwd) !== null) {
-				this.autoTrustOnReloadCwd = undefined;
-				return false;
-			}
-			trustStore.set(cwd, true);
-			this.autoTrustOnReloadCwd = undefined;
-			return true;
 		} catch {
-			this.showWarning("Trust not saved");
-			return false;
+			// auth missing
 		}
 	}
 
-	private showConnectProviderDialog(prefill?: ConnectProviderInput): void {
+	showConnectProviderDialog(prefill?: ConnectProviderInput): void {
 		this.showSelector((done) => {
 			const dialog = new ConnectProviderDialogComponent({
 				onContinue: (input) => {
 					done();
-					void this.connectProvider(input);
+					void connectProvider(this, input);
 				},
 				onCancel: () => {
 					done();
@@ -3407,143 +3566,7 @@ export class TermApp {
 		});
 	}
 
-	private async connectProvider(input: ConnectProviderInput): Promise<void> {
-		const controller = new AbortController();
-		let closeLoader: (() => void) | undefined;
-		const loader = new BorderedLoader(this.ui, theme, "Fetching models...", {
-			showCancelHint: false,
-		});
-		this.showSelector((done) => {
-			closeLoader = done;
-			loader.onAbort = () => {
-				controller.abort();
-				done();
-				this.ui.requestRender();
-			};
-			return { component: loader, focus: loader, dispose: () => loader.dispose() };
-		});
-
-		try {
-			const endpointModels = await fetchEndpointModels(input.baseUrl, input.apiKey, {
-				signal: controller.signal,
-			});
-			if (controller.signal.aborted) return;
-			if (endpointModels.length === 0) throw new Error("No models found");
-
-			const builtinModels = [...this.session.modelRuntime.getModels()];
-
-			// Catalog data
-			const catalog =
-				process.env.GAMA_OFFLINE === undefined
-					? await fetchModelsDevCatalog({ signal: controller.signal }).catch(() => undefined)
-					: undefined;
-			if (controller.signal.aborted) return;
-
-			const baseUrl = normalizeBaseUrl(input.baseUrl);
-			const existingProviderIds = new Set([
-				...builtinModels.map((model) => model.provider),
-				...this.session.modelRuntime.getAvailableSnapshot().map((model) => model.provider),
-			]);
-			const catalogProviderId = deriveProviderId(baseUrl);
-			const resolved = resolveModels(endpointModels, builtinModels, catalog, catalogProviderId);
-			const providerId = uniqueProviderId(catalogProviderId, existingProviderIds);
-			const modelDefinitions = resolved.map((model) => ({
-				id: model.id,
-				name: model.name,
-				input: model.input,
-				cost: model.cost ?? NO_PRICE,
-				reasoning: model.reasoning,
-				contextWindow: model.contextWindow,
-				maxTokens: model.maxTokens,
-				...(model.cacheControlFormat
-					? { compat: { cacheControlFormat: model.cacheControlFormat } }
-					: {}),
-			}));
-
-			this.session.modelRuntime.registerProvider(providerId, {
-				name: providerId,
-				baseUrl,
-				apiKey: input.apiKey,
-				api: CUSTOM_PROVIDER_API,
-				models: modelDefinitions,
-			});
-			await this.session.modelRuntime.refresh({ providers: [providerId] });
-			if (controller.signal.aborted) return;
-
-			let persistError: string | undefined;
-			try {
-				await saveCustomProviderModels(getModelsPath(), providerId, {
-					name: providerId,
-					baseUrl,
-					api: CUSTOM_PROVIDER_API,
-					models: modelDefinitions,
-				});
-				const authStorage = AuthStorage.create(getAuthPath());
-				await authStorage.modify(providerId, async () => ({
-					type: "api_key",
-					key: input.apiKey,
-				}));
-			} catch (error) {
-				persistError = error instanceof Error ? error.message : String(error);
-			}
-
-			closeLoader?.();
-			this.updateAvailableProviderCount();
-			this.footer.invalidate();
-			this.showStatus(`Connected ${providerId}`);
-			if (persistError) {
-				this.showWarning("Provider not saved");
-			}
-			this.showModelSelector(undefined, providerId);
-		} catch (error) {
-			if (controller.signal.aborted) return;
-			closeLoader?.();
-			this.showError(error instanceof Error ? error.message : String(error));
-			this.showConnectProviderDialog(input);
-		}
-	}
-
-	// Configured providers
-	private configuredProviders(): ProviderChoice[] {
-		const runtime = this.session.modelRuntime;
-		return runtime
-			.getProviders()
-			.map((provider) => ({
-				id: provider.id,
-				baseUrl: provider.baseUrl,
-				status: runtime.getProviderAuthStatus(provider.id),
-			}))
-			.filter((entry) => entry.status.configured)
-			.map((entry) => ({
-				id: entry.id,
-				baseUrl: entry.baseUrl,
-				authLabel: entry.status.label ?? entry.status.source,
-			}))
-			.sort((a, b) => a.id.localeCompare(b.id));
-	}
-
-	private async handleProviderCommand(argument?: string): Promise<void> {
-		const providers = this.configuredProviders();
-		if (providers.length === 0) {
-			this.showWarning("No providers configured");
-			return;
-		}
-		if (argument) {
-			const needle = argument.toLowerCase();
-			const exact = providers.find((provider) => provider.id.toLowerCase() === needle);
-			const partial = providers.filter((provider) => provider.id.toLowerCase().includes(needle));
-			const match = exact ?? (partial.length === 1 ? partial[0] : undefined);
-			if (match) {
-				this.showEditProviderDialog(match.id);
-				return;
-			}
-			this.showWarning("No provider match");
-			return;
-		}
-		this.showProviderSelector(providers);
-	}
-
-	private showProviderSelector(providers: readonly ProviderChoice[]): void {
+	showProviderSelector(providers: readonly ProviderChoice[]): void {
 		this.showSelector((done) => {
 			const selector = new ProviderSelectorComponent({
 				providers,
@@ -3553,7 +3576,7 @@ export class TermApp {
 				},
 				onDelete: (providerId) => {
 					done();
-					void this.deleteProvider(providerId);
+					void deleteProvider(this, providerId);
 				},
 				onCancel: () => {
 					done();
@@ -3564,7 +3587,7 @@ export class TermApp {
 		});
 	}
 
-	private showEditProviderDialog(providerId: string): void {
+	showEditProviderDialog(providerId: string): void {
 		const provider = this.session.modelRuntime.getProvider(providerId);
 		this.showSelector((done) => {
 			const dialog = new ConnectProviderDialogComponent({
@@ -3574,10 +3597,14 @@ export class TermApp {
 				baseUrlOptional: true,
 				onContinue: (input) => {
 					done();
-					// Keeps current
 					const baseUrl =
-						input.baseUrl.trim() !== "" ? input.baseUrl : (provider?.baseUrl ?? "");
-					void this.saveProviderEndpoint(providerId, { ...input, baseUrl });
+						input.baseUrl.trim() !== ""
+							? input.baseUrl
+							: (provider?.baseUrl ?? "");
+					void this.saveProviderEndpoint(providerId, {
+						...input,
+						baseUrl,
+					});
 				},
 				onCancel: () => {
 					done();
@@ -3588,37 +3615,13 @@ export class TermApp {
 		});
 	}
 
-	// Save endpoint
-	private async deleteProvider(providerId: string): Promise<void> {
-		try {
-			await deleteCustomProvider(getModelsPath(), providerId);
-			await AuthStorage.create(getAuthPath()).delete(providerId);
-			this.session.modelRuntime.unregisterProvider(providerId);
-			await this.session.modelRuntime.refresh({ allowNetwork: false });
-			if (this.session.model?.provider === providerId) {
-				const fallback = this.session.modelRuntime.getAvailableSnapshot()[0];
-				if (fallback) {
-					await this.session.setModel(fallback, { persist: true });
-				} else {
-					this.session.clearModel();
-				}
-			}
-			this.updateAvailableProviderCount();
-			this.refreshModelIndicators();
-			this.footer.invalidate();
-			this.showStatus(`Deleted provider ${providerId}`, "success");
-		} catch (error) {
-			this.showError(error instanceof Error ? error.message : String(error));
-		}
-	}
-
 	private async saveProviderEndpoint(
 		providerId: string,
 		input: ConnectProviderInput,
 	): Promise<void> {
 		const baseUrl = normalizeBaseUrl(input.baseUrl);
 		if (!baseUrl) {
-			this.showError("Base URL required");
+			this.showError(BASE_URL_REQUIRED_MESSAGE);
 			this.showEditProviderDialog(providerId);
 			return;
 		}
@@ -3627,20 +3630,26 @@ export class TermApp {
 			await saveProviderBaseUrl(getModelsPath(), providerId, baseUrl);
 			if (apiKey !== "") {
 				const authStorage = AuthStorage.create(getAuthPath());
-				await authStorage.modify(providerId, async () => ({ type: "api_key", key: apiKey }));
+				await authStorage.modify(providerId, async () => ({
+					type: "api_key",
+					key: apiKey,
+				}));
 			}
-			await this.session.modelRuntime.refresh({ allowNetwork: false, providers: [providerId] });
+			await this.session.modelRuntime.refresh({
+				allowNetwork: false,
+				providers: [providerId],
+			});
 			this.updateAvailableProviderCount();
 			this.refreshModelIndicators();
 			this.footer.invalidate();
 			this.showStatus(`Updated ${providerId}`, "success");
 		} catch (error) {
-			this.showError(error instanceof Error ? error.message : String(error));
+			this.showError(errorMessage(error));
 			this.showEditProviderDialog(providerId);
 		}
 	}
 
-	private showModelSelector(
+	showModelSelector(
 		initialSearchInput?: string,
 		providerFilter?: string,
 		options?: { skipInitialRefresh?: boolean },
@@ -3651,8 +3660,8 @@ export class TermApp {
 					await this.session.setModel(model, { persist: true });
 					try {
 						await rememberCustomProviderModel(getModelsPath(), model);
-					} catch (_error) {
-						this.showWarning("Model not saved");
+					} catch (error) {
+						this.showWarning(`Model not saved: ${errorMessage(error)}`);
 					}
 					this.updateAvailableProviderCount();
 					this.refreshModelIndicators();
@@ -3660,7 +3669,7 @@ export class TermApp {
 					void this.maybeWarnAboutAnthropicSubscriptionAuth(model);
 				} catch (error) {
 					done();
-					this.showError(error instanceof Error ? error.message : String(error));
+					this.showError(errorMessage(error));
 				}
 			};
 			const defaultProvider = this.settingsManager.getDefaultProvider();
@@ -3684,7 +3693,11 @@ export class TermApp {
 				() => this.showConnectProviderDialog(),
 				options?.skipInitialRefresh ?? false,
 			);
-			return { component: selector, focus: selector, dispose: () => selector.dispose() };
+			return {
+				component: selector,
+				focus: selector,
+				dispose: () => selector.dispose(),
+			};
 		});
 	}
 
@@ -3713,7 +3726,7 @@ export class TermApp {
 						this.editor.setText(result.selectedText ?? "");
 						this.showStatus("Forked session");
 					} catch (error: unknown) {
-						this.showError(error instanceof Error ? error.message : String(error));
+						this.showError(errorMessage(error));
 					}
 				},
 				() => {
@@ -3726,7 +3739,7 @@ export class TermApp {
 		});
 	}
 
-	private showSessionSelector(): void {
+	showSessionSelector(): void {
 		this.showSelector((done) => {
 			const selector = new SessionSelectorComponent(
 				(onProgress, signal) =>
@@ -3739,7 +3752,11 @@ export class TermApp {
 				(onProgress, signal) =>
 					this.sessionManager.usesDefaultSessionDir()
 						? SessionStore.listAll(onProgress, signal)
-						: SessionStore.listAll(this.sessionManager.getSessionDir(), onProgress, signal),
+						: SessionStore.listAll(
+								this.sessionManager.getSessionDir(),
+								onProgress,
+								signal,
+							),
 				async (sessionPath) => {
 					done();
 					await this.handleResumeSession(sessionPath);
@@ -3753,7 +3770,10 @@ export class TermApp {
 				},
 				() => this.ui.requestRender(),
 				{
-					renameSession: async (sessionFilePath: string, nextName: string | undefined) => {
+					renameSession: async (
+						sessionFilePath: string,
+						nextName: string | undefined,
+					) => {
 						const next = (nextName ?? "").trim();
 						if (!next) return;
 						const mgr = SessionStore.open(sessionFilePath);
@@ -3764,7 +3784,11 @@ export class TermApp {
 
 				this.sessionManager.getSessionFile(),
 			);
-			return { component: selector, focus: selector, dispose: () => selector.dispose() };
+			return {
+				component: selector,
+				focus: selector,
+				dispose: () => selector.dispose(),
+			};
 		});
 	}
 
@@ -3773,87 +3797,6 @@ export class TermApp {
 		options?: Parameters<ExtensionCommandContext["switchSession"]>[1],
 	): Promise<{ cancelled: boolean }> {
 		return handleResumeSession(this, sessionPath, options);
-	}
-
-	private async handleReloadCommand(): Promise<void> {
-		if (this.session.isStreaming) {
-			this.showWarning("Response in progress");
-			return;
-		}
-		if (this.session.isCompacting) {
-			this.showWarning("Compaction in progress");
-			return;
-		}
-
-		this.resetExtensionUI();
-
-		const reloadBox = new Container();
-		const borderColor = (s: string) => theme.fg("border", s);
-		reloadBox.addChild(new DynamicBorder(borderColor));
-		reloadBox.addChild(new Spacer(1));
-		reloadBox.addChild(new ThemedText(() => theme.fg("muted", "Reloading config..."), 1, 0));
-		reloadBox.addChild(new Spacer(1));
-		reloadBox.addChild(new DynamicBorder(borderColor));
-
-		const previousEditor = this.editor;
-		this.editorContainer.clear();
-		this.editorContainer.addChild(reloadBox);
-		this.ui.setFocus(reloadBox);
-		this.ui.requestRender(true);
-		await new Promise((resolve) => process.nextTick(resolve));
-
-		const dismissReloadBox = (editor: Component) => {
-			this.editorContainer.clear();
-			this.editorContainer.addChild(editor);
-			this.ui.setFocus(editor);
-			this.ui.requestRender();
-		};
-
-		let chatRestoredBeforeSessionStart = false;
-		let reloadBoxDismissed = false;
-		const restoreChatBeforeSessionStart = () => {
-			if (chatRestoredBeforeSessionStart) {
-				return;
-			}
-			this.hideThinkingBlock = this.settingsManager.getHideThinkingBlock();
-			this.outputPad = this.settingsManager.getOutputPad();
-			this.rebuildChatFromMessages();
-			chatRestoredBeforeSessionStart = true;
-		};
-
-		try {
-			await this.session.reload({ beforeSessionStart: restoreChatBeforeSessionStart });
-			restoreChatBeforeSessionStart();
-			this.keybindings.reload();
-			const activeHeader = this.customHeader ?? this.builtInHeader;
-			if (isExpandable(activeHeader)) {
-				activeHeader.setExpanded(this.toolOutputExpanded);
-			}
-			setRegisteredThemes(this.session.resourceLoader.getThemes().themes);
-			this.applyRuntimeSettings();
-			this.themeController.applyFromSettings();
-			this.setupAutocompleteProvider();
-			const runner = this.session.extensionRunner;
-			this.setupExtensionShortcuts(runner);
-			this.showLoadedResources({
-				force: false,
-				showDiagnosticsWhenQuiet: true,
-			});
-			const savedImplicitProjectTrust = this.maybeSaveImplicitProjectTrustAfterReload();
-			const modelsJsonError = this.session.modelRuntime.getError();
-			if (modelsJsonError) {
-				this.showError(`Models failed: ${modelsJsonError}`);
-			}
-			const reloaded = "Reloaded config";
-			this.showStatus(savedImplicitProjectTrust ? `${reloaded}; saved project trust` : reloaded);
-			dismissReloadBox(this.editor as Component);
-			reloadBoxDismissed = true;
-		} catch (error) {
-			if (!reloadBoxDismissed) {
-				dismissReloadBox(previousEditor as Component);
-			}
-			this.showError(`Reload failed: ${error instanceof Error ? error.message : String(error)}`);
-		}
 	}
 
 	private async handleCopyCommand(
@@ -3883,7 +3826,7 @@ export class TermApp {
 				this.showStatus("Message copied");
 			}
 		} catch (error) {
-			this.showError(error instanceof Error ? error.message : String(error));
+			this.showError(errorMessage(error));
 		}
 	}
 
@@ -3896,7 +3839,11 @@ export class TermApp {
 			}
 			this.chatContainer.addChild(new Spacer(1));
 			this.chatContainer.addChild(
-				new ThemedText(() => theme.fg("accent", "New session started"), 1, 1),
+				new ThemedText(
+					() => theme.fg("accent", "New session started"),
+					1,
+					1,
+				),
 			);
 			this.ui.requestRender();
 		} catch (error: unknown) {
@@ -3928,13 +3875,17 @@ export class TermApp {
 			"",
 		].join("\n");
 
-		fs.mkdirSync(path.dirname(debugLogPath), { recursive: true, mode: 0o700 });
-		fs.writeFileSync(debugLogPath, debugData, { mode: 0o600 });
+		fs.mkdirSync(path.dirname(debugLogPath), {
+			recursive: true,
+			mode: PRIVATE_DIR_MODE,
+		});
+		fs.writeFileSync(debugLogPath, debugData, { mode: PRIVATE_FILE_MODE });
 
 		this.chatContainer.addChild(new Spacer(1));
 		this.chatContainer.addChild(
 			new ThemedText(
-				() => `${theme.fg("accent", "Debug log written")}\n${theme.fg("muted", debugLogPath)}`,
+				() =>
+					`${theme.fg("accent", "Debug log written")}\n${theme.fg("muted", debugLogPath)}`,
 				1,
 				1,
 			),
@@ -3942,95 +3893,9 @@ export class TermApp {
 		this.ui.requestRender();
 	}
 
-	private async handleBashCommand(command: string, excludeFromContext = false): Promise<void> {
-		const extensionRunner = this.session.extensionRunner;
-
-		let eventResult: UserBashEventResult | undefined;
-		try {
-			eventResult = await extensionRunner.emitUserBash({
-				type: "user_bash",
-				command,
-				excludeFromContext,
-				cwd: this.sessionManager.getCwd(),
-			});
-		} catch {
-			return;
-		}
-
-		if (eventResult?.result) {
-			const result = eventResult.result;
-
-			this.bashComponent = new BashExecutionComponent(command, this.ui, excludeFromContext);
-			if (this.session.isStreaming) {
-				this.pendingMessagesContainer.addChild(this.bashComponent);
-				this.pendingBashComponents.push(this.bashComponent);
-			} else {
-				this.chatContainer.addChild(this.bashComponent);
-			}
-
-			if (result.output) {
-				this.bashComponent.appendOutput(result.output);
-			}
-			this.bashComponent.setComplete(
-				result.exitCode,
-				result.cancelled,
-				result.truncated
-					? ({ truncated: true, content: result.output } as TruncationResult)
-					: undefined,
-				result.fullOutputPath,
-			);
-
-			this.session.recordBashResult(command, result, { excludeFromContext });
-			this.bashComponent = undefined;
-			this.ui.requestRender();
-			return;
-		}
-
-		const isDeferred = this.session.isStreaming;
-		this.bashComponent = new BashExecutionComponent(command, this.ui, excludeFromContext);
-
-		if (isDeferred) {
-			this.pendingMessagesContainer.addChild(this.bashComponent);
-			this.pendingBashComponents.push(this.bashComponent);
-		} else {
-			this.chatContainer.addChild(this.bashComponent);
-		}
-		this.ui.requestRender();
-
-		try {
-			const result = await this.session.executeBash(
-				command,
-				(chunk) => {
-					if (this.bashComponent) {
-						this.bashComponent.appendOutput(chunk);
-						this.ui.requestRender();
-					}
-				},
-				{ excludeFromContext, operations: eventResult?.operations },
-			);
-
-			if (this.bashComponent) {
-				this.bashComponent.setComplete(
-					result.exitCode,
-					result.cancelled,
-					result.truncated
-						? ({ truncated: true, content: result.output } as TruncationResult)
-						: undefined,
-					result.fullOutputPath,
-				);
-			}
-		} catch (error) {
-			if (this.bashComponent) {
-				this.bashComponent.setFailed();
-			}
-			this.showError(`Bash failed: ${error instanceof Error ? error.message : "Unknown error"}`);
-		}
-
-		this.bashComponent = undefined;
-		this.ui.requestRender();
-	}
-
-	stop(fullscreenExitOutput = this.settingsManager.getFullscreenExitOutput()): void {
+	stop(
+		fullscreenExitOutput = this.settingsManager.getFullscreenExitOutput(),
+	): void {
 		this.disposeActiveSelector();
 		if (this.settingsManager.getShowTerminalProgress()) {
 			this.ui.terminal.setProgress(false);
