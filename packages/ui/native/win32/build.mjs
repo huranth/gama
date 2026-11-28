@@ -1,3 +1,5 @@
+// BUILD -----------------------------------------------------------------------
+
 import { spawnSync } from "node:child_process";
 import {
 	chmodSync,
@@ -12,9 +14,13 @@ import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
+// PATHS -----------------------------------------------------------------------
+
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const sourceFile = path.join(scriptDir, "src", "win32-platform.c");
 const temporaryDir = mkdtempSync(path.join(tmpdir(), "gama-tui-win32-"));
+
+// TARGETS ---------------------------------------------------------------------
 
 const targets = [
 	{
@@ -33,6 +39,8 @@ const targets = [
 	},
 ];
 
+// CLEANUP ---------------------------------------------------------------------
+
 function removeTemporaryDir() {
 	rmSync(temporaryDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
@@ -43,30 +51,42 @@ process.on("SIGINT", () => {
 	process.exit(130);
 });
 
+// command exists
+
 function commandExists(command) {
 	const result = spawnSync(command, ["--version"], { stdio: "ignore" });
 	return !result.error || result.error.code !== "ENOENT";
 }
 
+// run
+
 function run(command, args, options = {}) {
 	const result = spawnSync(command, args, { stdio: "inherit", ...options });
 	if (result.error) throw result.error;
-	if (result.status !== 0) throw new Error(`${command} failed with exit code ${result.status ?? 1}`);
+	if (result.status !== 0) throw new Error(`${command} failed with exit code ` +
+		`${result.status ?? 1}`);
 }
+
+// quote batch
 
 function quoteBatch(value) {
 	return `"${value.replaceAll('"', '""')}"`;
 }
 
+// host arch
+
 function msvcHostArch() {
 	return process.arch === "arm64" ? "arm64" : "x64";
 }
+
+// MSVC ------------------------------------------------------------------------
 
 function findVisualStudioDevCmd() {
 	const candidates = [];
 	const programFilesX86 = process.env["ProgramFiles(x86)"];
 	if (programFilesX86) {
-		const vswhere = path.join(programFilesX86, "Microsoft Visual Studio", "Installer", "vswhere.exe");
+		const vswhere = path.join(programFilesX86, "Microsoft " +
+			"Visual Studio", "Installer", "vswhere.exe");
 		if (existsSync(vswhere)) {
 			const result = spawnSync(
 				vswhere,
@@ -112,6 +132,8 @@ function findVisualStudioDevCmd() {
 	return candidates.find((candidate) => existsSync(candidate));
 }
 
+// msvc
+
 function canUseMsvc(vsDevCmd) {
 	const probeDir = path.join(temporaryDir, "msvc-probe");
 	mkdirSync(probeDir, { recursive: true });
@@ -120,7 +142,8 @@ function canUseMsvc(vsDevCmd) {
 		batchFile,
 		[
 			"@echo off",
-			`call ${quoteBatch(vsDevCmd)} -no_logo -arch=x64 -host_arch=${msvcHostArch()} >nul`,
+			`call ${quoteBatch(vsDevCmd)} -no_logo -arch=x64 ` +
+				`-host_arch=${msvcHostArch()} >nul`,
 			"if errorlevel 1 exit /b %errorlevel%",
 			"where cl.exe >nul 2>nul",
 		].join("\r\n"),
@@ -133,6 +156,8 @@ function canUseMsvc(vsDevCmd) {
 	return !result.error && result.status === 0;
 }
 
+// MINGW -----------------------------------------------------------------------
+
 function resolveMingwCompiler(target) {
 	const envCompiler = process.env[target.envCompiler];
 	if (envCompiler) return { command: envCompiler, useTargetFlag: false };
@@ -144,6 +169,8 @@ function resolveMingwCompiler(target) {
 	return undefined;
 }
 
+// install output
+
 function installOutput(temporaryOutput, target) {
 	const outputDir = path.join(scriptDir, "prebuilds", `win32-${target.arch}`);
 	mkdirSync(outputDir, { recursive: true });
@@ -152,6 +179,8 @@ function installOutput(temporaryOutput, target) {
 	chmodSync(output, 0o755);
 	console.log(`Built ${path.relative(process.cwd(), output)}`);
 }
+
+// BUILD -----------------------------------------------------------------------
 
 function buildWithMsvc(target, vsDevCmd) {
 	const buildDir = path.join(temporaryDir, `msvc-${target.arch}`);
@@ -163,7 +192,8 @@ function buildWithMsvc(target, vsDevCmd) {
 		batchFile,
 		[
 			"@echo off",
-			`call ${quoteBatch(vsDevCmd)} -no_logo -arch=${target.msvcArch} -host_arch=${msvcHostArch()}`,
+			`call ${quoteBatch(vsDevCmd)} -no_logo -arch=${target.msvcArch} ` +
+				`-host_arch=${msvcHostArch()}`,
 			"if errorlevel 1 exit /b %errorlevel%",
 			[
 				"cl",
@@ -191,6 +221,8 @@ function buildWithMsvc(target, vsDevCmd) {
 	run("cmd.exe", ["/d", "/s", "/c", batchFile], { cwd: buildDir });
 	installOutput(temporaryOutput, target);
 }
+
+// mingw
 
 function buildWithMingw(target) {
 	const compiler = resolveMingwCompiler(target);
@@ -228,6 +260,8 @@ function buildWithMingw(target) {
 	installOutput(temporaryOutput, target);
 }
 
+// MAIN ------------------------------------------------------------------------
+
 if (process.argv.includes("--help") || process.argv.includes("-h")) {
 	console.log(`Usage: npm --prefix packages/ui run build:native:win32
 
@@ -255,7 +289,8 @@ const toolchain = requestedToolchain ?? defaultToolchain;
 if (toolchain === "msvc") {
 	if (!vsDevCmd || !hasMsvc) {
 		throw new Error(
-			"Microsoft C++ Build Tools not found. Install the Visual Studio C++ workload " +
+			"Microsoft C++ Build Tools not found. Install the Visual Studio C++ " +
+				"workload " +
 				"or set GAMA_TUI_WIN32_TOOLCHAIN=mingw.",
 		);
 	}

@@ -29,7 +29,7 @@ static void* read_on_private_thread(void* unused) {
     pthread_mutex_lock(&worker_mutex);
     worker_finished = true;
     if (!worker_waiting) {
-        free(worker_result.data); // The caller timed out; discard the late result.
+        free(worker_result.data);
         worker_busy = false;
     }
     signal_worker(&worker_changed);
@@ -47,7 +47,7 @@ static void clipboard_execute(clipboard_job* job) {
         worker_result = (clipboard_job){.operation = job->operation};
         struct timespec deadline;
         clock_gettime(CLOCK_MONOTONIC, &deadline);
-        deadline.tv_sec += 3; // Allow the two-second transfer deadline to report its own error first.
+        deadline.tv_sec += 3;
         pthread_t thread;
         if (pthread_create(&thread, 0, read_on_private_thread, 0) == 0) {
             pthread_detach(thread);
