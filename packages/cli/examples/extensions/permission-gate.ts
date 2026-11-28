@@ -1,3 +1,5 @@
+// PERMISSION GATE -------------------------------------------------------------
+
 import type { ExtensionAPI } from "@huranth/gama-harness";
 
 export default function (gama: ExtensionAPI) {
@@ -15,13 +17,16 @@ export default function (gama: ExtensionAPI) {
 
 		if (isDangerous) {
 			if (!ctx.hasUI) {
-				return { block: true, reason: "Dangerous command blocked (no UI for confirmation)" };
+				return {
+					block: true,
+					reason: "Dangerous command blocked (no UI for confirmation)",
+				};
 			}
 
-			const choice = await ctx.ui.select(`Dangerous command:\n\n  ${command}\n\nAllow?`, [
-				"Yes",
-				"No",
-			]);
+			const choice = await ctx.ui.select(
+				`Dangerous command:\n\n  ${command}\n\nAllow?`,
+				["Yes", "No"],
+			);
 
 			if (choice !== "Yes") {
 				return { block: true, reason: "Blocked by user" };

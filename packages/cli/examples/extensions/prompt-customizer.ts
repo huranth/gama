@@ -1,7 +1,15 @@
-import type { BuildSystemPromptOptions, ExtensionAPI } from "@huranth/gama-harness";
+// PROMPT CUSTOMIZER -----------------------------------------------------------
+
+import type {
+	BuildSystemPromptOptions,
+	ExtensionAPI,
+} from "@huranth/gama-harness";
+
+// tool guidance
 
 function buildToolGuidance(options: BuildSystemPromptOptions): string {
-	const hasTool = (name: string) => options.selectedTools?.includes(name) ?? false;
+	const hasTool = (name: string) =>
+		options.selectedTools?.includes(name) ?? false;
 	const rules: string[] = [];
 
 	if (hasTool("read")) {
@@ -11,20 +19,33 @@ function buildToolGuidance(options: BuildSystemPromptOptions): string {
 		);
 	}
 	if (hasTool("bash")) {
-		rules.push("- Use `bash` for file operations such as `ls`, `find`, and `grep`.");
+		rules.push(
+			"- Use `bash` for file operations such as `ls`, `find`, and `grep`.",
+		);
 	}
 	if (hasTool("edit")) {
-		rules.push("- Use `edit` for precise text replacements that match existing content exactly.");
+		rules.push(
+			"- Use `edit` for precise text replacements that match existing " +
+				"content exactly.",
+		);
 	}
 	if (hasTool("write")) {
-		rules.push("- Use `write` to create new files or replace existing files completely.");
+		rules.push(
+			"- Use `write` to create new files or replace existing files " +
+				"completely.",
+		);
 	}
 	if (options.skills && options.skills.length > 0) {
-		rules.push(`- Available skills: ${options.skills.map((skill) => skill.name).join(", ")}.`);
+		rules.push(
+			`- Available skills: ` +
+				`${options.skills.map((skill) => skill.name).join(", ")}.`,
+		);
 	}
 
 	return rules.join("\n");
 }
+
+// prompt customizer
 
 export default function promptCustomizer(gama: ExtensionAPI) {
 	gama.on("before_agent_start", (event) => {

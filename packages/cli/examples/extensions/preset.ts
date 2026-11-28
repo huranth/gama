@@ -1,27 +1,61 @@
+// PRESET ----------------------------------------------------------------------
+
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Api, Model } from "@huranth/gama-ai";
 import type { ExtensionAPI, ExtensionContext } from "@huranth/gama-harness";
-import { CONFIG_DIR_NAME, DynamicBorder, getAgentDir } from "@huranth/gama-harness";
-import { Container, Key, type SelectItem, SelectList, Text } from "@huranth/gama-tui";
+import {
+	CONFIG_DIR_NAME,
+	DynamicBorder,
+	getAgentDir,
+} from "@huranth/gama-harness";
+import {
+	Container,
+	Key,
+	type SelectItem,
+	SelectList,
+	Text,
+} from "@huranth/gama-tui";
+
+// TYPES -----------------------------------------------------------------------
 
 interface Preset {
 	provider?: string;
 	model?: string;
-	thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+	thinkingLevel?:
+		| "off"
+		| "minimal"
+		| "low"
+		| "medium"
+		| "high"
+		| "xhigh"
+		| "max";
 	tools?: string[];
 	instructions?: string;
 }
+
+// presets config
 
 interface PresetsConfig {
 	[name: string]: Preset;
 }
 
+// original state
+
 interface OriginalState {
 	model: Model<Api> | undefined;
-	thinkingLevel: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+	thinkingLevel:
+		| "off"
+		| "minimal"
+		| "low"
+		| "medium"
+		| "high"
+		| "xhigh"
+		| "max";
 	tools: string[];
 }
+
+// load presets
 
 function loadPresets(cwd: string): PresetsConfig {
 	const globalPath = join(getAgentDir(), "presets.json");
@@ -35,7 +69,9 @@ function loadPresets(cwd: string): PresetsConfig {
 			const content = readFileSync(globalPath, "utf-8");
 			globalPresets = JSON.parse(content);
 		} catch (err) {
-			console.error(`Failed to load global presets from ${globalPath}: ${err}`);
+			console.error(
+				`Failed to load global presets from ${globalPath}: ${err}`,
+			);
 		}
 	}
 
@@ -44,12 +80,16 @@ function loadPresets(cwd: string): PresetsConfig {
 			const content = readFileSync(projectPath, "utf-8");
 			projectPresets = JSON.parse(content);
 		} catch (err) {
-			console.error(`Failed to load project presets from ${projectPath}: ${err}`);
+			console.error(
+				`Failed to load project presets from ${projectPath}: ${err}`,
+			);
 		}
 	}
 
 	return { ...globalPresets, ...projectPresets };
 }
+
+// preset extension
 
 export default function presetExtension(gama: ExtensionAPI) {
 	let presets: PresetsConfig = {};
@@ -81,13 +121,15 @@ export default function presetExtension(gama: ExtensionAPI) {
 				const success = await gama.setModel(model);
 				if (!success) {
 					ctx.ui.notify(
-						`Preset "${name}": No API key for ${preset.provider}/${preset.model}`,
+						`Preset "${name}": No API key for ` +
+							`${preset.provider}/${preset.model}`,
 						"warning",
 					);
 				}
 			} else {
 				ctx.ui.notify(
-					`Preset "${name}": Model ${preset.provider}/${preset.model} not found`,
+					`Preset "${name}": Model ${preset.provider}/${preset.model} ` +
+						`not found`,
 					"warning",
 				);
 			}
@@ -99,11 +141,18 @@ export default function presetExtension(gama: ExtensionAPI) {
 
 		if (preset.tools && preset.tools.length > 0) {
 			const allToolNames = gama.getAllTools().map((t) => t.name);
-			const validTools = preset.tools.filter((t) => allToolNames.includes(t));
-			const invalidTools = preset.tools.filter((t) => !allToolNames.includes(t));
+			const validTools = preset.tools.filter((t) =>
+				allToolNames.includes(t),
+			);
+			const invalidTools = preset.tools.filter(
+				(t) => !allToolNames.includes(t),
+			);
 
 			if (invalidTools.length > 0) {
-				ctx.ui.notify(`Preset "${name}": Unknown tools: ${invalidTools.join(", ")}`, "warning");
+				ctx.ui.notify(
+					`Preset "${name}": Unknown tools: ${invalidTools.join(", ")}`,
+					"warning",
+				);
 			}
 
 			if (validTools.length > 0) {
@@ -142,7 +191,10 @@ export default function presetExtension(gama: ExtensionAPI) {
 
 	function updateStatus(ctx: ExtensionContext) {
 		if (activePresetName) {
-			ctx.ui.setStatus("preset", ctx.ui.theme.fg("accent", `preset:${activePresetName}`));
+			ctx.ui.setStatus(
+				"preset",
+				ctx.ui.theme.fg("accent", `preset:${activePresetName}`),
+			);
 		} else {
 			ctx.ui.setStatus("preset", undefined);
 		}
@@ -177,44 +229,58 @@ export default function presetExtension(gama: ExtensionAPI) {
 			description: "Clear active preset, restore defaults",
 		});
 
-		const result = await ctx.ui.custom<string | null>((tui, theme, _kb, done) => {
-			const container = new Container();
-			container.addChild(new DynamicBorder((str) => theme.fg("accent", str)));
+		const result = await ctx.ui.custom<string | null>(
+			(tui, theme, _kb, done) => {
+				const container = new Container();
+				container.addChild(
+					new DynamicBorder((str) => theme.fg("accent", str)),
+				);
 
-			container.addChild(new Text(theme.fg("accent", theme.bold("Select Preset"))));
+				container.addChild(
+					new Text(theme.fg("accent", theme.bold("Select Preset"))),
+				);
 
-			const selectList = new SelectList(items, Math.min(items.length, 10), {
-				selectedPrefix: (text) => theme.fg("accent", text),
-				selectedText: (text) => theme.fg("accent", text),
-				description: (text) => theme.fg("muted", text),
-				scrollInfo: (text) => theme.fg("dim", text),
-				noMatch: (text) => theme.fg("warning", text),
-			});
+				const selectList = new SelectList(
+					items,
+					Math.min(items.length, 10),
+					{
+						selectedPrefix: (text) => theme.fg("accent", text),
+						selectedText: (text) => theme.fg("accent", text),
+						description: (text) => theme.fg("muted", text),
+						scrollInfo: (text) => theme.fg("dim", text),
+						noMatch: (text) => theme.fg("warning", text),
+					},
+				);
 
-			selectList.onSelect = (item) => done(item.value);
-			selectList.onCancel = () => done(null);
+				selectList.onSelect = (item) => done(item.value);
+				selectList.onCancel = () => done(null);
 
-			container.addChild(selectList);
+				container.addChild(selectList);
 
-			container.addChild(
-				new Text(theme.fg("dim", "Up/Down navigate, enter select, esc cancel")),
-			);
+				container.addChild(
+					new Text(
+						theme.fg("dim", "Up/Down navigate, enter select, esc cancel"),
+					),
+				);
 
-			container.addChild(new DynamicBorder((str) => theme.fg("accent", str)));
+				container.addChild(
+					new DynamicBorder((str) => theme.fg("accent", str)),
+				);
 
-			return {
-				render(width: number) {
-					return container.render(width);
-				},
-				invalidate() {
-					container.invalidate();
-				},
-				handleInput(data: string) {
-					selectList.handleInput(data);
-					tui.requestRender();
-				},
-			};
-		});
+				return {
+					render(width: number) {
+						return container.render(width);
+					},
+					invalidate() {
+						container.invalidate();
+					},
+					handleInput(data: string) {
+						selectList.handleInput(data);
+						tui.requestRender();
+					},
+				};
+			},
+		);
 
 		if (!result) return;
 
@@ -229,7 +295,9 @@ export default function presetExtension(gama: ExtensionAPI) {
 				gama.setActiveTools(originalState.tools);
 			}
 			ctx.ui.notify(
-				originalState ? "Preset cleared, defaults restored" : "Preset cleared",
+				originalState
+					? "Preset cleared, defaults restored"
+					: "Preset cleared",
 				"info",
 			);
 			updateStatus(ctx);
@@ -263,7 +331,8 @@ export default function presetExtension(gama: ExtensionAPI) {
 		const cycleList = ["(none)", ...presetNames];
 		const currentName = activePresetName ?? "(none)";
 		const currentIndex = cycleList.indexOf(currentName);
-		const nextIndex = currentIndex === -1 ? 0 : (currentIndex + 1) % cycleList.length;
+		const nextIndex =
+			currentIndex === -1 ? 0 : (currentIndex + 1) % cycleList.length;
 		const nextName = cycleList[nextIndex];
 
 		if (nextName === "(none)") {
@@ -277,7 +346,9 @@ export default function presetExtension(gama: ExtensionAPI) {
 				gama.setActiveTools(originalState.tools);
 			}
 			ctx.ui.notify(
-				originalState ? "Preset cleared, defaults restored" : "Preset cleared",
+				originalState
+					? "Preset cleared, defaults restored"
+					: "Preset cleared",
 				"info",
 			);
 			updateStatus(ctx);
@@ -307,8 +378,12 @@ export default function presetExtension(gama: ExtensionAPI) {
 				const preset = presets[name];
 
 				if (!preset) {
-					const available = Object.keys(presets).join(", ") || "(none defined)";
-					ctx.ui.notify(`Unknown preset "${name}". Available: ${available}`, "error");
+					const available =
+						Object.keys(presets).join(", ") || "(none defined)";
+					ctx.ui.notify(
+						`Unknown preset "${name}". Available: ${available}`,
+						"error",
+					);
 					return;
 				}
 
@@ -340,8 +415,12 @@ export default function presetExtension(gama: ExtensionAPI) {
 				await applyPreset(presetFlag, preset, ctx);
 				ctx.ui.notify(`Preset "${presetFlag}" activated`, "info");
 			} else {
-				const available = Object.keys(presets).join(", ") || "(none defined)";
-				ctx.ui.notify(`Unknown preset "${presetFlag}". Available: ${available}`, "warning");
+				const available =
+					Object.keys(presets).join(", ") || "(none defined)";
+				ctx.ui.notify(
+					`Unknown preset "${presetFlag}". Available: ${available}`,
+					"warning",
+				);
 			}
 		}
 

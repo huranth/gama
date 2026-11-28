@@ -1,3 +1,5 @@
+// MODEL STATUS ----------------------------------------------------------------
+
 import type { ExtensionAPI } from "@huranth/gama-harness";
 
 export default function (gama: ExtensionAPI) {
@@ -5,7 +7,9 @@ export default function (gama: ExtensionAPI) {
 		const { model, previousModel, source } = event;
 
 		const next = `${model.provider}/${model.id}`;
-		const prev = previousModel ? `${previousModel.provider}/${previousModel.id}` : "none";
+		const prev = previousModel
+			? `${previousModel.provider}/${previousModel.id}`
+			: "none";
 
 		if (source !== "restore") {
 			ctx.ui.notify(`Model: ${next}`, "info");

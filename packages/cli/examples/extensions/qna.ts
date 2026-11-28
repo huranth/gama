@@ -1,6 +1,10 @@
+// QNA -------------------------------------------------------------------------
+
 import type { UserMessage } from "@huranth/gama-ai";
 import type { ExtensionAPI } from "@huranth/gama-harness";
 import { BorderedLoader } from "@huranth/gama-harness";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const SYSTEM_PROMPT = `You are a question extractor. \
 Given text from a conversation, extract any questions that need answering and format them for \
@@ -50,7 +54,10 @@ export default function (gama: ExtensionAPI) {
 							return;
 						}
 						const textParts = msg.content
-							.filter((c): c is { type: "text"; text: string } => c.type === "text")
+							.filter(
+								(c): c is { type: "text"; text: string } =>
+									c.type === "text",
+							)
 							.map((c) => c.text);
 						if (textParts.length > 0) {
 							lastAssistantText = textParts.join("\n");
@@ -65,43 +72,48 @@ export default function (gama: ExtensionAPI) {
 				return;
 			}
 
-			const result = await ctx.ui.custom<string | null>((tui, theme, _kb, done) => {
-				const loader = new BorderedLoader(
-					tui,
-					theme,
-					`Extracting questions using ${ctx.model!.id}...`,
-				);
-				loader.onAbort = () => done(null);
+			const result = await ctx.ui.custom<string | null>(
+				(tui, theme, _kb, done) => {
+					const loader = new BorderedLoader(
+						tui,
+						theme,
+						`Extracting questions using ${ctx.model!.id}...`,
+					);
+					loader.onAbort = () => done(null);
 
-				const doExtract = async () => {
-					const userMessage: UserMessage = {
-						role: "user",
-						content: [{ type: "text", text: lastAssistantText! }],
-						timestamp: Date.now(),
+					const doExtract = async () => {
+						const userMessage: UserMessage = {
+							role: "user",
+							content: [{ type: "text", text: lastAssistantText! }],
+							timestamp: Date.now(),
+						};
+
+						const response = await ctx.modelRegistry.complete(
+							ctx.model!,
+							{ systemPrompt: SYSTEM_PROMPT, messages: [userMessage] },
+							{ signal: loader.signal },
+						);
+
+						if (response.stopReason === "aborted") {
+							return null;
+						}
+
+						return response.content
+							.filter(
+								(c): c is { type: "text"; text: string } =>
+									c.type === "text",
+							)
+							.map((c) => c.text)
+							.join("\n");
 					};
 
-					const response = await ctx.modelRegistry.complete(
-						ctx.model!,
-						{ systemPrompt: SYSTEM_PROMPT, messages: [userMessage] },
-						{ signal: loader.signal },
-					);
+					doExtract()
+						.then(done)
+						.catch(() => done(null));
 
-					if (response.stopReason === "aborted") {
-						return null;
-					}
-
-					return response.content
-						.filter((c): c is { type: "text"; text: string } => c.type === "text")
-						.map((c) => c.text)
-						.join("\n");
-				};
-
-				doExtract()
-					.then(done)
-					.catch(() => done(null));
-
-				return loader;
-			});
+					return loader;
+				},
+			);
 
 			if (result === null) {
 				ctx.ui.notify("Cancelled", "info");

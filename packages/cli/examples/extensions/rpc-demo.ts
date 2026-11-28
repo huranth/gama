@@ -1,11 +1,20 @@
+// RPC DEMO --------------------------------------------------------------------
+
 import type { ExtensionAPI } from "@huranth/gama-harness";
 
 export default function (gama: ExtensionAPI) {
 	let turnCount = 0;
 
 	gama.on("session_start", async (event, ctx) => {
-		ctx.ui.setTitle(event.reason === "new" ? "gama RPC Demo (new session)" : "gama RPC Demo");
-		ctx.ui.setWidget("rpc-demo", ["--- RPC Extension UI Demo ---", "Loaded and ready."]);
+		ctx.ui.setTitle(
+			event.reason === "new"
+				? "gama RPC Demo (new session)"
+				: "gama RPC Demo",
+		);
+		ctx.ui.setWidget("rpc-demo", [
+			"--- RPC Extension UI Demo ---",
+			"Loaded and ready.",
+		]);
 		ctx.ui.setStatus("rpc-demo", `Turns: ${turnCount}`);
 	});
 
@@ -23,14 +32,18 @@ export default function (gama: ExtensionAPI) {
 
 		const command = event.input.command as string;
 		const isDangerous =
-			/\brm\s+(-[^\s]*[rR]|--recursive)/i.test(command) || /\bsudo\b/i.test(command);
+			/\brm\s+(-[^\s]*[rR]|--recursive)/i.test(command) ||
+			/\bsudo\b/i.test(command);
 
 		if (isDangerous) {
 			if (!ctx.hasUI) {
 				return { block: true, reason: "Dangerous command blocked (no UI)" };
 			}
 
-			const choice = await ctx.ui.select(`Dangerous command: ${command}`, ["Allow", "Block"]);
+			const choice = await ctx.ui.select(`Dangerous command: ${command}`, [
+				"Allow",
+				"Block",
+			]);
 			if (choice !== "Allow") {
 				ctx.ui.notify("Command blocked by user", "warning");
 				return { block: true, reason: "Blocked by user" };
@@ -45,7 +58,10 @@ export default function (gama: ExtensionAPI) {
 		if (event.reason !== "new") return;
 		if (!ctx.hasUI) return;
 
-		const confirmed = await ctx.ui.confirm("Clear session?", "All messages will be lost.");
+		const confirmed = await ctx.ui.confirm(
+			"Clear session?",
+			"All messages will be lost.",
+		);
 		if (!confirmed) {
 			ctx.ui.notify("Clear cancelled", "info");
 			return { cancel: true };
@@ -67,9 +83,15 @@ export default function (gama: ExtensionAPI) {
 	gama.registerCommand("rpc-editor", {
 		description: "Open multi-line editor (demonstrates ctx.ui.editor in RPC)",
 		handler: async (_args, ctx) => {
-			const text = await ctx.ui.editor("Edit some text", "Line 1\nLine 2\nLine 3");
+			const text = await ctx.ui.editor(
+				"Edit some text",
+				"Line 1\nLine 2\nLine 3",
+			);
 			if (text) {
-				ctx.ui.notify(`Editor submitted (${text.split("\n").length} lines)`, "info");
+				ctx.ui.notify(
+					`Editor submitted (${text.split("\n").length} lines)`,
+					"info",
+				);
 			} else {
 				ctx.ui.notify("Editor cancelled", "info");
 			}
@@ -77,7 +99,8 @@ export default function (gama: ExtensionAPI) {
 	});
 
 	gama.registerCommand("rpc-prefill", {
-		description: "Prefill the input editor (demonstrates ctx.ui.setEditorText in RPC)",
+		description:
+			"Prefill the input editor (demonstrates ctx.ui.setEditorText in RPC)",
 		handler: async (_args, ctx) => {
 			ctx.ui.setEditorText("This text was set by the rpc-demo extension.");
 			ctx.ui.notify("Editor prefilled", "info");

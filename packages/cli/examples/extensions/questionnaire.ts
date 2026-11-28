@@ -1,3 +1,5 @@
+// QUESTIONNAIRE ---------------------------------------------------------------
+
 import type { ExtensionAPI } from "@huranth/gama-harness";
 import {
 	Editor,
@@ -10,13 +12,19 @@ import {
 } from "@huranth/gama-tui";
 import { Type } from "typebox";
 
+// TYPES -----------------------------------------------------------------------
+
 interface QuestionOption {
 	value: string;
 	label: string;
 	description?: string;
 }
 
+// render option
+
 type RenderOption = QuestionOption & { isOther?: boolean };
+
+// question
 
 interface Question {
 	id: string;
@@ -26,6 +34,8 @@ interface Question {
 	allowOther: boolean;
 }
 
+// answer
+
 interface Answer {
 	id: string;
 	value: string;
@@ -34,11 +44,15 @@ interface Answer {
 	index?: number;
 }
 
+// questionnaire result
+
 interface QuestionnaireResult {
 	questions: Question[];
 	answers: Answer[];
 	cancelled: boolean;
 }
+
+// CONSTANTS -------------------------------------------------------------------
 
 const QuestionOptionSchema = Type.Object({
 	value: Type.String({ description: "The value returned when selected" }),
@@ -53,19 +67,28 @@ const QuestionSchema = Type.Object({
 	label: Type.Optional(
 		Type.String({
 			description:
-				"Short contextual label for tab bar, e.g. 'Scope', 'Priority' (defaults to Q1, Q2)",
+				"Short contextual label for tab bar, e.g. 'Scope', 'Priority' " +
+				"(defaults to Q1, Q2)",
 		}),
 	),
 	prompt: Type.String({ description: "The full question text to display" }),
-	options: Type.Array(QuestionOptionSchema, { description: "Available options to choose from" }),
+	options: Type.Array(QuestionOptionSchema, {
+		description: "Available options to choose from",
+	}),
 	allowOther: Type.Optional(
-		Type.Boolean({ description: "Allow 'Type something' option (default: true)" }),
+		Type.Boolean({
+			description: "Allow 'Type something' option (default: true)",
+		}),
 	),
 });
 
 const QuestionnaireParams = Type.Object({
-	questions: Type.Array(QuestionSchema, { description: "Questions to ask the user" }),
+	questions: Type.Array(QuestionSchema, {
+		description: "Questions to ask the user",
+	}),
 });
+
+// error result
 
 function errorResult(
 	message: string,
@@ -77,19 +100,26 @@ function errorResult(
 	};
 }
 
+// questionnaire
+
 export default function questionnaire(gama: ExtensionAPI) {
 	gama.registerTool({
 		name: "questionnaire",
 		label: "Questionnaire",
 		description:
-			"Ask the user one or more questions. Use for clarifying requirements, " +
+			"Ask the user one or more questions. Use for clarifying " +
+			"requirements, " +
 			"getting preferences, or confirming decisions. For single questions, " +
-			"shows a simple option list. For multiple questions, shows a tab-based interface.",
+			"" +
+			"shows a simple option list. For multiple questions, shows a " +
+			"tab-based interface.",
 		parameters: QuestionnaireParams,
 
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			if (ctx.mode !== "tui") {
-				return errorResult("Error: UI not available (running in non-interactive mode)");
+				return errorResult(
+					"Error: UI not available (running in non-interactive mode)",
+				);
 			}
 			if (params.questions.length === 0) {
 				return errorResult("Error: No questions provided");
@@ -104,292 +134,355 @@ export default function questionnaire(gama: ExtensionAPI) {
 			const isMulti = questions.length > 1;
 			const totalTabs = questions.length + 1;
 
-			const result = await ctx.ui.custom<QuestionnaireResult>((tui, theme, _kb, done) => {
-				let currentTab = 0;
-				let optionIndex = 0;
-				let inputMode = false;
-				let inputQuestionId: string | null = null;
-				let cachedLines: string[] | undefined;
-				const answers = new Map<string, Answer>();
+			const result = await ctx.ui.custom<QuestionnaireResult>(
+				(tui, theme, _kb, done) => {
+					let currentTab = 0;
+					let optionIndex = 0;
+					let inputMode = false;
+					let inputQuestionId: string | null = null;
+					let cachedLines: string[] | undefined;
+					const answers = new Map<string, Answer>();
 
-				const editorTheme: EditorTheme = {
-					borderColor: (s) => theme.fg("accent", s),
-					selectList: {
-						selectedPrefix: (t) => theme.fg("accent", t),
-						selectedText: (t) => theme.fg("accent", t),
-						description: (t) => theme.fg("muted", t),
-						scrollInfo: (t) => theme.fg("dim", t),
-						noMatch: (t) => theme.fg("warning", t),
-					},
-				};
-				const editor = new Editor(tui, editorTheme);
+					const editorTheme: EditorTheme = {
+						borderColor: (s) => theme.fg("accent", s),
+						selectList: {
+							selectedPrefix: (t) => theme.fg("accent", t),
+							selectedText: (t) => theme.fg("accent", t),
+							description: (t) => theme.fg("muted", t),
+							scrollInfo: (t) => theme.fg("dim", t),
+							noMatch: (t) => theme.fg("warning", t),
+						},
+					};
+					const editor = new Editor(tui, editorTheme);
 
-				function refresh() {
-					cachedLines = undefined;
-					tui.requestRender();
-				}
-
-				function submit(cancelled: boolean) {
-					done({ questions, answers: Array.from(answers.values()), cancelled });
-				}
-
-				function currentQuestion(): Question | undefined {
-					return questions[currentTab];
-				}
-
-				function currentOptions(): RenderOption[] {
-					const q = currentQuestion();
-					if (!q) return [];
-					const opts: RenderOption[] = [...q.options];
-					if (q.allowOther) {
-						opts.push({ value: "__other__", label: "Type something.", isOther: true });
+					function refresh() {
+						cachedLines = undefined;
+						tui.requestRender();
 					}
-					return opts;
-				}
 
-				function allAnswered(): boolean {
-					return questions.every((q) => answers.has(q.id));
-				}
-
-				function advanceAfterAnswer() {
-					if (!isMulti) {
-						submit(false);
-						return;
+					function submit(cancelled: boolean) {
+						done({
+							questions,
+							answers: Array.from(answers.values()),
+							cancelled,
+						});
 					}
-					if (currentTab < questions.length - 1) {
-						currentTab++;
-					} else {
-						currentTab = questions.length;
+
+					function currentQuestion(): Question | undefined {
+						return questions[currentTab];
 					}
-					optionIndex = 0;
-					refresh();
-				}
 
-				function saveAnswer(
-					questionId: string,
-					value: string,
-					label: string,
-					wasCustom: boolean,
-					index?: number,
-				) {
-					answers.set(questionId, { id: questionId, value, label, wasCustom, index });
-				}
-
-				editor.onSubmit = (value) => {
-					if (!inputQuestionId) return;
-					const trimmed = value.trim() || "(no response)";
-					saveAnswer(inputQuestionId, trimmed, trimmed, true);
-					inputMode = false;
-					inputQuestionId = null;
-					editor.setText("");
-					advanceAfterAnswer();
-				};
-
-				function handleInput(data: string) {
-					if (inputMode) {
-						if (matchesKey(data, Key.escape)) {
-							inputMode = false;
-							inputQuestionId = null;
-							editor.setText("");
-							refresh();
-							return;
+					function currentOptions(): RenderOption[] {
+						const q = currentQuestion();
+						if (!q) return [];
+						const opts: RenderOption[] = [...q.options];
+						if (q.allowOther) {
+							opts.push({
+								value: "__other__",
+								label: "Type something.",
+								isOther: true,
+							});
 						}
-						editor.handleInput(data);
-						refresh();
-						return;
+						return opts;
 					}
 
-					const q = currentQuestion();
-					const opts = currentOptions();
-
-					if (isMulti) {
-						if (matchesKey(data, Key.tab) || matchesKey(data, Key.right)) {
-							currentTab = (currentTab + 1) % totalTabs;
-							optionIndex = 0;
-							refresh();
-							return;
-						}
-						if (matchesKey(data, Key.shift("tab")) || matchesKey(data, Key.left)) {
-							currentTab = (currentTab - 1 + totalTabs) % totalTabs;
-							optionIndex = 0;
-							refresh();
-							return;
-						}
+					function allAnswered(): boolean {
+						return questions.every((q) => answers.has(q.id));
 					}
 
-					if (currentTab === questions.length) {
-						if (matchesKey(data, Key.enter) && allAnswered()) {
+					function advanceAfterAnswer() {
+						if (!isMulti) {
 							submit(false);
-						} else if (matchesKey(data, Key.escape)) {
+							return;
+						}
+						if (currentTab < questions.length - 1) {
+							currentTab++;
+						} else {
+							currentTab = questions.length;
+						}
+						optionIndex = 0;
+						refresh();
+					}
+
+					function saveAnswer(
+						questionId: string,
+						value: string,
+						label: string,
+						wasCustom: boolean,
+						index?: number,
+					) {
+						answers.set(questionId, {
+							id: questionId,
+							value,
+							label,
+							wasCustom,
+							index,
+						});
+					}
+
+					editor.onSubmit = (value) => {
+						if (!inputQuestionId) return;
+						const trimmed = value.trim() || "(no response)";
+						saveAnswer(inputQuestionId, trimmed, trimmed, true);
+						inputMode = false;
+						inputQuestionId = null;
+						editor.setText("");
+						advanceAfterAnswer();
+					};
+
+					function handleInput(data: string) {
+						if (inputMode) {
+							if (matchesKey(data, Key.escape)) {
+								inputMode = false;
+								inputQuestionId = null;
+								editor.setText("");
+								refresh();
+								return;
+							}
+							editor.handleInput(data);
+							refresh();
+							return;
+						}
+
+						const q = currentQuestion();
+						const opts = currentOptions();
+
+						if (isMulti) {
+							if (
+								matchesKey(data, Key.tab) ||
+								matchesKey(data, Key.right)
+							) {
+								currentTab = (currentTab + 1) % totalTabs;
+								optionIndex = 0;
+								refresh();
+								return;
+							}
+							if (
+								matchesKey(data, Key.shift("tab")) ||
+								matchesKey(data, Key.left)
+							) {
+								currentTab = (currentTab - 1 + totalTabs) % totalTabs;
+								optionIndex = 0;
+								refresh();
+								return;
+							}
+						}
+
+						if (currentTab === questions.length) {
+							if (matchesKey(data, Key.enter) && allAnswered()) {
+								submit(false);
+							} else if (matchesKey(data, Key.escape)) {
+								submit(true);
+							}
+							return;
+						}
+
+						if (matchesKey(data, Key.up)) {
+							optionIndex = Math.max(0, optionIndex - 1);
+							refresh();
+							return;
+						}
+						if (matchesKey(data, Key.down)) {
+							optionIndex = Math.min(opts.length - 1, optionIndex + 1);
+							refresh();
+							return;
+						}
+
+						if (matchesKey(data, Key.enter) && q) {
+							const opt = opts[optionIndex];
+							if (!opt) return;
+							if (opt.isOther) {
+								inputMode = true;
+								inputQuestionId = q.id;
+								editor.setText("");
+								refresh();
+								return;
+							}
+							saveAnswer(
+								q.id,
+								opt.value,
+								opt.label,
+								false,
+								optionIndex + 1,
+							);
+							advanceAfterAnswer();
+							return;
+						}
+
+						if (matchesKey(data, Key.escape)) {
 							submit(true);
 						}
-						return;
 					}
 
-					if (matchesKey(data, Key.up)) {
-						optionIndex = Math.max(0, optionIndex - 1);
-						refresh();
-						return;
-					}
-					if (matchesKey(data, Key.down)) {
-						optionIndex = Math.min(opts.length - 1, optionIndex + 1);
-						refresh();
-						return;
-					}
+					function render(width: number): string[] {
+						if (cachedLines) return cachedLines;
 
-					if (matchesKey(data, Key.enter) && q) {
-						const opt = opts[optionIndex];
-						if (!opt) return;
-						if (opt.isOther) {
-							inputMode = true;
-							inputQuestionId = q.id;
-							editor.setText("");
-							refresh();
-							return;
+						const lines: string[] = [];
+						const renderWidth = Math.max(1, width);
+						const q = currentQuestion();
+						const opts = currentOptions();
+
+						function addWrapped(text: string) {
+							lines.push(...wrapTextWithAnsi(text, renderWidth));
 						}
-						saveAnswer(q.id, opt.value, opt.label, false, optionIndex + 1);
-						advanceAfterAnswer();
-						return;
-					}
 
-					if (matchesKey(data, Key.escape)) {
-						submit(true);
-					}
-				}
-
-				function render(width: number): string[] {
-					if (cachedLines) return cachedLines;
-
-					const lines: string[] = [];
-					const renderWidth = Math.max(1, width);
-					const q = currentQuestion();
-					const opts = currentOptions();
-
-					function addWrapped(text: string) {
-						lines.push(...wrapTextWithAnsi(text, renderWidth));
-					}
-
-					function addWrappedWithPrefix(prefix: string, text: string) {
-						const prefixWidth = visibleWidth(prefix);
-						if (prefixWidth >= renderWidth) {
-							addWrapped(prefix + text);
-							return;
-						}
-						const wrapped = wrapTextWithAnsi(text, renderWidth - prefixWidth);
-						const continuationPrefix = " ".repeat(prefixWidth);
-						for (let i = 0; i < wrapped.length; i++) {
-							lines.push(`${i === 0 ? prefix : continuationPrefix}${wrapped[i]}`);
-						}
-					}
-
-					lines.push(theme.fg("accent", "─".repeat(renderWidth)));
-
-					if (isMulti) {
-						const tabs: string[] = ["Left "];
-						for (let i = 0; i < questions.length; i++) {
-							const isActive = i === currentTab;
-							const isAnswered = answers.has(questions[i].id);
-							const lbl = questions[i].label;
-							const box = isAnswered ? "[x]" : "[ ]";
-							const color = isAnswered ? "success" : "muted";
-							const text = ` ${box} ${lbl} `;
-							const styled = isActive
-								? theme.bg("selectedBg", theme.fg("text", text))
-								: theme.fg(color, text);
-							tabs.push(`${styled} `);
-						}
-						const canSubmit = allAnswered();
-						const isSubmitTab = currentTab === questions.length;
-						const submitText = " Submit ";
-						const submitStyled = isSubmitTab
-							? theme.bg("selectedBg", theme.fg("text", submitText))
-							: theme.fg(canSubmit ? "success" : "dim", submitText);
-						tabs.push(submitStyled);
-						addWrappedWithPrefix(" ", tabs.join(""));
-						lines.push("");
-					}
-
-					function renderOptions() {
-						for (let i = 0; i < opts.length; i++) {
-							const opt = opts[i];
-							const selected = i === optionIndex;
-							const isOther = opt.isOther === true;
-							const prefix = selected ? theme.fg("accent", "> ") : "  ";
-							const label = `${i + 1}. ${opt.label}${isOther && inputMode ? " (editing)" : ""}`;
-							const color = selected || (isOther && inputMode) ? "accent" : "text";
-
-							addWrappedWithPrefix(prefix, theme.fg(color, label));
-							if (opt.description) {
-								addWrappedWithPrefix("     ", theme.fg("muted", opt.description));
+						function addWrappedWithPrefix(prefix: string, text: string) {
+							const prefixWidth = visibleWidth(prefix);
+							if (prefixWidth >= renderWidth) {
+								addWrapped(prefix + text);
+								return;
+							}
+							const wrapped = wrapTextWithAnsi(
+								text,
+								renderWidth - prefixWidth,
+							);
+							const continuationPrefix = " ".repeat(prefixWidth);
+							for (let i = 0; i < wrapped.length; i++) {
+								lines.push(
+									`${i === 0 ? prefix : continuationPrefix}${wrapped[i]}`,
+								);
 							}
 						}
-					}
 
-					if (inputMode && q) {
-						addWrappedWithPrefix(" ", theme.fg("text", q.prompt));
-						lines.push("");
-						renderOptions();
-						lines.push("");
-						addWrappedWithPrefix(" ", theme.fg("muted", "Your answer:"));
-						for (const line of editor.render(Math.max(1, renderWidth - 2))) {
-							lines.push(` ${line}`);
+						lines.push(theme.fg("accent", "─".repeat(renderWidth)));
+
+						if (isMulti) {
+							const tabs: string[] = ["Left "];
+							for (let i = 0; i < questions.length; i++) {
+								const isActive = i === currentTab;
+								const isAnswered = answers.has(questions[i].id);
+								const lbl = questions[i].label;
+								const box = isAnswered ? "[x]" : "[ ]";
+								const color = isAnswered ? "success" : "muted";
+								const text = ` ${box} ${lbl} `;
+								const styled = isActive
+									? theme.bg("selectedBg", theme.fg("text", text))
+									: theme.fg(color, text);
+								tabs.push(`${styled} `);
+							}
+							const canSubmit = allAnswered();
+							const isSubmitTab = currentTab === questions.length;
+							const submitText = " Submit ";
+							const submitStyled = isSubmitTab
+								? theme.bg("selectedBg", theme.fg("text", submitText))
+								: theme.fg(canSubmit ? "success" : "dim", submitText);
+							tabs.push(submitStyled);
+							addWrappedWithPrefix(" ", tabs.join(""));
+							lines.push("");
 						}
-						lines.push("");
-						addWrappedWithPrefix(" ", theme.fg("dim", "Enter to submit, Esc to cancel"));
-					} else if (currentTab === questions.length) {
-						addWrappedWithPrefix(" ", theme.fg("accent", theme.bold("Ready to submit")));
-						lines.push("");
-						for (const question of questions) {
-							const answer = answers.get(question.id);
-							if (answer) {
-								const prefix = answer.wasCustom ? "(wrote) " : "";
-								const summary =
-									`${theme.fg("muted", `${question.label}: `)}` +
-									`${theme.fg("text", prefix + answer.label)}`;
-								addWrappedWithPrefix(" ", summary);
+
+						function renderOptions() {
+							for (let i = 0; i < opts.length; i++) {
+								const opt = opts[i];
+								const selected = i === optionIndex;
+								const isOther = opt.isOther === true;
+								const prefix = selected
+									? theme.fg("accent", "> ")
+									: "  ";
+								const label =
+									`${i + 1}. ` +
+									`${opt.label}${isOther && inputMode ? " (editing)" : ""}`;
+								const color =
+									selected || (isOther && inputMode)
+										? "accent"
+										: "text";
+
+								addWrappedWithPrefix(prefix, theme.fg(color, label));
+								if (opt.description) {
+									addWrappedWithPrefix(
+										"     ",
+										theme.fg("muted", opt.description),
+									);
+								}
 							}
 						}
-						lines.push("");
-						if (allAnswered()) {
-							addWrappedWithPrefix(" ", theme.fg("success", "Press Enter to submit"));
-						} else {
-							const missing = questions
-								.filter((q) => !answers.has(q.id))
-								.map((q) => q.label)
-								.join(", ");
-							addWrappedWithPrefix(" ", theme.fg("warning", `Unanswered: ${missing}`));
+
+						if (inputMode && q) {
+							addWrappedWithPrefix(" ", theme.fg("text", q.prompt));
+							lines.push("");
+							renderOptions();
+							lines.push("");
+							addWrappedWithPrefix(
+								" ",
+								theme.fg("muted", "Your answer:"),
+							);
+							for (const line of editor.render(
+								Math.max(1, renderWidth - 2),
+							)) {
+								lines.push(` ${line}`);
+							}
+							lines.push("");
+							addWrappedWithPrefix(
+								" ",
+								theme.fg("dim", "Enter to submit, Esc to cancel"),
+							);
+						} else if (currentTab === questions.length) {
+							addWrappedWithPrefix(
+								" ",
+								theme.fg("accent", theme.bold("Ready to submit")),
+							);
+							lines.push("");
+							for (const question of questions) {
+								const answer = answers.get(question.id);
+								if (answer) {
+									const prefix = answer.wasCustom ? "(wrote) " : "";
+									const summary =
+										`${theme.fg("muted", `${question.label}: `)}` +
+										`${theme.fg("text", prefix + answer.label)}`;
+									addWrappedWithPrefix(" ", summary);
+								}
+							}
+							lines.push("");
+							if (allAnswered()) {
+								addWrappedWithPrefix(
+									" ",
+									theme.fg("success", "Press Enter to submit"),
+								);
+							} else {
+								const missing = questions
+									.filter((q) => !answers.has(q.id))
+									.map((q) => q.label)
+									.join(", ");
+								addWrappedWithPrefix(
+									" ",
+									theme.fg("warning", `Unanswered: ${missing}`),
+								);
+							}
+						} else if (q) {
+							addWrappedWithPrefix(" ", theme.fg("text", q.prompt));
+							lines.push("");
+							renderOptions();
 						}
-					} else if (q) {
-						addWrappedWithPrefix(" ", theme.fg("text", q.prompt));
+
 						lines.push("");
-						renderOptions();
+						if (!inputMode) {
+							const help = isMulti
+								? "Tab/Left/Right navigate, Up/Down select, Enter " +
+									"confirm, Esc cancel"
+								: "Up/Down navigate, Enter select, Esc cancel";
+							addWrappedWithPrefix(" ", theme.fg("dim", help));
+						}
+						lines.push(theme.fg("accent", "─".repeat(renderWidth)));
+
+						cachedLines = lines;
+						return lines;
 					}
 
-					lines.push("");
-					if (!inputMode) {
-						const help = isMulti
-							? "Tab/Left/Right navigate, Up/Down select, Enter confirm, Esc cancel"
-							: "Up/Down navigate, Enter select, Esc cancel";
-						addWrappedWithPrefix(" ", theme.fg("dim", help));
-					}
-					lines.push(theme.fg("accent", "─".repeat(renderWidth)));
-
-					cachedLines = lines;
-					return lines;
-				}
-
-				return {
-					render,
-					invalidate: () => {
-						cachedLines = undefined;
-					},
-					handleInput,
-				};
-			});
+					return {
+						render,
+						invalidate: () => {
+							cachedLines = undefined;
+						},
+						handleInput,
+					};
+				},
+			);
 
 			if (result.cancelled) {
 				return {
-					content: [{ type: "text", text: "User cancelled the questionnaire" }],
+					content: [
+						{ type: "text", text: "User cancelled the questionnaire" },
+					],
 					details: result,
 				};
 			}
@@ -413,7 +506,10 @@ export default function questionnaire(gama: ExtensionAPI) {
 			const count = qs.length;
 			const labels = qs.map((q) => q.label || q.id).join(", ");
 			let text = theme.fg("toolTitle", theme.bold("questionnaire "));
-			text += theme.fg("muted", `${count} question${count !== 1 ? "s" : ""}`);
+			text += theme.fg(
+				"muted",
+				`${count} question${count !== 1 ? "s" : ""}`,
+			);
 			if (labels) {
 				text += theme.fg("dim", ` (${labels})`);
 			}
@@ -433,11 +529,15 @@ export default function questionnaire(gama: ExtensionAPI) {
 				if (a.wasCustom) {
 					return (
 						`${theme.fg("success", "[x] ")}${theme.fg("accent", a.id)}: ` +
+						`` +
 						`${theme.fg("muted", "(wrote) ")}${a.label}`
 					);
 				}
 				const display = a.index ? `${a.index}. ${a.label}` : a.label;
-				return `${theme.fg("success", "[x] ")}${theme.fg("accent", a.id)}: ${display}`;
+				return (
+					`${theme.fg("success", "[x] ")}${theme.fg("accent", a.id)}: ` +
+					`${display}`
+				);
 			});
 			return new Text(lines.join("\n"), 0, 0);
 		},

@@ -1,13 +1,27 @@
+// PLAN MODE -------------------------------------------------------------------
+
 import type { AgentMessage } from "@huranth/gama-agent-core";
 import type { AssistantMessage, TextContent } from "@huranth/gama-ai";
 import type { ExtensionAPI, ExtensionContext } from "@huranth/gama-harness";
 import { Key } from "@huranth/gama-tui";
-import { extractTodoItems, isSafeCommand, markCompletedSteps, type TodoItem } from "./utils.ts";
+import {
+	extractTodoItems,
+	isSafeCommand,
+	markCompletedSteps,
+	type TodoItem,
+} from "./utils.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const PLAN_MODE_TOOLS = ["read", "bash", "grep", "find", "ls", "questionnaire"];
 const NORMAL_MODE_TOOLS = ["read", "bash", "edit", "write"];
 const PLAN_MODE_DISABLED_TOOLS = new Set<string>(["edit", "write"]);
-const PLAN_MANAGED_TOOLS = new Set<string>([...PLAN_MODE_TOOLS, ...NORMAL_MODE_TOOLS]);
+const PLAN_MANAGED_TOOLS = new Set<string>([
+	...PLAN_MODE_TOOLS,
+	...NORMAL_MODE_TOOLS,
+]);
+
+// TYPES -----------------------------------------------------------------------
 
 interface PlanModeState {
 	enabled: boolean;
@@ -16,9 +30,13 @@ interface PlanModeState {
 	toolsBeforePlanMode?: string[];
 }
 
+// assistant message
+
 function isAssistantMessage(m: AgentMessage): m is AssistantMessage {
 	return m.role === "assistant" && Array.isArray(m.content);
 }
+
+// text content
 
 function getTextContent(message: AssistantMessage): string {
 	return message.content
@@ -26,6 +44,8 @@ function getTextContent(message: AssistantMessage): string {
 		.map((block) => block.text)
 		.join("\n");
 }
+
+// mode extension
 
 export default function planModeExtension(gama: ExtensionAPI): void {
 	let planModeEnabled = false;
@@ -57,7 +77,10 @@ export default function planModeExtension(gama: ExtensionAPI): void {
 				if (item.completed) {
 					return (
 						ctx.ui.theme.fg("success", "[x] ") +
-						ctx.ui.theme.fg("muted", ctx.ui.theme.strikethrough(item.text))
+						ctx.ui.theme.fg(
+							"muted",
+							ctx.ui.theme.strikethrough(item.text),
+						)
 					);
 				}
 				return `${ctx.ui.theme.fg("muted", "[ ] ")}${item.text}`;
@@ -74,7 +97,9 @@ export default function planModeExtension(gama: ExtensionAPI): void {
 
 	function getPlanModeTools(activeToolNames: string[]): string[] {
 		return uniqueToolNames([
-			...activeToolNames.filter((name) => !PLAN_MODE_DISABLED_TOOLS.has(name)),
+			...activeToolNames.filter(
+				(name) => !PLAN_MODE_DISABLED_TOOLS.has(name),
+			),
 			...PLAN_MODE_TOOLS,
 		]);
 	}
@@ -94,7 +119,9 @@ export default function planModeExtension(gama: ExtensionAPI): void {
 	}
 
 	function restoreNormalModeTools(): void {
-		gama.setActiveTools(toolsBeforePlanMode ?? getNormalModeTools(gama.getActiveTools()));
+		gama.setActiveTools(
+			toolsBeforePlanMode ?? getNormalModeTools(gama.getActiveTools()),
+		);
 		toolsBeforePlanMode = undefined;
 	}
 
@@ -136,7 +163,10 @@ export default function planModeExtension(gama: ExtensionAPI): void {
 				return;
 			}
 			const list = todoItems
-				.map((item, i) => `${i + 1}. ${item.completed ? "[x]" : "[ ]"} ${item.text}`)
+				.map(
+					(item, i) =>
+						`${i + 1}. ${item.completed ? "[x]" : "[ ]"} ${item.text}`,
+				)
 				.join("\n");
 			ctx.ui.notify(`Plan Progress:\n${list}`, "info");
 		},
@@ -177,7 +207,8 @@ export default function planModeExtension(gama: ExtensionAPI): void {
 				if (Array.isArray(content)) {
 					return !content.some(
 						(c) =>
-							c.type === "text" && (c as TextContent).text?.includes("[PLAN MODE ACTIVE]"),
+							c.type === "text" &&
+							(c as TextContent).text?.includes("[PLAN MODE ACTIVE]"),
 					);
 				}
 				return true;
@@ -216,7 +247,9 @@ Do NOT attempt to make changes - just describe what you would do.`,
 
 		if (executionMode && todoItems.length > 0) {
 			const remaining = todoItems.filter((t) => !t.completed);
-			const todoList = remaining.map((t) => `${t.step}. ${t.text}`).join("\n");
+			const todoList = remaining
+				.map((t) => `${t.step}. ${t.text}`)
+				.join("\n");
 			return {
 				message: {
 					customType: "plan-execution-context",
@@ -247,7 +280,9 @@ After completing a step, include a [DONE:n] tag in your response.`,
 	gama.on("agent_end", async (event, ctx) => {
 		if (executionMode && todoItems.length > 0) {
 			if (todoItems.every((t) => t.completed)) {
-				const completedList = todoItems.map((t) => `~~${t.text}~~`).join("\n");
+				const completedList = todoItems
+					.map((t) => `~~${t.text}~~`)
+					.join("\n");
 				gama.sendMessage(
 					{
 						customType: "plan-complete",
@@ -266,7 +301,9 @@ After completing a step, include a [DONE:n] tag in your response.`,
 
 		if (!planModeEnabled || !ctx.hasUI) return;
 
-		const lastAssistant = [...event.messages].reverse().find(isAssistantMessage);
+		const lastAssistant = [...event.messages]
+			.reverse()
+			.find(isAssistantMessage);
 		if (lastAssistant) {
 			const extracted = extractTodoItems(getTextContent(lastAssistant));
 			if (extracted.length > 0) {
@@ -277,7 +314,9 @@ After completing a step, include a [DONE:n] tag in your response.`,
 		if (todoItems.length === 0) return;
 		persistState();
 
-		const todoListText = todoItems.map((t, i) => `${i + 1}. [ ] ${t.text}`).join("\n");
+		const todoListText = todoItems
+			.map((t, i) => `${i + 1}. [ ] ${t.text}`)
+			.join("\n");
 		const planTodoListMessage = {
 			customType: "plan-todo-list",
 			content: `**Plan Steps (${todoItems.length}):**\n\n${todoListText}`,
@@ -300,7 +339,9 @@ After completing a step, include a [DONE:n] tag in your response.`,
 			updateStatus(ctx);
 			persistState();
 
-			const remainingList = todoItems.map((t) => `${t.step}. ${t.text}`).join("\n");
+			const remainingList = todoItems
+				.map((t) => `${t.step}. ${t.text}`)
+				.join("\n");
 			const execMessage = `Execute the plan.
 
 Remaining steps:
@@ -310,7 +351,11 @@ Start with: ${firstTodoItem.text}
 After completing a step, include a [DONE:n] tag in your response.`;
 			gama.sendMessage(planTodoListMessage, { deliverAs: "followUp" });
 			gama.sendMessage(
-				{ customType: "plan-mode-execute", content: execMessage, display: true },
+				{
+					customType: "plan-mode-execute",
+					content: execMessage,
+					display: true,
+				},
 				{ triggerTurn: true, deliverAs: "followUp" },
 			);
 		} else if (choice === "Refine the plan") {
@@ -340,7 +385,8 @@ After completing a step, include a [DONE:n] tag in your response.`;
 			planModeEnabled = planModeEntry.data.enabled ?? planModeEnabled;
 			todoItems = planModeEntry.data.todos ?? todoItems;
 			executionMode = planModeEntry.data.executing ?? executionMode;
-			toolsBeforePlanMode = planModeEntry.data.toolsBeforePlanMode ?? toolsBeforePlanMode;
+			toolsBeforePlanMode =
+				planModeEntry.data.toolsBeforePlanMode ?? toolsBeforePlanMode;
 		}
 
 		const isResume = planModeEntry !== undefined;

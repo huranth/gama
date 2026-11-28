@@ -1,3 +1,5 @@
+// MODAL EDITOR ----------------------------------------------------------------
+
 import { CustomEditor, type ExtensionAPI } from "@huranth/gama-harness";
 import { matchesKey, truncateToWidth, visibleWidth } from "@huranth/gama-tui";
 
@@ -12,6 +14,8 @@ const NORMAL_KEYS: Record<string, string | null> = {
 	i: null,
 	a: null,
 };
+
+// modal editor
 
 class ModalEditor extends CustomEditor {
 	private mode: "normal" | "insert" = "insert";
@@ -55,7 +59,8 @@ class ModalEditor extends CustomEditor {
 		const label = this.mode === "normal" ? " NORMAL " : " INSERT ";
 		const last = lines.length - 1;
 		if (visibleWidth(lines[last]!) >= label.length) {
-			lines[last] = truncateToWidth(lines[last]!, width - label.length, "") + label;
+			lines[last] =
+				truncateToWidth(lines[last]!, width - label.length, "") + label;
 		}
 		return lines;
 	}
@@ -63,6 +68,8 @@ class ModalEditor extends CustomEditor {
 
 export default function (gama: ExtensionAPI) {
 	gama.on("session_start", (_event, ctx) => {
-		ctx.ui.setEditorComponent((tui, theme, kb) => new ModalEditor(tui, theme, kb));
+		ctx.ui.setEditorComponent(
+			(tui, theme, kb) => new ModalEditor(tui, theme, kb),
+		);
 	});
 }

@@ -1,3 +1,5 @@
+// PROTECTED PATHS -------------------------------------------------------------
+
 import type { ExtensionAPI } from "@huranth/gama-harness";
 
 export default function (gama: ExtensionAPI) {
@@ -14,7 +16,10 @@ export default function (gama: ExtensionAPI) {
 
 		if (isProtected) {
 			if (ctx.hasUI) {
-				ctx.ui.notify(`Blocked write to protected path: ${path}`, "warning");
+				ctx.ui.notify(
+					`Blocked write to protected path: ${path}`,
+					"warning",
+				);
 			}
 			return { block: true, reason: `Path "${path}" is protected` };
 		}
