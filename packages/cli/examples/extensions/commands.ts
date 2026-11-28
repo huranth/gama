@@ -1,4 +1,8 @@
+// COMMANDS --------------------------------------------------------------------
+
 import type { ExtensionAPI, SlashCommandInfo } from "@huranth/gama-harness";
+
+// commands extension
 
 export default function commandsExtension(gama: ExtensionAPI) {
 	gama.registerCommand("commands", {
@@ -6,11 +10,17 @@ export default function commandsExtension(gama: ExtensionAPI) {
 		getArgumentCompletions: (prefix) => {
 			const sources = ["extension", "prompt", "skill"];
 			const filtered = sources.filter((s) => s.startsWith(prefix));
-			return filtered.length > 0 ? filtered.map((s) => ({ value: s, label: s })) : null;
+			return filtered.length > 0
+				? filtered.map((s) => ({ value: s, label: s }))
+				: null;
 		},
 		handler: async (args, ctx) => {
 			const commands = gama.getCommands();
-			const sourceFilter = args.trim() as "extension" | "prompt" | "skill" | "";
+			const sourceFilter = args.trim() as
+				| "extension"
+				| "prompt"
+				| "skill"
+				| "";
 
 			const filtered = sourceFilter
 				? commands.filter((c) => c.source === sourceFilter)
@@ -18,7 +28,9 @@ export default function commandsExtension(gama: ExtensionAPI) {
 
 			if (filtered.length === 0) {
 				ctx.ui.notify(
-					sourceFilter ? `No ${sourceFilter} commands found` : "No commands found",
+					sourceFilter
+						? `No ${sourceFilter} commands found`
+						: "No commands found",
 					"info",
 				);
 				return;
@@ -30,7 +42,10 @@ export default function commandsExtension(gama: ExtensionAPI) {
 			};
 
 			const items: string[] = [];
-			const sources: Array<{ key: "extension" | "prompt" | "skill"; label: string }> = [
+			const sources: Array<{
+				key: "extension" | "prompt" | "skill";
+				label: string;
+			}> = [
 				{ key: "extension", label: "Extensions" },
 				{ key: "prompt", label: "Prompts" },
 				{ key: "skill", label: "Skills" },

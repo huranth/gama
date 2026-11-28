@@ -1,3 +1,5 @@
+// BORDER STATUS ---------------------------------------------------------------
+
 import { homedir } from "node:os";
 import {
 	CustomEditor,
@@ -7,6 +9,8 @@ import {
 } from "@huranth/gama-harness";
 import type { Component, EditorTheme, TUI } from "@huranth/gama-tui";
 import { truncateToWidth, visibleWidth } from "@huranth/gama-tui";
+
+// fit border
 
 function fitBorder(
 	left: string,
@@ -24,16 +28,32 @@ function fitBorder(
 	const minimumGap = 3;
 
 	while (
-		fixedWidth + visibleWidth(leftText) + visibleWidth(rightText) + minimumGap > width &&
+		fixedWidth +
+			visibleWidth(leftText) +
+			visibleWidth(rightText) +
+			minimumGap >
+			width &&
 		visibleWidth(rightText) > 0
 	) {
-		rightText = truncateToWidth(rightText, Math.max(0, visibleWidth(rightText) - 1), "");
+		rightText = truncateToWidth(
+			rightText,
+			Math.max(0, visibleWidth(rightText) - 1),
+			"",
+		);
 	}
 	while (
-		fixedWidth + visibleWidth(leftText) + visibleWidth(rightText) + minimumGap > width &&
+		fixedWidth +
+			visibleWidth(leftText) +
+			visibleWidth(rightText) +
+			minimumGap >
+			width &&
 		visibleWidth(leftText) > 0
 	) {
-		leftText = truncateToWidth(leftText, Math.max(0, visibleWidth(leftText) - 1), "");
+		leftText = truncateToWidth(
+			leftText,
+			Math.max(0, visibleWidth(leftText) - 1),
+			"",
+		);
 	}
 
 	const gapWidth = Math.max(
@@ -43,6 +63,8 @@ function fitBorder(
 	return `${border("─")}${leftText}${fill("─".repeat(gapWidth))}${rightText}${border("─")}`;
 }
 
+// format cwd
+
 function formatCwd(cwd: string): string {
 	const home = homedir();
 	if (home && cwd.startsWith(home)) {
@@ -51,18 +73,27 @@ function formatCwd(cwd: string): string {
 	return cwd;
 }
 
+// format context
+
 function formatContext(ctx: ExtensionContext): string {
 	const usage = ctx.getContextUsage();
 	const contextWindow = usage?.contextWindow ?? ctx.model?.contextWindow;
 	if (!contextWindow || !usage || usage.percent === null) {
 		return "ctx ?";
 	}
-	return `ctx ${Math.round(usage.percent)}%/${(contextWindow / 1000).toFixed(0)}k`;
+	return (
+		`ctx ` +
+		`${Math.round(usage.percent)}%/${(contextWindow / 1000).toFixed(0)}k`
+	);
 }
+
+// format thinking
 
 function formatThinking(level: string): string {
 	return level === "off" ? "off" : level;
 }
+
+// empty footer
 
 class EmptyFooter implements Component {
 	render(): string[] {
@@ -134,25 +165,39 @@ export default function (gama: ExtensionAPI) {
 				if (lines.length < 2) return lines;
 
 				const thm = ctx.ui.theme;
-				const model = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "no model";
+				const model = ctx.model
+					? `${ctx.model.provider}/${ctx.model.id}`
+					: "no model";
 				const thinking = gama.getThinkingLevel();
-				const topLeft = isWorking ? thm.fg("accent", ` ${spinnerFrames[spinnerIndex]} `) : "";
+				const topLeft = isWorking
+					? thm.fg("accent", ` ${spinnerFrames[spinnerIndex]} `)
+					: "";
 				const topRight = "";
-				const bottomLeft = thm.fg("muted", ` ${model} · ${formatThinking(thinking)} `);
+				const bottomLeft = thm.fg(
+					"muted",
+					` ${model} · ${formatThinking(thinking)} `,
+				);
 				const bottomRight = thm.fg(
 					"muted",
-					` ${formatContext(ctx)} · ${formatCwd(ctx.cwd)}${branch ? ` (${branch})` : ""} `,
+					` ${formatContext(ctx)} · ` +
+						`${formatCwd(ctx.cwd)}${branch ? ` (${branch})` : ""} `,
 				);
 				const borderColor = (text: string) => this.borderColor(text);
 
 				lines[0] = fitBorder(topLeft, topRight, width, borderColor);
-				lines[lines.length - 1] = fitBorder(bottomLeft, bottomRight, width, borderColor);
+				lines[lines.length - 1] = fitBorder(
+					bottomLeft,
+					bottomRight,
+					width,
+					borderColor,
+				);
 				return lines;
 			}
 		}
 
 		ctx.ui.setEditorComponent(
-			(tui, theme, keybindings) => new BorderStatusEditor(tui, theme, keybindings),
+			(tui, theme, keybindings) =>
+				new BorderStatusEditor(tui, theme, keybindings),
 		);
 	});
 }

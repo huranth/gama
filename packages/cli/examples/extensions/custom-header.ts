@@ -1,5 +1,9 @@
+// CUSTOM HEADER ---------------------------------------------------------------
+
 import type { ExtensionAPI, Theme } from "@huranth/gama-harness";
 import { VERSION } from "@huranth/gama-harness";
+
+// gama mascot
 
 function getGamaMascot(theme: Theme): string[] {
 	const gamaBlue = (text: string) => theme.fg("accent", text);
@@ -15,7 +19,8 @@ function getGamaMascot(theme: Theme): string[] {
 
 	const lineBar = `  ${gamaBlue(BLOCK.repeat(14))}`;
 
-	const lineLeg = `     ${gamaBlue(BLOCK.repeat(2))}    ${gamaBlue(BLOCK.repeat(2))}`;
+	const lineLeg =
+		`     ${gamaBlue(BLOCK.repeat(2))}    ` + `${gamaBlue(BLOCK.repeat(2))}`;
 
 	return ["", lineEyes, lineBar, lineLeg, lineLeg, lineLeg, lineLeg, ""];
 }

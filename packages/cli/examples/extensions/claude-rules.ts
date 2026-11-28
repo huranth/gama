@@ -1,6 +1,10 @@
+// CLAUDE RULES ----------------------------------------------------------------
+
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { ExtensionAPI } from "@huranth/gama-harness";
+
+// markdown files
 
 function findMarkdownFiles(dir: string, basePath: string = ""): string[] {
 	const results: string[] = [];
@@ -15,7 +19,9 @@ function findMarkdownFiles(dir: string, basePath: string = ""): string[] {
 		const relativePath = basePath ? `${basePath}/${entry.name}` : entry.name;
 
 		if (entry.isDirectory()) {
-			results.push(...findMarkdownFiles(path.join(dir, entry.name), relativePath));
+			results.push(
+				...findMarkdownFiles(path.join(dir, entry.name), relativePath),
+			);
 		} else if (entry.isFile() && entry.name.endsWith(".md")) {
 			results.push(relativePath);
 		}
@@ -23,6 +29,8 @@ function findMarkdownFiles(dir: string, basePath: string = ""): string[] {
 
 	return results;
 }
+
+// rules extension
 
 export default function claudeRulesExtension(gama: ExtensionAPI) {
 	let ruleFiles: string[] = [];
@@ -33,7 +41,10 @@ export default function claudeRulesExtension(gama: ExtensionAPI) {
 		ruleFiles = findMarkdownFiles(rulesDir);
 
 		if (ruleFiles.length > 0) {
-			ctx.ui.notify(`Found ${ruleFiles.length} rule(s) in .claude/rules/`, "info");
+			ctx.ui.notify(
+				`Found ${ruleFiles.length} rule(s) in .claude/rules/`,
+				"info",
+			);
 		}
 	});
 

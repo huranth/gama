@@ -1,4 +1,8 @@
+// DIRTY REPO ------------------------------------------------------------------
+
 import type { ExtensionAPI, ExtensionContext } from "@huranth/gama-harness";
+
+// dirty repo
 
 async function checkDirtyRepo(
 	gama: ExtensionAPI,

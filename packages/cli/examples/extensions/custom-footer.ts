@@ -1,3 +1,5 @@
+// CUSTOM FOOTER ---------------------------------------------------------------
+
 import type { AssistantMessage } from "@huranth/gama-ai";
 import type { ExtensionAPI } from "@huranth/gama-harness";
 import { truncateToWidth, visibleWidth } from "@huranth/gama-tui";
@@ -12,7 +14,9 @@ export default function (gama: ExtensionAPI) {
 
 			if (enabled) {
 				ctx.ui.setFooter((tui, theme, footerData) => {
-					const unsub = footerData.onBranchChange(() => tui.requestRender());
+					const unsub = footerData.onBranchChange(() =>
+						tui.requestRender(),
+					);
 
 					return {
 						dispose: unsub,
@@ -22,7 +26,10 @@ export default function (gama: ExtensionAPI) {
 							let output = 0;
 							let cost = 0;
 							for (const e of ctx.sessionManager.getBranch()) {
-								if (e.type === "message" && e.message.role === "assistant") {
+								if (
+									e.type === "message" &&
+									e.message.role === "assistant"
+								) {
 									const m = e.message as AssistantMessage;
 									input += m.usage.input;
 									output += m.usage.output;
@@ -31,17 +38,25 @@ export default function (gama: ExtensionAPI) {
 							}
 
 							const branch = footerData.getGitBranch();
-							const fmt = (n: number) => (n < 1000 ? `${n}` : `${(n / 1000).toFixed(1)}k`);
+							const fmt = (n: number) =>
+								n < 1000 ? `${n}` : `${(n / 1000).toFixed(1)}k`;
 
 							const left = theme.fg(
 								"dim",
-								`in ${fmt(input)} out ${fmt(output)} $${cost.toFixed(3)}`,
+								`in ${fmt(input)} out ${fmt(output)} ` +
+									`$${cost.toFixed(3)}`,
 							);
 							const branchStr = branch ? ` (${branch})` : "";
-							const right = theme.fg("dim", `${ctx.model?.id || "no-model"}${branchStr}`);
+							const right = theme.fg(
+								"dim",
+								`${ctx.model?.id || "no-model"}${branchStr}`,
+							);
 
 							const pad = " ".repeat(
-								Math.max(1, width - visibleWidth(left) - visibleWidth(right)),
+								Math.max(
+									1,
+									width - visibleWidth(left) - visibleWidth(right),
+								),
 							);
 							return [truncateToWidth(left + pad + right, width)];
 						},

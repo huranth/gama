@@ -1,3 +1,5 @@
+// BUILT IN --------------------------------------------------------------------
+
 import type {
 	BashToolDetails,
 	EditToolDetails,
@@ -32,7 +34,8 @@ export default function (gama: ExtensionAPI) {
 		},
 
 		renderResult(result, { expanded, isPartial }, theme, _context) {
-			if (isPartial) return new Text(theme.fg("warning", "Reading..."), 0, 0);
+			if (isPartial)
+				return new Text(theme.fg("warning", "Reading..."), 0, 0);
 
 			const details = result.details as ReadToolDetails | undefined;
 			const content = result.content[0];
@@ -49,7 +52,10 @@ export default function (gama: ExtensionAPI) {
 			let text = theme.fg("success", `${lineCount} lines`);
 
 			if (details?.truncation?.truncated) {
-				text += theme.fg("warning", ` (truncated from ${details.truncation.totalLines})`);
+				text += theme.fg(
+					"warning",
+					` (truncated from ${details.truncation.totalLines})`,
+				);
 			}
 
 			if (expanded) {
@@ -72,7 +78,10 @@ export default function (gama: ExtensionAPI) {
 
 		renderCall(args, theme, _context) {
 			let text = theme.fg("toolTitle", theme.bold("$ "));
-			const cmd = args.command.length > 80 ? `${args.command.slice(0, 77)}...` : args.command;
+			const cmd =
+				args.command.length > 80
+					? `${args.command.slice(0, 77)}...`
+					: args.command;
 			text += theme.fg("accent", cmd);
 			if (args.timeout) {
 				text += theme.fg("dim", ` (timeout: ${args.timeout}s)`);
@@ -134,7 +143,11 @@ export default function (gama: ExtensionAPI) {
 			const content = result.content[0];
 
 			if (content?.type === "text" && content.text.startsWith("Error")) {
-				return new Text(theme.fg("error", content.text.split("\n")[0]), 0, 0);
+				return new Text(
+					theme.fg("error", content.text.split("\n")[0]),
+					0,
+					0,
+				);
 			}
 
 			if (!details?.diff) {
@@ -185,11 +198,16 @@ export default function (gama: ExtensionAPI) {
 		},
 
 		renderResult(result, { isPartial }, theme, _context) {
-			if (isPartial) return new Text(theme.fg("warning", "Writing..."), 0, 0);
+			if (isPartial)
+				return new Text(theme.fg("warning", "Writing..."), 0, 0);
 
 			const content = result.content[0];
 			if (content?.type === "text" && content.text.startsWith("Error")) {
-				return new Text(theme.fg("error", content.text.split("\n")[0]), 0, 0);
+				return new Text(
+					theme.fg("error", content.text.split("\n")[0]),
+					0,
+					0,
+				);
 			}
 
 			return new Text(theme.fg("success", "Written"), 0, 0);

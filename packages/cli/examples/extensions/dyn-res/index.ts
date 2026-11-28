@@ -1,3 +1,5 @@
+// DYN RES ---------------------------------------------------------------------
+
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@huranth/gama-harness";

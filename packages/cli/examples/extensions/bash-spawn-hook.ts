@@ -1,3 +1,5 @@
+// BASH SPAWN ------------------------------------------------------------------
+
 import type { ExtensionAPI } from "@huranth/gama-harness";
 import { createBashTool } from "@huranth/gama-harness";
 

@@ -1,3 +1,5 @@
+// BOOKMARK --------------------------------------------------------------------
+
 import type { ExtensionAPI } from "@huranth/gama-harness";
 
 export default function (gama: ExtensionAPI) {
@@ -9,7 +11,10 @@ export default function (gama: ExtensionAPI) {
 			const entries = ctx.sessionManager.getEntries();
 			for (let i = entries.length - 1; i >= 0; i--) {
 				const entry = entries[i];
-				if (entry.type === "message" && entry.message.role === "assistant") {
+				if (
+					entry.type === "message" &&
+					entry.message.role === "assistant"
+				) {
 					gama.setLabel(entry.id, label);
 					ctx.ui.notify(`Bookmarked as: ${label}`, "info");
 					return;

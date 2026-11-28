@@ -1,3 +1,5 @@
+// CUSTOM COMPACTION -----------------------------------------------------------
+
 import { uuidv7 } from "@huranth/gama-ai";
 import type { ExtensionAPI } from "@huranth/gama-harness";
 import { convertToLlm, serializeConversation } from "@huranth/gama-harness";
@@ -43,7 +45,7 @@ export default function (gama: ExtensionAPI) {
 						type: "text" as const,
 						text: `Write a handoff checkpoint for another agent resuming this work.${previousContext}
 
-Use this exact format. Leave out any section that has nothing to say:
+Use this shape. Leave out any section that has nothing to say:
 
 ## Goal
 - What the user wants
@@ -89,13 +91,18 @@ ${conversationText}
 			);
 
 			const summary = response.content
-				.filter((c): c is { type: "text"; text: string } => c.type === "text")
+				.filter(
+					(c): c is { type: "text"; text: string } => c.type === "text",
+				)
 				.map((c) => c.text)
 				.join("\n");
 
 			if (!summary.trim()) {
 				if (!signal.aborted)
-					ctx.ui.notify("Compaction summary was empty, using default compaction", "warning");
+					ctx.ui.notify(
+						"Compaction summary was empty, using default compaction",
+						"warning",
+					);
 				return;
 			}
 
