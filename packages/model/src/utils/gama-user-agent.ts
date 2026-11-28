@@ -1,8 +1,14 @@
+// GAMA USER -------------------------------------------------------------------
+
 import type * as NodeOs from "node:os";
+
+// builtin module
 
 type ProcessWithOsBuiltinModule = typeof process & {
 	getBuiltinModule?: (id: "node:os") => typeof NodeOs;
 };
+
+// node os
 
 function loadNodeOs(): typeof NodeOs | null {
 	if (typeof process === "undefined") return null;
@@ -16,6 +22,8 @@ function loadNodeOs(): typeof NodeOs | null {
 }
 
 const nodeOs = loadNodeOs();
+
+// user agent
 
 export function getGamaUserAgent(): string {
 	return nodeOs

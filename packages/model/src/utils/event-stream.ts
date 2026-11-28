@@ -1,8 +1,14 @@
+// EVENT STREAM ----------------------------------------------------------------
+
 import type { AssistantMessage, AssistantMessageEvent } from "../types.ts";
+
+// STREAM ----------------------------------------------------------------------
 
 export function createReplyStream(): ReplyStream {
 	return new ReplyStream();
 }
+
+// CLASSES ---------------------------------------------------------------------
 
 export class EventStream<T, R = T> implements AsyncIterable<T> {
 	private queue = new FifoQueue<T>();
@@ -15,7 +21,10 @@ export class EventStream<T, R = T> implements AsyncIterable<T> {
 	private isComplete: (event: T) => boolean;
 	private extractResult: (event: T) => R;
 
-	constructor(isComplete: (event: T) => boolean, extractResult: (event: T) => R) {
+	constructor(
+		isComplete: (event: T) => boolean,
+		extractResult: (event: T) => R,
+	) {
 		this.isComplete = isComplete;
 		this.extractResult = extractResult;
 		this.finalResultPromise = new Promise((resolve, reject) => {
@@ -39,7 +48,10 @@ export class EventStream<T, R = T> implements AsyncIterable<T> {
 			waiter({ value: event, done: false });
 			if (this.isComplete(event)) {
 				while (this.waiting.length > 0) {
-					this.waiting.dequeue()!({ value: undefined as any, done: true });
+					this.waiting.dequeue()!({
+						value: undefined as unknown as T,
+						done: true,
+					});
 				}
 			}
 			return;
@@ -61,7 +73,7 @@ export class EventStream<T, R = T> implements AsyncIterable<T> {
 
 		while (this.waiting.length > 0) {
 			const waiter = this.waiting.dequeue()!;
-			waiter({ value: undefined as any, done: true });
+			waiter({ value: undefined as unknown as T, done: true });
 		}
 	}
 
@@ -89,7 +101,12 @@ export class EventStream<T, R = T> implements AsyncIterable<T> {
 	}
 }
 
-export class ReplyStream extends EventStream<AssistantMessageEvent, AssistantMessage> {
+// reply stream
+
+export class ReplyStream extends EventStream<
+	AssistantMessageEvent,
+	AssistantMessage
+> {
 	constructor() {
 		super(
 			(event) => event.type === "done" || event.type === "error",
@@ -104,6 +121,8 @@ export class ReplyStream extends EventStream<AssistantMessageEvent, AssistantMes
 		);
 	}
 }
+
+// INTERNAL --------------------------------------------------------------------
 
 class FifoQueue<T> {
 	private incoming: T[] = [];

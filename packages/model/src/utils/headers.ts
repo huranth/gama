@@ -1,4 +1,8 @@
+// HEADERS ---------------------------------------------------------------------
+
 import type { ProviderHeaders } from "../types.ts";
+
+// headers record
 
 export function headersToRecord(headers: Headers): Record<string, string> {
 	const result: Record<string, string> = {};
@@ -9,6 +13,8 @@ export function headersToRecord(headers: Headers): Record<string, string> {
 
 	return result;
 }
+
+// provider headers
 
 export function providerHeadersToRecord(
 	...headerSources: (ProviderHeaders | undefined)[]

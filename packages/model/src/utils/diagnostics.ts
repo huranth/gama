@@ -1,4 +1,8 @@
+// DIAGNOSTICS -----------------------------------------------------------------
+
 import type { JsonObject } from "../types.ts";
+
+// error info
 
 export interface DiagnosticErrorInfo {
 	name?: string;
@@ -7,6 +11,8 @@ export interface DiagnosticErrorInfo {
 	code?: string | number;
 }
 
+// message diagnostic
+
 export interface AssistantMessageDiagnostic {
 	type: string;
 	timestamp: number;
@@ -14,12 +20,22 @@ export interface AssistantMessageDiagnostic {
 	details?: JsonObject;
 }
 
+// thrown value
+
 export function formatThrownValue(value: unknown): string {
 	if (value instanceof Error) return value.message || value.name;
 	if (typeof value === "string") return value;
 
 	return String(value);
 }
+
+// thrown message
+
+export function thrownMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+// diagnostic error
 
 export function extractDiagnosticError(error: unknown): DiagnosticErrorInfo {
 	if (!(error instanceof Error)) {
@@ -37,13 +53,22 @@ export function extractDiagnosticError(error: unknown): DiagnosticErrorInfo {
 	};
 }
 
+// message diagnostic
+
 export function createAssistantMessageDiagnostic(
 	type: string,
 	error: unknown,
 	details?: JsonObject,
 ): AssistantMessageDiagnostic {
-	return { type, timestamp: Date.now(), error: extractDiagnosticError(error), details };
+	return {
+		type,
+		timestamp: Date.now(),
+		error: extractDiagnosticError(error),
+		details,
+	};
 }
+
+// message diagnostic
 
 export function appendAssistantMessageDiagnostic<
 	T extends { diagnostics?: AssistantMessageDiagnostic[] },

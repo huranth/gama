@@ -1,6 +1,22 @@
+// JSON PARSE ------------------------------------------------------------------
+
 import { parse as partialParse } from "partial-json";
 
-const VALID_JSON_ESCAPES = new Set(['"', "\\", "/", "b", "f", "n", "r", "t", "u"]);
+// CONSTANTS -------------------------------------------------------------------
+
+const VALID_JSON_ESCAPES = new Set([
+	'"',
+	"\\",
+	"/",
+	"b",
+	"f",
+	"n",
+	"r",
+	"t",
+	"u",
+]);
+
+// PARSE -----------------------------------------------------------------------
 
 export function parseJsonWithRepair<T>(json: string): T {
 	try {
@@ -15,6 +31,8 @@ export function parseJsonWithRepair<T>(json: string): T {
 		throw error;
 	}
 }
+
+// streaming json
 
 export function parseStreamingJson<T = Record<string, unknown>>(
 	partialJson: string | undefined,
@@ -38,6 +56,8 @@ export function parseStreamingJson<T = Record<string, unknown>>(
 		return (repairedSize >= rawSize ? repairedResult : rawResult) as T;
 	}
 }
+
+// repair json
 
 export function repairJson(json: string): string {
 	let repaired = "";
@@ -89,11 +109,15 @@ export function repairJson(json: string): string {
 			continue;
 		}
 
-		repaired += isControlCharacter(char) ? escapeControlCharacter(char) : char;
+		repaired += isControlCharacter(char)
+			? escapeControlCharacter(char)
+			: char;
 	}
 
 	return repaired;
 }
+
+// INTERNAL --------------------------------------------------------------------
 
 function parsePartial<T>(json: string): T | undefined {
 	try {
@@ -103,6 +127,8 @@ function parsePartial<T>(json: string): T | undefined {
 	}
 }
 
+// serialized length
+
 function serializedLength(value: unknown): number {
 	try {
 		return JSON.stringify(value)?.length ?? 0;
@@ -111,11 +137,15 @@ function serializedLength(value: unknown): number {
 	}
 }
 
+// control character
+
 function isControlCharacter(char: string): boolean {
 	const codePoint = char.codePointAt(0);
 
 	return codePoint !== undefined && codePoint >= 0x00 && codePoint <= 0x1f;
 }
+
+// escape control
 
 function escapeControlCharacter(char: string): string {
 	switch (char) {
@@ -130,7 +160,8 @@ function escapeControlCharacter(char: string): string {
 		case "\t":
 			return "\\t";
 		default: {
-			const code = char.codePointAt(0)?.toString(16).padStart(4, "0") ?? "0000";
+			const code =
+				char.codePointAt(0)?.toString(16).padStart(4, "0") ?? "0000";
 
 			return `\\u${code}`;
 		}

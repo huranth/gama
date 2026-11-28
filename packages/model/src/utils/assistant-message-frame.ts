@@ -1,3 +1,5 @@
+// ASSISTANT MESSAGE -----------------------------------------------------------
+
 import type {
 	AssistantMessage,
 	AssistantMessageEvent,
@@ -7,11 +9,22 @@ import type {
 } from "../types.ts";
 import { parseStreamingJson } from "./json-parse.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
+const INVALID_FRAME_STATE = "Invalid frame state";
+
+// FRAME -----------------------------------------------------------------------
+
 export type AssistantMessageFrame =
 	| { type: "start"; partial: AssistantMessage }
 	| { type: "text_start"; contentIndex: number; content: TextContent }
 	| { type: "text_delta"; contentIndex: number; delta: string }
-	| { type: "text_end"; contentIndex: number; content: string; textSignature?: string }
+	| {
+			type: "text_end";
+			contentIndex: number;
+			content: string;
+			textSignature?: string;
+	  }
 	| { type: "thinking_start"; contentIndex: number; content: ThinkingContent }
 	| { type: "thinking_delta"; contentIndex: number; delta: string }
 	| {
@@ -34,6 +47,8 @@ export type AssistantMessageFrame =
 			namespace?: string;
 	  };
 
+// STATE -----------------------------------------------------------------------
+
 type EncoderBlockState =
 	| { kind: "text" | "thinking"; coveredChars: number; deltaChars: number }
 	| {
@@ -43,22 +58,32 @@ type EncoderBlockState =
 			snapshotArguments: string;
 	  };
 
+// block state
+
 type ReducerBlockState =
 	| { kind: "text"; ended: boolean }
 	| { kind: "thinking"; ended: boolean }
 	| { kind: "toolCall"; ended: boolean; json: string };
 
+// CONSTANTS -------------------------------------------------------------------
+
 const EMPTY_PARSED_TOOL_ARGUMENTS = serializedArguments(
 	parseStreamingJson<ToolCall["arguments"]>(""),
 );
+
+// HELPERS ---------------------------------------------------------------------
 
 function cloneTextContent(content: TextContent): TextContent {
 	return {
 		type: "text",
 		text: content.text,
-		...(content.textSignature === undefined ? {} : { textSignature: content.textSignature }),
+		...(content.textSignature === undefined
+			? {}
+			: { textSignature: content.textSignature }),
 	};
 }
+
+// thinking content
 
 function cloneThinkingContent(content: ThinkingContent): ThinkingContent {
 	return {
@@ -71,6 +96,8 @@ function cloneThinkingContent(content: ThinkingContent): ThinkingContent {
 	};
 }
 
+// tool call
+
 function cloneToolCall(toolCall: ToolCall): ToolCall {
 	return {
 		type: "toolCall",
@@ -80,9 +107,13 @@ function cloneToolCall(toolCall: ToolCall): ToolCall {
 		...(toolCall.thoughtSignature === undefined
 			? {}
 			: { thoughtSignature: toolCall.thoughtSignature }),
-		...(toolCall.namespace === undefined ? {} : { namespace: toolCall.namespace }),
+		...(toolCall.namespace === undefined
+			? {}
+			: { namespace: toolCall.namespace }),
 	};
 }
+
+// clone message
 
 function cloneStartMessage(message: AssistantMessage): AssistantMessage {
 	return {
@@ -91,11 +122,18 @@ function cloneStartMessage(message: AssistantMessage): AssistantMessage {
 		api: message.api,
 		provider: message.provider,
 		model: message.model,
-		...(message.responseModel === undefined ? {} : { responseModel: message.responseModel }),
-		...(message.responseId === undefined ? {} : { responseId: message.responseId }),
+		...(message.responseModel === undefined
+			? {}
+			: { responseModel: message.responseModel }),
+		...(message.responseId === undefined
+			? {}
+			: { responseId: message.responseId }),
 		...(message.providerThinkingLevel === undefined
 			? {}
 			: { providerThinkingLevel: message.providerThinkingLevel }),
+		...(message.textPhaseAware === undefined
+			? {}
+			: { textPhaseAware: message.textPhaseAware }),
 		...(message.diagnostics === undefined
 			? {}
 			: { diagnostics: structuredClone(message.diagnostics) }),
@@ -105,7 +143,11 @@ function cloneStartMessage(message: AssistantMessage): AssistantMessage {
 	};
 }
 
-function eventBlock(event: Exclude<AssistantMessageEvent, { type: "start" | "done" | "error" }>) {
+// GUARDS ----------------------------------------------------------------------
+
+function eventBlock(
+	event: Exclude<AssistantMessageEvent, { type: "start" | "done" | "error" }>,
+) {
 	assertContentIndex(event.contentIndex);
 	const block = event.partial.content[event.contentIndex];
 	if (!block) {
@@ -114,6 +156,8 @@ function eventBlock(event: Exclude<AssistantMessageEvent, { type: "start" | "don
 	return block;
 }
 
+// serialized arguments
+
 function serializedArguments(argumentsValue: ToolCall["arguments"]): string {
 	const serialized = JSON.stringify(argumentsValue);
 	if (serialized === undefined) {
@@ -121,6 +165,8 @@ function serializedArguments(argumentsValue: ToolCall["arguments"]): string {
 	}
 	return serialized;
 }
+
+// append block
 
 function appendBlock(
 	message: AssistantMessage,
@@ -131,12 +177,17 @@ function appendBlock(
 ): void {
 	assertContentIndex(contentIndex);
 	if (contentIndex !== message.content.length) {
-		const reason = contentIndex < message.content.length ? "already exists" : "would leave a gap";
+		const reason =
+			contentIndex < message.content.length
+				? "already exists"
+				: "would leave a gap";
 		throw new Error(`Bad block start: ${reason}`);
 	}
 	message.content.push(structuredClone(block));
 	states.set(contentIndex, state);
 }
+
+// content index
 
 function assertContentIndex(contentIndex: number): void {
 	if (!Number.isSafeInteger(contentIndex) || contentIndex < 0) {
@@ -144,13 +195,18 @@ function assertContentIndex(contentIndex: number): void {
 	}
 }
 
+// active block
+
 function activeBlock(
 	message: AssistantMessage,
 	states: Map<number, ReducerBlockState>,
 	contentIndex: number,
 	expectedKind: ReducerBlockState["kind"],
 	frameType: AssistantMessageFrame["type"],
-): { block: TextContent | ThinkingContent | ToolCall; state: ReducerBlockState } {
+): {
+	block: TextContent | ThinkingContent | ToolCall;
+	state: ReducerBlockState;
+} {
 	assertContentIndex(contentIndex);
 	const state = states.get(contentIndex);
 	const block = message.content[contentIndex];
@@ -165,6 +221,8 @@ function activeBlock(
 	}
 	return { block, state };
 }
+
+// json prefix
 
 function isJsonPrefix(snapshot: unknown, current: unknown): boolean {
 	if (typeof snapshot === "string") {
@@ -183,16 +241,23 @@ function isJsonPrefix(snapshot: unknown, current: unknown): boolean {
 		return Object.is(snapshot, current);
 	}
 
-	if (typeof current !== "object" || current === null || Array.isArray(current)) {
+	if (
+		typeof current !== "object" ||
+		current === null ||
+		Array.isArray(current)
+	) {
 		return false;
 	}
 
 	const currentRecord = current as Record<string, unknown>;
 	return Object.entries(snapshot).every(
 		([key, value]) =>
-			Object.hasOwn(currentRecord, key) && isJsonPrefix(value, currentRecord[key]),
+			Object.hasOwn(currentRecord, key) &&
+			isJsonPrefix(value, currentRecord[key]),
 	);
 }
+
+// ENCODER ---------------------------------------------------------------------
 
 export class AssistantMessageFrameEncoder {
 	private started = false;
@@ -236,7 +301,11 @@ export class AssistantMessageFrameEncoder {
 				};
 			}
 			case "text_delta":
-				return this.encodeTextDelta(event.contentIndex, event.delta, "text");
+				return this.encodeTextDelta(
+					event.contentIndex,
+					event.delta,
+					"text",
+				);
 			case "text_end": {
 				const content = eventBlock(event);
 				if (content.type !== "text") {
@@ -269,7 +338,11 @@ export class AssistantMessageFrameEncoder {
 				};
 			}
 			case "thinking_delta":
-				return this.encodeTextDelta(event.contentIndex, event.delta, "thinking");
+				return this.encodeTextDelta(
+					event.contentIndex,
+					event.delta,
+					"thinking",
+				);
 			case "thinking_end": {
 				const content = eventBlock(event);
 				if (content.type !== "thinking") {
@@ -283,7 +356,9 @@ export class AssistantMessageFrameEncoder {
 					...(content.thinkingSignature === undefined
 						? {}
 						: { thinkingSignature: content.thinkingSignature }),
-					...(content.redacted === undefined ? {} : { redacted: content.redacted }),
+					...(content.redacted === undefined
+						? {}
+						: { redacted: content.redacted }),
 				};
 			}
 			case "toolcall_start": {
@@ -307,7 +382,8 @@ export class AssistantMessageFrameEncoder {
 			}
 			case "toolcall_delta": {
 				const state = this.block(event.contentIndex, "toolCall");
-				if (state.kind !== "toolCall") throw new Error("Invalid encoder state");
+				if (state.kind !== "toolCall")
+					throw new Error("Invalid encoder state");
 				if (state.caughtUp) {
 					if (event.delta.length === 0) return undefined;
 
@@ -318,12 +394,17 @@ export class AssistantMessageFrameEncoder {
 					};
 				}
 				state.catchupJson += event.delta;
-				const argumentsValue = parseStreamingJson<ToolCall["arguments"]>(state.catchupJson);
-				if (serializedArguments(argumentsValue) !== state.snapshotArguments) {
-					const snapshotArguments = parseStreamingJson<ToolCall["arguments"]>(
-						state.snapshotArguments,
-					);
-					if (!isJsonPrefix(snapshotArguments, argumentsValue)) return undefined;
+				const argumentsValue = parseStreamingJson<ToolCall["arguments"]>(
+					state.catchupJson,
+				);
+				if (
+					serializedArguments(argumentsValue) !== state.snapshotArguments
+				) {
+					const snapshotArguments = parseStreamingJson<
+						ToolCall["arguments"]
+					>(state.snapshotArguments);
+					if (!isJsonPrefix(snapshotArguments, argumentsValue))
+						return undefined;
 				}
 				state.caughtUp = true;
 				state.snapshotArguments = "";
@@ -332,7 +413,11 @@ export class AssistantMessageFrameEncoder {
 
 				if (json.length === 0) return undefined;
 
-				return { type: "toolcall_checkpoint", contentIndex: event.contentIndex, json };
+				return {
+					type: "toolcall_checkpoint",
+					contentIndex: event.contentIndex,
+					json,
+				};
 			}
 			case "toolcall_end": {
 				const content = eventBlock(event);
@@ -368,17 +453,24 @@ export class AssistantMessageFrameEncoder {
 		this.blocks.set(contentIndex, state);
 	}
 
-	private block(contentIndex: number, kind: EncoderBlockState["kind"]): EncoderBlockState {
+	private block(
+		contentIndex: number,
+		kind: EncoderBlockState["kind"],
+	): EncoderBlockState {
 		assertContentIndex(contentIndex);
 		const state = this.blocks.get(contentIndex);
-		if (state === undefined) throw new Error(`Block not started: ${contentIndex}`);
+		if (state === undefined)
+			throw new Error(`Block not started: ${contentIndex}`);
 		if (state.kind !== kind) {
 			throw new Error(`Wrong block kind: ${state.kind}`);
 		}
 		return state;
 	}
 
-	private endBlock(contentIndex: number, kind: EncoderBlockState["kind"]): void {
+	private endBlock(
+		contentIndex: number,
+		kind: EncoderBlockState["kind"],
+	): void {
 		this.block(contentIndex, kind);
 		this.blocks.delete(contentIndex);
 	}
@@ -403,6 +495,8 @@ export class AssistantMessageFrameEncoder {
 		return { type: "thinking_delta", contentIndex, delta: uncovered };
 	}
 }
+
+// REDUCER ---------------------------------------------------------------------
 
 export function reduceAssistantMessageFrames(
 	frames: Iterable<AssistantMessageFrame>,
@@ -435,8 +529,14 @@ export function reduceAssistantMessageFrames(
 				});
 				break;
 			case "text_delta": {
-				const { block } = activeBlock(message, states, frame.contentIndex, "text", frame.type);
-				if (block.type !== "text") throw new Error("Invalid frame state");
+				const { block } = activeBlock(
+					message,
+					states,
+					frame.contentIndex,
+					"text",
+					frame.type,
+				);
+				if (block.type !== "text") throw new Error(INVALID_FRAME_STATE);
 				block.text += frame.delta;
 				break;
 			}
@@ -448,10 +548,11 @@ export function reduceAssistantMessageFrames(
 					"text",
 					frame.type,
 				);
-				if (block.type !== "text") throw new Error("Invalid frame state");
+				if (block.type !== "text") throw new Error(INVALID_FRAME_STATE);
 				block.text = frame.content;
 				delete block.textSignature;
-				if (frame.textSignature !== undefined) block.textSignature = frame.textSignature;
+				if (frame.textSignature !== undefined)
+					block.textSignature = frame.textSignature;
 				state.ended = true;
 				break;
 			}
@@ -472,7 +573,7 @@ export function reduceAssistantMessageFrames(
 					"thinking",
 					frame.type,
 				);
-				if (block.type !== "thinking") throw new Error("Invalid frame state");
+				if (block.type !== "thinking") throw new Error(INVALID_FRAME_STATE);
 				block.thinking += frame.delta;
 				break;
 			}
@@ -484,7 +585,7 @@ export function reduceAssistantMessageFrames(
 					"thinking",
 					frame.type,
 				);
-				if (block.type !== "thinking") throw new Error("Invalid frame state");
+				if (block.type !== "thinking") throw new Error(INVALID_FRAME_STATE);
 				block.thinking = frame.content;
 				delete block.thinkingSignature;
 				delete block.redacted;
@@ -516,7 +617,9 @@ export function reduceAssistantMessageFrames(
 					throw new Error("Invalid checkpoint");
 				}
 				state.json = frame.json;
-				block.arguments = parseStreamingJson<ToolCall["arguments"]>(frame.json);
+				block.arguments = parseStreamingJson<ToolCall["arguments"]>(
+					frame.json,
+				);
 				break;
 			}
 			case "toolcall_delta": {
@@ -528,7 +631,7 @@ export function reduceAssistantMessageFrames(
 					frame.type,
 				);
 				if (block.type !== "toolCall" || state.kind !== "toolCall") {
-					throw new Error("Invalid frame state");
+					throw new Error(INVALID_FRAME_STATE);
 				}
 				state.json += frame.delta;
 				break;
@@ -541,7 +644,7 @@ export function reduceAssistantMessageFrames(
 					"toolCall",
 					frame.type,
 				);
-				if (block.type !== "toolCall") throw new Error("Invalid frame state");
+				if (block.type !== "toolCall") throw new Error(INVALID_FRAME_STATE);
 				block.id = frame.id;
 				block.name = frame.name;
 				block.arguments = structuredClone(frame.arguments);
@@ -549,7 +652,8 @@ export function reduceAssistantMessageFrames(
 				delete block.namespace;
 				if (frame.thoughtSignature !== undefined)
 					block.thoughtSignature = frame.thoughtSignature;
-				if (frame.namespace !== undefined) block.namespace = frame.namespace;
+				if (frame.namespace !== undefined)
+					block.namespace = frame.namespace;
 				state.ended = true;
 				break;
 			}
@@ -558,9 +662,10 @@ export function reduceAssistantMessageFrames(
 
 	if (!message) return undefined;
 	for (const [contentIndex, state] of states) {
-		if (state.kind !== "toolCall" || state.ended || state.json.length === 0) continue;
+		if (state.kind !== "toolCall" || state.ended || state.json.length === 0)
+			continue;
 		const block = message.content[contentIndex];
-		if (block?.type !== "toolCall") throw new Error("Invalid frame state");
+		if (block?.type !== "toolCall") throw new Error(INVALID_FRAME_STATE);
 		block.arguments = parseStreamingJson<ToolCall["arguments"]>(state.json);
 	}
 

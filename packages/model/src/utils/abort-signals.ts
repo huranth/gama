@@ -1,12 +1,18 @@
+// ABORT SIGNALS ---------------------------------------------------------------
+
 export interface CombinedAbortSignal {
 	signal?: AbortSignal;
 	cleanup: () => void;
 }
 
+// abort signals
+
 export function combineAbortSignals(
 	signals: readonly (AbortSignal | undefined)[],
 ): CombinedAbortSignal {
-	const activeSignals = signals.filter((signal): signal is AbortSignal => signal !== undefined);
+	const activeSignals = signals.filter(
+		(signal): signal is AbortSignal => signal !== undefined,
+	);
 
 	if (activeSignals.length === 0) {
 		return { cleanup: () => {} };

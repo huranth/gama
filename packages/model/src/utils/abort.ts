@@ -1,10 +1,24 @@
+// ABORT -----------------------------------------------------------------------
+
+const ABORTED_MESSAGE = "Request was aborted";
+
+export { ABORTED_MESSAGE };
+
 export function operationSignal(signal?: AbortSignal): AbortSignal {
 	return signal ?? new AbortController().signal;
 }
 
-export function raceWithAbortSignal<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
+// abort signal
+
+export function raceWithAbortSignal<T>(
+	operation: Promise<T>,
+	signal: AbortSignal | undefined,
+): Promise<T> {
+	if (!signal) return operation;
+
 	if (signal.aborted) {
-		void operation.catch(() => {});
+		// result unused
+		void operation.catch(() => undefined);
 
 		return Promise.reject(abortReason(signal));
 	}
@@ -47,6 +61,8 @@ export function raceWithAbortSignal<T>(operation: Promise<T>, signal: AbortSigna
 		if (signal.aborted) onAbort();
 	});
 }
+
+// abort reason
 
 function abortReason(signal: AbortSignal): unknown {
 	if (signal.reason !== undefined) return signal.reason;
