@@ -1,3 +1,5 @@
+// WARMER ----------------------------------------------------------------------
+
 import type {
 	Api,
 	CacheRetention,
@@ -7,13 +9,18 @@ import type {
 	SimpleStreamOptions,
 	Usage,
 } from "@huranth/gama-ai";
-import { calculateCost } from "@huranth/gama-ai";
+import { calculateCost, createEmptyUsage } from "@huranth/gama-ai";
 import { getProviderEnvValue } from "@huranth/gama-ai/utils/provider-env";
 import type { ModelHub } from "../model-run.ts";
 import type { SessionEntry, SessionStore, UsageEntry } from "../sessions.ts";
-import { type CacheWarmingMode, DEFAULT_CACHE_WARM_SAVINGS_RATIO } from "../settings.ts";
+import {
+	type CacheWarmingMode,
+	DEFAULT_CACHE_WARM_SAVINGS_RATIO,
+} from "../settings.ts";
 import { promptTokens } from "./rate.ts";
 import { cacheWindowOf, resolveCacheWindowMs } from "./session.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const MINUTE_MS = 60_000;
 
@@ -25,18 +32,17 @@ const MAX_IDLE_AGE_MS = 30 * MINUTE_MS;
 
 const DEFAULT_TTL_MS = 5 * MINUTE_MS;
 
-// Idle guess
 const IDLE_CONTINUATION = 0.15;
 
-// TTL margin
 const TTL_MARGIN_MS = 10_000;
 
 const EARLY_FRACTION = 0.9;
 
-// Stop reasons
+// REASONS ---------------------------------------------------------------------
+
 const REASONS = {
 	inactive: "Inactive",
-	warmingOff: "Warming off",
+	warmingOff: "off",
 	unsafeReplay: "Unsafe replay",
 	cachingOff: "Caching off",
 	noLifetime: "No lifetime",
@@ -44,19 +50,25 @@ const REASONS = {
 	contextChanged: "Context changed",
 	cacheExpired: "Cache expired",
 	noSavings: "No savings",
-	noEconomics: "No economics",
+	noPrice: "No price data",
 	warmNotHitting: "Warm not hitting",
 	idleLimit: "Idle limit",
 	timeLimit: "Time limit",
 	waiting: "Waiting",
 } as const;
 
+// TYPES -----------------------------------------------------------------------
+
 export interface CacheWarmerPolicy {
 	assumedTtlMs?: number;
 	savingsRatio?: number;
 }
 
+// warming action
+
 export type CacheWarmingAction = "warm" | "stop";
+
+// warming decision
 
 export interface CacheWarmingDecision {
 	phase: "streaming" | "idle";
@@ -68,11 +80,15 @@ export interface CacheWarmingDecision {
 	action: CacheWarmingAction;
 }
 
+// warm verification
+
 export interface WarmVerification {
 	hits: number;
 	misses: number;
 	suspect: boolean;
 }
+
+// warming status
 
 export interface CacheWarmingStatus {
 	state: "inactive" | "scheduled" | "refreshing";
@@ -82,13 +98,19 @@ export interface CacheWarmingStatus {
 	verification?: WarmVerification;
 }
 
+// STATE -----------------------------------------------------------------------
+
 type WarmMessage = Awaited<ReturnType<CacheWarmer["warm"]>>;
+
+// warm request
 
 export interface CacheWarmRequest {
 	model: Model<Api>;
 	context: Context;
 	options: ModelsSimpleStreamOptions;
 }
+
+// active run
 
 interface ActiveRun extends CacheWarmRequest {
 	isCurrent: () => boolean;
@@ -102,11 +124,16 @@ interface ActiveRun extends CacheWarmRequest {
 	timer?: ReturnType<typeof setTimeout>;
 }
 
+// POLICY ----------------------------------------------------------------------
+
 function retentionOf(options: SimpleStreamOptions | undefined): CacheRetention {
 	if (options?.cacheRetention) return options.cacheRetention;
-	const long = getProviderEnvValue("GAMA_CACHE_RETENTION", options?.env) === "long";
+	const long =
+		getProviderEnvValue("GAMA_CACHE_RETENTION", options?.env) === "long";
 	return long ? "long" : "short";
 }
+
+// POLICY ----------------------------------------------------------------------
 
 export function getPromptCacheTtlMs(
 	model: Model<Api>,
@@ -114,6 +141,8 @@ export function getPromptCacheTtlMs(
 ): number | undefined {
 	return cacheWindowOf(model, retentionOf(options));
 }
+
+// delay ms
 
 export function getCacheWarmingDelayMs(ttlMs: number): number | undefined {
 	if (ttlMs <= TTL_MARGIN_MS) return undefined;
@@ -123,53 +152,76 @@ export function getCacheWarmingDelayMs(ttlMs: number): number | undefined {
 	return Math.max(Math.ceil(ttlMs / 2), Math.floor(early));
 }
 
-export function isReplayable(model: Model<Api>, options: SimpleStreamOptions | undefined): boolean {
+// is replayable
+
+export function isReplayable(
+	model: Model<Api>,
+	options: SimpleStreamOptions | undefined,
+): boolean {
 	if (!options?.reasoning) return true;
 	if (model.api !== "anthropic-messages") return true;
-	return (model as Model<"anthropic-messages">).compat?.forceAdaptiveThinking === true;
+	return (
+		(model as Model<"anthropic-messages">).compat?.forceAdaptiveThinking ===
+		true
+	);
 }
+
+// HELPERS ---------------------------------------------------------------------
 
 function isFailed(message: WarmMessage): boolean {
 	return message.stopReason === "error" || message.stopReason === "aborted";
 }
 
+// prompt tokens
+
 function lastPromptTokens(entries: readonly SessionEntry[]): number {
 	for (let index = entries.length - 1; index >= 0; index--) {
 		const entry = entries[index];
-		if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+		if (entry.type !== "message" || entry.message.role !== "assistant")
+			continue;
 
-		return promptTokens(entry.message.usage);
+		const prompt = promptTokens(entry.message.usage);
+		if (prompt > 0) return prompt;
 	}
 
 	return 0;
 }
 
-export function formatCacheWarmingStatus(status: CacheWarmingStatus, now = Date.now()): string {
+// STATUS ----------------------------------------------------------------------
+
+export function formatCacheWarmingStatus(
+	status: CacheWarmingStatus,
+	now = Date.now(),
+): string {
 	if (!status.decision) return status.reason ?? REASONS.inactive;
 	if (status.state === "inactive") return status.reason ?? "Stopped";
 	if (status.state === "refreshing") return "Warming";
 
-	const seconds = Math.max(0, Math.ceil(((status.nextWarmAt ?? now) - now) / SECOND_MS));
+	const seconds = Math.max(
+		0,
+		Math.ceil(((status.nextWarmAt ?? now) - now) / SECOND_MS),
+	);
 	const minutes = Math.floor(seconds / 60);
 
 	return `Next in ${minutes}m${seconds % 60}s`;
 }
 
+// PRICING ---------------------------------------------------------------------
+
 function price(
 	model: Model<Api>,
-	tokens: Partial<Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite">>,
+	tokens: Partial<
+		Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite">
+	>,
 ): number {
 	const usage: Usage = {
-		input: 0,
-		output: 0,
-		cacheRead: 0,
-		cacheWrite: 0,
-		totalTokens: 0,
-		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		...createEmptyUsage(),
 		...tokens,
 	};
 	return calculateCost(model, usage).total;
 }
+
+// CACHE WARMER ----------------------------------------------------------------
 
 export class CacheWarmer {
 	private run?: ActiveRun;
@@ -180,7 +232,10 @@ export class CacheWarmer {
 	};
 
 	private readonly models: Pick<ModelHub, "streamSimple">;
-	private readonly sessionManager: Pick<SessionStore, "appendUsage" | "getBranch">;
+	private readonly sessionManager: Pick<
+		SessionStore,
+		"appendUsage" | "getBranch"
+	>;
 	private readonly getMode: () => CacheWarmingMode;
 	private readonly getPolicy: () => CacheWarmerPolicy;
 
@@ -209,15 +264,25 @@ export class CacheWarmer {
 		}
 
 		const run = this.run;
-		if (!run) return { ...this.inactive, verification };
+		if (!run) {
+			return { ...this.inactive, verification };
+		}
 		if (!run.isCurrent()) {
-			return { state: "inactive", reason: REASONS.contextChanged, verification };
+			return {
+				state: "inactive",
+				reason: REASONS.contextChanged,
+				verification,
+			};
 		}
 
 		const decision = this.evaluate(run);
 		const refreshing = run.timer === undefined;
 		if (!decision.economicsAvailable && !refreshing) {
-			return { state: "inactive", reason: REASONS.noEconomics, verification };
+			return {
+				state: "inactive",
+				reason: REASONS.noPrice,
+				verification,
+			};
 		}
 		return {
 			state: refreshing ? "refreshing" : "scheduled",
@@ -250,7 +315,8 @@ export class CacheWarmer {
 		const retention = retentionOf(request.options);
 		const ttlMs = this.resolveTtl(request.model, retention);
 		if (ttlMs === undefined) {
-			const reason = retention === "none" ? REASONS.cachingOff : REASONS.noLifetime;
+			const reason =
+				retention === "none" ? REASONS.cachingOff : REASONS.noLifetime;
 			this.stop(reason);
 			return;
 		}
@@ -292,7 +358,15 @@ export class CacheWarmer {
 
 	onModeChanged(): void {
 		const run = this.run;
-		if (!run) return;
+		if (!run) {
+			if (
+				this.getMode() !== "off" &&
+				this.inactive.reason !== REASONS.waiting
+			) {
+				this.inactive = { state: "inactive", reason: REASONS.waiting };
+			}
+			return;
+		}
 		const reason = this.modeStopReason(run);
 		if (reason) this.stop(reason);
 	}
@@ -310,7 +384,10 @@ export class CacheWarmer {
 		};
 	}
 
-	private resolveTtl(model: Model<Api>, retention: CacheRetention): number | undefined {
+	private resolveTtl(
+		model: Model<Api>,
+		retention: CacheRetention,
+	): number | undefined {
 		if (retention === "none") return undefined;
 		const assumed = this.getPolicy().assumedTtlMs;
 		const observed = resolveCacheWindowMs(model, {
@@ -332,7 +409,11 @@ export class CacheWarmer {
 
 	private stop(reason: string, decision?: CacheWarmingDecision): void {
 		this.clearRun();
-		this.inactive = { state: "inactive", reason, ...(decision ? { decision } : {}) };
+		this.inactive = {
+			state: "inactive",
+			reason,
+			...(decision ? { decision } : {}),
+		};
 	}
 
 	private schedule(run: ActiveRun): void {
@@ -340,12 +421,20 @@ export class CacheWarmer {
 		run.nextWarmAt = now + run.delayMs;
 
 		const budget = run.phase === "idle" ? MAX_IDLE_AGE_MS : MAX_STREAM_AGE_MS;
-		if (run.nextWarmAt > run.startedAt + budget || now >= run.startedAt + budget) {
-			this.stop(run.phase === "idle" ? REASONS.idleLimit : REASONS.timeLimit);
+		if (
+			run.nextWarmAt > run.startedAt + budget ||
+			now >= run.startedAt + budget
+		) {
+			this.stop(
+				run.phase === "idle" ? REASONS.idleLimit : REASONS.timeLimit,
+			);
 			return;
 		}
 
-		run.timer = setTimeout(() => void this.refresh(run), Math.max(0, run.nextWarmAt - now));
+		run.timer = setTimeout(
+			() => void this.refresh(run),
+			Math.max(0, run.nextWarmAt - now),
+		);
 		run.timer.unref?.();
 	}
 
@@ -360,7 +449,9 @@ export class CacheWarmer {
 
 		const decision = this.evaluate(run);
 		if (decision.action === "stop") {
-			const reason = decision.economicsAvailable ? REASONS.noSavings : REASONS.noEconomics;
+			const reason = decision.economicsAvailable
+				? REASONS.noSavings
+				: REASONS.noPrice;
 			this.stop(reason, decision);
 			return;
 		}
@@ -378,7 +469,7 @@ export class CacheWarmer {
 
 			run.expiresAt = Date.now() + run.ttlMs;
 		} catch {
-			// Keep warming
+			// best effort
 		}
 
 		if (this.run === run) this.schedule(run);
@@ -429,7 +520,8 @@ export class CacheWarmer {
 	private modeStopReason(run: ActiveRun): string | undefined {
 		const mode = this.getMode();
 		if (mode === "off") return REASONS.warmingOff;
-		if (mode === "streaming" && run.phase === "idle") return REASONS.runSettled;
+		if (mode === "streaming" && run.phase === "idle")
+			return REASONS.runSettled;
 		return undefined;
 	}
 
@@ -447,10 +539,12 @@ export class CacheWarmer {
 
 		const phase = run.phase;
 		const continuationProbability = phase === "idle" ? IDLE_CONTINUATION : 1;
-		const economicsAvailable = prompt > 0 && (cachedRead > 0 || fullPrompt > 0);
+		const economicsAvailable =
+			prompt > 0 && (cachedRead > 0 || fullPrompt > 0);
 		const expectedSavings = continuationProbability * missCost - warmCost;
 
-		const ratio = this.getPolicy().savingsRatio ?? DEFAULT_CACHE_WARM_SAVINGS_RATIO;
+		const ratio =
+			this.getPolicy().savingsRatio ?? DEFAULT_CACHE_WARM_SAVINGS_RATIO;
 		const worthIt = economicsAvailable && expectedSavings >= warmCost * ratio;
 		return {
 			phase,

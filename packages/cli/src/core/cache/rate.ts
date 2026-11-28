@@ -1,4 +1,8 @@
+// RATE ------------------------------------------------------------------------
+
 import type { Usage } from "@huranth/gama-ai/compat";
+
+// TYPES -----------------------------------------------------------------------
 
 export interface CacheRateTier {
 	inputTokensAbove: number;
@@ -7,6 +11,8 @@ export interface CacheRateTier {
 	cacheWrite: number;
 }
 
+// cache rates
+
 export interface CacheRates {
 	input: number;
 	cacheRead: number;
@@ -14,10 +20,14 @@ export interface CacheRates {
 	tiers?: readonly CacheRateTier[];
 }
 
+// cache turn
+
 export interface CacheTurn {
 	usage: Usage;
 	rates?: CacheRates;
 }
+
+// cache totals
 
 export interface CacheTotals {
 	input: number;
@@ -31,6 +41,8 @@ export interface CacheTotals {
 	saved: number;
 }
 
+// cost input
+
 export interface NextCostInput {
 	rates: CacheRates;
 	prompt: number;
@@ -40,17 +52,25 @@ export interface NextCostInput {
 	warm: boolean;
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 const TOKENS_PER_MILLION = 1_000_000;
 
 const LONG_WRITE_FACTOR = 2;
+
+// RATES -----------------------------------------------------------------------
 
 export function promptTokens(usage: Usage): number {
 	return usage.input + usage.cacheRead + usage.cacheWrite;
 }
 
+// reported usage
+
 export function hasReportedUsage(usage: Usage): boolean {
 	return promptTokens(usage) > 0 || usage.output > 0;
 }
+
+// hit rate
 
 export function hitRate(usage: Usage): number {
 	const prompt = promptTokens(usage);
@@ -59,8 +79,12 @@ export function hitRate(usage: Usage): number {
 	return usage.cacheRead / prompt;
 }
 
-// Above threshold
-function priceFor(rates: CacheRates, prompt: number): CacheRateTier | CacheRates {
+// HELPERS ---------------------------------------------------------------------
+
+function priceFor(
+	rates: CacheRates,
+	prompt: number,
+): CacheRateTier | CacheRates {
 	let selected: CacheRateTier | CacheRates = rates;
 	let best = -1;
 
@@ -75,7 +99,8 @@ function priceFor(rates: CacheRates, prompt: number): CacheRateTier | CacheRates
 	return selected;
 }
 
-// Cost billed
+// BILLING ---------------------------------------------------------------------
+
 export function billedCost(usage: Usage, rates?: CacheRates): number {
 	if (!rates) {
 		return usage.cost.input + usage.cost.cacheRead + usage.cost.cacheWrite;
@@ -94,7 +119,8 @@ export function billedCost(usage: Usage, rates?: CacheRates): number {
 	return tokens / TOKENS_PER_MILLION;
 }
 
-// Uncached cost
+// uncached cost
+
 export function uncachedCost(usage: Usage, rates?: CacheRates): number {
 	if (!rates) return billedCost(usage);
 
@@ -104,9 +130,13 @@ export function uncachedCost(usage: Usage, rates?: CacheRates): number {
 	return tokens / TOKENS_PER_MILLION;
 }
 
+// net saved
+
 function netSaved(spent: number, uncached: number): number {
 	return Math.max(0, uncached - spent);
 }
+
+// TOTALS ----------------------------------------------------------------------
 
 export function savedCost(usage: Usage, rates?: CacheRates): number {
 	const spent = billedCost(usage, rates);
@@ -114,6 +144,8 @@ export function savedCost(usage: Usage, rates?: CacheRates): number {
 
 	return netSaved(spent, uncached);
 }
+
+// project cost
 
 export function projectCost(input: NextCostInput): number {
 	const { rates, prompt, output, outputRate, added, warm } = input;
@@ -126,6 +158,8 @@ export function projectCost(input: NextCostInput): number {
 
 	return tokens / TOKENS_PER_MILLION;
 }
+
+// TOTALS ----------------------------------------------------------------------
 
 export function cacheTotals(turns: readonly CacheTurn[]): CacheTotals {
 	const totals: CacheTotals = {

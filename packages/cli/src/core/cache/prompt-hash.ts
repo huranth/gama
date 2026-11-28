@@ -1,15 +1,21 @@
+// PROMPT HASH -----------------------------------------------------------------
+
 import { createHash } from "node:crypto";
 import {
 	type Api,
 	type AssistantMessage,
 	type AssistantMessageEvent,
+	createEmptyAssistantMessage,
 	createReplyStream,
 	type Model,
 	type ReplyStream,
 	type Tool,
 } from "@huranth/gama-ai";
+import { errorMessage as toErrorMessage } from "../../utils/errors.ts";
 import type { SessionEntry } from "../sessions.ts";
 import { hasReportedUsage } from "./rate.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 export interface PromptCacheFingerprint {
 	full: string;
@@ -17,21 +23,18 @@ export interface PromptCacheFingerprint {
 	messageCount: number;
 }
 
+// prompt cache
+
 export interface PriorPromptCache {
 	hash: string;
 	messageCount: number;
 }
 
+// message like
+
 export type MessageLike = { role: string };
 
-const EMPTY_USAGE: AssistantMessage["usage"] = {
-	input: 0,
-	output: 0,
-	cacheRead: 0,
-	cacheWrite: 0,
-	totalTokens: 0,
-	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-};
+// STATE -----------------------------------------------------------------------
 
 const VOLATILE_FIELDS = new Set([
 	"timestamp",
@@ -41,13 +44,19 @@ const VOLATILE_FIELDS = new Set([
 	"inputTokensDetails",
 ]);
 
+// HASHING ---------------------------------------------------------------------
+
 function sha256(text: string): string {
 	return createHash("sha256").update(text).digest("hex");
 }
 
+// hash parts
+
 function hashParts(parts: readonly string[]): string {
 	return sha256(parts.join("\n"));
 }
+
+// STREAMING -------------------------------------------------------------------
 
 export function withPromptCacheStamping(
 	source: ReplyStream,
@@ -64,19 +73,26 @@ export function withPromptCacheStamping(
 				target.push(stampEvent(event, fingerprint));
 			}
 		} catch (error) {
-			// Source broke
-			void source.result().catch(() => {});
-			endWithError(target, failureMessage(error, partial, model, fingerprint));
+			void source.result().catch(() => {
+				// consumed
+			});
+			endWithError(
+				target,
+				failureMessage(error, partial, model, fingerprint),
+			);
 			return;
 		}
 
 		await source.result().then(
 			(message) => endStream(target, message),
-			(error) => endWithError(target, failureMessage(error, partial, model, fingerprint)),
+			(error) =>
+				endWithError(
+					target,
+					failureMessage(error, partial, model, fingerprint),
+				),
 		);
 	};
 
-	// Never reject
 	void forward().catch((error) => {
 		endWithError(target, failureMessage(error, partial, model, fingerprint));
 	});
@@ -84,17 +100,24 @@ export function withPromptCacheStamping(
 	return target;
 }
 
+// end stream
+
 function endStream(target: ReplyStream, message?: AssistantMessage): void {
 	target.end(message);
 
-	// Observed rejection.
-	void target.result().catch(() => {});
+	void target.result().catch(() => {
+		// consumed
+	});
 }
+
+// end error
 
 function endWithError(target: ReplyStream, message: AssistantMessage): void {
 	target.push({ type: "error", reason: "error", error: message });
 	endStream(target, message);
 }
+
+// failure message
 
 function failureMessage(
 	error: unknown,
@@ -102,31 +125,35 @@ function failureMessage(
 	model: Model<Api>,
 	fingerprint: PromptCacheFingerprint,
 ): AssistantMessage {
-	const reason = error instanceof Error ? error.message : String(error);
+	const reason = toErrorMessage(error);
 	const base: AssistantMessage = partial ?? {
-		role: "assistant",
-		content: [],
-		api: model.api,
-		provider: model.provider,
-		model: model.id,
-		usage: EMPTY_USAGE,
+		...createEmptyAssistantMessage(model),
 		stopReason: "error",
-		timestamp: Date.now(),
 	};
 
-	return stampMessage({ ...base, stopReason: "error", errorMessage: reason }, fingerprint);
+	return stampMessage(
+		{ ...base, stopReason: "error", errorMessage: reason },
+		fingerprint,
+	);
 }
+
+// STAMPING --------------------------------------------------------------------
 
 function stampEvent(
 	event: AssistantMessageEvent,
 	fingerprint: PromptCacheFingerprint,
 ): AssistantMessageEvent {
 	if (event.type === "done" || event.type === "error") {
-		stampMessage(event.type === "done" ? event.message : event.error, fingerprint);
+		stampMessage(
+			event.type === "done" ? event.message : event.error,
+			fingerprint,
+		);
 	}
 
 	return event;
 }
+
+// stamp message
 
 function stampMessage(
 	message: AssistantMessage,
@@ -138,6 +165,8 @@ function stampMessage(
 
 	return message;
 }
+
+// SERIALIZATION ---------------------------------------------------------------
 
 function serializeMessage(message: MessageLike): string {
 	switch (message.role) {
@@ -160,7 +189,8 @@ function serializeMessage(message: MessageLike): string {
 			const toolCallId = toolResult.toolCallId ?? "";
 			const toolName = toolResult.toolName ?? "";
 			const isError = String(toolResult.isError === true);
-			return `toolResult|${toolCallId}|${toolName}|${isError}|${serializeText(message)}`;
+			const text = serializeText(message);
+			return `toolResult|${toolCallId}|${toolName}|${isError}|${text}`;
 		}
 		default: {
 			return `${message.role}|${canonical(message)}`;
@@ -168,9 +198,13 @@ function serializeMessage(message: MessageLike): string {
 	}
 }
 
+// canonical
+
 function canonical(value: unknown): string {
 	if (value === null || typeof value !== "object") {
-		return typeof value === "string" ? `s:${value}` : (JSON.stringify(value) ?? "u");
+		return typeof value === "string"
+			? `s:${value}`
+			: (JSON.stringify(value) ?? "u");
 	}
 	if (Array.isArray(value)) {
 		return `[${value.map(canonical).join("|")}]`;
@@ -182,8 +216,11 @@ function canonical(value: unknown): string {
 
 	entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 
-	return `{${entries.map(([key, stored]) => `${key}:${canonical(stored)}`).join(",")}}`;
+	const parts = entries.map(([key, stored]) => `${key}:${canonical(stored)}`);
+	return `{${parts.join(",")}}`;
 }
+
+// FINGERPRINTS ----------------------------------------------------------------
 
 export function fingerprintPrompt(input: {
 	systemPrompt?: string;
@@ -194,28 +231,41 @@ export function fingerprintPrompt(input: {
 	const head: string[] = [];
 
 	if (input.systemPrompt) head.push(`systemPrompt|${input.systemPrompt}`);
-	if (input.tools && input.tools.length > 0) head.push(`tools|${canonical(input.tools)}`);
+	if (input.tools && input.tools.length > 0)
+		head.push(`tools|${canonical(input.tools)}`);
 
 	const serialized = [...head, ...input.messages.map(serializeMessage)];
 	const messageCount = input.messages.length;
 
 	let prefix: string | undefined;
 	if (input.prior && input.prior.messageCount <= messageCount) {
-		prefix = hashParts(serialized.slice(0, head.length + input.prior.messageCount));
+		prefix = hashParts(
+			serialized.slice(0, head.length + input.prior.messageCount),
+		);
 	}
 
 	return { full: hashParts(serialized), prefix, messageCount };
 }
 
-export function priorPromptCacheOf(entries: readonly SessionEntry[]): PriorPromptCache | undefined {
+// READER ----------------------------------------------------------------------
+
+export function priorPromptCacheOf(
+	entries: readonly SessionEntry[],
+): PriorPromptCache | undefined {
 	for (const entry of reverse(entries)) {
-		if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+		if (entry.type !== "message" || entry.message.role !== "assistant")
+			continue;
 
 		const message = entry.message as AssistantMessage;
 
-		// Stamped chain
-		if (message.promptHash !== undefined && message.promptMessages !== undefined) {
-			return { hash: message.promptHash, messageCount: message.promptMessages };
+		if (
+			message.promptHash !== undefined &&
+			message.promptMessages !== undefined
+		) {
+			return {
+				hash: message.promptHash,
+				messageCount: message.promptMessages,
+			};
 		}
 		if (hasReportedUsage(message.usage)) return undefined;
 	}
@@ -228,6 +278,8 @@ function* reverse(entries: readonly SessionEntry[]): Iterable<SessionEntry> {
 		yield entries[index];
 	}
 }
+
+// serialize text
 
 function serializeText(message: MessageLike): string {
 	const { content } = message as { content?: unknown };
@@ -249,7 +301,11 @@ function serializeText(message: MessageLike): string {
 				return `h:${(part as { thinking?: string }).thinking ?? ""}`;
 			}
 			if (item.type === "toolCall") {
-				const call = part as { id?: string; name?: string; arguments?: unknown };
+				const call = part as {
+					id?: string;
+					name?: string;
+					arguments?: unknown;
+				};
 				return `c:${call.id ?? ""}:${call.name ?? ""}:${canonical(call.arguments)}`;
 			}
 			return `p:${canonical(part)}`;

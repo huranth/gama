@@ -1,5 +1,13 @@
-import { type Api, type CacheRetention, type Model, requiresExplicitCache } from "@huranth/gama-ai";
+// SESSION ---------------------------------------------------------------------
+
+import {
+	type Api,
+	type CacheRetention,
+	type Model,
+	requiresExplicitCache,
+} from "@huranth/gama-ai";
 import type { AssistantMessage } from "@huranth/gama-ai/compat";
+import { MS_PER_SECOND } from "../../utils/time.ts";
 import type { SessionEntry } from "../sessions.ts";
 import {
 	billedCost,
@@ -13,6 +21,8 @@ import {
 	promptTokens,
 } from "./rate.ts";
 
+// TYPES -----------------------------------------------------------------------
+
 export type CacheColdReason =
 	| "first-request"
 	| "model-switched"
@@ -20,6 +30,8 @@ export type CacheColdReason =
 	| "cache-expired"
 	| "prompt-changed"
 	| "new-tokens";
+
+// cache snapshot
 
 export interface CacheSnapshot {
 	rates: number[];
@@ -40,6 +52,8 @@ export interface CacheSnapshot {
 	model: string | undefined;
 }
 
+// cache input
+
 export interface CacheBuildInput {
 	entries: readonly SessionEntry[];
 	resolveModel: (provider: string, modelId: string) => Model<Api> | undefined;
@@ -48,36 +62,59 @@ export interface CacheBuildInput {
 	now?: number;
 }
 
+// window options
+
 export interface CacheWindowOptions {
 	retention?: CacheRetention;
 	entries?: readonly SessionEntry[];
 	assumedMs?: number;
 }
 
-function isAssistant(entry: SessionEntry): entry is Extract<SessionEntry, { type: "message" }> & {
+// HELPERS ---------------------------------------------------------------------
+
+function isAssistant(entry: SessionEntry): entry is Extract<
+	SessionEntry,
+	{ type: "message" }
+> & {
 	message: AssistantMessage;
 } {
 	return entry.type === "message" && entry.message.role === "assistant";
 }
 
+// message key
+
 function messageKey(message: AssistantMessage): string {
 	return `${message.provider}/${message.responseModel ?? message.model}`;
 }
 
+// has compaction
+
 function hasCompaction(entries: readonly SessionEntry[]): boolean {
-	return entries.some((entry) => entry.type === "compaction" || entry.type === "branch_summary");
+	return entries.some(
+		(entry) => entry.type === "compaction" || entry.type === "branch_summary",
+	);
 }
+
+// system message
 
 function hasSystemMessage(entries: readonly SessionEntry[]): boolean {
-	return entries.some((entry) => entry.type === "message" && entry.message.role === "system");
+	return entries.some(
+		(entry) => entry.type === "message" && entry.message.role === "system",
+	);
 }
 
-export function cacheRatesOf(model: Model<Api> | undefined): CacheRates | undefined {
+// MODEL INFO ------------------------------------------------------------------
+
+export function cacheRatesOf(
+	model: Model<Api> | undefined,
+): CacheRates | undefined {
 	if (!model) return undefined;
 	const { input, cacheRead, cacheWrite, tiers } = model.cost;
 	if (!(input > 0)) return undefined;
 	return { input, cacheRead, cacheWrite, ...(tiers ? { tiers } : {}) };
 }
+
+// WINDOW ----------------------------------------------------------------------
 
 export function cacheWindowOf(
 	model: Model<Api> | undefined,
@@ -89,8 +126,10 @@ export function cacheWindowOf(
 	const fallback = retention === "long" ? short : undefined;
 	const seconds = direct ?? fallback;
 	if (!seconds || seconds <= 0) return undefined;
-	return seconds * 1000;
+	return seconds * MS_PER_SECOND;
 }
+
+// COST ------------------------------------------------------------------------
 
 function warmUsage(
 	entries: readonly SessionEntry[],
@@ -106,6 +145,8 @@ function warmUsage(
 	}
 	return { warmSpent, warmRequests };
 }
+
+// forecast costs
 
 function forecastCosts(
 	last: AssistantMessage | undefined,
@@ -130,6 +171,8 @@ function forecastCosts(
 	};
 }
 
+// lookback positions
+
 function lookbackPositionsOf(
 	assistant: Array<{ message: AssistantMessage; index: number }>,
 	last: AssistantMessage,
@@ -144,6 +187,8 @@ function lookbackPositionsOf(
 	return undefined;
 }
 
+// SNAPSHOT --------------------------------------------------------------------
+
 export function buildCacheSnapshot(input: CacheBuildInput): CacheSnapshot {
 	const { turns, prompts, assistant, last, latest, unreported } = collectTurns(
 		input.entries,
@@ -151,10 +196,12 @@ export function buildCacheSnapshot(input: CacheBuildInput): CacheSnapshot {
 	);
 	const current = latest ?? last;
 	const model = current
-		? input.resolveModel(current.provider, current.responseModel ?? current.model)
+		? input.resolveModel(
+				current.provider,
+				current.responseModel ?? current.model,
+			)
 		: undefined;
 
-	// Rates
 	const rates = turns.map((turn) => hitRate(turn.usage));
 	const windowMs = resolveCacheWindowMs(model, {
 		retention: input.retention,
@@ -163,14 +210,28 @@ export function buildCacheSnapshot(input: CacheBuildInput): CacheSnapshot {
 	});
 
 	const now = input.now ?? Date.now();
-	const leftMs = windowMs && current ? Math.max(0, current.timestamp + windowMs - now) : 0;
+	const leftMs =
+		windowMs && current ? Math.max(0, current.timestamp + windowMs - now) : 0;
 
-	// Warm
-	const { warmSpent, warmRequests } = warmUsage(input.entries, input.resolveModel);
-	const { nextWarm, nextCold } = forecastCosts(last, cacheRatesOf(model), prompts, model);
+	const { warmSpent, warmRequests } = warmUsage(
+		input.entries,
+		input.resolveModel,
+	);
+	const { nextWarm, nextCold } = forecastCosts(
+		last,
+		cacheRatesOf(model),
+		prompts,
+		model,
+	);
 	const warmTurns = turns.filter((turn) => turn.usage.cacheRead > 0);
-	const warmPrompt = warmTurns.reduce((sum, turn) => sum + promptTokens(turn.usage), 0);
-	const warmRead = warmTurns.reduce((sum, turn) => sum + turn.usage.cacheRead, 0);
+	const warmPrompt = warmTurns.reduce(
+		(sum, turn) => sum + promptTokens(turn.usage),
+		0,
+	);
+	const warmRead = warmTurns.reduce(
+		(sum, turn) => sum + turn.usage.cacheRead,
+		0,
+	);
 
 	const lookbackPositions =
 		last &&
@@ -201,7 +262,8 @@ export function buildCacheSnapshot(input: CacheBuildInput): CacheSnapshot {
 	};
 }
 
-// Window lookup
+// RESOLVE ---------------------------------------------------------------------
+
 export function resolveCacheWindowMs(
 	model: Model<Api> | undefined,
 	options: CacheWindowOptions = {},
@@ -214,6 +276,8 @@ export function resolveCacheWindowMs(
 	if (options.assumedMs === undefined) return observed;
 	return Math.max(observed, options.assumedMs);
 }
+
+// TURNS -----------------------------------------------------------------------
 
 function collectTurns(
 	entries: readonly SessionEntry[],
@@ -234,14 +298,16 @@ function collectTurns(
 	let unreported = 0;
 
 	for (const [index, entry] of entries.entries()) {
-		// Main only.
 		if (!isAssistant(entry)) continue;
 		const message = entry.message;
-		const model = resolveModel(message.provider, message.responseModel ?? message.model);
+		const model = resolveModel(
+			message.provider,
+			message.responseModel ?? message.model,
+		);
 		latest = message;
 		if (!hasReportedUsage(message.usage)) {
-			// Replay
-			if (message.stopReason !== "error" && message.stopReason !== "aborted") unreported += 1;
+			if (message.stopReason !== "error" && message.stopReason !== "aborted")
+				unreported += 1;
 			continue;
 		}
 		turns.push({ usage: message.usage, rates: cacheRatesOf(model) });
@@ -253,7 +319,9 @@ function collectTurns(
 	return { turns, prompts, assistant, last, latest, unreported };
 }
 
-export function observedCacheWindowMs(
+// OBSERVED --------------------------------------------------------------------
+
+function observedCacheWindowMs(
 	entries: readonly SessionEntry[],
 	model?: Pick<Model<Api>, "provider" | "id">,
 ): number | undefined {
@@ -261,7 +329,8 @@ export function observedCacheWindowMs(
 	let longest: number | undefined;
 
 	for (const entry of entries) {
-		if (!isAssistant(entry) || !hasReportedUsage(entry.message.usage)) continue;
+		if (!isAssistant(entry) || !hasReportedUsage(entry.message.usage))
+			continue;
 		const message = entry.message;
 		const sameModel =
 			!model ||
@@ -278,7 +347,8 @@ export function observedCacheWindowMs(
 	return longest;
 }
 
-// Declared
+// REASON ----------------------------------------------------------------------
+
 function coldReason(
 	entries: readonly SessionEntry[],
 	assistant: Array<{ message: AssistantMessage; index: number }>,
@@ -289,10 +359,10 @@ function coldReason(
 	if (!current || !previous) return "first-request";
 
 	const between = entries.slice(previous.index + 1, current.index);
-	if (messageKey(current.message) !== messageKey(previous.message)) return "model-switched";
+	if (messageKey(current.message) !== messageKey(previous.message))
+		return "model-switched";
 	if (hasCompaction(between)) return "compacted";
 
-	// Prefix
 	const currentPrefix = current.message.promptPrefixHash;
 	const previousFull = previous.message.promptHash;
 	if (
