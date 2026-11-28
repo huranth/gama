@@ -1,3 +1,5 @@
+// WEB EXTRACT -----------------------------------------------------------------
+
 import { describe, expect, it } from "vitest";
 import {
 	removeBoilerplate,
@@ -12,6 +14,8 @@ import {
 	truncateParagraphs,
 	truncateText,
 } from "../src/core/tools/web/extract/text.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const articlePage = `<!doctype html>
 <html>
@@ -115,7 +119,9 @@ describe("entity decoding", () => {
 
 	it("decodes decimal and hex code points, keeps invalid ones", () => {
 		expect(decodeHtmlEntities("&#39; &#x27; &#65;")).toBe("' ' A");
-		expect(decodeHtmlEntities("&#FFFFFFFF; &#xZZ;")).toBe("&#FFFFFFFF; &#xZZ;");
+		expect(decodeHtmlEntities("&#FFFFFFFF; &#xZZ;")).toBe(
+			"&#FFFFFFFF; &#xZZ;",
+		);
 	});
 });
 
@@ -151,7 +157,10 @@ describe("text helpers", () => {
 	});
 
 	it("leaves short text untouched", () => {
-		expect(truncateText("tiny", 10)).toEqual({ text: "tiny", truncated: false });
+		expect(truncateText("tiny", 10)).toEqual({
+			text: "tiny",
+			truncated: false,
+		});
 	});
 });
 
@@ -177,7 +186,9 @@ describe("boilerplate removal", () => {
 	});
 
 	it("removes a paired element", () => {
-		expect(removeElement("<p>a<script>bad()</script>b</p>", "script")).toBe("<p>a\nb</p>");
+		expect(removeElement("<p>a<script>bad()</script>b</p>", "script")).toBe(
+			"<p>a\nb</p>",
+		);
 	});
 
 	it("drops boilerplate elements but keeps body text", () => {
@@ -191,7 +202,9 @@ describe("boilerplate removal", () => {
 	});
 
 	it("survives an unclosed script without losing the page", () => {
-		const raw = `<p>real content that matters a lot</p><script>swallow("everything`;
+		const raw =
+			`<p>real content that matters a ` +
+			`lot</p><script>swallow("everything`;
 		const cleaned = removeBoilerplate(raw);
 
 		expect(cleaned).toContain("real content that matters a lot");
@@ -228,7 +241,10 @@ describe("frontmatter splitting", () => {
 
 describe("paragraph truncation", () => {
 	it("cuts on a paragraph boundary", () => {
-		const cut = truncateParagraphs("First para here\n\nSecond para here\n\nThird para here", 20);
+		const cut = truncateParagraphs(
+			"First para here\n\nSecond para here\n\nThird para here",
+			20,
+		);
 
 		expect(cut.truncated).toBe(true);
 		expect(cut.text.startsWith("First para here")).toBe(true);
@@ -299,7 +315,9 @@ describe("readability extraction", () => {
 		expect(out.description).toBe("How to ship code without fear");
 		expect(out.text).toContain("# Ship faster");
 		expect(out.text).toContain("[guide](https://example.com/guide)");
-		expect(out.text).toContain("![pipeline](https://example.com/pipeline.png)");
+		expect(out.text).toContain(
+			"![pipeline](https://example.com/pipeline.png)",
+		);
 		expect(out.text).not.toContain("Sponsored links");
 		expect(out.text).not.toContain("Copyright 2024");
 		expect(out.text).not.toContain("Navigation");
@@ -311,10 +329,12 @@ describe("readability extraction", () => {
 <head><title>Capybara</title></head>
 <body>
 	<div id="mw-content-text">
-		<table class="infobox biota"><tr><td>{{cite iucn |author=Reid, F. |year=2016}}</td></tr></table>
+		<table class="infobox " +
+			"biota"><tr><td>{{cite iucn |author=Reid, F. |year=2016}}</td></tr></table>
 		<div class="mw-parser-output">
 			<h1>Capybara</h1>
-			<span data-mw='{"parts":[{"template":{"params":{"status_ref":{"wt":"{{cite iucn}}"}}}}]}'></span>
+			<span data-mw='{"parts":[{"template":{"params":{"status_ref":{"wt":"{{cite ' +
+				'iucn}}"}}}}]}'></span>
 			<p>The capybara is the largest living rodent.</p>
 			<p>![Refer to caption](//upload.wikimedia.org/capybara.jpg)</p>
 			<div class="metadata">Hidden maintenance text</div>
@@ -351,9 +371,15 @@ describe("readability extraction", () => {
 			<meta property='og:description' content='Tag > value'>
 		</head><body><p>Body</p></body></html>`;
 
-		expect(extractReadableHtml(doubleQuoted, 1_000).description).toBe("He said 'hi' > bye");
-		expect(extractReadableHtml(singleQuoted, 1_000).description).toBe('She said "hi" > bye');
-		expect(extractReadableHtml(property, 1_000).description).toBe("Tag > value");
+		expect(extractReadableHtml(doubleQuoted, 1_000).description).toBe(
+			"He said 'hi' > bye",
+		);
+		expect(extractReadableHtml(singleQuoted, 1_000).description).toBe(
+			'She said "hi" > bye',
+		);
+		expect(extractReadableHtml(property, 1_000).description).toBe(
+			"Tag > value",
+		);
 	});
 
 	it("picks main content on docs pages and drops the sidebar", () => {
@@ -403,7 +429,9 @@ describe("readability extraction", () => {
 	});
 
 	it("throws on a boilerplate-only page with no readable text", () => {
-		expect(() => extractReadableHtml(boilerplateOnlyPage, 20_000)).toThrow("No text");
+		expect(() => extractReadableHtml(boilerplateOnlyPage, 20_000)).toThrow(
+			"No text",
+		);
 	});
 
 	it("truncates huge pages within budget on a paragraph boundary", () => {
@@ -421,7 +449,8 @@ describe("readability extraction", () => {
 
 	it("falls back to the whole page when no candidate exists", () => {
 		const out = extractReadableHtml(
-			"<html><body><p>Bare page without semantic containers.</p></body></html>",
+			"<html><body><p>Bare page without semantic " +
+				"containers.</p></body></html>",
 			20_000,
 		);
 
@@ -461,15 +490,22 @@ describe("boilerplate edge cases (bug sweep)", () => {
 		expect(cleaned).not.toContain("</script>");
 	});
 
-	it("hides content after an unterminated comment like a browser would", () => {
-		const cleaned = removeBoilerplate("<p>visible</p><!-- draft <p>hidden secret text</p>");
+	it(
+		"hides content after an unterminated " + "comment like a browser would",
+		() => {
+			const cleaned = removeBoilerplate(
+				"<p>visible</p><!-- draft <p>hidden secret text</p>",
+			);
 
-		expect(cleaned).toContain("visible");
-		expect(cleaned).not.toContain("hidden secret text");
-	});
+			expect(cleaned).toContain("visible");
+			expect(cleaned).not.toContain("hidden secret text");
+		},
+	);
 
 	it("keeps content after a comment opener inside raw script text", () => {
-		const cleaned = removeBoilerplate('<script>var s = "<!--"</script><p>still here</p>');
+		const cleaned = removeBoilerplate(
+			'<script>var s = "<!--"</script><p>still here</p>',
+		);
 
 		expect(cleaned).toContain("still here");
 		expect(cleaned).not.toContain("var s");
@@ -495,7 +531,9 @@ describe("boilerplate edge cases (bug sweep)", () => {
 
 		try {
 			extractReadableHtml(raw, 20_000);
-		} catch {}
+		} catch {
+			// perf only
+		}
 
 		expect(Date.now() - started).toBeLessThan(1_000);
 	});
@@ -528,8 +566,12 @@ describe("boilerplate edge cases (bug sweep)", () => {
 	});
 
 	it("still removes paired elements and tolerate close-tag whitespace", () => {
-		expect(removeElement("<p>a<script>bad()</script>b</p>", "script")).toBe("<p>a\nb</p>");
-		expect(removeElement("<p>a<script>x</script >b</p>", "script")).toBe("<p>a\nb</p>");
+		expect(removeElement("<p>a<script>bad()</script>b</p>", "script")).toBe(
+			"<p>a\nb</p>",
+		);
+		expect(removeElement("<p>a<script>x</script >b</p>", "script")).toBe(
+			"<p>a\nb</p>",
+		);
 	});
 });
 
@@ -542,19 +584,24 @@ describe("numeric entity edge cases (bug sweep)", () => {
 	});
 
 	it("keeps malformed digit runs literal and valid astral code points", () => {
-		expect(decodeHtmlEntities("&#FFFFFFFF; &#xZZ;")).toBe("&#FFFFFFFF; &#xZZ;");
+		expect(decodeHtmlEntities("&#FFFFFFFF; &#xZZ;")).toBe(
+			"&#FFFFFFFF; &#xZZ;",
+		);
 		expect(decodeHtmlEntities("&#128512;")).toBe("\u{1F600}");
 	});
 
 	it("never double-decodes escaped entities", () => {
-		expect(decodeHtmlEntities("&amp;lt; &amp;#65; &amp;amp;")).toBe("&lt; &#65; &amp;");
+		expect(decodeHtmlEntities("&amp;lt; &amp;#65; &amp;amp;")).toBe(
+			"&lt; &#65; &amp;",
+		);
 	});
 });
 
 describe("extract attribute lookalikes (bug sweep)", () => {
 	it("ignores data-href when picking a link target", () => {
 		const page =
-			`<html><body><article><p>Read the <a data-href="WRONG" href="https://good.example"` +
+			`<html><body><article><p>Read the <a data-href="WRONG" ` +
+			`href="https://good.example"` +
 			`>guide</a> now.</p></article></body></html>`;
 		const out = extractReadableHtml(page, 20_000);
 
@@ -564,7 +611,8 @@ describe("extract attribute lookalikes (bug sweep)", () => {
 
 	it("ignores data-src when picking an image source", () => {
 		const page =
-			`<html><body><article><p>Hi there friend.</p><img alt="pic" data-src="WRONG" src="` +
+			`<html><body><article><p>Hi there friend.</p><img alt="pic" ` +
+			`data-src="WRONG" src="` +
 			`https://good.example/i.png"></article></body></html>`;
 		const out = extractReadableHtml(page, 20_000);
 
@@ -575,7 +623,7 @@ describe("extract attribute lookalikes (bug sweep)", () => {
 
 describe("truncation edge cases (bug sweep)", () => {
 	it("does not split a surrogate pair at the cut point", () => {
-		const text = "𠀀".repeat(60); // Astral CJK
+		const text = "𠀀".repeat(60);
 		const cut = truncateText(text, 21);
 
 		expect(cut.truncated).toBe(true);
@@ -598,7 +646,10 @@ describe("truncation edge cases (bug sweep)", () => {
 	});
 
 	it("detects indented opening fences when closing a cut", () => {
-		const cut = truncateText("intro\n  ```js\nsome code line\n  ```\nafter", 14);
+		const cut = truncateText(
+			"intro\n  ```js\nsome code line\n  ```\nafter",
+			14,
+		);
 
 		expect(cut.text.match(/```/g)?.length).toBe(2);
 		expect(cut.text).toContain("[code block truncated]");
@@ -607,7 +658,9 @@ describe("truncation edge cases (bug sweep)", () => {
 
 describe("frontmatter edge cases (bug sweep)", () => {
 	it("does not let an empty value swallow the next line", () => {
-		const doc = extractMarkdownFrontmatter("---\ntitle:\ndate: 2024-01-01\n---\nBody here");
+		const doc = extractMarkdownFrontmatter(
+			"---\ntitle:\ndate: 2024-01-01\n---\nBody here",
+		);
 
 		expect(doc.title).toBeUndefined();
 		expect(doc.text).toContain("Body here");
@@ -641,7 +694,8 @@ describe("frontmatter edge cases (bug sweep)", () => {
 
 	it("unescapes quoted YAML values", () => {
 		const doc = extractMarkdownFrontmatter(
-			"---\ntitle: \"She said \\\"hi\\\"\"\ndescription: 'It''s fine'\n---\nBody",
+			'---\ntitle: "She said \\"hi\\""\ndescription: \'It\'\'s ' +
+				"fine'\n---\nBody",
 		);
 
 		expect(doc.title).toBe('She said "hi"');

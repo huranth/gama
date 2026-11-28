@@ -1,3 +1,5 @@
+// WARMER ----------------------------------------------------------------------
+
 import {
 	type Api,
 	type AssistantMessage,
@@ -16,8 +18,14 @@ import {
 	getPromptCacheTtlMs,
 	isReplayable,
 } from "../src/core/cache/warmer.ts";
-import { type SessionEntry, SessionStore, type UsageEntry } from "../src/core/sessions.ts";
+import {
+	type SessionEntry,
+	SessionStore,
+	type UsageEntry,
+} from "../src/core/sessions.ts";
 import type { CacheWarmingMode } from "../src/core/settings.ts";
+
+// test model
 
 function testModel(id: string, provider: string, api: Api): Model<Api> {
 	return {
@@ -33,6 +41,8 @@ function testModel(id: string, provider: string, api: Api): Model<Api> {
 		maxTokens: 64_000,
 	};
 }
+
+// CONSTANTS -------------------------------------------------------------------
 
 const adaptiveModel: Model<Api> = {
 	...testModel("claude-opus-4-6", "anthropic", "anthropic-messages"),
@@ -58,6 +68,8 @@ const warmUsage: Usage = {
 	cost: { input: 0, output: 0, cacheRead: 0.01, cacheWrite: 0, total: 0.01 },
 };
 
+// response
+
 function response(
 	model: Model<Api>,
 	stopReason: AssistantMessage["stopReason"] = "length",
@@ -73,6 +85,8 @@ function response(
 		timestamp: 0,
 	};
 }
+
+// branch prompt
 
 function branchWithPrompt(promptTokens: number): SessionEntry[] {
 	return [
@@ -94,10 +108,52 @@ function branchWithPrompt(promptTokens: number): SessionEntry[] {
 	];
 }
 
+// failure branch
+
+function branchWithFailure(promptTokens: number): SessionEntry[] {
+	const entries = branchWithPrompt(promptTokens);
+	const head = entries[0];
+	return [
+		...entries,
+		{
+			type: "message",
+			id: "b",
+			parentId: head.id,
+			timestamp: new Date(1_000).toISOString(),
+			message: {
+				...response(adaptiveModel, "error"),
+				usage: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					totalTokens: 0,
+					cost: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						total: 0,
+					},
+				},
+			},
+		},
+	];
+}
+
+// fake runtime
+
 function fakeRuntime(
-	options: { mode?: CacheWarmingMode; branch?: SessionEntry[]; fail?: boolean } = {},
+	options: {
+		mode?: CacheWarmingMode;
+		branch?: SessionEntry[];
+		fail?: boolean;
+	} = {},
 ) {
-	const calls: Array<{ model: Model<Api>; options: ModelsSimpleStreamOptions | undefined }> = [];
+	const calls: Array<{
+		model: Model<Api>;
+		options: ModelsSimpleStreamOptions | undefined;
+	}> = [];
 	const warmed: UsageEntry[] = [];
 	const usageManager = SessionStore.inMemory();
 	const appendUsage = vi.fn(usageManager.appendUsage.bind(usageManager));
@@ -110,7 +166,8 @@ function fakeRuntime(
 			streamSimple: (model, _context, streamOptions) => {
 				calls.push({ model, options: streamOptions });
 				return {
-					result: async () => response(model, options.fail ? "error" : "length"),
+					result: async () =>
+						response(model, options.fail ? "error" : "length"),
 				} as unknown as ReplyStream;
 			},
 		},
@@ -121,12 +178,16 @@ function fakeRuntime(
 	return { warmer, calls, warmed, appendUsage, state };
 }
 
+// request
+
 function request(
 	model: Model<Api> = adaptiveModel,
 	options: ModelsSimpleStreamOptions = {},
 ): CacheWarmRequest {
 	return { model, context: normalizeContext({ messages: [] }), options };
 }
+
+// current
 
 const current = () => true;
 
@@ -138,7 +199,9 @@ describe("cache warming", () => {
 			getPromptCacheTtlMs(adaptiveModel, undefined),
 			getPromptCacheTtlMs(adaptiveModel, { cacheRetention: "long" }),
 			getPromptCacheTtlMs(adaptiveModel, { cacheRetention: "none" }),
-			getPromptCacheTtlMs(adaptiveModel, { env: { GAMA_CACHE_RETENTION: "long" } }),
+			getPromptCacheTtlMs(adaptiveModel, {
+				env: { GAMA_CACHE_RETENTION: "long" },
+			}),
 			getPromptCacheTtlMs(openaiModel, { cacheRetention: "long" }),
 		]).toEqual([300_000, 3_600_000, undefined, 3_600_000, 86_400_000]);
 		expect([
@@ -159,12 +222,20 @@ describe("cache warming", () => {
 		const { warmer, calls, appendUsage, warmed } = fakeRuntime();
 		const signal = new AbortController().signal;
 
-		warmer.start(request(adaptiveModel, { reasoning: "high", signal, sessionId: "s" }), current);
+		warmer.start(
+			request(adaptiveModel, { reasoning: "high", signal, sessionId: "s" }),
+			current,
+		);
 		await vi.advanceTimersByTimeAsync(270_000);
 
 		expect(calls[0]).toMatchObject({
 			model: adaptiveModel,
-			options: { reasoning: "high", sessionId: "s", maxTokens: 1, maxRetries: 0 },
+			options: {
+				reasoning: "high",
+				sessionId: "s",
+				maxTokens: 1,
+				maxRetries: 0,
+			},
 		});
 		expect(calls[0].options?.signal).not.toBe(signal);
 		expect(appendUsage).toHaveBeenCalledWith(
@@ -180,32 +251,35 @@ describe("cache warming", () => {
 		warmer.cancel();
 	});
 
-	it("stops when the cache would expire before the refresh lands", async () => {
-		vi.useFakeTimers();
-		vi.setSystemTime(0);
-		const { warmer, calls } = fakeRuntime();
-		warmer.start(request(), current);
+	it(
+		"stops when the cache would " + "expire before the refresh lands",
+		async () => {
+			vi.useFakeTimers();
+			vi.setSystemTime(0);
+			const { warmer, calls } = fakeRuntime();
+			warmer.start(request(), current);
 
-		vi.setSystemTime(285_001);
-		vi.clearAllTimers();
-		const internal = warmer as unknown as {
-			run: object | undefined;
-			refresh: (run: object) => Promise<void>;
-		};
-		if (!internal.run) throw new Error("expected an active run");
-		await internal.refresh(internal.run);
+			vi.setSystemTime(285_001);
+			vi.clearAllTimers();
+			const internal = warmer as unknown as {
+				run: object | undefined;
+				refresh: (run: object) => Promise<void>;
+			};
+			if (!internal.run) throw new Error("expected an active run");
+			await internal.refresh(internal.run);
 
-		expect(calls).toHaveLength(0);
-		expect(warmer.status).toMatchObject({
-			state: "inactive",
-			reason: "Cache expired",
-		});
-	});
+			expect(calls).toHaveLength(0);
+			expect(warmer.status).toMatchObject({
+				state: "inactive",
+				reason: "Cache expired",
+			});
+		},
+	);
 
 	it("stops when the prefix moved or warming is off", () => {
 		const { warmer } = fakeRuntime({ mode: "off" });
 		warmer.start(request(), current);
-		expect(warmer.status).toMatchObject({ state: "inactive", reason: "Warming off" });
+		expect(warmer.status).toMatchObject({ state: "inactive", reason: "off" });
 
 		const active = fakeRuntime().warmer;
 		active.start(request(), () => false);
@@ -215,13 +289,29 @@ describe("cache warming", () => {
 		});
 	});
 
+	it("returns to waiting right after it is enabled", () => {
+		const { warmer, state } = fakeRuntime({ mode: "off" });
+		warmer.start(request(), current);
+		expect(warmer.status).toMatchObject({ state: "inactive", reason: "off" });
+
+		state.mode = "idle";
+		warmer.onModeChanged();
+
+		expect(warmer.status).toMatchObject({
+			state: "inactive",
+			reason: "Waiting",
+		});
+	});
+
 	it("skips warming when the savings do not clear the threshold", async () => {
 		vi.useFakeTimers();
 		const priced: Model<Api> = {
 			...openaiModel,
 			cost: { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 2 },
 		};
-		const { warmer, calls } = fakeRuntime({ branch: branchWithPrompt(1_000) });
+		const { warmer, calls, state } = fakeRuntime({
+			branch: branchWithPrompt(1_000),
+		});
 		warmer.start(request(priced), current);
 
 		expect(warmer.status).toMatchObject({ state: "scheduled" });
@@ -232,12 +322,51 @@ describe("cache warming", () => {
 			state: "inactive",
 			reason: "No savings",
 		});
+
+		state.mode = "off";
+		warmer.onModeChanged();
+		state.mode = "idle";
+		warmer.onModeChanged();
+
+		expect(warmer.status).toMatchObject({
+			state: "inactive",
+			reason: "Waiting",
+		});
+	});
+
+	it("ignores a failed turn when reading the prompt", () => {
+		const { warmer } = fakeRuntime({
+			branch: branchWithFailure(100_000),
+		});
+		warmer.start(request(), current);
+
+		expect(warmer.status).toMatchObject({ state: "scheduled" });
+	});
+
+	it("explains missing prices in plain words", () => {
+		const free = testModel("free", "local", "openai-completions");
+		const { warmer } = fakeRuntime({ branch: branchWithPrompt(100_000) });
+		warmer.start(request(free), current);
+
+		expect(warmer.status).toMatchObject({
+			state: "inactive",
+			reason: "No price data",
+		});
 	});
 
 	it("reports a human readable status", () => {
-		expect(formatCacheWarmingStatus({ state: "inactive", reason: "agent run settled" })).toBe(
-			"agent run settled",
-		);
+		expect(
+			formatCacheWarmingStatus({
+				state: "inactive",
+				reason: "agent run settled",
+			}),
+		).toBe("agent run settled");
+		expect(
+			formatCacheWarmingStatus({ state: "inactive", reason: "off" }),
+		).toBe("off");
+		expect(
+			formatCacheWarmingStatus({ state: "inactive", reason: "on" }),
+		).toBe("on");
 		const status = formatCacheWarmingStatus(
 			{
 				state: "scheduled",

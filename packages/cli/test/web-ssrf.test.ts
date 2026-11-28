@@ -1,3 +1,5 @@
+// WEB SSRF --------------------------------------------------------------------
+
 import type { LookupAddress, LookupOptions } from "node:dns";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -7,22 +9,33 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { fetchPage } from "../src/core/tools/web/get.ts";
 import { pinnedFetch } from "../src/core/tools/web/pinned-fetch.ts";
 import type { FetchLike } from "../src/core/tools/web/read-url.ts";
-import type { AddressPolicy, HostLookup, HostPolicy } from "../src/core/tools/web/security/ssrf.ts";
+import type {
+	AddressPolicy,
+	HostLookup,
+	HostPolicy,
+} from "../src/core/tools/web/security/ssrf.ts";
 import {
 	assertUrlAllowed,
 	compileAllowlist,
 	decodeIpv4Literal,
 	isBlockedAddress,
 	resolveAllowedAddresses,
+	resolveUrlAddresses,
 	SsrfError,
 	unwrapHost,
 	validatingLookup,
 } from "../src/core/tools/web/security/ssrf.ts";
 
+// CONSTANTS -------------------------------------------------------------------
+
 const PUBLIC = "93.184.216.34";
 
-// Scripted DNS
-function resolver(...answers: string[][]): { lookupHost: HostLookup; calls: string[] } {
+// resolver
+
+function resolver(...answers: string[][]): {
+	lookupHost: HostLookup;
+	calls: string[];
+} {
 	const calls: string[] = [];
 	const lookupHost: HostLookup = async (hostname) => {
 		calls.push(hostname);
@@ -31,6 +44,8 @@ function resolver(...answers: string[][]): { lookupHost: HostLookup; calls: stri
 	return { lookupHost, calls };
 }
 
+// TYPES -----------------------------------------------------------------------
+
 type GateOptions = {
 	lookupHost?: HostLookup;
 	isBlocked?: AddressPolicy;
@@ -38,9 +53,12 @@ type GateOptions = {
 	maxRedirects?: number;
 };
 
+// fetch impl
+
 type FetchImpl = (url: string) => Promise<Response>;
 
-// Gated redirects
+// gated fetch
+
 async function gatedFetch(
 	fetchImpl: FetchImpl,
 	start: string,
@@ -53,7 +71,11 @@ async function gatedFetch(
 		await assertUrlAllowed(url, options);
 
 		const response = await fetchImpl(url.toString());
-		if (response.status < 300 || response.status > 399 || !response.headers.has("location")) {
+		if (
+			response.status < 300 ||
+			response.status > 399 ||
+			!response.headers.has("location")
+		) {
 			return response;
 		}
 
@@ -70,7 +92,8 @@ async function gatedFetch(
 	throw new Error(`Too many redirects (> ${maxRedirects})`);
 }
 
-// Promise wrapper
+// lookup promise
+
 function lookupPromise(
 	lookup: ReturnType<typeof validatingLookup>,
 	hostname: string,
@@ -160,8 +183,12 @@ describe("numeric IPv4 spellings", () => {
 	});
 
 	it("blocks a decimal-spelled loopback URL", async () => {
-		await expect(assertUrlAllowed(new URL("http://2130706433/"))).rejects.toThrow(/127\.0\.0\.1/);
-		await expect(assertUrlAllowed(new URL("http://0x7f000001/"))).rejects.toThrow(/127\.0\.0\.1/);
+		await expect(
+			assertUrlAllowed(new URL("http://2130706433/")),
+		).rejects.toThrow(/127\.0\.0\.1/);
+		await expect(
+			assertUrlAllowed(new URL("http://0x7f000001/")),
+		).rejects.toThrow(/127\.0\.0\.1/);
 	});
 });
 
@@ -169,18 +196,20 @@ describe("url gate", () => {
 	it("refuses a private IP literal without DNS", async () => {
 		const { lookupHost, calls } = resolver([PUBLIC]);
 		await expect(
-			assertUrlAllowed(new URL("http://169.254.169.254/secret"), { lookupHost }),
+			assertUrlAllowed(new URL("http://169.254.169.254/secret"), {
+				lookupHost,
+			}),
 		).rejects.toThrow("Blocked address");
 		expect(calls).toEqual([]);
 	});
 
 	it("refuses non-http schemes", async () => {
-		await expect(assertUrlAllowed(new URL("ftp://example.com/"))).rejects.toThrow(
-			"Only http:// and https:// URLs are supported",
-		);
-		await expect(assertUrlAllowed(new URL("file:///etc/passwd"))).rejects.toThrow(
-			"Only http:// and https:// URLs are supported",
-		);
+		await expect(
+			assertUrlAllowed(new URL("ftp://example.com/")),
+		).rejects.toThrow("Only http:// and https:// URLs are supported");
+		await expect(
+			assertUrlAllowed(new URL("file:///etc/passwd")),
+		).rejects.toThrow("Only http:// and https:// URLs are supported");
 	});
 
 	it("refuses a hostname resolving private", async () => {
@@ -228,7 +257,10 @@ describe("url gate", () => {
 		expect(calls).toEqual([]);
 
 		await expect(
-			assertUrlAllowed(new URL("http://[::1]/"), { lookupHost, resolveDns: false }),
+			assertUrlAllowed(new URL("http://[::1]/"), {
+				lookupHost,
+				resolveDns: false,
+			}),
 		).rejects.toThrow("Blocked address");
 	});
 
@@ -241,17 +273,21 @@ describe("url gate", () => {
 				isBlocked: onlyLoopback,
 			}),
 		).rejects.toThrow(/127\.0\.0\.2/);
-		await assertUrlAllowed(new URL("http://127.0.0.1/"), { isBlocked: onlyLoopback });
+		await assertUrlAllowed(new URL("http://127.0.0.1/"), {
+			isBlocked: onlyLoopback,
+		});
 	});
 });
 
 describe("dns rebinding", () => {
 	it("refuses a connect-time answer that flipped private", async () => {
 		const { lookupHost, calls } = resolver([PUBLIC], ["127.0.0.1"]);
-		await assertUrlAllowed(new URL("http://localhost:8080/secret"), { lookupHost });
-		await expect(lookupPromise(validatingLookup({ lookupHost }), "localhost")).rejects.toThrow(
-			/(127\.0\.0\.1)/,
-		);
+		await assertUrlAllowed(new URL("http://localhost:8080/secret"), {
+			lookupHost,
+		});
+		await expect(
+			lookupPromise(validatingLookup({ lookupHost }), "localhost"),
+		).rejects.toThrow(/(127\.0\.0\.1)/);
 		expect(calls.length).toBeGreaterThanOrEqual(2);
 	});
 
@@ -264,7 +300,9 @@ describe("dns rebinding", () => {
 	]) {
 		it(`refuses a connect-time answer in ${address}`, async () => {
 			const { lookupHost } = resolver([PUBLIC], [address]);
-			await assertUrlAllowed(new URL("http://rebind.example/"), { lookupHost });
+			await assertUrlAllowed(new URL("http://rebind.example/"), {
+				lookupHost,
+			});
 			await expect(
 				lookupPromise(validatingLookup({ lookupHost }), "rebind.example"),
 			).rejects.toThrow(`Blocked address: ${address}`);
@@ -281,17 +319,30 @@ describe("dns rebinding", () => {
 
 	it("filters by family and reports ENOTFOUND", async () => {
 		const { lookupHost } = resolver([PUBLIC, "2606:4700:4700::1111"]);
-		const both = await lookupPromise(validatingLookup({ lookupHost }), "dual.example", {});
-		expect(both.map((entry) => entry.address)).toEqual([PUBLIC, "2606:4700:4700::1111"]);
+		const both = await lookupPromise(
+			validatingLookup({ lookupHost }),
+			"dual.example",
+			{},
+		);
+		expect(both.map((entry) => entry.address)).toEqual([
+			PUBLIC,
+			"2606:4700:4700::1111",
+		]);
 
-		const v4Only = await lookupPromise(validatingLookup({ lookupHost }), "dual.example", {
-			family: 4,
-		});
+		const v4Only = await lookupPromise(
+			validatingLookup({ lookupHost }),
+			"dual.example",
+			{
+				family: 4,
+			},
+		);
 		expect(v4Only.map((entry) => entry.address)).toEqual([PUBLIC]);
 
 		const { lookupHost: noV6 } = resolver([PUBLIC]);
 		await expect(
-			lookupPromise(validatingLookup({ lookupHost: noV6 }), "dual.example", { family: 6 }),
+			lookupPromise(validatingLookup({ lookupHost: noV6 }), "dual.example", {
+				family: 6,
+			}),
 		).rejects.toMatchObject({ code: "ENOTFOUND" });
 	});
 });
@@ -342,15 +393,25 @@ describe("redirect re-validation", () => {
 		const fetchImpl: FetchImpl = async (url) => {
 			fetchCalls.push(url);
 			if (url === "http://public.example/start") {
-				return new Response(null, { status: 302, headers: { location: "/next" } });
+				return new Response(null, {
+					status: 302,
+					headers: { location: "/next" },
+				});
 			}
 			return new Response("done", { status: 200 });
 		};
 
 		const { lookupHost } = resolver([PUBLIC]);
-		const response = await gatedFetch(fetchImpl, "http://public.example/start", { lookupHost });
+		const response = await gatedFetch(
+			fetchImpl,
+			"http://public.example/start",
+			{ lookupHost },
+		);
 		expect(response.status).toBe(200);
-		expect(fetchCalls).toEqual(["http://public.example/start", "http://public.example/next"]);
+		expect(fetchCalls).toEqual([
+			"http://public.example/start",
+			"http://public.example/next",
+		]);
 	});
 
 	it("gives up after too many redirects", async () => {
@@ -365,7 +426,10 @@ describe("redirect re-validation", () => {
 
 		const { lookupHost } = resolver([PUBLIC]);
 		await expect(
-			gatedFetch(fetchImpl, "http://public.example/loop", { lookupHost, maxRedirects: 2 }),
+			gatedFetch(fetchImpl, "http://public.example/loop", {
+				lookupHost,
+				maxRedirects: 2,
+			}),
 		).rejects.toThrow("Too many redirects (> 2)");
 		expect(fetchCalls).toHaveLength(3);
 	});
@@ -382,10 +446,15 @@ describe("redirect re-validation", () => {
 
 	it("treats a non-3xx location as a final response", async () => {
 		const fetchImpl: FetchImpl = async () =>
-			new Response("final", { status: 200, headers: { location: "http://169.254.169.254/" } });
+			new Response("final", {
+				status: 200,
+				headers: { location: "http://169.254.169.254/" },
+			});
 
 		const { lookupHost } = resolver([PUBLIC]);
-		const response = await gatedFetch(fetchImpl, "http://public.example/ok", { lookupHost });
+		const response = await gatedFetch(fetchImpl, "http://public.example/ok", {
+			lookupHost,
+		});
 		expect(response.status).toBe(200);
 		expect(await response.text()).toBe("final");
 	});
@@ -460,10 +529,9 @@ describe("host allowlist", () => {
 describe("resolveAllowedAddresses", () => {
 	it("returns every allowed answer", async () => {
 		const { lookupHost } = resolver([PUBLIC, "2606:4700:4700::1111"]);
-		await expect(resolveAllowedAddresses("dual.example", { lookupHost })).resolves.toEqual([
-			PUBLIC,
-			"2606:4700:4700::1111",
-		]);
+		await expect(
+			resolveAllowedAddresses("dual.example", { lookupHost }),
+		).resolves.toEqual([PUBLIC, "2606:4700:4700::1111"]);
 	});
 
 	it("carries host and address on the error", async () => {
@@ -473,12 +541,50 @@ describe("resolveAllowedAddresses", () => {
 			expect.unreachable();
 		} catch (error) {
 			expect(error).toBeInstanceOf(SsrfError);
-			expect(error).toMatchObject({ host: "internal.example", address: "10.0.0.5" });
+			expect(error).toMatchObject({
+				host: "internal.example",
+				address: "10.0.0.5",
+			});
 		}
 	});
 });
 
-// Loopback
+describe("resolveUrlAddresses", () => {
+	it("returns every validated answer from one lookup", async () => {
+		const { lookupHost, calls } = resolver([PUBLIC, "2606:4700:4700::1111"]);
+
+		await expect(
+			resolveUrlAddresses(new URL("http://dual.example/"), { lookupHost }),
+		).resolves.toEqual([PUBLIC, "2606:4700:4700::1111"]);
+		expect(calls).toEqual(["dual.example"]);
+	});
+
+	it("returns a literal without resolving", async () => {
+		const { lookupHost, calls } = resolver(["10.0.0.5"]);
+
+		await expect(
+			resolveUrlAddresses(new URL(`http://${PUBLIC}/`), { lookupHost }),
+		).resolves.toEqual([PUBLIC]);
+		expect(calls).toEqual([]);
+	});
+
+	it("refuses a blocked literal", async () => {
+		await expect(
+			resolveUrlAddresses(new URL("http://[::1]/"), {}),
+		).rejects.toThrow("Blocked address");
+	});
+
+	it("refuses a private answer", async () => {
+		const { lookupHost } = resolver(["10.0.0.5"]);
+
+		await expect(
+			resolveUrlAddresses(new URL("http://internal.example/"), {
+				lookupHost,
+			}),
+		).rejects.toThrow("Blocked address: 10.0.0.5");
+	});
+});
+
 describe("pinnedFetch", () => {
 	const allowLoopback: AddressPolicy = (ip) => ip !== "127.0.0.1";
 	let server: http.Server;
@@ -508,7 +614,9 @@ describe("pinnedFetch", () => {
 			response.writeHead(200, { "content-type": "text/plain" });
 			response.end("internal secret");
 		});
-		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) =>
+			server.listen(0, "127.0.0.1", resolve),
+		);
 		port = (server.address() as AddressInfo).port;
 	});
 
@@ -519,24 +627,35 @@ describe("pinnedFetch", () => {
 	it("connects to the validated address and keeps the hostname", async () => {
 		hits = [];
 		const { lookupHost } = resolverFor(["127.0.0.1"]);
-		const response = await pinnedFetch(`http://pinned.example:${port}/page?q=1`, {
-			lookupHost,
-			isBlocked: allowLoopback,
-		});
+		const response = await pinnedFetch(
+			`http://pinned.example:${port}/page?q=1`,
+			{
+				lookupHost,
+				isBlocked: allowLoopback,
+			},
+		);
 
 		expect(response.status).toBe(200);
 		expect(await response.text()).toBe("internal secret");
-		expect(hits).toEqual([{ path: "/page?q=1", host: `pinned.example:${port}` }]);
+		expect(hits).toEqual([
+			{ path: "/page?q=1", host: `pinned.example:${port}` },
+		]);
 	});
 
-	it("refuses a refused answer at connect time, before any byte is sent", async () => {
-		hits = [];
-		const { lookupHost } = resolverFor(["10.9.9.9"]);
-		await expect(
-			pinnedFetch(`http://pinned.example:${port}/`, { lookupHost, isBlocked: allowLoopback }),
-		).rejects.toThrow("Blocked address: 10.9.9.9");
-		expect(hits).toEqual([]);
-	});
+	it(
+		"refuses a refused answer at connect " + "time, before any byte is sent",
+		async () => {
+			hits = [];
+			const { lookupHost } = resolverFor(["10.9.9.9"]);
+			await expect(
+				pinnedFetch(`http://pinned.example:${port}/`, {
+					lookupHost,
+					isBlocked: allowLoopback,
+				}),
+			).rejects.toThrow("Blocked address: 10.9.9.9");
+			expect(hits).toEqual([]);
+		},
+	);
 
 	it("decodes a compressed body like fetch does", async () => {
 		const { lookupHost } = resolverFor(["127.0.0.1"]);
@@ -553,12 +672,13 @@ describe("pinnedFetch", () => {
 		const controller = new AbortController();
 		controller.abort();
 		await expect(
-			pinnedFetch(`http://pinned.example:${port}/`, { signal: controller.signal }),
+			pinnedFetch(`http://pinned.example:${port}/`, {
+				signal: controller.signal,
+			}),
 		).rejects.toMatchObject({ name: "AbortError" });
 	});
 });
 
-// SSRF sweep
 describe("ssrf sweep regressions", () => {
 	it("blocks SRv6 and IPv4-translated ranges", () => {
 		for (const ip of [
@@ -569,9 +689,7 @@ describe("ssrf sweep regressions", () => {
 		]) {
 			expect(isBlockedAddress(ip)).toBe(true);
 		}
-		// IPv4 path
 		expect(isBlockedAddress("::ffff:7f00:1")).toBe(true);
-		// Public spellings
 		expect(isBlockedAddress("::ffff:806:808")).toBe(false);
 	});
 
@@ -588,7 +706,9 @@ describe("ssrf sweep regressions", () => {
 
 	it("treats a multi-dot suffix as an IPv4 literal", async () => {
 		await expect(
-			assertUrlAllowed(new URL("http://127.0.0.1../"), { resolveDns: false }),
+			assertUrlAllowed(new URL("http://127.0.0.1../"), {
+				resolveDns: false,
+			}),
 		).rejects.toThrow(/127\.0\.0\.1/);
 	});
 
@@ -608,20 +728,22 @@ describe("ssrf sweep regressions", () => {
 
 	it("rejects bracket patterns with trailing junk", () => {
 		expect(() => compileAllowlist(["[*]foo"])).toThrow(/Bad pattern/);
-		expect(() => compileAllowlist(["[2001:db8::1]junk"])).toThrow(/Bad pattern/);
+		expect(() => compileAllowlist(["[2001:db8::1]junk"])).toThrow(
+			/Bad pattern/,
+		);
 		expect(() => compileAllowlist(["[::1][::2]"])).toThrow(/Bad pattern/);
 		expect(() => compileAllowlist(["[*]:8443"])).toThrow(/Bad pattern/);
 		expect(() => compileAllowlist(["[2001:db8::1]:8443"])).not.toThrow();
 	});
 });
 
-// Edge suite
 describe("read-url/pinned-fetch regression sweep", () => {
-	// Local server
 	describe("pinnedFetch transport behavior", () => {
 		let server: import("node:http").Server;
 		let port = 0;
-		let lastRequest: { host?: string; url?: string; "accept-encoding"?: string } | undefined;
+		let lastRequest:
+			| { host?: string; url?: string; "accept-encoding"?: string }
+			| undefined;
 
 		beforeAll(async () => {
 			server = http.createServer((request, response) => {
@@ -640,7 +762,6 @@ describe("read-url/pinned-fetch regression sweep", () => {
 					return;
 				}
 				if (path === "/stacked-encodings") {
-					// Decode order
 					response.writeHead(200, {
 						"content-encoding": "gzip, deflate",
 						"content-type": "text/plain",
@@ -649,7 +770,6 @@ describe("read-url/pinned-fetch regression sweep", () => {
 					return;
 				}
 				if (path === "/raw-deflate") {
-					// Raw deflate
 					response.writeHead(200, {
 						"content-encoding": "deflate",
 						"content-type": "text/plain",
@@ -675,7 +795,9 @@ describe("read-url/pinned-fetch regression sweep", () => {
 				response.writeHead(200, { "content-type": "text/plain" });
 				response.end("default ok");
 			});
-			await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+			await new Promise<void>((resolve) =>
+				server.listen(0, "127.0.0.1", resolve),
+			);
 			port = (server.address() as import("node:net").AddressInfo).port;
 		});
 
@@ -684,61 +806,81 @@ describe("read-url/pinned-fetch regression sweep", () => {
 		});
 
 		it("decodes stacked content encodings (gzip then deflate)", async () => {
-			const response = await pinnedFetch(`http://localhost:${port}/stacked-encodings`, {
-				lookupHost: async () => ["127.0.0.1"],
-				isBlocked: () => false,
-			});
+			const response = await pinnedFetch(
+				`http://localhost:${port}/stacked-encodings`,
+				{
+					lookupHost: async () => ["127.0.0.1"],
+					isBlocked: () => false,
+				},
+			);
 			expect(response.status).toBe(200);
 			expect(response.headers.get("content-encoding")).toBeNull();
 			expect(await response.text()).toBe("stacked payload");
 		});
 
 		it("decodes raw deflate streams that some servers send", async () => {
-			const response = await pinnedFetch(`http://localhost:${port}/raw-deflate`, {
-				lookupHost: async () => ["127.0.0.1"],
-				isBlocked: () => false,
-			});
+			const response = await pinnedFetch(
+				`http://localhost:${port}/raw-deflate`,
+				{
+					lookupHost: async () => ["127.0.0.1"],
+					isBlocked: () => false,
+				},
+			);
 			expect(response.status).toBe(200);
 			expect(await response.text()).toBe("raw deflate payload");
 		});
 
-		it("handles zero-length compressed payloads without hanging", async () => {
-			const response = await pinnedFetch(`http://localhost:${port}/empty-gzip`, {
-				lookupHost: async () => ["127.0.0.1"],
-				isBlocked: () => false,
-			});
-			expect(response.status).toBe(200);
-			expect(await response.text()).toBe("");
-		});
+		it(
+			"handles zero-length compressed " + "payloads without hanging",
+			async () => {
+				const response = await pinnedFetch(
+					`http://localhost:${port}/empty-gzip`,
+					{
+						lookupHost: async () => ["127.0.0.1"],
+						isBlocked: () => false,
+					},
+				);
+				expect(response.status).toBe(200);
+				expect(await response.text()).toBe("");
+			},
+		);
 
 		it("treats 204 as a null-body status", async () => {
-			const response = await pinnedFetch(`http://localhost:${port}/null-body-204`, {
-				lookupHost: async () => ["127.0.0.1"],
-				isBlocked: () => false,
-			});
+			const response = await pinnedFetch(
+				`http://localhost:${port}/null-body-204`,
+				{
+					lookupHost: async () => ["127.0.0.1"],
+					isBlocked: () => false,
+				},
+			);
 			expect(response.status).toBe(204);
 			expect(response.body).toBeNull();
 		});
 
 		it("treats 304 as a null-body status with clean headers", async () => {
-			const response = await pinnedFetch(`http://localhost:${port}/null-body-304`, {
-				lookupHost: async () => ["127.0.0.1"],
-				isBlocked: () => false,
-			});
+			const response = await pinnedFetch(
+				`http://localhost:${port}/null-body-304`,
+				{
+					lookupHost: async () => ["127.0.0.1"],
+					isBlocked: () => false,
+				},
+			);
 			expect(response.status).toBe(304);
 			expect(response.body).toBeNull();
-			// Header fixup
 			expect(response.headers.get("etag")).toBe("x");
 		});
 
-		it("sends accept-encoding so servers can choose compression", async () => {
-			await pinnedFetch(`http://localhost:${port}/`, {
-				lookupHost: async () => ["127.0.0.1"],
-				isBlocked: () => false,
-			});
-			expect(lastRequest?.["accept-encoding"]).toContain("gzip");
-			expect(lastRequest?.["accept-encoding"]).toContain("br");
-		});
+		it(
+			"sends accept-encoding so " + "servers can choose compression",
+			async () => {
+				await pinnedFetch(`http://localhost:${port}/`, {
+					lookupHost: async () => ["127.0.0.1"],
+					isBlocked: () => false,
+				});
+				expect(lastRequest?.["accept-encoding"]).toContain("gzip");
+				expect(lastRequest?.["accept-encoding"]).toContain("br");
+			},
+		);
 	});
 
 	describe("IPv6 bracket handling", () => {
@@ -750,7 +892,10 @@ describe("read-url/pinned-fetch regression sweep", () => {
 
 		it("rejects IPv6 literal URLs when the policy blocks them", async () => {
 			await expect(
-				fetchPage({ url: "http://[::1]:8080/secret", isBlocked: (ip) => ip === "::1" }),
+				fetchPage({
+					url: "http://[::1]:8080/secret",
+					isBlocked: (ip) => ip === "::1",
+				}),
 			).rejects.toThrow(/Blocked address/);
 		});
 	});
@@ -769,19 +914,25 @@ describe("read-url/pinned-fetch regression sweep", () => {
 			return { stream, cancelled: () => cancelled };
 		}
 
-		it("discards the body on a 302 redirect without a location header", async () => {
-			const { stream, cancelled } = makeCancelTrackingBody();
-			const fetchImpl: FetchLike = async () =>
-				new Response(stream, {
-					status: 302,
-					headers: { "content-type": "text/html" },
-				});
+		it(
+			"discards the body on a 302 " + "redirect without a location header",
+			async () => {
+				const { stream, cancelled } = makeCancelTrackingBody();
+				const fetchImpl: FetchLike = async () =>
+					new Response(stream, {
+						status: 302,
+						headers: { "content-type": "text/html" },
+					});
 
-			await expect(
-				fetchPage({ url: "https://example.com/bad-redirect", fetchImpl }),
-			).rejects.toThrow(/Failed to fetch URL/);
-			expect(cancelled()).toBe(true);
-		});
+				await expect(
+					fetchPage({
+						url: "https://example.com/bad-redirect",
+						fetchImpl,
+					}),
+				).rejects.toThrow(/Failed to fetch URL/);
+				expect(cancelled()).toBe(true);
+			},
+		);
 
 		it("discards redirect bodies between hops", async () => {
 			const cancelled: boolean[] = [];
@@ -792,12 +943,21 @@ describe("read-url/pinned-fetch regression sweep", () => {
 							cancelled.push(true);
 						},
 					});
-					return new Response(track, { status: 302, headers: { location: "/next" } });
+					return new Response(track, {
+						status: 302,
+						headers: { location: "/next" },
+					});
 				}
-				return new Response("done", { status: 200, headers: { "content-type": "text/plain" } });
+				return new Response("done", {
+					status: 200,
+					headers: { "content-type": "text/plain" },
+				});
 			};
 
-			const result = await fetchPage({ url: "https://example.com/start", fetchImpl });
+			const result = await fetchPage({
+				url: "https://example.com/start",
+				fetchImpl,
+			});
 			expect(result.finalUrl).toBe("https://example.com/next");
 			expect(cancelled.length).toBeGreaterThanOrEqual(1);
 		});
@@ -854,9 +1014,9 @@ describe("read-url/pinned-fetch regression sweep", () => {
 				});
 			};
 
-			await expect(fetchPage({ url: "https://example.com/loop-a", fetchImpl })).rejects.toThrow(
-				/Too many redirects/,
-			);
+			await expect(
+				fetchPage({ url: "https://example.com/loop-a", fetchImpl }),
+			).rejects.toThrow(/Too many redirects/);
 			expect(calls).toBeLessThanOrEqual(7);
 		});
 	});

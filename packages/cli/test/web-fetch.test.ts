@@ -1,8 +1,16 @@
+// WEB FETCH -------------------------------------------------------------------
+
 import zlib from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { fetchPage } from "../src/core/tools/web/get.ts";
-import { FETCH_KINDS, FetchError, type FetchLike } from "../src/core/tools/web/read-url.ts";
+import {
+	FETCH_KINDS,
+	FetchError,
+	type FetchLike,
+} from "../src/core/tools/web/read-url.ts";
 import { SsrfError } from "../src/core/tools/web/security/ssrf.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const html = `<!doctype html>
 <html>
@@ -22,8 +30,15 @@ const html = `<!doctype html>
 </body>
 </html>`;
 
-function respond(body: string | Uint8Array, contentType: string, status = 200): FetchLike {
-	return async () => new Response(body, { status, headers: { "content-type": contentType } });
+// respond
+
+function respond(
+	body: string | Uint8Array,
+	contentType: string,
+	status = 200,
+): FetchLike {
+	return async () =>
+		new Response(body, { status, headers: { "content-type": contentType } });
 }
 
 describe("fetchPage", () => {
@@ -48,8 +63,10 @@ describe("fetchPage", () => {
 		expect(typeof page.fetchedAt).toBe("number");
 	});
 
-	it("rejects a Cloudflare challenge instead of treating it as content", async () => {
-		const challenge = `<!doctype html>
+	it(
+		"rejects a Cloudflare challenge " + "instead of treating it as content",
+		async () => {
+			const challenge = `<!doctype html>
 <html>
 <head><title>Just a moment...</title></head>
 <body>
@@ -59,16 +76,17 @@ describe("fetchPage", () => {
 </body>
 </html>`;
 
-		const error = await fetchPage({
-			url: "https://example.com/challenge",
-			fetchImpl: respond(challenge, "text/html"),
-			browserFallback: false,
-		}).catch((caught) => caught);
+			const error = await fetchPage({
+				url: "https://example.com/challenge",
+				fetchImpl: respond(challenge, "text/html"),
+				browserFallback: false,
+			}).catch((caught) => caught);
 
-		expect(error).toBeInstanceOf(FetchError);
-		expect((error as FetchError).kind).toBe(FETCH_KINDS.blocked);
-		expect((error as FetchError).message).toContain("challenge");
-	});
+			expect(error).toBeInstanceOf(FetchError);
+			expect((error as FetchError).kind).toBe(FETCH_KINDS.blocked);
+			expect((error as FetchError).message).toContain("challenge");
+		},
+	);
 
 	it("rejects a Reddit humanity wall", async () => {
 		const wall = `<!doctype html>
@@ -92,10 +110,16 @@ describe("fetchPage", () => {
 
 	it("rejects a cf-mitigated challenge header", async () => {
 		const fetchImpl: FetchLike = async () =>
-			new Response("<html><title>Reddit</title><body>normal looking</body></html>", {
-				status: 200,
-				headers: { "content-type": "text/html", "cf-mitigated": "challenge" },
-			});
+			new Response(
+				"<html><title>Reddit</title><body>normal looking</body></html>",
+				{
+					status: 200,
+					headers: {
+						"content-type": "text/html",
+						"cf-mitigated": "challenge",
+					},
+				},
+			);
 
 		const error = await fetchPage({
 			url: "https://example.com/cf-header",
@@ -108,7 +132,9 @@ describe("fetchPage", () => {
 	});
 
 	it("rejects an empty challenge page from its title", async () => {
-		const body = `<html><head><title>Just a moment...</title></head><body></body></html>`;
+		const body =
+			`<html><head><title>Just a ` +
+			`moment...</title></head><body></body></html>`;
 
 		const error = await fetchPage({
 			url: "https://example.com/empty-challenge",
@@ -120,19 +146,23 @@ describe("fetchPage", () => {
 		expect((error as FetchError).kind).toBe(FETCH_KINDS.blocked);
 	});
 
-	it("does not block a long page only because its title says security check", async () => {
-		const body =
-			`<html><head><title>Security check</title></head><body><article><p>` +
-			`${"safe text ".repeat(1_500)}</p></article></body></html>`;
+	it(
+		"does not block a long page only " +
+			"because its title says security check",
+		async () => {
+			const body =
+				`<html><head><title>Security check</title></head><body><article><p>` +
+				`${"safe text ".repeat(1_500)}</p></article></body></html>`;
 
-		const page = await fetchPage({
-			url: "https://example.com/security-doc",
-			fetchImpl: respond(body, "text/html"),
-			browserFallback: false,
-		});
+			const page = await fetchPage({
+				url: "https://example.com/security-doc",
+				fetchImpl: respond(body, "text/html"),
+				browserFallback: false,
+			});
 
-		expect(page.text).toContain("safe text");
-	});
+			expect(page.text).toContain("safe text");
+		},
+	);
 
 	it("rejects a redirect that carries credentials", async () => {
 		const fetchImpl: FetchLike = async () =>
@@ -141,9 +171,9 @@ describe("fetchPage", () => {
 				headers: { location: "https://user:pass@example.com/next" },
 			});
 
-		await expect(fetchPage({ url: "https://example.com/start", fetchImpl })).rejects.toThrow(
-			"URLs with credentials are not supported",
-		);
+		await expect(
+			fetchPage({ url: "https://example.com/start", fetchImpl }),
+		).rejects.toThrow("URLs with credentials are not supported");
 	});
 
 	it("keeps full text past 200k within the 2 MB body cap", async () => {
@@ -192,7 +222,9 @@ describe("fetchPage", () => {
 		const fetchImpl: FetchLike = async (input, init) => {
 			requested.push(String(input));
 			encodings.push(new Headers(init?.headers).get("accept-encoding"));
-			return new Response("ok", { headers: { "content-type": "text/plain" } });
+			return new Response("ok", {
+				headers: { "content-type": "text/plain" },
+			});
 		};
 
 		const page = await fetchPage({
@@ -206,7 +238,8 @@ describe("fetchPage", () => {
 	});
 
 	it("rejects a response without a content type", async () => {
-		const fetchImpl: FetchLike = async () => new Response(new Uint8Array([111, 107]));
+		const fetchImpl: FetchLike = async () =>
+			new Response(new Uint8Array([111, 107]));
 
 		const pageError = await fetchPage({
 			url: "https://example.com/no-type",
@@ -217,10 +250,14 @@ describe("fetchPage", () => {
 	});
 
 	it("extracts XML and RSS bodies as text", async () => {
-		const body = "<rss><channel><title>Feed</title><item>hello</item></channel></rss>";
+		const body =
+			"<rss><channel><title>Feed</title><item>hello</item></channel></rss>";
 		const fetchImpl = respond(body, "application/rss+xml");
 
-		const page = await fetchPage({ url: "https://example.com/feed.xml", fetchImpl });
+		const page = await fetchPage({
+			url: "https://example.com/feed.xml",
+			fetchImpl,
+		});
 
 		expect(page.text).toContain("hello");
 	});
@@ -236,13 +273,21 @@ describe("fetchPage", () => {
 					headers: { location: "/next" },
 				});
 			}
-			return new Response(html, { headers: { "content-type": "text/html" } });
+			return new Response(html, {
+				headers: { "content-type": "text/html" },
+			});
 		};
 
-		const page = await fetchPage({ url: "https://example.com/start", fetchImpl });
+		const page = await fetchPage({
+			url: "https://example.com/start",
+			fetchImpl,
+		});
 
 		expect(page.finalUrl).toBe("https://example.com/next");
-		expect(requested).toEqual(["https://example.com/start", "https://example.com/next"]);
+		expect(requested).toEqual([
+			"https://example.com/start",
+			"https://example.com/next",
+		]);
 	});
 
 	it("light-normalizes text/plain", async () => {
@@ -278,30 +323,40 @@ describe("fetchPage", () => {
 		const fetchImpl: FetchLike = async () =>
 			new Response(stream, { headers: { "content-type": "image/png" } });
 
-		await expect(fetchPage({ url: "https://example.com/image", fetchImpl })).rejects.toThrow(
-			/Unsupported content type/,
-		);
+		await expect(
+			fetchPage({ url: "https://example.com/image", fetchImpl }),
+		).rejects.toThrow(/Unsupported content type/);
 		expect(pulls).toBeLessThanOrEqual(1);
 	});
 
-	it("rejects oversized bodies from content-length without reading", async () => {
-		let enqueued = 0;
-		const stream = new ReadableStream<Uint8Array>({
-			start(controller) {
-				enqueued++;
-				controller.enqueue(new Uint8Array(16));
-			},
-		});
-		const fetchImpl: FetchLike = async () =>
-			new Response(stream, {
-				headers: { "content-type": "text/plain", "content-length": "1000" },
+	it(
+		"rejects oversized bodies from " + "content-length without reading",
+		async () => {
+			let enqueued = 0;
+			const stream = new ReadableStream<Uint8Array>({
+				start(controller) {
+					enqueued++;
+					controller.enqueue(new Uint8Array(16));
+				},
 			});
+			const fetchImpl: FetchLike = async () =>
+				new Response(stream, {
+					headers: {
+						"content-type": "text/plain",
+						"content-length": "1000",
+					},
+				});
 
-		await expect(
-			fetchPage({ url: "https://example.com/big", fetchImpl, maxBytes: 100 }),
-		).rejects.toThrow(/Response is too large/);
-		expect(enqueued).toBe(1);
-	});
+			await expect(
+				fetchPage({
+					url: "https://example.com/big",
+					fetchImpl,
+					maxBytes: 100,
+				}),
+			).rejects.toThrow(/Response is too large/);
+			expect(enqueued).toBe(1);
+		},
+	);
 
 	it("stops reading a stream that runs past the byte cap", async () => {
 		const chunk = new Uint8Array(100);
@@ -317,19 +372,31 @@ describe("fetchPage", () => {
 			);
 
 		await expect(
-			fetchPage({ url: "https://example.com/stream", fetchImpl, maxBytes: 150 }),
+			fetchPage({
+				url: "https://example.com/stream",
+				fetchImpl,
+				maxBytes: 150,
+			}),
 		).rejects.toThrow(/Response exceeded 150 bytes/);
 	});
 
 	it("decodes gzip-compressed fixture bodies", async () => {
 		const gzipped = zlib.gzipSync(Buffer.from(html));
-		const stream = new Response(gzipped).body!.pipeThrough(new DecompressionStream("gzip"));
+		const stream = new Response(gzipped).body!.pipeThrough(
+			new DecompressionStream("gzip"),
+		);
 		const fetchImpl: FetchLike = async () =>
 			new Response(stream, {
-				headers: { "content-type": "text/html", "content-encoding": "gzip" },
+				headers: {
+					"content-type": "text/html",
+					"content-encoding": "gzip",
+				},
 			});
 
-		const page = await fetchPage({ url: "https://example.com/gzip", fetchImpl });
+		const page = await fetchPage({
+			url: "https://example.com/gzip",
+			fetchImpl,
+		});
 
 		expect(page.title).toBe("Example docs");
 		expect(page.text).toContain("Getting started");
@@ -346,7 +413,11 @@ describe("fetchPage", () => {
 			});
 
 		await expect(
-			fetchPage({ url: "https://example.com/slow", fetchImpl, timeoutMs: 20 }),
+			fetchPage({
+				url: "https://example.com/slow",
+				fetchImpl,
+				timeoutMs: 20,
+			}),
 		).rejects.toThrow("Timed out after 20 ms");
 	});
 
@@ -399,9 +470,9 @@ describe("fetchPage", () => {
 			});
 		};
 
-		await expect(fetchPage({ url: "https://example.com/hop", fetchImpl })).rejects.toThrow(
-			/Blocked address/,
-		);
+		await expect(
+			fetchPage({ url: "https://example.com/hop", fetchImpl }),
+		).rejects.toThrow(/Blocked address/);
 		expect(calls).toBe(1);
 	});
 
@@ -409,26 +480,33 @@ describe("fetchPage", () => {
 		let calls = 0;
 		const fetchImpl: FetchLike = async () => {
 			calls++;
-			return new Response(null, { status: 302, headers: { location: "/loop" } });
+			return new Response(null, {
+				status: 302,
+				headers: { location: "/loop" },
+			});
 		};
 
-		await expect(fetchPage({ url: "https://example.com/loop", fetchImpl })).rejects.toThrow(
-			/Too many redirects \(>5\)/,
-		);
+		await expect(
+			fetchPage({ url: "https://example.com/loop", fetchImpl }),
+		).rejects.toThrow(/Too many redirects \(>5\)/);
 		expect(calls).toBe(6);
 	});
 
 	it("treats a redirect without a location as final", async () => {
-		const fetchImpl: FetchLike = async () => new Response(null, { status: 302 });
+		const fetchImpl: FetchLike = async () =>
+			new Response(null, { status: 302 });
 
-		await expect(fetchPage({ url: "https://example.com/none", fetchImpl })).rejects.toThrow(
-			/302/,
-		);
+		await expect(
+			fetchPage({ url: "https://example.com/none", fetchImpl }),
+		).rejects.toThrow(/302/);
 	});
 
 	it("refuses non-http schemes", async () => {
 		await expect(
-			fetchPage({ url: "ftp://example.com/file", fetchImpl: respond("x", "text/plain") }),
+			fetchPage({
+				url: "ftp://example.com/file",
+				fetchImpl: respond("x", "text/plain"),
+			}),
 		).rejects.toThrow("Only http:// and https:// URLs are supported");
 	});
 
@@ -444,29 +522,34 @@ describe("fetchPage", () => {
 		expect(page.text.endsWith("[Content truncated]")).toBe(true);
 	});
 
-	it("keeps the full document length when the visible slice is capped", async () => {
-		const fullText = "word ".repeat(500);
-		const page = await fetchPage({
-			url: "https://example.com/long.txt",
-			maxChars: 1000,
-			fetchImpl: respond(fullText, "text/plain"),
-		});
+	it(
+		"keeps the full document length " + "when the visible slice is capped",
+		async () => {
+			const fullText = "word ".repeat(500);
+			const page = await fetchPage({
+				url: "https://example.com/long.txt",
+				maxChars: 1000,
+				fetchImpl: respond(fullText, "text/plain"),
+			});
 
-		expect(page.truncated).toBe(true);
-		expect(page.totalChars).toBe(fullText.trim().length);
-		expect(page.totalChars).toBeGreaterThan(1000);
-	});
+			expect(page.truncated).toBe(true);
+			expect(page.totalChars).toBe(fullText.trim().length);
+			expect(page.totalChars).toBeGreaterThan(1000);
+		},
+	);
 
 	it("rejects private IP literals before fetching", async () => {
 		let calls = 0;
 		const fetchImpl: FetchLike = async () => {
 			calls++;
-			return new Response("ok", { headers: { "content-type": "text/plain" } });
+			return new Response("ok", {
+				headers: { "content-type": "text/plain" },
+			});
 		};
 
-		await expect(fetchPage({ url: "http://127.0.0.1/secret", fetchImpl })).rejects.toThrow(
-			/Blocked address/,
-		);
+		await expect(
+			fetchPage({ url: "http://127.0.0.1/secret", fetchImpl }),
+		).rejects.toThrow(/Blocked address/);
 		expect(calls).toBe(0);
 	});
 
@@ -497,30 +580,38 @@ describe("fetchPage", () => {
 		expect(requested).toEqual(["https://example.com/walled"]);
 	});
 
-	it("does not treat a long article mentioning JavaScript as a wall", async () => {
-		let calls = 0;
-		const filler = "Safe body text. ".repeat(200);
-		const fetchImpl: FetchLike = async () => {
-			calls += 1;
-			return new Response(`<article><p>${filler}How to enable JavaScript.</p></article>`, {
-				headers: { "content-type": "text/html" },
+	it(
+		"does not treat a long article " + "mentioning JavaScript as a wall",
+		async () => {
+			let calls = 0;
+			const filler = "Safe body text. ".repeat(200);
+			const fetchImpl: FetchLike = async () => {
+				calls += 1;
+				return new Response(
+					`<article><p>${filler}How to enable JavaScript.</p></article>`,
+					{
+						headers: { "content-type": "text/html" },
+					},
+				);
+			};
+
+			const page = await fetchPage({
+				url: "https://example.com/article",
+				fetchImpl,
 			});
-		};
 
-		const page = await fetchPage({
-			url: "https://example.com/article",
-			fetchImpl,
-		});
-
-		expect(calls).toBe(1);
-		expect(page.text).toContain("How to enable JavaScript");
-	});
+			expect(calls).toBe(1);
+			expect(page.text).toContain("How to enable JavaScript");
+		},
+	);
 
 	it("does not apply the wall check to text/plain", async () => {
 		let calls = 0;
 		const fetchImpl: FetchLike = async () => {
 			calls += 1;
-			return new Response("captcha wall", { headers: { "content-type": "text/plain" } });
+			return new Response("captcha wall", {
+				headers: { "content-type": "text/plain" },
+			});
 		};
 
 		const page = await fetchPage({
@@ -553,9 +644,9 @@ describe("fetchPage", () => {
 			return new Response(null, { status: 403, statusText: "Forbidden" });
 		};
 
-		await expect(fetchPage({ url: "https://example.com/walled", fetchImpl })).rejects.toThrow(
-			/403/,
-		);
+		await expect(
+			fetchPage({ url: "https://example.com/walled", fetchImpl }),
+		).rejects.toThrow(/403/);
 		expect(calls).toBe(1);
 	});
 
@@ -566,9 +657,9 @@ describe("fetchPage", () => {
 			return new Response(null, { status: 404, statusText: "Not Found" });
 		};
 
-		await expect(fetchPage({ url: "https://example.com/missing", fetchImpl })).rejects.toThrow(
-			/404/,
-		);
+		await expect(
+			fetchPage({ url: "https://example.com/missing", fetchImpl }),
+		).rejects.toThrow(/404/);
 		expect(calls).toBe(1);
 	});
 
@@ -579,9 +670,9 @@ describe("fetchPage", () => {
 			return new Response(null, { status: 403, statusText: "Forbidden" });
 		};
 
-		await expect(fetchPage({ url: "https://example.com/walled", fetchImpl })).rejects.toThrow(
-			/403/,
-		);
+		await expect(
+			fetchPage({ url: "https://example.com/walled", fetchImpl }),
+		).rejects.toThrow(/403/);
 		expect(requested).toHaveLength(1);
 	});
 
@@ -595,7 +686,6 @@ describe("fetchPage", () => {
 	});
 });
 
-// Edge scenarios
 describe("fetchPage edge cases", () => {
 	it("rejects invalid urls", async () => {
 		await expect(
@@ -622,11 +712,12 @@ describe("fetchPage edge cases", () => {
 	});
 
 	it("rejects a response with no content type", async () => {
-		const fetchImpl: FetchLike = async () => new Response(new TextEncoder().encode("raw bytes"));
+		const fetchImpl: FetchLike = async () =>
+			new Response(new TextEncoder().encode("raw bytes"));
 
-		await expect(fetchPage({ url: "https://example.com/raw", fetchImpl })).rejects.toThrow(
-			"Unsupported content type: unknown",
-		);
+		await expect(
+			fetchPage({ url: "https://example.com/raw", fetchImpl }),
+		).rejects.toThrow("Unsupported content type: unknown");
 	});
 
 	it("keeps malformed json as plain text", async () => {
@@ -638,10 +729,46 @@ describe("fetchPage edge cases", () => {
 		expect(page.text).toBe("{not json");
 	});
 
+	it("extracts every text type the handler table supports", async () => {
+		const yaml = await fetchPage({
+			url: "https://example.com/config.yaml",
+			fetchImpl: respond("name: demo\nlist:\n  - one", "application/yaml"),
+		});
+		expect(yaml.text).toContain("name: demo");
+
+		const csv = await fetchPage({
+			url: "https://example.com/table.csv",
+			fetchImpl: respond("a,b\n1,2", "application/csv"),
+		});
+		expect(csv.text).toBe("a,b\n1,2");
+
+		const octet = await fetchPage({
+			url: "https://example.com/raw",
+			fetchImpl: respond("plain payload", "application/octet-stream"),
+		});
+		expect(octet.text).toBe("plain payload");
+	});
+
+	it("rejects a binary body the handler table cannot read", async () => {
+		const error = await fetchPage({
+			url: "https://example.com/blob",
+			fetchImpl: respond(
+				new Uint8Array([0, 1, 2, 3]),
+				"application/octet-stream",
+			),
+		}).catch((caught) => caught);
+
+		expect(error).toBeInstanceOf(FetchError);
+		expect((error as FetchError).kind).toBe(FETCH_KINDS.contentType);
+	});
+
 	it("treats linked-data json as json", async () => {
 		const page = await fetchPage({
 			url: "https://example.com/ld",
-			fetchImpl: respond('{"@context":"https://schema.org"}', "application/ld+json"),
+			fetchImpl: respond(
+				'{"@context":"https://schema.org"}',
+				"application/ld+json",
+			),
 		});
 
 		expect(page.text).toContain('"@context"');
@@ -649,13 +776,16 @@ describe("fetchPage edge cases", () => {
 
 	it("rejects a page with no readable text", async () => {
 		const fetchImpl: FetchLike = async () =>
-			new Response("<html><head><title>T</title></head><body></body></html>", {
-				headers: { "content-type": "text/html" },
-			});
+			new Response(
+				"<html><head><title>T</title></head><body></body></html>",
+				{
+					headers: { "content-type": "text/html" },
+				},
+			);
 
-		await expect(fetchPage({ url: "https://example.com/empty", fetchImpl })).rejects.toThrow(
-			"No text",
-		);
+		await expect(
+			fetchPage({ url: "https://example.com/empty", fetchImpl }),
+		).rejects.toThrow("No text");
 	});
 
 	it("clamps a tiny maxChars up to the floor", async () => {
@@ -669,26 +799,33 @@ describe("fetchPage edge cases", () => {
 		expect(page.text.length).toBeLessThanOrEqual(1100);
 	});
 
-	it("caps an oversized maxChars at the ceiling", async () => {
+	it("caps maxChars at the body limit and returns the full page", async () => {
 		const page = await fetchPage({
 			url: "https://example.com/ceiling",
-			maxChars: 100_000,
+			maxChars: 2_000_001,
 			fetchImpl: respond("x".repeat(60_000), "text/plain"),
 		});
 
-		expect(page.truncated).toBe(true);
-		expect(page.text.length).toBeLessThan(60_000);
+		expect(page.truncated).toBe(false);
+		expect(page.text.length).toBe(60_000);
 	});
 
 	it("honors a smaller redirect budget", async () => {
 		let calls = 0;
 		const fetchImpl: FetchLike = async () => {
 			calls++;
-			return new Response(null, { status: 302, headers: { location: "/next" } });
+			return new Response(null, {
+				status: 302,
+				headers: { location: "/next" },
+			});
 		};
 
 		await expect(
-			fetchPage({ url: "https://example.com/hop", fetchImpl, maxRedirects: 2 }),
+			fetchPage({
+				url: "https://example.com/hop",
+				fetchImpl,
+				maxRedirects: 2,
+			}),
 		).rejects.toThrow("Too many redirects (>2)");
 		expect(calls).toBe(3);
 	});
@@ -697,9 +834,9 @@ describe("fetchPage edge cases", () => {
 		const fetchImpl: FetchLike = async () =>
 			new Response(null, { status: 302, headers: { location: "http://" } });
 
-		await expect(fetchPage({ url: "https://example.com/bad", fetchImpl })).rejects.toThrow(
-			"Invalid redirect location: http://",
-		);
+		await expect(
+			fetchPage({ url: "https://example.com/bad", fetchImpl }),
+		).rejects.toThrow("Invalid redirect location: http://");
 	});
 
 	it("reports a 402 as blocked", async () => {
@@ -730,13 +867,13 @@ describe("fetchPage edge cases", () => {
 	});
 });
 
-// Parsing scenarios
 describe("ported parsing scenarios", () => {
 	it("decodes entity soup across named and numeric forms", async () => {
 		const page = await fetchPage({
 			url: "https://example.com/entities",
 			fetchImpl: respond(
-				`<main><p>Tom &amp; Jerry &quot;quoted&quot; &#39;apos&#39; &#x27;x&#x27; &middot; &hellip;</` +
+				`<main><p>Tom &amp; Jerry &quot;quoted&quot; &#39;apos&#39; ` +
+					`&#x27;x&#x27; &middot; &hellip;</` +
 					`p></main>`,
 				"text/html",
 			),
@@ -749,17 +886,22 @@ describe("ported parsing scenarios", () => {
 	});
 
 	it("replaces out-of-range numeric HTML entities with U+FFFD", async () => {
-		// Invalid references
 		const page = await fetchPage({
 			url: "https://example.com/bad-entity",
-			fetchImpl: respond("<main><p>Bad entity: &#9999999999;</p></main>", "text/html"),
+			fetchImpl: respond(
+				"<main><p>Bad entity: &#9999999999;</p></main>",
+				"text/html",
+			),
 		});
 
 		expect(page.text).toContain("Bad entity: \uFFFD");
 	});
 
 	it("prefers the article over a larger link-heavy main", async () => {
-		const files = Array.from({ length: 40 }, (_, index) => `<a>file-${index}.ts</a>`).join("");
+		const files = Array.from(
+			{ length: 40 },
+			(_, index) => `<a>file-${index}.ts</a>`,
+		).join("");
 		const repoPage = `<html>
 			<head><title>Repository Page</title></head>
 			<body>
@@ -784,26 +926,34 @@ describe("ported parsing scenarios", () => {
 		expect(page.text).not.toContain("file-39.ts");
 	});
 
-	it("does not add spaces between syntax-highlighted code tokens", async () => {
-		const page = await fetchPage({
-			url: "https://example.com/highlighted",
-			fetchImpl: respond(
-				`<main><pre><span>const</span> <span>answer</span><span>=</span><span>42</span><span>;</span>` +
-					`</pre></main>`,
-				"text/html",
-			),
-		});
+	it(
+		"does not add spaces between " + "syntax-highlighted code tokens",
+		async () => {
+			const page = await fetchPage({
+				url: "https://example.com/highlighted",
+				fetchImpl: respond(
+					`<main><pre><span>const</span> ` +
+						`<span>answer</span><span>=</span><span>42</span><span>;</span>` +
+						`</pre></main>`,
+					"text/html",
+				),
+			});
 
-		expect(page.text).toContain("const answer=42;");
-	});
+			expect(page.text).toContain("const answer=42;");
+		},
+	);
 
 	it("decodes latin-1 bodies via the meta charset", async () => {
-		const latin1 = new Uint8Array([0x63, 0x61, 0x66, 0xe9, 0x20, 0x62, 0x61, 0x72]);
+		const latin1 = new Uint8Array([
+			0x63, 0x61, 0x66, 0xe9, 0x20, 0x62, 0x61, 0x72,
+		]);
 		const page = await fetchPage({
 			url: "https://example.com/latin",
 			fetchImpl: respond(
 				new Uint8Array([
-					...new TextEncoder().encode(`<html><head><meta charset="iso-8859-1"></head><body>`),
+					...new TextEncoder().encode(
+						`<html><head><meta charset="iso-8859-1"></head><body>`,
+					),
 					...latin1,
 					...new TextEncoder().encode("</body></html>"),
 				]),
@@ -814,32 +964,38 @@ describe("ported parsing scenarios", () => {
 		expect(page.text).toContain("café bar");
 	});
 
-	it("extracts markdown frontmatter into metadata and omits it from text", async () => {
-		const markdown = [
-			"---",
-			'title: "Readable Docs"',
-			"description: 'A useful docs page'",
-			"---",
-			"# First Heading",
-			"Body with &middot; entity.",
-		].join("\n");
+	it(
+		"extracts markdown frontmatter into " + "metadata and omits it from text",
+		async () => {
+			const markdown = [
+				"---",
+				'title: "Readable Docs"',
+				"description: 'A useful docs page'",
+				"---",
+				"# First Heading",
+				"Body with &middot; entity.",
+			].join("\n");
 
-		const page = await fetchPage({
-			url: "https://example.com/docs.md",
-			fetchImpl: respond(markdown, "text/markdown; charset=utf-8"),
-		});
+			const page = await fetchPage({
+				url: "https://example.com/docs.md",
+				fetchImpl: respond(markdown, "text/markdown; charset=utf-8"),
+			});
 
-		expect(page.title).toBe("Readable Docs");
-		expect(page.description).toBe("A useful docs page");
-		expect(page.text.startsWith("# First Heading")).toBe(true);
-		expect(page.text).toContain("Body with * entity.");
-		expect(page.text).not.toContain("title:");
-	});
+			expect(page.title).toBe("Readable Docs");
+			expect(page.description).toBe("A useful docs page");
+			expect(page.text.startsWith("# First Heading")).toBe(true);
+			expect(page.text).toContain("Body with * entity.");
+			expect(page.text).not.toContain("title:");
+		},
+	);
 
 	it("supports CRLF markdown frontmatter", async () => {
 		const page = await fetchPage({
 			url: "https://example.com/crlf.md",
-			fetchImpl: respond("---\r\ntitle: CRLF Docs\r\n---\r\n# Body", "text/markdown"),
+			fetchImpl: respond(
+				"---\r\ntitle: CRLF Docs\r\n---\r\n# Body",
+				"text/markdown",
+			),
 		});
 
 		expect(page.title).toBe("CRLF Docs");
@@ -847,7 +1003,6 @@ describe("ported parsing scenarios", () => {
 	});
 });
 
-// Regression coverage
 describe("fetchPage regressions", () => {
 	it("reports blocked at the final redirect target", async () => {
 		const requested: string[] = [];
@@ -855,38 +1010,51 @@ describe("fetchPage regressions", () => {
 			const url = String(input);
 			requested.push(url);
 			if (url === "https://example.com/start") {
-				return new Response(null, { status: 302, headers: { location: "/walled" } });
+				return new Response(null, {
+					status: 302,
+					headers: { location: "/walled" },
+				});
 			}
 			return new Response(null, { status: 403, statusText: "Forbidden" });
 		};
 
-		await expect(fetchPage({ url: "https://example.com/start", fetchImpl })).rejects.toThrow(
-			/Blocked by the site \(HTTP 403\)/,
-		);
+		await expect(
+			fetchPage({ url: "https://example.com/start", fetchImpl }),
+		).rejects.toThrow(/Blocked by the site \(HTTP 403\)/);
 
-		expect(requested).toEqual(["https://example.com/start", "https://example.com/walled"]);
-	});
-
-	it("falls back to the meta charset when the header charset is unknown", async () => {
-		const encode = new TextEncoder();
-		const body = new Uint8Array([
-			...encode.encode('<html><head><meta charset="iso-8859-1"></head><body>'),
-			0x63,
-			0x61,
-			0x66,
-			0xe9,
-			...encode.encode("</body></html>"),
+		expect(requested).toEqual([
+			"https://example.com/start",
+			"https://example.com/walled",
 		]);
-		const page = await fetchPage({
-			url: "https://example.com/latin-unknown",
-			fetchImpl: async () =>
-				new Response(body, {
-					headers: { "content-type": "text/html; charset=x-unknown-charset" },
-				}),
-		});
-
-		expect(page.text).toContain("café");
 	});
+
+	it(
+		"falls back to the meta charset " + "when the header charset is unknown",
+		async () => {
+			const encode = new TextEncoder();
+			const body = new Uint8Array([
+				...encode.encode(
+					'<html><head><meta charset="iso-8859-1"></head><body>',
+				),
+				0x63,
+				0x61,
+				0x66,
+				0xe9,
+				...encode.encode("</body></html>"),
+			]);
+			const page = await fetchPage({
+				url: "https://example.com/latin-unknown",
+				fetchImpl: async () =>
+					new Response(body, {
+						headers: {
+							"content-type": "text/html; charset=x-unknown-charset",
+						},
+					}),
+			});
+
+			expect(page.text).toContain("café");
+		},
+	);
 
 	it("still trusts a recognized header charset", async () => {
 		const page = await fetchPage({
@@ -904,11 +1072,18 @@ describe("fetchPage regressions", () => {
 		let calls = 0;
 		const fetchImpl: FetchLike = async () => {
 			calls++;
-			return new Response(null, { status: 302, headers: { location: "/next" } });
+			return new Response(null, {
+				status: 302,
+				headers: { location: "/next" },
+			});
 		};
 
 		await expect(
-			fetchPage({ url: "https://example.com/nohop", fetchImpl, maxRedirects: 0 }),
+			fetchPage({
+				url: "https://example.com/nohop",
+				fetchImpl,
+				maxRedirects: 0,
+			}),
 		).rejects.toThrow("Too many redirects (>0)");
 		expect(calls).toBe(1);
 	});
@@ -916,7 +1091,10 @@ describe("fetchPage regressions", () => {
 	it("treats text/x-markdown as markdown", async () => {
 		const page = await fetchPage({
 			url: "https://example.com/notes.md",
-			fetchImpl: respond("---\ntitle: X Notes\n---\nBody", "text/x-markdown"),
+			fetchImpl: respond(
+				"---\ntitle: X Notes\n---\nBody",
+				"text/x-markdown",
+			),
 		});
 
 		expect(page.title).toBe("X Notes");
@@ -935,9 +1113,9 @@ describe("fetchPage regressions", () => {
 				{ status: 500, headers: { "content-type": "text/plain" } },
 			);
 
-		await expect(fetchPage({ url: "https://example.com/fail", fetchImpl })).rejects.toThrow(
-			/500/,
-		);
+		await expect(
+			fetchPage({ url: "https://example.com/fail", fetchImpl }),
+		).rejects.toThrow(/500/);
 		expect(cancelled).toBe(true);
 	});
 
@@ -953,22 +1131,19 @@ describe("fetchPage regressions", () => {
 				{ status: 200, headers: { "content-type": "image/png" } },
 			);
 
-		await expect(fetchPage({ url: "https://example.com/img", fetchImpl })).rejects.toThrow(
-			/Unsupported content type/,
-		);
+		await expect(
+			fetchPage({ url: "https://example.com/img", fetchImpl }),
+		).rejects.toThrow(/Unsupported content type/);
 		expect(cancelled).toBe(true);
 	});
 });
 
-// Shared failures
 describe("error taxonomy", () => {
 	interface ErrorCase {
-		// Failure label
 		name: string;
 		url: string;
 		fetch: FetchLike;
 		kind: string;
-		// Message
 		message?: string;
 	}
 
@@ -1009,7 +1184,8 @@ describe("error taxonomy", () => {
 		{
 			name: "too many redirects",
 			url: "https://example.com/loop",
-			fetch: async () => new Response(null, { status: 302, headers: { location: "/loop" } }),
+			fetch: async () =>
+				new Response(null, { status: 302, headers: { location: "/loop" } }),
 			kind: FETCH_KINDS.redirects,
 			message: "Too many redirects (>5)",
 		},
@@ -1018,10 +1194,15 @@ describe("error taxonomy", () => {
 			url: "https://example.com/big",
 			fetch: async () =>
 				new Response(new Uint8Array(8), {
-					headers: { "content-type": "text/plain", "content-length": "3000000" },
+					headers: {
+						"content-type": "text/plain",
+						"content-length": "3000000",
+					},
 				}),
 			kind: FETCH_KINDS.tooLarge,
-			message: "Response is too large (3000000 bytes); no partial body is returned",
+			message:
+				"Response is too large (3000000 bytes); no partial body is " +
+				"returned",
 		},
 		{
 			name: "empty page",
@@ -1037,7 +1218,10 @@ describe("error taxonomy", () => {
 
 	for (const errorCase of cases) {
 		it(`classifies ${errorCase.name}`, async () => {
-			const error = await fetchPage({ url: errorCase.url, fetchImpl: errorCase.fetch }).then(
+			const error = await fetchPage({
+				url: errorCase.url,
+				fetchImpl: errorCase.fetch,
+			}).then(
 				() => null,
 				(caught) => caught,
 			);
@@ -1051,9 +1235,13 @@ describe("error taxonomy", () => {
 	}
 
 	it("classifies timeout", async () => {
-		const aborts: FetchLike = () => Promise.reject(new DOMException("aborted", "AbortError"));
+		const aborts: FetchLike = () =>
+			Promise.reject(new DOMException("aborted", "AbortError"));
 
-		const error = await fetchPage({ url: "https://example.com/slow", fetchImpl: aborts }).then(
+		const error = await fetchPage({
+			url: "https://example.com/slow",
+			fetchImpl: aborts,
+		}).then(
 			() => null,
 			(caught) => caught,
 		);
