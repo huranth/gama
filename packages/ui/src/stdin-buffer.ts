@@ -1,14 +1,23 @@
+// STDIN BUFFER ----------------------------------------------------------------
+
 import { EventEmitter } from "events";
+import { PASTE_END, PASTE_START } from "./keys.ts";
+
+// BUFFER ----------------------------------------------------------------------
 
 export type StdinBufferOptions = {
 	timeout?: number;
 	escapeTimeout?: number;
 };
 
+// event map
+
 export type StdinBufferEventMap = {
 	data: [string];
 	paste: [string];
 };
+
+// CONSTANTS -------------------------------------------------------------------
 
 const ESC = "\x1b";
 
@@ -16,23 +25,25 @@ const DEFAULT_SEQUENCE_TIMEOUT_MS = 50;
 
 const DEFAULT_ESCAPE_TIMEOUT_MS = 10;
 
-const BRACKETED_PASTE_START = "\x1b[200~";
-
-const BRACKETED_PASTE_END = "\x1b[201~";
-
 const PASTE_TIMEOUT_MS = 1000;
 
 const MAX_PASTE_CHARS = 1_000_000;
 
-const PASTE_END_TAIL = BRACKETED_PASTE_END.length - 1;
+const PASTE_END_TAIL = PASTE_END.length - 1;
 
-function parseUnmodifiedKittyPrintableCodepoint(sequence: string): number | undefined {
+// HELPERS ---------------------------------------------------------------------
+
+function parseUnmodifiedKittyPrintableCodepoint(
+	sequence: string,
+): number | undefined {
 	const match = sequence.match(/^\x1b\[(\d+)(?::\d*)?(?::\d+)?u$/);
 	if (!match) return undefined;
 
 	const codepoint = parseInt(match[1]!, 10);
 	return codepoint >= 32 ? codepoint : undefined;
 }
+
+// dcs sequence
 
 function isCompleteDcsSequence(data: string): "complete" | "incomplete" {
 	if (!data.startsWith(`${ESC}P`)) {
@@ -42,6 +53,8 @@ function isCompleteDcsSequence(data: string): "complete" | "incomplete" {
 	return data.endsWith(`${ESC}\\`) ? "complete" : "incomplete";
 }
 
+// apc sequence
+
 function isCompleteApcSequence(data: string): "complete" | "incomplete" {
 	if (!data.startsWith(`${ESC}_`)) {
 		return "complete";
@@ -50,13 +63,19 @@ function isCompleteApcSequence(data: string): "complete" | "incomplete" {
 	return data.endsWith(`${ESC}\\`) ? "complete" : "incomplete";
 }
 
+// osc sequence
+
 function isCompleteOscSequence(data: string): "complete" | "incomplete" {
 	if (!data.startsWith(`${ESC}]`)) {
 		return "complete";
 	}
 
-	return data.endsWith(`${ESC}\\`) || data.endsWith("\x07") ? "complete" : "incomplete";
+	return data.endsWith(`${ESC}\\`) || data.endsWith("\x07")
+		? "complete"
+		: "incomplete";
 }
+
+// csi sequence
 
 function isCompleteCsiSequence(data: string): "complete" | "incomplete" {
 	if (!data.startsWith(`${ESC}[`)) {
@@ -94,6 +113,8 @@ function isCompleteCsiSequence(data: string): "complete" | "incomplete" {
 	return "incomplete";
 }
 
+// SEQUENCE PARSING ------------------------------------------------------------
+
 function isCompleteSequence(data: string): "complete" | "incomplete" {
 	if (data.length === 1) {
 		return "incomplete";
@@ -127,11 +148,24 @@ function isCompleteSequence(data: string): "complete" | "incomplete" {
 	return "complete";
 }
 
+// sequence
+
 function isSequenceStart(char: string | undefined): boolean {
-	return char === "[" || char === "]" || char === "O" || char === "P" || char === "_";
+	return (
+		char === "[" ||
+		char === "]" ||
+		char === "O" ||
+		char === "P" ||
+		char === "_"
+	);
 }
 
-function extractCompleteSequences(buffer: string): { sequences: string[]; remainder: string } {
+// complete sequences
+
+function extractCompleteSequences(buffer: string): {
+	sequences: string[];
+	remainder: string;
+} {
 	const sequences: string[] = [];
 	let pos = 0;
 
@@ -173,6 +207,8 @@ function extractCompleteSequences(buffer: string): { sequences: string[]; remain
 
 	return { sequences, remainder: "" };
 }
+
+// BUFFER ----------------------------------------------------------------------
 
 export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 	private buffer: string = "";
@@ -241,24 +277,31 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 	}
 
 	private emitDataSequence(sequence: string): void {
-		const rawCodepoint = sequence.length === 1 ? sequence.codePointAt(0) : undefined;
-		if (rawCodepoint !== undefined && rawCodepoint === this.pendingKittyPrintableCodepoint) {
+		const rawCodepoint =
+			sequence.length === 1 ? sequence.codePointAt(0) : undefined;
+		if (
+			rawCodepoint !== undefined &&
+			rawCodepoint === this.pendingKittyPrintableCodepoint
+		) {
 			this.pendingKittyPrintableCodepoint = undefined;
 			return;
 		}
 
-		this.pendingKittyPrintableCodepoint = parseUnmodifiedKittyPrintableCodepoint(sequence);
+		this.pendingKittyPrintableCodepoint =
+			parseUnmodifiedKittyPrintableCodepoint(sequence);
 		this.emit("data", sequence);
 	}
 
+	// paste ----------------------------------------------------------------------
+
 	private trimPaste(): { content: string; remaining: string; ended: boolean } {
-		const endIndex = this.pasteBuffer.indexOf(BRACKETED_PASTE_END);
+		const endIndex = this.pasteBuffer.indexOf(PASTE_END);
 		if (endIndex === -1) {
 			return { content: this.pasteBuffer, remaining: "", ended: false };
 		}
 		return {
 			content: this.pasteBuffer.slice(0, endIndex),
-			remaining: this.pasteBuffer.slice(endIndex + BRACKETED_PASTE_END.length),
+			remaining: this.pasteBuffer.slice(endIndex + PASTE_END.length),
 			ended: true,
 		};
 	}
@@ -365,13 +408,16 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 	private scheduleFlush(): void {
 		if (this.buffer.length === 0) return;
 
-		const timeoutMs = this.buffer === ESC ? this.escapeTimeoutMs : this.timeoutMs;
+		const timeoutMs =
+			this.buffer === ESC ? this.escapeTimeoutMs : this.timeoutMs;
 		this.timeout = setTimeout(() => {
 			for (const sequence of this.flush()) {
 				this.emitDataSequence(sequence);
 			}
 		}, timeoutMs);
 	}
+
+	// api ------------------------------------------------------------------------
 
 	process(data: string | Buffer): void {
 		this.clearFlushTimer();
@@ -399,7 +445,7 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 			return;
 		}
 
-		const startIndex = this.buffer.indexOf(BRACKETED_PASTE_START);
+		const startIndex = this.buffer.indexOf(PASTE_START);
 		if (startIndex !== -1) {
 			if (startIndex > 0) {
 				const beforePaste = this.buffer.slice(0, startIndex);
@@ -413,7 +459,7 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 			}
 
 			this.pendingKittyPrintableCodepoint = undefined;
-			this.buffer = this.buffer.slice(startIndex + BRACKETED_PASTE_START.length);
+			this.buffer = this.buffer.slice(startIndex + PASTE_START.length);
 			this.pasteMode = true;
 			this.pasteBuffer = this.buffer;
 			this.buffer = "";

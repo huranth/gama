@@ -1,3 +1,5 @@
+// MAIN SCREEN -----------------------------------------------------------------
+
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -9,8 +11,14 @@ import {
 	type TuiMouseEventType,
 	type TuiStopOptions,
 } from "./screen.ts";
-import { deleteKittyImage, isImageLine } from "./terminal-image.ts";
+import {
+	deleteKittyImage,
+	isImageLine,
+	KITTY_PREFIX,
+} from "./terminal-image.ts";
 import { visibleWidth } from "./utils.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const ENABLE_MOUSE = "\x1b[?1000h\x1b[?1006h";
 
@@ -36,6 +44,8 @@ const SYNC_OUTPUT_START = "\x1b[?2026h";
 
 const SYNC_OUTPUT_END = "\x1b[?2026l";
 
+// HELPERS ---------------------------------------------------------------------
+
 function mouseButton(code: number): TuiMouseButton {
 	if ((code & MOUSE_WHEEL) !== 0) return "none";
 	const button = code & BUTTON_MASK;
@@ -45,10 +55,14 @@ function mouseButton(code: number): TuiMouseButton {
 	return "none";
 }
 
+// TYPES -----------------------------------------------------------------------
+
 interface KittyImageHeader {
 	ids: number[];
 	rows: number;
 }
+
+// SCREEN ----------------------------------------------------------------------
 
 export interface MainScreenRenderState {
 	previousLines: string[];
@@ -60,11 +74,13 @@ export interface MainScreenRenderState {
 	previousViewportTop: number;
 }
 
-const KITTY_SEQUENCE_PREFIX = "\x1b_G";
-
 const KITTY_PARAM_MAX = 0xffffffff;
 
 const MAX_RENDER_WRITE_CHARS = 1024 * 1024;
+
+const LOG_DIR_MODE = 0o700;
+
+const LOG_FILE_MODE = 0o600;
 
 const SURROGATE_HIGH_START = 0xd800;
 
@@ -73,6 +89,8 @@ const SURROGATE_HIGH_END = 0xdbff;
 const SURROGATE_LOW_START = 0xdc00;
 
 const SURROGATE_LOW_END = 0xdfff;
+
+// WRITER ----------------------------------------------------------------------
 
 class BoundedTerminalWriter {
 	private buffer = "";
@@ -127,10 +145,12 @@ class BoundedTerminalWriter {
 	}
 }
 
+// PARSE -----------------------------------------------------------------------
+
 function parseKittyImageHeader(line: string): KittyImageHeader | undefined {
-	const sequenceStart = line.indexOf(KITTY_SEQUENCE_PREFIX);
+	const sequenceStart = line.indexOf(KITTY_PREFIX);
 	if (sequenceStart === -1) return undefined;
-	const paramsStart = sequenceStart + KITTY_SEQUENCE_PREFIX.length;
+	const paramsStart = sequenceStart + KITTY_PREFIX.length;
 	const paramsEnd = line.indexOf(";", paramsStart);
 	if (paramsEnd === -1) return undefined;
 
@@ -140,7 +160,11 @@ function parseKittyImageHeader(line: string): KittyImageHeader | undefined {
 		const [key, value] = param.split("=", 2);
 		if (value === undefined) continue;
 		const numberValue = Number(value);
-		if (!Number.isInteger(numberValue) || numberValue <= 0 || numberValue > KITTY_PARAM_MAX) {
+		if (
+			!Number.isInteger(numberValue) ||
+			numberValue <= 0 ||
+			numberValue > KITTY_PARAM_MAX
+		) {
 			continue;
 		}
 		if (key === "i") ids.push(numberValue);
@@ -149,17 +173,25 @@ function parseKittyImageHeader(line: string): KittyImageHeader | undefined {
 	return { ids, rows };
 }
 
+// termux session
+
 function isTermuxSession(): boolean {
 	return Boolean(process.env.TERMUX_VERSION);
 }
+
+// image ids
 
 function extractKittyImageIds(line: string): number[] {
 	return parseKittyImageHeader(line)?.ids ?? [];
 }
 
+// image rows
+
 function extractKittyImageRows(line: string): number {
 	return parseKittyImageHeader(line)?.rows ?? 1;
 }
+
+// SCREEN ----------------------------------------------------------------------
 
 export class MainScreen extends TuiBase implements TUI {
 	readonly mode = "regular" as const;
@@ -176,6 +208,8 @@ export class MainScreen extends TuiBase implements TUI {
 	private stopMouseInput: (() => void) | undefined;
 	private pressedCell: { x: number; y: number } | undefined;
 
+	// state ----------------------------------------------------------------------
+
 	captureRenderState(): MainScreenRenderState {
 		return {
 			previousLines: [...this.previousLines],
@@ -189,7 +223,9 @@ export class MainScreen extends TuiBase implements TUI {
 	}
 
 	restoreRenderState(state: MainScreenRenderState): void {
-		this.previousLines = state.previousLines.map((line) => (isImageLine(line) ? "" : line));
+		this.previousLines = state.previousLines.map((line) =>
+			isImageLine(line) ? "" : line,
+		);
 		this.previousKittyImageIds = new Set();
 		this.previousWidth = state.previousWidth;
 		this.previousHeight = state.previousHeight;
@@ -209,9 +245,15 @@ export class MainScreen extends TuiBase implements TUI {
 		this.previousViewportTop = 0;
 	}
 
+	// ----------------------------------------------------------------------------
+	// LIFECYCLE
+	// ----------------------------------------------------------------------------
+
 	override start(): void {
 		if (this.started) return;
-		this.stopMouseInput = this.addInputListener((data) => this.consumeMouseInput(data));
+		this.stopMouseInput = this.addInputListener((data) =>
+			this.consumeMouseInput(data),
+		);
 		super.start();
 		if (this.started) this.applyMouseTracking(true);
 	}
@@ -231,6 +273,8 @@ export class MainScreen extends TuiBase implements TUI {
 		this.pressedCell = undefined;
 		if (wasTracking && !this.stopped) this.terminal.write(DISABLE_MOUSE);
 	}
+
+	// mouse ----------------------------------------------------------------------
 
 	setMouseTracking(enabled: boolean): void {
 		this.modalMouse = enabled;
@@ -278,7 +322,9 @@ export class MainScreen extends TuiBase implements TUI {
 	}
 
 	private dispatchWheel(code: number, x: number, y: number): void {
-		this.dispatchMouse(this.mouseEvent("wheel", code, x, y, (code & 1) === 0 ? -1 : 1));
+		this.dispatchMouse(
+			this.mouseEvent("wheel", code, x, y, (code & 1) === 0 ? -1 : 1),
+		);
 	}
 
 	private mouseEvent(
@@ -311,7 +357,8 @@ export class MainScreen extends TuiBase implements TUI {
 
 	private dispatchMouse(event: TuiMouseEvent): void {
 		const overlay = this.dispatchMouseToOverlay(event);
-		const result = overlay.result ?? (overlay.hit ? undefined : this.handleMouse(event));
+		const result =
+			overlay.result ?? (overlay.hit ? undefined : this.handleMouse(event));
 		if (!result) return;
 
 		if (result.focus) {
@@ -325,7 +372,10 @@ export class MainScreen extends TuiBase implements TUI {
 	protected override beforeTerminalStop(options: TuiStopOptions): void {
 		if (options.preserveScreen || this.previousLines.length === 0) return;
 		if (options.clearScreen) {
-			const screenRow = Math.max(0, this.hardwareCursorRow - this.previousViewportTop);
+			const screenRow = Math.max(
+				0,
+				this.hardwareCursorRow - this.previousViewportTop,
+			);
 			let sequence = "\x1b[0m\r";
 			if (screenRow > 0) sequence += `\x1b[${screenRow}A`;
 			sequence += "\x1b[0J\x1b[?25h";
@@ -343,6 +393,8 @@ export class MainScreen extends TuiBase implements TUI {
 		else if (lineDiff < 0) this.terminal.write(`\x1b[${-lineDiff}A`);
 		this.terminal.write("\r\n");
 	}
+
+	// images ---------------------------------------------------------------------
 
 	private collectKittyImageIds(lines: string[]): Set<number> {
 		const ids = new Set<number>();
@@ -370,7 +422,11 @@ export class MainScreen extends TuiBase implements TUI {
 		const rows = extractKittyImageRows(lines[index] ?? "");
 		if (rows <= 1) return 1;
 
-		const maxRows = Math.min(rows, maxIndex - index + 1, lines.length - index);
+		const maxRows = Math.min(
+			rows,
+			maxIndex - index + 1,
+			lines.length - index,
+		);
 		let reservedRows = 1;
 		while (reservedRows < maxRows) {
 			const line = lines[index + reservedRows] ?? "";
@@ -400,10 +456,16 @@ export class MainScreen extends TuiBase implements TUI {
 
 		expandForLines(this.previousLines);
 		expandForLines(newLines);
-		return { firstChanged: expandedFirstChanged, lastChanged: expandedLastChanged };
+		return {
+			firstChanged: expandedFirstChanged,
+			lastChanged: expandedLastChanged,
+		};
 	}
 
-	private deleteChangedKittyImages(firstChanged: number, lastChanged: number): string {
+	private deleteChangedKittyImages(
+		firstChanged: number,
+		lastChanged: number,
+	): string {
 		if (firstChanged < 0 || lastChanged < firstChanged) return "";
 
 		const ids = new Set<number>();
@@ -417,47 +479,69 @@ export class MainScreen extends TuiBase implements TUI {
 		return this.deleteKittyImages(ids);
 	}
 
-	private ensureLineFits(line: string, index: number, lines: string[], width: number): void {
+	private ensureLineFits(
+		line: string,
+		index: number,
+		lines: string[],
+		width: number,
+	): void {
 		if (isImageLine(line) || visibleWidth(line) <= width) return;
 
-		const crashLogPath = path.join(this.logDirectory ?? os.tmpdir(), "gama-tui-crash.log");
+		const crashLogPath = path.join(
+			this.logDirectory ?? os.tmpdir(),
+			"gama-tui-crash.log",
+		);
 		const crashData = [
 			`Crash at ${new Date().toISOString()}`,
 			`Terminal width: ${width}`,
 			`Line ${index} visible width: ${visibleWidth(line)}`,
 			"",
 			"All rendered lines:",
-			...lines.map((entry, row) => `[${row}] (w=${visibleWidth(entry)}) ${entry}`),
+			...lines.map((entry, row) => `[${row}] (w=${visibleWidth(entry)})`),
 			"",
 		].join("\n");
 		let logged = false;
 		try {
-			fs.mkdirSync(path.dirname(crashLogPath), { recursive: true, mode: 0o700 });
-			fs.writeFileSync(crashLogPath, crashData, { mode: 0o600 });
+			fs.mkdirSync(path.dirname(crashLogPath), {
+				recursive: true,
+				mode: LOG_DIR_MODE,
+			});
+			fs.writeFileSync(crashLogPath, crashData, { mode: LOG_FILE_MODE });
 			logged = true;
-		} catch {}
+		} catch {
+			// best effort
+		}
 
 		this.stop();
 
 		const errorLines = [
-			`Rendered line ${index} exceeds terminal width (${visibleWidth(line)} > ${width}).`,
+			`Rendered line ${index} exceeds terminal width ` +
+				`(${visibleWidth(line)} > ${width})`,
 			"",
-			"This is likely caused by a custom TUI component not truncating its output.",
-			"Use visibleWidth() to measure and truncateToWidth() to truncate lines.",
+			"Custom component not truncating output",
+			"Use visibleWidth and truncateToWidth",
 		];
 		if (logged) errorLines.push("", `Debug log written to: ${crashLogPath}`);
 		throw new Error(errorLines.join("\n"));
 	}
+
+	// ----------------------------------------------------------------------------
+	// RENDER PIPELINE
+	// ----------------------------------------------------------------------------
 
 	protected doRender(): void {
 		if (this.stopped) return;
 		this.applyMouseTracking();
 		const width = this.terminal.columns;
 		const height = this.terminal.rows;
-		const widthChanged = this.previousWidth !== 0 && this.previousWidth !== width;
-		const heightChanged = this.previousHeight !== 0 && this.previousHeight !== height;
+		const widthChanged =
+			this.previousWidth !== 0 && this.previousWidth !== width;
+		const heightChanged =
+			this.previousHeight !== 0 && this.previousHeight !== height;
 		const previousBufferLength =
-			this.previousHeight > 0 ? this.previousViewportTop + this.previousHeight : height;
+			this.previousHeight > 0
+				? this.previousViewportTop + this.previousHeight
+				: height;
 		let prevViewportTop = heightChanged
 			? Math.max(0, previousBufferLength - height)
 			: this.previousViewportTop;
@@ -481,7 +565,9 @@ export class MainScreen extends TuiBase implements TUI {
 
 		const fullRender = (clear: boolean): void => {
 			this.fullRedrawCount += 1;
-			const output = new BoundedTerminalWriter((data) => this.terminal.write(data));
+			const output = new BoundedTerminalWriter((data) =>
+				this.terminal.write(data),
+			);
 			output.append(SYNC_OUTPUT_START);
 			if (clear) {
 				output.append(this.deleteKittyImages(this.previousKittyImageIds));
@@ -491,7 +577,9 @@ export class MainScreen extends TuiBase implements TUI {
 				if (i > 0) output.append("\r\n");
 				const line = newLines[i];
 				const isImage = isImageLine(line);
-				const imageReservedRows = isImage ? this.getKittyImageReservedRows(newLines, i) : 1;
+				const imageReservedRows = isImage
+					? this.getKittyImageReservedRows(newLines, i)
+					: 1;
 				if (imageReservedRows > 1 && imageReservedRows <= height) {
 					for (let row = 1; row < imageReservedRows; row++) {
 						output.append("\r\n");
@@ -512,7 +600,10 @@ export class MainScreen extends TuiBase implements TUI {
 			if (clear) {
 				this.maxLinesRendered = newLines.length;
 			} else {
-				this.maxLinesRendered = Math.max(this.maxLinesRendered, newLines.length);
+				this.maxLinesRendered = Math.max(
+					this.maxLinesRendered,
+					newLines.length,
+				);
 			}
 			const bufferLength = Math.max(height, newLines.length);
 			this.previousViewportTop = Math.max(0, bufferLength - height);
@@ -524,17 +615,27 @@ export class MainScreen extends TuiBase implements TUI {
 		};
 
 		const redrawLogDirectory =
-			process.env.GAMA_TUI_DEBUG_REDRAW === "1" ? this.logDirectory : undefined;
+			process.env.GAMA_TUI_DEBUG_REDRAW === "1"
+				? this.logDirectory
+				: undefined;
 		const logRedraw = (reason: string): void => {
 			if (redrawLogDirectory === undefined) return;
 			const logPath = path.join(redrawLogDirectory, "gama-tui-debug.log");
 			const stamp = new Date().toISOString();
-			const counts = `prev=${this.previousLines.length}, new=${newLines.length}`;
-			const msg = `[${stamp}] fullRender: ${reason} (${counts}, height=${height})\n`;
+			const counts =
+				`prev=${this.previousLines.length}, ` + `new=${newLines.length}`;
+			const msg =
+				`[${stamp}] fullRender: ${reason} (${counts}, ` +
+				`height=${height})\n`;
 			try {
-				fs.mkdirSync(path.dirname(logPath), { recursive: true, mode: 0o700 });
-				fs.appendFileSync(logPath, msg, { mode: 0o600 });
-			} catch {}
+				fs.mkdirSync(path.dirname(logPath), {
+					recursive: true,
+					mode: LOG_DIR_MODE,
+				});
+				fs.appendFileSync(logPath, msg, { mode: LOG_FILE_MODE });
+			} catch {
+				// best effort
+			}
 		};
 
 		if (this.previousLines.length === 0 && !widthChanged && !heightChanged) {
@@ -544,13 +645,17 @@ export class MainScreen extends TuiBase implements TUI {
 		}
 
 		if (widthChanged) {
-			logRedraw(`terminal width changed (${this.previousWidth} -> ${width})`);
+			logRedraw(
+				`terminal width changed (${this.previousWidth} -> ${width})`,
+			);
 			fullRender(true);
 			return;
 		}
 
 		if (heightChanged && !isTermuxSession()) {
-			logRedraw(`terminal height changed (${this.previousHeight} -> ${height})`);
+			logRedraw(
+				`terminal height changed (${this.previousHeight} -> ${height})`,
+			);
 			fullRender(true);
 			return;
 		}
@@ -569,7 +674,8 @@ export class MainScreen extends TuiBase implements TUI {
 		let lastChanged = -1;
 		const maxLines = Math.max(newLines.length, this.previousLines.length);
 		for (let i = 0; i < maxLines; i++) {
-			const oldLine = i < this.previousLines.length ? this.previousLines[i] : "";
+			const oldLine =
+				i < this.previousLines.length ? this.previousLines[i] : "";
 			const newLine = i < newLines.length ? newLines[i] : "";
 
 			if (oldLine !== newLine) {
@@ -596,7 +702,9 @@ export class MainScreen extends TuiBase implements TUI {
 			lastChanged = expandedRange.lastChanged;
 		}
 		const appendStart =
-			appendedLines && firstChanged === this.previousLines.length && firstChanged > 0;
+			appendedLines &&
+			firstChanged === this.previousLines.length &&
+			firstChanged > 0;
 
 		if (firstChanged === -1) {
 			this.positionHardwareCursor(cursorPos, newLines.length);
@@ -607,12 +715,19 @@ export class MainScreen extends TuiBase implements TUI {
 
 		if (firstChanged >= newLines.length) {
 			if (this.previousLines.length > newLines.length) {
-				const output = new BoundedTerminalWriter((data) => this.terminal.write(data));
+				const output = new BoundedTerminalWriter((data) =>
+					this.terminal.write(data),
+				);
 				output.append(SYNC_OUTPUT_START);
-				output.append(this.deleteChangedKittyImages(firstChanged, lastChanged));
+				output.append(
+					this.deleteChangedKittyImages(firstChanged, lastChanged),
+				);
 				const targetRow = Math.max(0, newLines.length - 1);
 				if (targetRow < prevViewportTop) {
-					logRedraw(`deleted lines moved viewport up (${targetRow} < ${prevViewportTop})`);
+					logRedraw(
+						`deleted lines moved viewport up (${targetRow} < ` +
+							`${prevViewportTop})`,
+					);
 					fullRender(true);
 					return;
 				}
@@ -653,12 +768,16 @@ export class MainScreen extends TuiBase implements TUI {
 		}
 
 		if (firstChanged < prevViewportTop) {
-			logRedraw(`firstChanged < viewportTop (${firstChanged} < ${prevViewportTop})`);
+			logRedraw(
+				`firstChanged < viewportTop (${firstChanged} < ${prevViewportTop})`,
+			);
 			fullRender(true);
 			return;
 		}
 
-		const output = new BoundedTerminalWriter((data) => this.terminal.write(data));
+		const output = new BoundedTerminalWriter((data) =>
+			this.terminal.write(data),
+		);
 		output.append(SYNC_OUTPUT_START);
 		output.append(this.deleteChangedKittyImages(firstChanged, lastChanged));
 		const prevViewportBottom = prevViewportTop + height - 1;
@@ -698,8 +817,13 @@ export class MainScreen extends TuiBase implements TUI {
 				: 1;
 			if (imageReservedRows > 1) {
 				const imageStartScreenRow = i - viewportTop;
-				if (imageStartScreenRow < 0 || imageStartScreenRow + imageReservedRows > height) {
-					const overflow = `${imageStartScreenRow} + ${imageReservedRows} > ${height}`;
+				if (
+					imageStartScreenRow < 0 ||
+					imageStartScreenRow + imageReservedRows > height
+				) {
+					const overflow =
+						`${imageStartScreenRow} + ` +
+						`${imageReservedRows} > ${height}`;
 					logRedraw(`kitty image pre-clear would scroll (${overflow})`);
 					fullRender(true);
 					return;
@@ -767,9 +891,11 @@ export class MainScreen extends TuiBase implements TUI {
 				`[${output.length} chars written in bounded chunks]`,
 			].join("\n");
 			try {
-				fs.mkdirSync(debugDir, { recursive: true, mode: 0o700 });
-				fs.writeFileSync(debugPath, debugData, { mode: 0o600 });
-			} catch {}
+				fs.mkdirSync(debugDir, { recursive: true, mode: LOG_DIR_MODE });
+				fs.writeFileSync(debugPath, debugData, { mode: LOG_FILE_MODE });
+			} catch {
+				// best effort
+			}
 		}
 
 		output.flush();
@@ -777,7 +903,10 @@ export class MainScreen extends TuiBase implements TUI {
 		this.cursorRow = Math.max(0, newLines.length - 1);
 		this.hardwareCursorRow = finalCursorRow;
 		this.maxLinesRendered = Math.max(this.maxLinesRendered, newLines.length);
-		this.previousViewportTop = Math.max(prevViewportTop, finalCursorRow - height + 1);
+		this.previousViewportTop = Math.max(
+			prevViewportTop,
+			finalCursorRow - height + 1,
+		);
 
 		this.positionHardwareCursor(cursorPos, newLines.length);
 

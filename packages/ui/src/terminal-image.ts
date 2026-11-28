@@ -1,9 +1,13 @@
+// TERMINAL IMAGE --------------------------------------------------------------
+
 import { execSync } from "node:child_process";
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { TerminalColorMode } from "./colors.ts";
 import { stripControlChars } from "./utils.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const TMUX_PROBE_TIMEOUT_MS = 250;
 
@@ -15,11 +19,44 @@ const DEFAULT_RENDER_WIDTH = 80;
 
 const KITTY_CHUNK_SIZE = 4096;
 
-const KITTY_PREFIX = "\x1b_G";
+export const KITTY_PREFIX = "\x1b_G";
+
+const KITTY_CONTROL_PATTERN = /\x1b_G([^;]*);/;
 
 const ITERM2_PREFIX = "\x1b]1337;File=";
 
-export type ImageProtocol = "kitty" | "iterm2" | null;
+// CAPABILITIES ----------------------------------------------------------------
+
+export type ImageProtocol = string | null;
+
+// protocol context
+
+export interface ImageProtocolContext {
+	env: NodeJS.ProcessEnv;
+	term: string;
+	termProgram: string;
+}
+
+// encode options
+
+export interface ImageEncodeOptions {
+	columns?: number;
+	rows?: number;
+	imageId?: number;
+	moveCursor?: boolean;
+	width?: number | string;
+	height?: number | string;
+	preserveAspectRatio?: boolean;
+}
+
+// protocol definition
+
+export interface ImageProtocolDefinition {
+	detect: (context: ImageProtocolContext) => boolean;
+	encode: (base64Data: string, options: ImageEncodeOptions) => string;
+}
+
+// terminal capabilities
 
 export interface TerminalCapabilities {
 	images: ImageProtocol;
@@ -27,15 +64,21 @@ export interface TerminalCapabilities {
 	hyperlinks: boolean;
 }
 
+// cell dimensions
+
 export interface CellDimensions {
 	widthPx: number;
 	heightPx: number;
 }
 
+// image dimensions
+
 export interface ImageDimensions {
 	widthPx: number;
 	heightPx: number;
 }
+
+// image options
 
 export interface ImageRenderOptions {
 	maxWidthCells?: number;
@@ -43,12 +86,17 @@ export interface ImageRenderOptions {
 	preserveAspectRatio?: boolean;
 	imageId?: number;
 	moveCursor?: boolean;
+	cellDimensions?: CellDimensions;
 }
+
+// cell size
 
 export interface ImageCellSize {
 	columns: number;
 	rows: number;
 }
+
+// image metadata
 
 export interface KittyImageMetadata extends ImageCellSize {
 	imageId: number;
@@ -56,9 +104,13 @@ export interface KittyImageMetadata extends ImageCellSize {
 	heightPx: number;
 }
 
+// image metadata
+
 interface RegisteredKittyImageMetadata extends KittyImageMetadata {
 	transmissionGeneration: number;
 }
+
+// image placement
 
 export interface KittyImagePlacement {
 	imageId: number;
@@ -70,6 +122,8 @@ export interface KittyImagePlacement {
 	replacementLine: string;
 }
 
+// STATE -----------------------------------------------------------------------
+
 let cachedCapabilities: TerminalCapabilities | null = null;
 
 let capabilityOverrides: Partial<TerminalCapabilities> = {};
@@ -78,29 +132,98 @@ const DEFAULT_CELL_DIMENSIONS: CellDimensions = { widthPx: 9, heightPx: 18 };
 
 let cellDimensions: CellDimensions = { ...DEFAULT_CELL_DIMENSIONS };
 
+// DETECTION AND STATE ---------------------------------------------------------
+
 export function getCellDimensions(): CellDimensions {
 	return cellDimensions;
 }
+
+// cell dimensions
 
 export function setCellDimensions(dims: CellDimensions): void {
 	cellDimensions = dims;
 }
 
+const imageProtocols = new Map<string, ImageProtocolDefinition>();
+
+// image protocol
+
+export function registerImageProtocol(
+	name: string,
+	definition: ImageProtocolDefinition,
+): void {
+	imageProtocols.set(name.toLowerCase(), definition);
+}
+
+// image protocol
+
+export function unregisterImageProtocol(name: string): void {
+	imageProtocols.delete(name.toLowerCase());
+}
+
+// protocol definition
+
+export function getImageProtocolDefinition(
+	name: string,
+): ImageProtocolDefinition | undefined {
+	return imageProtocols.get(name.toLowerCase());
+}
+
+// DETECT ----------------------------------------------------------------------
+
+function detectImageProtocolFromEnvironment(
+	env: NodeJS.ProcessEnv,
+): ImageProtocol {
+	const context: ImageProtocolContext = {
+		env,
+		term: env.TERM?.toLowerCase() ?? "",
+		termProgram: env.TERM_PROGRAM?.toLowerCase() ?? "",
+	};
+	for (const [name, definition] of imageProtocols) {
+		try {
+			if (definition.detect(context)) return name;
+		} catch {
+			// best effort
+		}
+	}
+	return null;
+}
+
+// protocol override
+
+function resolveImageProtocolOverride(
+	value: string | undefined,
+): ImageProtocol | undefined {
+	if (value === undefined) return undefined;
+	const name = value.toLowerCase();
+	if (name === "" || name === "auto") return undefined;
+	if (name === "none" || name === "0" || name === "off") return null;
+	return imageProtocols.has(name) ? name : undefined;
+}
+
+// tmux hyperlinks
+
 function probeTmuxHyperlinks(): boolean {
 	try {
-		const termfeatures = execSync("tmux display-message -p '#{client_termfeatures}'", {
-			encoding: "utf8",
-			timeout: TMUX_PROBE_TIMEOUT_MS,
-			stdio: ["ignore", "pipe", "ignore"],
-		});
+		const termfeatures = execSync(
+			"tmux display-message -p '#{client_termfeatures}'",
+			{
+				encoding: "utf8",
+				timeout: TMUX_PROBE_TIMEOUT_MS,
+				stdio: ["ignore", "pipe", "ignore"],
+			},
+		);
 		return termfeatures
 			.split(",")
 			.map((feature) => feature.trim())
 			.includes("hyperlinks");
 	} catch {
+		// best effort
 		return false;
 	}
 }
+
+// capabilities environment
 
 function detectCapabilitiesFromEnvironment(
 	tmuxForwardsHyperlink: () => boolean,
@@ -110,11 +233,22 @@ function detectCapabilitiesFromEnvironment(
 	const term = process.env.TERM?.toLowerCase() || "";
 	const colorTerm = process.env.COLORTERM?.toLowerCase() || "";
 	const hasTrueColorHint =
-		colorTerm === "truecolor" || colorTerm === "24bit" || term.endsWith("-direct");
+		colorTerm === "truecolor" ||
+		colorTerm === "24bit" ||
+		term.endsWith("-direct");
 	const isWindowsConsole = process.platform === "win32";
+	const imageCapabilities = () => ({
+		images: detectImageProtocolFromEnvironment(process.env),
+		trueColor: true,
+		hyperlinks: true,
+	});
 
 	if (process.env.TMUX || term.startsWith("tmux")) {
-		return { images: null, trueColor: hasTrueColorHint, hyperlinks: tmuxForwardsHyperlink() };
+		return {
+			images: null,
+			trueColor: hasTrueColorHint,
+			hyperlinks: tmuxForwardsHyperlink(),
+		};
 	}
 
 	if (term.startsWith("screen")) {
@@ -122,15 +256,19 @@ function detectCapabilitiesFromEnvironment(
 	}
 
 	if (process.env.KITTY_WINDOW_ID || termProgram === "kitty") {
-		return { images: "kitty", trueColor: true, hyperlinks: true };
+		return imageCapabilities();
 	}
 
-	if (termProgram === "ghostty" || term.includes("ghostty") || process.env.GHOSTTY_RESOURCES_DIR) {
-		return { images: "kitty", trueColor: true, hyperlinks: true };
+	if (
+		termProgram === "ghostty" ||
+		term.includes("ghostty") ||
+		process.env.GHOSTTY_RESOURCES_DIR
+	) {
+		return imageCapabilities();
 	}
 
 	if (process.env.WEZTERM_PANE || termProgram === "wezterm") {
-		return { images: "kitty", trueColor: true, hyperlinks: true };
+		return imageCapabilities();
 	}
 
 	if (
@@ -138,18 +276,22 @@ function detectCapabilitiesFromEnvironment(
 		process.env.WARP_SESSION_ID ||
 		process.env.WARP_TERMINAL_SESSION_UUID
 	) {
-		return { images: "kitty", trueColor: true, hyperlinks: true };
+		return imageCapabilities();
 	}
 
 	if (process.env.ITERM_SESSION_ID || termProgram === "iterm.app") {
-		return { images: "iterm2", trueColor: true, hyperlinks: true };
+		return imageCapabilities();
 	}
 
 	if (process.env.WT_SESSION) {
 		return { images: null, trueColor: true, hyperlinks: true };
 	}
 
-	if (termProgram === "alacritty" || termProgram === "vscode" || termProgram === "zed") {
+	if (
+		termProgram === "alacritty" ||
+		termProgram === "vscode" ||
+		termProgram === "zed"
+	) {
 		return { images: null, trueColor: true, hyperlinks: true };
 	}
 
@@ -161,30 +303,38 @@ function detectCapabilitiesFromEnvironment(
 		return { images: null, trueColor: true, hyperlinks: false };
 	}
 
-	return { images: null, trueColor: hasTrueColorHint, hyperlinks: false };
+	return {
+		images: detectImageProtocolFromEnvironment(process.env),
+		trueColor: hasTrueColorHint,
+		hyperlinks: false,
+	};
 }
 
-function parseBooleanCapabilityOverride(value: string | undefined): boolean | undefined {
+// capability override
+
+function parseBooleanCapabilityOverride(
+	value: string | undefined,
+): boolean | undefined {
 	if (value === "1") return true;
 	if (value === "0") return false;
 	return undefined;
 }
 
+// DETECTION -------------------------------------------------------------------
+
 export function detectCapabilities(
 	tmuxForwardsHyperlink: () => boolean = probeTmuxHyperlinks,
 ): TerminalCapabilities {
-	const hyperlinks = parseBooleanCapabilityOverride(process.env.GAMA_HYPERLINKS);
+	const hyperlinks = parseBooleanCapabilityOverride(
+		process.env.GAMA_HYPERLINKS,
+	);
 	const detected = detectCapabilitiesFromEnvironment(
 		hyperlinks === undefined ? tmuxForwardsHyperlink : () => hyperlinks,
 	);
-	const imageProtocol = process.env.GAMA_IMAGE_PROTOCOL?.toLowerCase();
-	const images =
-		imageProtocol === "kitty" || imageProtocol === "iterm2"
-			? imageProtocol
-			: imageProtocol === "none" || imageProtocol === "0"
-				? null
-				: undefined;
-	const trueColor = parseBooleanCapabilityOverride(process.env.GAMA_TRUE_COLOR);
+	const images = resolveImageProtocolOverride(process.env.GAMA_IMAGE_PROTOCOL);
+	const trueColor = parseBooleanCapabilityOverride(
+		process.env.GAMA_TRUE_COLOR,
+	);
 	return {
 		...detected,
 		...(images !== undefined ? { images } : {}),
@@ -193,16 +343,22 @@ export function detectCapabilities(
 	};
 }
 
+// get capabilities
+
 export function getCapabilities(): TerminalCapabilities {
 	if (!cachedCapabilities) {
 		const hyperlinks = capabilityOverrides.hyperlinks;
 		cachedCapabilities = {
-			...detectCapabilities(hyperlinks === undefined ? undefined : () => hyperlinks),
+			...detectCapabilities(
+				hyperlinks === undefined ? undefined : () => hyperlinks,
+			),
 			...capabilityOverrides,
 		};
 	}
 	return cachedCapabilities;
 }
+
+// color mode
 
 export function getTerminalColorMode(
 	capabilities: TerminalCapabilities = getCapabilities(),
@@ -210,11 +366,17 @@ export function getTerminalColorMode(
 	return capabilities.trueColor ? "truecolor" : "256color";
 }
 
+// capabilities cache
+
 export function resetCapabilitiesCache(): void {
 	cachedCapabilities = null;
 }
 
-export function setCapabilityOverrides(overrides: Partial<TerminalCapabilities>): void {
+// capability overrides
+
+export function setCapabilityOverrides(
+	overrides: Partial<TerminalCapabilities>,
+): void {
 	if (
 		capabilityOverrides.images === overrides.images &&
 		capabilityOverrides.trueColor === overrides.trueColor &&
@@ -226,20 +388,25 @@ export function setCapabilityOverrides(overrides: Partial<TerminalCapabilities>)
 	cachedCapabilities = null;
 }
 
+// set capabilities
+
 export function setCapabilities(caps: TerminalCapabilities): void {
 	cachedCapabilities = caps;
 }
 
+// ENCODING AND LINES ----------------------------------------------------------
+
 export function isImageLine(line: string): boolean {
-	if (line.startsWith(KITTY_PREFIX) || line.startsWith(ITERM2_PREFIX)) {
-		return true;
-	}
 	return line.includes(KITTY_PREFIX) || line.includes(ITERM2_PREFIX);
 }
+
+// ENCODE ----------------------------------------------------------------------
 
 export function allocateImageId(): number {
 	return Math.floor(Math.random() * MAX_IMAGE_ID) + 1;
 }
+
+// encode kitty
 
 export function encodeKitty(
 	base64Data: string,
@@ -284,17 +451,25 @@ export function encodeKitty(
 	return chunks.join("");
 }
 
+// kitty image
+
 export function deleteKittyImage(imageId: number): string {
 	return `\x1b_Ga=d,d=I,i=${imageId},q=2\x1b\\`;
 }
+
+// kitty images
 
 export function deleteAllKittyImages(): string {
 	return "\x1b_Ga=d,d=A,q=2\x1b\\";
 }
 
+// kitty placements
+
 export function deleteAllKittyPlacements(): string {
 	return "\x1b_Ga=d,d=a,q=2\x1b\\";
 }
+
+// encode iterm2
 
 export function encodeITerm2(
 	base64Data: string,
@@ -324,9 +499,13 @@ export function encodeITerm2(
 	return `\x1b]1337;File=${params.join(";")}:${base64Data}\x07`;
 }
 
+// CACHE -----------------------------------------------------------------------
+
 const kittyImageMetadata = new Map<number, RegisteredKittyImageMetadata>();
 
 let kittyTransmissionGeneration = 0;
+
+// image metadata
 
 export function registerKittyImageMetadata(metadata: KittyImageMetadata): void {
 	kittyTransmissionGeneration += 1;
@@ -341,19 +520,29 @@ export function registerKittyImageMetadata(metadata: KittyImageMetadata): void {
 	}
 }
 
+// metadata controls
+
 function getRegisteredKittyImageMetadataFromControls(
 	controls: string,
 ): RegisteredKittyImageMetadata | undefined {
 	const imageId = /(?:^|,)i=(\d+)(?:,|$)/.exec(controls)?.[1];
-	return imageId === undefined ? undefined : kittyImageMetadata.get(Number.parseInt(imageId, 10));
+	return imageId === undefined
+		? undefined
+		: kittyImageMetadata.get(Number.parseInt(imageId, 10));
 }
 
-function getRegisteredKittyImageMetadata(line: string): RegisteredKittyImageMetadata | undefined {
-	const controls = /\x1b_G([^;]*);/.exec(line)?.[1];
+// image metadata
+
+function getRegisteredKittyImageMetadata(
+	line: string,
+): RegisteredKittyImageMetadata | undefined {
+	const controls = KITTY_CONTROL_PATTERN.exec(line)?.[1];
 	return controls === undefined
 		? undefined
 		: getRegisteredKittyImageMetadataFromControls(controls);
 }
+
+// image rows
 
 function getExplicitKittyImageRows(controls: string): number | undefined {
 	const value = /(?:^|,)r=(\d+)(?:,|$)/.exec(controls)?.[1];
@@ -362,11 +551,20 @@ function getExplicitKittyImageRows(controls: string): number | undefined {
 	return rows > 0 ? rows : undefined;
 }
 
-function getKittyImageRowsFromControls(controls: string, fallbackRows: number): number {
+// rows controls
+
+function getKittyImageRowsFromControls(
+	controls: string,
+	fallbackRows: number,
+): number {
 	return getExplicitKittyImageRows(controls) ?? fallbackRows;
 }
 
-export function getKittyImageMetadata(line: string): KittyImageMetadata | undefined {
+// image metadata
+
+export function getKittyImageMetadata(
+	line: string,
+): KittyImageMetadata | undefined {
 	const metadata = getRegisteredKittyImageMetadata(line);
 	if (!metadata) return undefined;
 	return {
@@ -377,6 +575,8 @@ export function getKittyImageMetadata(line: string): KittyImageMetadata | undefi
 		heightPx: metadata.heightPx,
 	};
 }
+
+// PLACEMENT -------------------------------------------------------------------
 
 const KITTY_PLACEMENT_CONTROL_KEYS = new Set([
 	"i",
@@ -398,16 +598,22 @@ const KITTY_PLACEMENT_CONTROL_KEYS = new Set([
 	"V",
 ]);
 
+// placement rows
+
 export function getKittyImagePlacementRows(line: string): number | undefined {
-	const controls = /\x1b_G([^;]*);/.exec(line)?.[1];
+	const controls = KITTY_CONTROL_PATTERN.exec(line)?.[1];
 	if (controls === undefined) return undefined;
 	const explicitRows = getExplicitKittyImageRows(controls);
 	if (explicitRows !== undefined) return explicitRows;
 	return getRegisteredKittyImageMetadataFromControls(controls)?.rows;
 }
 
-export function getKittyImagePlacement(line: string): KittyImagePlacement | undefined {
-	const match = /\x1b_G([^;]*);/.exec(line);
+// image placement
+
+export function getKittyImagePlacement(
+	line: string,
+): KittyImagePlacement | undefined {
+	const match = KITTY_CONTROL_PATTERN.exec(line);
 	if (!match) return undefined;
 	const metadata = getRegisteredKittyImageMetadataFromControls(match[1]);
 	if (!metadata) return undefined;
@@ -416,7 +622,10 @@ export function getKittyImagePlacement(line: string): KittyImagePlacement | unde
 	let commandControls = match[1];
 	let transmissionEnd: number;
 	while (true) {
-		const terminator = line.indexOf("\x1b\\", commandStart + KITTY_PREFIX.length);
+		const terminator = line.indexOf(
+			"\x1b\\",
+			commandStart + KITTY_PREFIX.length,
+		);
 		if (terminator === -1) return undefined;
 		transmissionEnd = terminator + 2;
 		if (!/(?:^|,)m=1(?:,|$)/.test(commandControls)) break;
@@ -424,12 +633,17 @@ export function getKittyImagePlacement(line: string): KittyImagePlacement | unde
 		if (!line.startsWith(KITTY_PREFIX, commandStart)) return undefined;
 		const controlsEnd = line.indexOf(";", commandStart + KITTY_PREFIX.length);
 		if (controlsEnd === -1) return undefined;
-		commandControls = line.slice(commandStart + KITTY_PREFIX.length, controlsEnd);
+		commandControls = line.slice(
+			commandStart + KITTY_PREFIX.length,
+			controlsEnd,
+		);
 	}
 
 	const controls = match[1]
 		.split(",")
-		.filter((control) => KITTY_PLACEMENT_CONTROL_KEYS.has(control.split("=", 1)[0] ?? ""));
+		.filter((control) =>
+			KITTY_PLACEMENT_CONTROL_KEYS.has(control.split("=", 1)[0] ?? ""),
+		);
 	const sequence = `\x1b_Ga=p,q=2,${controls.join(",")}\x1b\\`;
 	return {
 		imageId: metadata.imageId,
@@ -442,31 +656,63 @@ export function getKittyImagePlacement(line: string): KittyImagePlacement | unde
 	};
 }
 
-export function cropKittyImageLine(line: string, hiddenRows: number, visibleRows: number): string {
+// image line
+
+export function cropKittyImageLine(
+	line: string,
+	hiddenRows: number,
+	visibleRows: number,
+): string {
 	const metadata = getKittyImageMetadata(line);
-	const match = /\x1b_G([^;]*);/.exec(line);
-	if (!metadata || !match || hiddenRows < 0 || hiddenRows >= metadata.rows || visibleRows <= 0)
+	const match = KITTY_CONTROL_PATTERN.exec(line);
+	if (
+		!metadata ||
+		!match ||
+		hiddenRows < 0 ||
+		hiddenRows >= metadata.rows ||
+		visibleRows <= 0
+	)
 		return line;
 	const croppedRows = Math.min(visibleRows, metadata.rows - hiddenRows);
 	if (hiddenRows === 0 && croppedRows === metadata.rows) return line;
 	const sourceY = Math.floor((metadata.heightPx * hiddenRows) / metadata.rows);
-	const sourceEnd = Math.ceil((metadata.heightPx * (hiddenRows + croppedRows)) / metadata.rows);
-	const sourceHeight = Math.max(1, Math.min(metadata.heightPx, sourceEnd) - sourceY);
-	const controls = match[1].split(",").filter((control) => !/^[yhr]=/.test(control));
+	const sourceEnd = Math.ceil(
+		(metadata.heightPx * (hiddenRows + croppedRows)) / metadata.rows,
+	);
+	const sourceHeight = Math.max(
+		1,
+		Math.min(metadata.heightPx, sourceEnd) - sourceY,
+	);
+	const controls = match[1]
+		.split(",")
+		.filter((control) => !/^[yhr]=/.test(control));
 	controls.push(`y=${sourceY}`, `h=${sourceHeight}`, `r=${croppedRows}`);
 	const prefix = line.slice(0, match.index);
 	const suffix = line.slice(match.index + match[0].length);
 	return `${prefix}\x1b_G${controls.join(",")};${suffix}`;
 }
 
-function chooseLessDistortedCellCount(upperCount: number, idealCount: number): number {
+// cell count
+
+function chooseLessDistortedCellCount(
+	upperCount: number,
+	idealCount: number,
+): number {
 	if (upperCount <= 1) return upperCount;
 
 	const lowerCount = upperCount - 1;
-	const upperDistortion = Math.max(upperCount / idealCount, idealCount / upperCount);
-	const lowerDistortion = Math.max(lowerCount / idealCount, idealCount / lowerCount);
+	const upperDistortion = Math.max(
+		upperCount / idealCount,
+		idealCount / upperCount,
+	);
+	const lowerDistortion = Math.max(
+		lowerCount / idealCount,
+		idealCount / lowerCount,
+	);
 	return lowerDistortion < upperDistortion ? lowerCount : upperCount;
 }
+
+// SIZE ------------------------------------------------------------------------
 
 export function calculateImageCellSize(
 	imageDimensions: ImageDimensions,
@@ -477,18 +723,25 @@ export function calculateImageCellSize(
 ): ImageCellSize {
 	const maxWidth = Math.max(1, Math.floor(maxWidthCells));
 	const maxHeight =
-		maxHeightCells === undefined ? undefined : Math.max(1, Math.floor(maxHeightCells));
+		maxHeightCells === undefined
+			? undefined
+			: Math.max(1, Math.floor(maxHeightCells));
 	const imageWidth = Math.max(1, imageDimensions.widthPx);
 	const imageHeight = Math.max(1, imageDimensions.heightPx);
 
 	const widthScale = (maxWidth * cellDimensions.widthPx) / imageWidth;
 	const heightScale =
-		maxHeight === undefined ? widthScale : (maxHeight * cellDimensions.heightPx) / imageHeight;
+		maxHeight === undefined
+			? widthScale
+			: (maxHeight * cellDimensions.heightPx) / imageHeight;
 	const scale = Math.min(widthScale, heightScale);
 
 	const scaledWidthPx = imageWidth * scale;
 	const scaledHeightPx = imageHeight * scale;
-	let columns = Math.max(1, Math.min(maxWidth, Math.ceil(scaledWidthPx / cellDimensions.widthPx)));
+	let columns = Math.max(
+		1,
+		Math.min(maxWidth, Math.ceil(scaledWidthPx / cellDimensions.widthPx)),
+	);
 	const heightRows = scaledHeightPx / cellDimensions.heightPx;
 	let rows = Math.max(1, Math.ceil(heightRows));
 	if (maxHeight !== undefined) {
@@ -501,24 +754,35 @@ export function calculateImageCellSize(
 
 	if (widthScale <= heightScale) {
 		const idealRows =
-			(columns * cellDimensions.widthPx * imageHeight) / (imageWidth * cellDimensions.heightPx);
+			(columns * cellDimensions.widthPx * imageHeight) /
+			(imageWidth * cellDimensions.heightPx);
 		rows = chooseLessDistortedCellCount(rows, idealRows);
 	} else {
 		const idealColumns =
-			(rows * cellDimensions.heightPx * imageWidth) / (imageHeight * cellDimensions.widthPx);
+			(rows * cellDimensions.heightPx * imageWidth) /
+			(imageHeight * cellDimensions.widthPx);
 		columns = chooseLessDistortedCellCount(columns, idealColumns);
 	}
 
 	return { columns, rows };
 }
 
+// image rows
+
 export function calculateImageRows(
 	imageDimensions: ImageDimensions,
 	targetWidthCells: number,
 	cellDimensions: CellDimensions = DEFAULT_CELL_DIMENSIONS,
 ): number {
-	return calculateImageCellSize(imageDimensions, targetWidthCells, undefined, cellDimensions).rows;
+	return calculateImageCellSize(
+		imageDimensions,
+		targetWidthCells,
+		undefined,
+		cellDimensions,
+	).rows;
 }
+
+// PARSE -----------------------------------------------------------------------
 
 export function getPngDimensions(base64Data: string): ImageDimensions | null {
 	try {
@@ -528,7 +792,12 @@ export function getPngDimensions(base64Data: string): ImageDimensions | null {
 			return null;
 		}
 
-		if (buffer[0] !== 0x89 || buffer[1] !== 0x50 || buffer[2] !== 0x4e || buffer[3] !== 0x47) {
+		if (
+			buffer[0] !== 0x89 ||
+			buffer[1] !== 0x50 ||
+			buffer[2] !== 0x4e ||
+			buffer[3] !== 0x47
+		) {
 			return null;
 		}
 
@@ -537,9 +806,12 @@ export function getPngDimensions(base64Data: string): ImageDimensions | null {
 
 		return { widthPx: width, heightPx: height };
 	} catch {
+		// best effort
 		return null;
 	}
 }
+
+// jpeg dimensions
 
 export function getJpegDimensions(base64Data: string): ImageDimensions | null {
 	try {
@@ -580,9 +852,12 @@ export function getJpegDimensions(base64Data: string): ImageDimensions | null {
 
 		return null;
 	} catch {
+		// best effort
 		return null;
 	}
 }
+
+// gif dimensions
 
 export function getGifDimensions(base64Data: string): ImageDimensions | null {
 	try {
@@ -602,9 +877,12 @@ export function getGifDimensions(base64Data: string): ImageDimensions | null {
 
 		return { widthPx: width, heightPx: height };
 	} catch {
+		// best effort
 		return null;
 	}
 }
+
+// webp dimensions
 
 export function getWebpDimensions(base64Data: string): ImageDimensions | null {
 	try {
@@ -622,7 +900,6 @@ export function getWebpDimensions(base64Data: string): ImageDimensions | null {
 
 		const chunk = buffer.slice(12, 16).toString("ascii");
 		if (chunk === "VP8 ") {
-			if (buffer.length < 30) return null;
 			const width = buffer.readUInt16LE(26) & 0x3fff;
 			const height = buffer.readUInt16LE(28) & 0x3fff;
 			return { widthPx: width, heightPx: height };
@@ -633,19 +910,26 @@ export function getWebpDimensions(base64Data: string): ImageDimensions | null {
 			const height = ((bits >> 14) & 0x3fff) + 1;
 			return { widthPx: width, heightPx: height };
 		} else if (chunk === "VP8X") {
-			if (buffer.length < 30) return null;
-			const width = (buffer[24] | (buffer[25] << 8) | (buffer[26] << 16)) + 1;
-			const height = (buffer[27] | (buffer[28] << 8) | (buffer[29] << 16)) + 1;
+			const width =
+				(buffer[24] | (buffer[25] << 8) | (buffer[26] << 16)) + 1;
+			const height =
+				(buffer[27] | (buffer[28] << 8) | (buffer[29] << 16)) + 1;
 			return { widthPx: width, heightPx: height };
 		}
 
 		return null;
 	} catch {
+		// best effort
 		return null;
 	}
 }
 
-export function getImageDimensions(base64Data: string, mimeType: string): ImageDimensions | null {
+// image dimensions
+
+export function getImageDimensions(
+	base64Data: string,
+	mimeType: string,
+): ImageDimensions | null {
 	if (mimeType === "image/png") {
 		return getPngDimensions(base64Data);
 	}
@@ -661,60 +945,71 @@ export function getImageDimensions(base64Data: string, mimeType: string): ImageD
 	return null;
 }
 
+// IMAGE RENDERING -------------------------------------------------------------
+
 export function renderImage(
 	base64Data: string,
 	imageDimensions: ImageDimensions,
 	options: ImageRenderOptions = {},
-): { sequence: string; columns: number; rows: number; imageId?: number } | null {
+): {
+	sequence: string;
+	columns: number;
+	rows: number;
+	imageId?: number;
+} | null {
 	const caps = getCapabilities();
+	const protocol = caps.images
+		? getImageProtocolDefinition(caps.images)
+		: undefined;
 
-	if (!caps.images) {
+	if (!caps.images || !protocol) {
 		return null;
 	}
 
+	const isKitty = caps.images === "kitty";
 	const maxWidth = options.maxWidthCells ?? DEFAULT_RENDER_WIDTH;
 	const size = calculateImageCellSize(
 		imageDimensions,
 		maxWidth,
 		options.maxHeightCells,
-		getCellDimensions(),
-		caps.images === "kitty",
+		options.cellDimensions ?? getCellDimensions(),
+		isKitty,
 	);
 
-	if (caps.images === "kitty") {
-		if (options.imageId !== undefined) {
-			registerKittyImageMetadata({
-				imageId: options.imageId,
-				columns: size.columns,
-				rows: size.rows,
-				widthPx: imageDimensions.widthPx,
-				heightPx: imageDimensions.heightPx,
-			});
-		}
-		const sequence = encodeKitty(base64Data, {
+	if (isKitty && options.imageId !== undefined) {
+		registerKittyImageMetadata({
+			imageId: options.imageId,
 			columns: size.columns,
 			rows: size.rows,
-			imageId: options.imageId,
-			moveCursor: options.moveCursor,
+			widthPx: imageDimensions.widthPx,
+			heightPx: imageDimensions.heightPx,
 		});
-		return { sequence, columns: size.columns, rows: size.rows, imageId: options.imageId };
 	}
 
-	if (caps.images === "iterm2") {
-		const sequence = encodeITerm2(base64Data, {
-			width: size.columns,
-			height: "auto",
-			preserveAspectRatio: options.preserveAspectRatio ?? true,
-		});
-		return { sequence, columns: size.columns, rows: size.rows };
-	}
-
-	return null;
+	const sequence = protocol.encode(base64Data, {
+		columns: size.columns,
+		rows: size.rows,
+		imageId: options.imageId,
+		moveCursor: options.moveCursor,
+		width: size.columns,
+		height: "auto",
+		preserveAspectRatio: options.preserveAspectRatio ?? true,
+	});
+	return {
+		sequence,
+		columns: size.columns,
+		rows: size.rows,
+		...(isKitty ? { imageId: options.imageId } : {}),
+	};
 }
+
+// hyperlink
 
 export function hyperlink(text: string, url: string): string {
 	return `\x1b]8;;${stripControlChars(url)}\x1b\\${text}\x1b]8;;\x1b\\`;
 }
+
+// image path
 
 function shortenImagePath(filename: string): string {
 	const home = resolve(homedir());
@@ -725,6 +1020,8 @@ function shortenImagePath(filename: string): string {
 	}
 	return filename;
 }
+
+// image fallback
 
 export function imageFallback(
 	mimeType: string,
@@ -744,3 +1041,24 @@ export function imageFallback(
 	if (dimensions) parts.push(`${dimensions.widthPx}x${dimensions.heightPx}`);
 	return `[Image: ${parts.join(" ")}]`;
 }
+
+registerImageProtocol("kitty", {
+	detect: ({ env, term, termProgram }) =>
+		Boolean(env.KITTY_WINDOW_ID) ||
+		termProgram === "kitty" ||
+		termProgram === "ghostty" ||
+		term.includes("ghostty") ||
+		Boolean(env.GHOSTTY_RESOURCES_DIR) ||
+		Boolean(env.WEZTERM_PANE) ||
+		termProgram === "wezterm" ||
+		termProgram === "warpterminal" ||
+		Boolean(env.WARP_SESSION_ID) ||
+		Boolean(env.WARP_TERMINAL_SESSION_UUID),
+	encode: (base64Data, options) => encodeKitty(base64Data, options),
+});
+
+registerImageProtocol("iterm2", {
+	detect: ({ env, termProgram }) =>
+		Boolean(env.ITERM_SESSION_ID) || termProgram === "iterm.app",
+	encode: (base64Data, options) => encodeITerm2(base64Data, options),
+});

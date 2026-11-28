@@ -1,3 +1,5 @@
+// SCREEN ----------------------------------------------------------------------
+
 import { performance } from "node:perf_hooks";
 import { isKeyRelease, matchesKey } from "./keys.ts";
 import type { Terminal } from "./terminal.ts";
@@ -8,7 +10,11 @@ import {
 	type TerminalColorScheme,
 	type TerminalColors,
 } from "./terminal-colors.ts";
-import { getCapabilities, isImageLine, setCellDimensions } from "./terminal-image.ts";
+import {
+	getCapabilities,
+	isImageLine,
+	setCellDimensions,
+} from "./terminal-image.ts";
 import {
 	closeBeforePadding,
 	closePadStyles,
@@ -18,6 +24,8 @@ import {
 	sliceWithWidth,
 	visibleWidth,
 } from "./utils.ts";
+
+// CONSTANTS -------------------------------------------------------------------
 
 const paletteSize = 16;
 
@@ -34,6 +42,8 @@ const cellSizeQuery = "\x1b[16t";
 
 const cellSizeResponsePattern = /^\x1b\[6;(\d+);(\d+)t$/;
 
+const percentPattern = /^(\d+(?:\.\d+)?)%$/;
+
 const defaultOverlayWidth = 80;
 
 const percentScale = 100;
@@ -42,9 +52,22 @@ const enableColorScheme = "\x1b[?2031h";
 
 const disableColorScheme = "\x1b[?2031l";
 
-export type TuiMouseEventType = "press" | "release" | "move" | "leave" | "drag" | "click" | "wheel";
+// CONTRACTS -------------------------------------------------------------------
+
+export type TuiMouseEventType =
+	| "press"
+	| "release"
+	| "move"
+	| "leave"
+	| "drag"
+	| "click"
+	| "wheel";
+
+// mouse button
 
 export type TuiMouseButton = "left" | "middle" | "right" | "none";
+
+// mouse event
 
 export interface TuiMouseEvent {
 	type: TuiMouseEventType;
@@ -62,12 +85,16 @@ export interface TuiMouseEvent {
 	clickCount?: number;
 }
 
+// event result
+
 export interface TuiMouseEventResult {
 	handled?: boolean;
 	capture?: boolean;
 	focus?: boolean;
 	render?: boolean;
 }
+
+// dispatch target
 
 export interface TuiMouseDispatchTarget {
 	component: Component;
@@ -77,11 +104,15 @@ export interface TuiMouseDispatchTarget {
 	height: number;
 }
 
+// dispatch result
+
 export interface TuiMouseDispatchResult extends TuiMouseEventResult {
 	handled: true;
 	target: TuiMouseDispatchTarget;
 	focusTarget?: Component;
 }
+
+// COMPONENT -------------------------------------------------------------------
 
 export interface Component {
 	render(width: number): string[];
@@ -95,6 +126,8 @@ export interface Component {
 	invalidate(): void;
 }
 
+// selection target
+
 export interface TuiTextSelectionTarget {
 	deleteScreenSelection(
 		start: { row: number; col: number },
@@ -102,12 +135,16 @@ export interface TuiTextSelectionTarget {
 	): boolean;
 }
 
+// selection hit
+
 export interface TuiTextSelectionHit {
 	target: TuiTextSelectionTarget;
 	row: number;
 	col: number;
 	lines: readonly string[];
 }
+
+// selection host
 
 export interface TuiTextSelectionHost {
 	resolveTextSelectionTarget?(
@@ -117,9 +154,17 @@ export interface TuiTextSelectionHost {
 	): TuiTextSelectionHit | undefined;
 }
 
-export type TuiInputListenerResult = { consume?: boolean; data?: string } | undefined;
+// listener result
+
+export type TuiInputListenerResult =
+	| { consume?: boolean; data?: string }
+	| undefined;
+
+// input listener
 
 export type TuiInputListener = (data: string) => TuiInputListenerResult;
+
+// color query
 
 type PendingTerminalColorQuery = {
 	foreground?: RgbColor;
@@ -130,9 +175,13 @@ type PendingTerminalColorQuery = {
 	timer: NodeJS.Timeout | undefined;
 };
 
+// focusable
+
 export interface Focusable {
 	focused: boolean;
 }
+
+// OVERLAYS AND TUI ------------------------------------------------------------
 
 export type OverlayAnchor =
 	| "center"
@@ -145,12 +194,56 @@ export type OverlayAnchor =
 	| "left-center"
 	| "right-center";
 
+const rowStart: readonly OverlayAnchor[] = [
+	"top-left",
+	"top-center",
+	"top-right",
+];
+
+const rowEnd: readonly OverlayAnchor[] = [
+	"bottom-left",
+	"bottom-center",
+	"bottom-right",
+];
+
+const colStart: readonly OverlayAnchor[] = [
+	"top-left",
+	"left-center",
+	"bottom-left",
+];
+
+const colEnd: readonly OverlayAnchor[] = [
+	"top-right",
+	"right-center",
+	"bottom-right",
+];
+
+// anchor offset
+
+function anchorOffset(
+	anchor: OverlayAnchor,
+	size: number,
+	available: number,
+	margin: number,
+	start: readonly OverlayAnchor[],
+	end: readonly OverlayAnchor[],
+): number {
+	if (start.includes(anchor)) return margin;
+	if (end.includes(anchor)) return margin + available - size;
+
+	return margin + Math.floor((available - size) / 2);
+}
+
+// overlay margin
+
 export interface OverlayMargin {
 	top?: number;
 	right?: number;
 	bottom?: number;
 	left?: number;
 }
+
+// overlay options
 
 export interface OverlayOptions {
 	width?: SizeValue;
@@ -170,9 +263,13 @@ export interface OverlayOptions {
 	nonCapturing?: boolean;
 }
 
+// unfocus options
+
 export interface OverlayUnfocusOptions {
 	target: Component | null;
 }
+
+// overlay bounds
 
 export interface OverlayBounds {
 	row: number;
@@ -180,6 +277,8 @@ export interface OverlayBounds {
 	width: number;
 	height: number;
 }
+
+// overlay handle
 
 export interface OverlayHandle {
 	hide(): void;
@@ -191,6 +290,8 @@ export interface OverlayHandle {
 	getBounds(): OverlayBounds | undefined;
 }
 
+// stack entry
+
 type OverlayStackEntry = {
 	component: Component;
 	options?: OverlayOptions;
@@ -200,6 +301,8 @@ type OverlayStackEntry = {
 	bounds?: OverlayBounds;
 };
 
+// overlay layout
+
 type RenderedOverlayLayout = {
 	entry: OverlayStackEntry;
 	row: number;
@@ -208,11 +311,20 @@ type RenderedOverlayLayout = {
 	height: number;
 };
 
+// focus resume
+
 type OverlayBlockedFocusResume =
 	| { status: "restore-overlay" }
 	| { status: "focus-target"; target: Component | null };
 
-type EligibleOverlayFocusRestoreState = { status: "eligible"; overlay: OverlayStackEntry };
+// restore state
+
+type EligibleOverlayFocusRestoreState = {
+	status: "eligible";
+	overlay: OverlayStackEntry;
+};
+
+// restore state
 
 type BlockedOverlayFocusRestoreState = {
 	status: "blocked";
@@ -221,20 +333,34 @@ type BlockedOverlayFocusRestoreState = {
 	resume: OverlayBlockedFocusResume;
 };
 
+// restore state
+
 type ActiveOverlayFocusRestoreState =
 	| EligibleOverlayFocusRestoreState
 	| BlockedOverlayFocusRestoreState;
 
-type OverlayFocusRestoreState = { status: "inactive" } | ActiveOverlayFocusRestoreState;
+// restore state
+
+type OverlayFocusRestoreState =
+	| { status: "inactive" }
+	| ActiveOverlayFocusRestoreState;
+
+// restore policy
 
 type OverlayFocusRestorePolicy = "clear" | "preserve";
 
+// tui mode
+
 export type TuiMode = "regular" | "fullscreen";
+
+// tui options
 
 export interface TuiStopOptions {
 	preserveScreen?: boolean;
 	clearScreen?: boolean;
 }
+
+// tui
 
 export interface TUI extends Component {
 	readonly mode: TuiMode;
@@ -260,7 +386,9 @@ export interface TUI extends Component {
 	requestRender(force?: boolean): void;
 	addInputListener(listener: TuiInputListener): () => void;
 	removeInputListener(listener: TuiInputListener): void;
-	onTerminalColorSchemeChange(listener: (scheme: TerminalColorScheme) => void): () => void;
+	onTerminalColorSchemeChange(
+		listener: (scheme: TerminalColorScheme) => void,
+	): () => void;
 	setTerminalColorSchemeNotifications(enabled: boolean): void;
 	queryTerminalColors(options: {
 		timeoutMs: number;
@@ -268,10 +396,14 @@ export interface TUI extends Component {
 	}): Promise<TerminalColors>;
 }
 
+// viewport tui
+
 export interface ViewportTUI extends TUI {
 	readonly [VIEWPORT_TUI]: true;
 	setLayoutRoot(component: Component | undefined): void;
 }
+
+// HELPERS AND BASE ------------------------------------------------------------
 
 export function dispatchMouseEvent(
 	component: Component,
@@ -300,6 +432,8 @@ export function dispatchMouseEvent(
 	};
 }
 
+// mouse event
+
 export function retargetMouseEvent(
 	event: TuiMouseEvent,
 	target: TuiMouseDispatchTarget,
@@ -313,7 +447,11 @@ export function retargetMouseEvent(
 	};
 }
 
-export function isFocusable(component: Component | null): component is Component & Focusable {
+// is focusable
+
+export function isFocusable(
+	component: Component | null,
+): component is Component & Focusable {
 	return component !== null && "focused" in component;
 }
 
@@ -321,17 +459,36 @@ export const CURSOR_MARKER = "\x1b_gama:c\x07";
 
 export { visibleWidth };
 
+// size value
+
 export type SizeValue = number | `${number}%`;
 
-function parseSizeValue(value: SizeValue | undefined, referenceSize: number): number | undefined {
+// HELPERS ---------------------------------------------------------------------
+
+function parseSizeValue(
+	value: SizeValue | undefined,
+	referenceSize: number,
+): number | undefined {
 	if (value === undefined) return undefined;
 	if (typeof value === "number") return value;
-	const match = value.match(/^(\d+(?:\.\d+)?)%$/);
+	const match = value.match(percentPattern);
 	if (match) {
 		return Math.floor((referenceSize * parseFloat(match[1])) / 100);
 	}
 	return undefined;
 }
+
+// remove item
+
+export function removeFrom<T>(items: T[], item: T): boolean {
+	const index = items.indexOf(item);
+	if (index === -1) return false;
+
+	items.splice(index, 1);
+	return true;
+}
+
+// CONTAINER -------------------------------------------------------------------
 
 export class Container implements Component {
 	children: Component[] = [];
@@ -346,11 +503,8 @@ export class Container implements Component {
 	}
 
 	removeChild(component: Component): void {
-		const index = this.children.indexOf(component);
-		if (index !== -1) {
-			this.children.splice(index, 1);
-			this.mouseLayout = undefined;
-		}
+		if (!removeFrom(this.children, component)) return;
+		this.mouseLayout = undefined;
 	}
 
 	clear(): void {
@@ -424,10 +578,15 @@ export class Container implements Component {
 
 const segmentReset = "\x1b[0m\x1b]8;;\x07";
 
-// Close fragment
+// gap after
+
 function gapAfter(anchor: string, size: number): string {
-	return size > 0 ? `${closeBeforePadding(anchor)} ${" ".repeat(size - 1)}` : "";
+	return size > 0
+		? `${closeBeforePadding(anchor)} ${" ".repeat(size - 1)}`
+		: "";
 }
+
+// tui line
 
 export function compositeTuiLine(
 	baseLine: string,
@@ -439,13 +598,22 @@ export function compositeTuiLine(
 	if (isImageLine(baseLine)) return baseLine;
 
 	const afterStart = startCol + overlayWidth;
-	const base = extractSegments(baseLine, startCol, afterStart, totalWidth - afterStart, true);
+	const base = extractSegments(
+		baseLine,
+		startCol,
+		afterStart,
+		totalWidth - afterStart,
+		true,
+	);
 	const overlay = sliceWithWidth(overlayLine, 0, overlayWidth, true);
 	const beforePad = Math.max(0, startCol - base.beforeWidth);
 	const overlayPad = Math.max(0, overlayWidth - overlay.width);
 	const actualBeforeWidth = Math.max(startCol, base.beforeWidth);
 	const actualOverlayWidth = Math.max(overlayWidth, overlay.width);
-	const afterTarget = Math.max(0, totalWidth - actualBeforeWidth - actualOverlayWidth);
+	const afterTarget = Math.max(
+		0,
+		totalWidth - actualBeforeWidth - actualOverlayWidth,
+	);
 	const afterPad = Math.max(0, afterTarget - base.afterWidth);
 	const result =
 		base.before +
@@ -457,8 +625,12 @@ export function compositeTuiLine(
 		base.after +
 		gapAfter(base.after, afterPad);
 
-	return visibleWidth(result) <= totalWidth ? result : sliceByColumn(result, 0, totalWidth, true);
+	return visibleWidth(result) <= totalWidth
+		? result
+		: sliceByColumn(result, 0, totalWidth, true);
 }
+
+// selection target
 
 export function resolveTextSelectionTarget(
 	component: Component,
@@ -481,9 +653,13 @@ export function resolveTextSelectionTarget(
 
 export const VIEWPORT_TUI = Symbol.for("@huranth/gama-tui/viewport");
 
+// viewport tui
+
 export function isViewportTUI(tui: TUI): tui is ViewportTUI {
 	return (tui as Partial<ViewportTUI>)[VIEWPORT_TUI] === true;
 }
+
+// TUI -------------------------------------------------------------------------
 
 export abstract class TuiBase extends Container implements TUI {
 	abstract readonly mode: TuiMode;
@@ -493,10 +669,15 @@ export abstract class TuiBase extends Container implements TUI {
 
 	public onDebug?: () => void;
 	private renderRequested = false;
-	private immediateRenderScheduled = false;
+	private renderScheduled = false;
+	private forceRenderRequested = false;
 	private renderTimer: NodeJS.Timeout | undefined;
 	private lastRenderAt = 0;
+	private lastRenderDurationMs = 0;
+	private lineResetSource: string[] = [];
+	private lineResetCache: string[] = [];
 	private static readonly minRenderIntervalMs = 16;
+	private static readonly maxRenderIntervalMs = 50;
 	private showHardwareCursor = false;
 	protected hardwareCursorVisible = false;
 	private clearOnShrink = false;
@@ -506,7 +687,9 @@ export abstract class TuiBase extends Container implements TUI {
 	private pendingTerminalColorQueries: PendingTerminalColorQuery[] = [];
 	private lateTerminalColorQueries: PendingTerminalColorQuery[] = [];
 	private terminalColorDeviceAttributesQueue: PendingTerminalColorQuery[] = [];
-	private terminalColorSchemeListeners = new Set<(scheme: TerminalColorScheme) => void>();
+	private terminalColorSchemeListeners = new Set<
+		(scheme: TerminalColorScheme) => void
+	>();
 	private terminalColorSchemeNotificationsEnabled = false;
 	protected readonly logDirectory: string | undefined;
 
@@ -522,9 +705,15 @@ export abstract class TuiBase extends Container implements TUI {
 		return this.renderedOverlayLayouts;
 	}
 
-	private overlayFocusRestore: OverlayFocusRestoreState = { status: "inactive" };
+	private overlayFocusRestore: OverlayFocusRestoreState = {
+		status: "inactive",
+	};
 
-	constructor(terminal: Terminal, showHardwareCursor?: boolean, logDirectory?: string) {
+	constructor(
+		terminal: Terminal,
+		showHardwareCursor?: boolean,
+		logDirectory?: string,
+	) {
 		super();
 		this.terminal = terminal;
 		this.logDirectory = logDirectory;
@@ -597,7 +786,9 @@ export abstract class TuiBase extends Container implements TUI {
 		let nextFocus = component;
 		const previousFocusedOverlay = previousFocus
 			? this.overlayStack.find(
-					(entry) => entry.component === previousFocus && this.isOverlayVisible(entry),
+					(entry) =>
+						entry.component === previousFocus &&
+						this.isOverlayVisible(entry),
 				)
 			: undefined;
 		const nextFocusIsOverlay = nextFocus
@@ -605,7 +796,10 @@ export abstract class TuiBase extends Container implements TUI {
 			: false;
 		const restoreState = this.getVisibleOverlayFocusRestore();
 		if (nextFocus && !nextFocusIsOverlay) {
-			if (restoreState.status === "blocked" && restoreState.blockedBy === previousFocus) {
+			if (
+				restoreState.status === "blocked" &&
+				restoreState.blockedBy === previousFocus
+			) {
 				if (
 					restoreState.resume.status === "focus-target" ||
 					!this.isComponentMounted(restoreState.blockedBy)
@@ -633,7 +827,10 @@ export abstract class TuiBase extends Container implements TUI {
 				};
 			}
 		} else if (nextFocus === null) {
-			if (restoreState.status === "blocked" && restoreState.blockedBy === previousFocus) {
+			if (
+				restoreState.status === "blocked" &&
+				restoreState.blockedBy === previousFocus
+			) {
 				nextFocus = this.resolveBlockedOverlayFocusResume(restoreState);
 			} else if (overlayFocusRestore === "clear") {
 				this.clearOverlayFocusRestore();
@@ -652,11 +849,15 @@ export abstract class TuiBase extends Container implements TUI {
 
 		const focusedOverlay = nextFocus
 			? this.overlayStack.find(
-					(entry) => entry.component === nextFocus && this.isOverlayVisible(entry),
+					(entry) =>
+						entry.component === nextFocus && this.isOverlayVisible(entry),
 				)
 			: undefined;
 		if (focusedOverlay) {
-			this.overlayFocusRestore = { status: "eligible", overlay: focusedOverlay };
+			this.overlayFocusRestore = {
+				status: "eligible",
+				overlay: focusedOverlay,
+			};
 		}
 	}
 
@@ -676,7 +877,8 @@ export abstract class TuiBase extends Container implements TUI {
 	private resolveBlockedOverlayFocusResume(
 		restoreState: BlockedOverlayFocusRestoreState,
 	): Component | null {
-		if (restoreState.resume.status === "restore-overlay") return restoreState.overlay.component;
+		if (restoreState.resume.status === "restore-overlay")
+			return restoreState.overlay.component;
 		this.clearOverlayFocusRestore();
 		return restoreState.resume.target;
 	}
@@ -693,14 +895,18 @@ export abstract class TuiBase extends Container implements TUI {
 		return restoreState;
 	}
 
-	private isOverlayFocusAncestor(entry: OverlayStackEntry, component: Component): boolean {
+	private isOverlayFocusAncestor(
+		entry: OverlayStackEntry,
+		component: Component,
+	): boolean {
 		const visited = new Set<Component>();
 		let current = entry.preFocus;
 		while (current && !visited.has(current)) {
 			visited.add(current);
 			if (current === component) return true;
 			current =
-				this.overlayStack.find((overlay) => overlay.component === current)?.preFocus ?? null;
+				this.overlayStack.find((overlay) => overlay.component === current)
+					?.preFocus ?? null;
 		}
 		return false;
 	}
@@ -718,14 +924,20 @@ export abstract class TuiBase extends Container implements TUI {
 	}
 
 	private isComponentMounted(component: Component): boolean {
-		return this.getMountedRoots().some((child) => this.containsComponent(child, component));
+		return this.getMountedRoots().some((child) =>
+			this.containsComponent(child, component),
+		);
 	}
 
 	private containsComponent(root: Component, target: Component): boolean {
 		if (root === target) return true;
 		if (!(root instanceof Container)) return false;
-		return root.children.some((child) => this.containsComponent(child, target));
+		return root.children.some((child) =>
+			this.containsComponent(child, target),
+		);
 	}
+
+	// overlays -------------------------------------------------------------------
 
 	showOverlay(component: Component, options?: OverlayOptions): OverlayHandle {
 		const entry: OverlayStackEntry = {
@@ -777,7 +989,11 @@ export abstract class TuiBase extends Container implements TUI {
 			},
 			isHidden: () => entry.hidden,
 			focus: () => {
-				if (!this.overlayStack.includes(entry) || !this.isOverlayVisible(entry)) return;
+				if (
+					!this.overlayStack.includes(entry) ||
+					!this.isOverlayVisible(entry)
+				)
+					return;
 				entry.focusOrder = ++this.focusOrderCounter;
 				this.setFocus(component);
 				this.requestRender();
@@ -786,7 +1002,8 @@ export abstract class TuiBase extends Container implements TUI {
 				const isFocused = this.focusedComponent === component;
 				const restoreState = this.overlayFocusRestore;
 				const hasPendingRestore =
-					restoreState.status !== "inactive" && restoreState.overlay === entry;
+					restoreState.status !== "inactive" &&
+					restoreState.overlay === entry;
 				if (!isFocused && !hasPendingRestore) return;
 				if (
 					restoreState.status === "blocked" &&
@@ -798,7 +1015,10 @@ export abstract class TuiBase extends Container implements TUI {
 							status: "blocked",
 							overlay: entry,
 							blockedBy: restoreState.blockedBy,
-							resume: { status: "focus-target", target: unfocusOptions.target },
+							resume: {
+								status: "focus-target",
+								target: unfocusOptions.target,
+							},
 						};
 					} else {
 						this.clearOverlayFocusRestore();
@@ -810,8 +1030,12 @@ export abstract class TuiBase extends Container implements TUI {
 				if (isFocused || unfocusOptions) {
 					const topVisible = this.getTopmostVisibleOverlay();
 					const fallbackTarget =
-						topVisible && topVisible !== entry ? topVisible.component : entry.preFocus;
-					this.setFocus(unfocusOptions ? unfocusOptions.target : fallbackTarget);
+						topVisible && topVisible !== entry
+							? topVisible.component
+							: entry.preFocus;
+					this.setFocus(
+						unfocusOptions ? unfocusOptions.target : fallbackTarget,
+					);
 				}
 				this.requestRender();
 			},
@@ -854,7 +1078,9 @@ export abstract class TuiBase extends Container implements TUI {
 
 	protected isOverlayFocused(): boolean {
 		return this.overlayStack.some(
-			(entry) => entry.component === this.focusedComponent && this.isOverlayVisible(entry),
+			(entry) =>
+				entry.component === this.focusedComponent &&
+				this.isOverlayVisible(entry),
 		);
 	}
 
@@ -875,9 +1101,16 @@ export abstract class TuiBase extends Container implements TUI {
 		hit: boolean;
 		result?: TuiMouseDispatchResult;
 	} {
-		for (let index = this.renderedOverlayLayouts.length - 1; index >= 0; index--) {
+		for (
+			let index = this.renderedOverlayLayouts.length - 1;
+			index >= 0;
+			index--
+		) {
 			const layout = this.renderedOverlayLayouts[index]!;
-			if (!this.overlayStack.includes(layout.entry) || !this.isOverlayVisible(layout.entry)) {
+			if (
+				!this.overlayStack.includes(layout.entry) ||
+				!this.isOverlayVisible(layout.entry)
+			) {
 				continue;
 			}
 			if (
@@ -910,7 +1143,10 @@ export abstract class TuiBase extends Container implements TUI {
 	private isOverlayVisible(entry: OverlayStackEntry): boolean {
 		if (entry.hidden) return false;
 		if (entry.options?.visible) {
-			return entry.options.visible(this.terminal.columns, this.terminal.rows);
+			return entry.options.visible(
+				this.terminal.columns,
+				this.terminal.rows,
+			);
 		}
 		return true;
 	}
@@ -918,7 +1154,8 @@ export abstract class TuiBase extends Container implements TUI {
 	private getTopmostVisibleOverlay(): OverlayStackEntry | undefined {
 		let topmost: OverlayStackEntry | undefined;
 		for (const overlay of this.overlayStack) {
-			if (overlay.options?.nonCapturing || !this.isOverlayVisible(overlay)) continue;
+			if (overlay.options?.nonCapturing || !this.isOverlayVisible(overlay))
+				continue;
 			if (!topmost || overlay.focusOrder > topmost.focusOrder) {
 				topmost = overlay;
 			}
@@ -934,6 +1171,8 @@ export abstract class TuiBase extends Container implements TUI {
 			overlay.component.invalidate();
 		}
 	}
+
+	// lifecycle ------------------------------------------------------------------
 
 	start(): void {
 		if (this.started) return;
@@ -969,7 +1208,9 @@ export abstract class TuiBase extends Container implements TUI {
 		this.inputListeners.delete(listener);
 	}
 
-	onTerminalColorSchemeChange(listener: (scheme: TerminalColorScheme) => void): () => void {
+	onTerminalColorSchemeChange(
+		listener: (scheme: TerminalColorScheme) => void,
+	): () => void {
 		this.terminalColorSchemeListeners.add(listener);
 		return () => {
 			this.terminalColorSchemeListeners.delete(listener);
@@ -998,12 +1239,14 @@ export abstract class TuiBase extends Container implements TUI {
 			this.stopped = true;
 			this.cancelRenderTimer();
 			this.renderRequested = false;
+			this.forceRenderRequested = false;
 			return;
 		}
 		this.started = false;
 		this.stopped = true;
 		this.cancelRenderTimer();
 		this.renderRequested = false;
+		this.forceRenderRequested = false;
 		this.settleTerminalColorQueries();
 		if (this.terminalColorSchemeNotificationsEnabled) {
 			this.terminal.write(disableColorScheme);
@@ -1017,40 +1260,44 @@ export abstract class TuiBase extends Container implements TUI {
 		}
 	}
 
+	private performRender(): void {
+		const startedAt = performance.now();
+		this.doRender();
+		this.lastRenderDurationMs = performance.now() - startedAt;
+		this.lastRenderAt = performance.now();
+	}
+
 	renderNow(force = false): void {
 		if (!this.started || this.stopped) return;
 		if (force) this.resetRenderState();
 		this.renderRequested = false;
+		this.forceRenderRequested = false;
 		this.cancelRenderTimer();
-		this.lastRenderAt = performance.now();
-		this.doRender();
+		this.performRender();
 	}
 
 	requestRender(force = false): void {
 		if (!this.started || this.stopped) return;
 		if (force) {
 			this.resetRenderState();
-			this.requestImmediateRender();
-			return;
+			this.forceRenderRequested = true;
+			this.cancelRenderTimer();
 		}
-		if (this.renderRequested) return;
+		if (this.renderRequested && !force) return;
 		this.renderRequested = true;
-		process.nextTick(() => this.scheduleRender());
+		if (this.renderScheduled) return;
+		this.renderScheduled = true;
+		process.nextTick(() => {
+			this.renderScheduled = false;
+			this.scheduleRender();
+		});
 	}
 
-	private requestImmediateRender(): void {
-		this.cancelRenderTimer();
-		this.renderRequested = true;
-		if (this.immediateRenderScheduled) return;
-		this.immediateRenderScheduled = true;
-		process.nextTick(() => {
-			this.immediateRenderScheduled = false;
-			if (this.stopped || !this.renderRequested) return;
-			this.cancelRenderTimer();
-			this.renderRequested = false;
-			this.lastRenderAt = performance.now();
-			this.doRender();
-		});
+	private renderIntervalMs(): number {
+		return Math.min(
+			TuiBase.maxRenderIntervalMs,
+			Math.max(TuiBase.minRenderIntervalMs, this.lastRenderDurationMs * 2),
+		);
 	}
 
 	private cancelRenderTimer(): void {
@@ -1062,19 +1309,22 @@ export abstract class TuiBase extends Container implements TUI {
 	private scheduleRender(): void {
 		if (this.stopped) {
 			this.renderRequested = false;
+			this.forceRenderRequested = false;
 			return;
 		}
 		if (this.renderTimer || !this.renderRequested) return;
+		const interval = this.forceRenderRequested ? 0 : this.renderIntervalMs();
 		const elapsed = performance.now() - this.lastRenderAt;
-		const delay = Math.max(0, TuiBase.minRenderIntervalMs - elapsed);
+		const delay = Math.max(0, interval - elapsed);
 		this.renderTimer = setTimeout(() => {
 			this.renderTimer = undefined;
 			if (this.stopped || !this.renderRequested) {
+				this.forceRenderRequested = false;
 				return;
 			}
 			this.renderRequested = false;
-			this.lastRenderAt = performance.now();
-			this.doRender();
+			this.forceRenderRequested = false;
+			this.performRender();
 			if (this.renderRequested) {
 				this.scheduleRender();
 			}
@@ -1116,7 +1366,9 @@ export abstract class TuiBase extends Container implements TUI {
 			return;
 		}
 
-		const focusedOverlay = this.overlayStack.find((o) => o.component === this.focusedComponent);
+		const focusedOverlay = this.overlayStack.find(
+			(o) => o.component === this.focusedComponent,
+		);
 		if (focusedOverlay && !this.isOverlayVisible(focusedOverlay)) {
 			const topVisible = this.getTopmostVisibleOverlay();
 			if (topVisible) {
@@ -1129,7 +1381,9 @@ export abstract class TuiBase extends Container implements TUI {
 			}
 		}
 
-		const focusIsOverlay = this.overlayStack.some((o) => o.component === this.focusedComponent);
+		const focusIsOverlay = this.overlayStack.some(
+			(o) => o.component === this.focusedComponent,
+		);
 		if (!focusIsOverlay) {
 			const restoreState = this.getVisibleOverlayFocusRestore();
 			if (restoreState.status === "eligible") {
@@ -1147,16 +1401,18 @@ export abstract class TuiBase extends Container implements TUI {
 			}
 		}
 
-		if (this.focusedComponent !== previousFocus) this.requestImmediateRender();
+		if (this.focusedComponent !== previousFocus) this.requestRender();
 
 		if (this.focusedComponent?.handleInput) {
 			if (isKeyRelease(data) && !this.focusedComponent.wantsKeyRelease) {
 				return;
 			}
 			this.focusedComponent.handleInput(data);
-			this.requestImmediateRender();
+			this.requestRender();
 		}
 	}
+
+	// color ----------------------------------------------------------------------
 
 	private settleTerminalColorQueries(): void {
 		const pending = this.pendingTerminalColorQueries;
@@ -1172,9 +1428,16 @@ export abstract class TuiBase extends Container implements TUI {
 		}
 	}
 
-	private pickColorReplyQuery(key: string): PendingTerminalColorQuery | undefined {
-		const queries = [...this.lateTerminalColorQueries, ...this.pendingTerminalColorQueries];
-		return queries.find((query) => query.deliver !== undefined && !query.replied.has(key));
+	private pickColorReplyQuery(
+		key: string,
+	): PendingTerminalColorQuery | undefined {
+		const queries = [
+			...this.lateTerminalColorQueries,
+			...this.pendingTerminalColorQueries,
+		];
+		return queries.find(
+			(query) => query.deliver !== undefined && !query.replied.has(key),
+		);
 	}
 
 	private settleLateTerminalColorQueries(): void {
@@ -1191,14 +1454,16 @@ export abstract class TuiBase extends Container implements TUI {
 
 	private hasColorQuery(): boolean {
 		return (
-			this.lateTerminalColorQueries.length > 0 || this.pendingTerminalColorQueries.length > 0
+			this.lateTerminalColorQueries.length > 0 ||
+			this.pendingTerminalColorQueries.length > 0
 		);
 	}
 
 	private consumeTerminalColorResponse(data: string): boolean {
 		if (deviceAttributesPattern.test(data)) {
 			const query =
-				this.terminalColorDeviceAttributesQueue.shift() ?? this.lateTerminalColorQueries[0];
+				this.terminalColorDeviceAttributesQueue.shift() ??
+				this.lateTerminalColorQueries[0];
 			if (!query) return false;
 
 			this.completeTerminalColorQuery(query);
@@ -1229,11 +1494,17 @@ export abstract class TuiBase extends Container implements TUI {
 		return true;
 	}
 
-	private terminalColorQueryResult(query: PendingTerminalColorQuery): TerminalColors {
+	private terminalColorQueryResult(
+		query: PendingTerminalColorQuery,
+	): TerminalColors {
 		const palette = query.palette.every((color) => color !== undefined)
 			? (query.palette as RgbColor[])
 			: undefined;
-		return { foreground: query.foreground, background: query.background, palette };
+		return {
+			foreground: query.foreground,
+			background: query.background,
+			palette,
+		};
 	}
 
 	private completeTerminalColorQuery(query: PendingTerminalColorQuery): void {
@@ -1282,17 +1553,31 @@ export abstract class TuiBase extends Container implements TUI {
 		return true;
 	}
 
+	// ----------------------------------------------------------------------------
+	// OVERLAY LAYOUT
+	// ----------------------------------------------------------------------------
+
 	private resolveOverlayLayout(
 		options: OverlayOptions | undefined,
 		overlayHeight: number,
 		termWidth: number,
 		termHeight: number,
-	): { width: number; row: number; col: number; maxHeight: number | undefined } {
+	): {
+		width: number;
+		row: number;
+		col: number;
+		maxHeight: number | undefined;
+	} {
 		const opt = options ?? {};
 
 		const margin =
 			typeof opt.margin === "number"
-				? { top: opt.margin, right: opt.margin, bottom: opt.margin, left: opt.margin }
+				? {
+						top: opt.margin,
+						right: opt.margin,
+						bottom: opt.margin,
+						left: opt.margin,
+					}
 				: (opt.margin ?? {});
 		const marginTop = Math.max(0, margin.top ?? 0);
 		const marginRight = Math.max(0, margin.right ?? 0);
@@ -1302,7 +1587,9 @@ export abstract class TuiBase extends Container implements TUI {
 		const availWidth = Math.max(1, termWidth - marginLeft - marginRight);
 		const availHeight = Math.max(1, termHeight - marginTop - marginBottom);
 
-		let width = parseSizeValue(opt.width, termWidth) ?? Math.min(defaultOverlayWidth, availWidth);
+		let width =
+			parseSizeValue(opt.width, termWidth) ??
+			Math.min(defaultOverlayWidth, availWidth);
 		if (opt.minWidth !== undefined) {
 			width = Math.max(width, opt.minWidth);
 		}
@@ -1314,101 +1601,103 @@ export abstract class TuiBase extends Container implements TUI {
 		}
 
 		const effectiveHeight =
-			maxHeight !== undefined ? Math.min(overlayHeight, maxHeight) : overlayHeight;
+			maxHeight !== undefined
+				? Math.min(overlayHeight, maxHeight)
+				: overlayHeight;
 
 		let row: number;
 		let col: number;
 
 		if (opt.row !== undefined) {
 			if (typeof opt.row === "string") {
-				const match = opt.row.match(/^(\d+(?:\.\d+)?)%$/);
+				const match = opt.row.match(percentPattern);
 				if (match) {
 					const maxRow = Math.max(0, availHeight - effectiveHeight);
 					const percent = parseFloat(match[1]) / percentScale;
 					row = marginTop + Math.floor(maxRow * percent);
 				} else {
-					row = this.resolveAnchorRow("center", effectiveHeight, availHeight, marginTop);
+					row = this.resolveAnchor(
+						"center",
+						effectiveHeight,
+						availHeight,
+						marginTop,
+						"row",
+					);
 				}
 			} else {
 				row = opt.row;
 			}
 		} else {
 			const anchor = opt.anchor ?? "center";
-			row = this.resolveAnchorRow(anchor, effectiveHeight, availHeight, marginTop);
+			row = this.resolveAnchor(
+				anchor,
+				effectiveHeight,
+				availHeight,
+				marginTop,
+				"row",
+			);
 		}
 
 		if (opt.col !== undefined) {
 			if (typeof opt.col === "string") {
-				const match = opt.col.match(/^(\d+(?:\.\d+)?)%$/);
+				const match = opt.col.match(percentPattern);
 				if (match) {
 					const maxCol = Math.max(0, availWidth - width);
 					const percent = parseFloat(match[1]) / percentScale;
 					col = marginLeft + Math.floor(maxCol * percent);
 				} else {
-					col = this.resolveAnchorCol("center", width, availWidth, marginLeft);
+					col = this.resolveAnchor(
+						"center",
+						width,
+						availWidth,
+						marginLeft,
+						"col",
+					);
 				}
 			} else {
 				col = opt.col;
 			}
 		} else {
 			const anchor = opt.anchor ?? "center";
-			col = this.resolveAnchorCol(anchor, width, availWidth, marginLeft);
+			col = this.resolveAnchor(anchor, width, availWidth, marginLeft, "col");
 		}
 
 		if (opt.offsetY !== undefined) row += opt.offsetY;
 		if (opt.offsetX !== undefined) col += opt.offsetX;
 
-		row = Math.max(marginTop, Math.min(row, termHeight - marginBottom - effectiveHeight));
-		col = Math.max(marginLeft, Math.min(col, termWidth - marginRight - width));
+		row = Math.max(
+			marginTop,
+			Math.min(row, termHeight - marginBottom - effectiveHeight),
+		);
+		col = Math.max(
+			marginLeft,
+			Math.min(col, termWidth - marginRight - width),
+		);
 
 		return { width, row, col, maxHeight };
 	}
 
-	private resolveAnchorRow(
+	private resolveAnchor(
 		anchor: OverlayAnchor,
-		height: number,
-		availHeight: number,
-		marginTop: number,
+		size: number,
+		available: number,
+		margin: number,
+		axis: "row" | "col",
 	): number {
-		switch (anchor) {
-			case "top-left":
-			case "top-center":
-			case "top-right":
-				return marginTop;
-			case "bottom-left":
-			case "bottom-center":
-			case "bottom-right":
-				return marginTop + availHeight - height;
-			case "left-center":
-			case "center":
-			case "right-center":
-				return marginTop + Math.floor((availHeight - height) / 2);
-		}
+		const start = axis === "row" ? rowStart : colStart;
+		const end = axis === "row" ? rowEnd : colEnd;
+		return anchorOffset(anchor, size, available, margin, start, end);
 	}
 
-	private resolveAnchorCol(
-		anchor: OverlayAnchor,
-		width: number,
-		availWidth: number,
-		marginLeft: number,
-	): number {
-		switch (anchor) {
-			case "top-left":
-			case "left-center":
-			case "bottom-left":
-				return marginLeft;
-			case "top-right":
-			case "right-center":
-			case "bottom-right":
-				return marginLeft + availWidth - width;
-			case "top-center":
-			case "center":
-			case "bottom-center":
-				return marginLeft + Math.floor((availWidth - width) / 2);
-		}
-	}
+	// ----------------------------------------------------------------------------
+	// OVERLAY RENDERING
+	// ----------------------------------------------------------------------------
 
-	protected compositeOverlays(lines: string[], termWidth: number, termHeight: number): string[] {
+	protected compositeOverlays(
+		lines: string[],
+		termWidth: number,
+		termHeight: number,
+	): string[] {
 		if (this.overlayStack.length === 0) {
 			this.renderedOverlayLayouts = [];
 			return lines;
@@ -1428,12 +1717,19 @@ export abstract class TuiBase extends Container implements TUI {
 		}[] = [];
 		let minLinesNeeded = result.length;
 
-		const visibleEntries = this.overlayStack.filter((e) => this.isOverlayVisible(e));
+		const visibleEntries = this.overlayStack.filter((e) =>
+			this.isOverlayVisible(e),
+		);
 		visibleEntries.sort((a, b) => a.focusOrder - b.focusOrder);
 		for (const entry of visibleEntries) {
 			const { component, options } = entry;
 
-			const { width, maxHeight } = this.resolveOverlayLayout(options, 0, termWidth, termHeight);
+			const { width, maxHeight } = this.resolveOverlayLayout(
+				options,
+				0,
+				termWidth,
+				termHeight,
+			);
 
 			let overlayLines = component.render(width);
 
@@ -1452,13 +1748,15 @@ export abstract class TuiBase extends Container implements TUI {
 			rendered.push({ entry, overlayLines, row, col, w: width });
 			minLinesNeeded = Math.max(minLinesNeeded, row + overlayLines.length);
 		}
-		this.renderedOverlayLayouts = rendered.map(({ entry, row, col, w, overlayLines }) => ({
-			entry,
-			row,
-			col,
-			width: w,
-			height: overlayLines.length,
-		}));
+		this.renderedOverlayLayouts = rendered.map(
+			({ entry, row, col, w, overlayLines }) => ({
+				entry,
+				row,
+				col,
+				width: w,
+				height: overlayLines.length,
+			}),
+		);
 
 		const workingHeight = Math.max(result.length, termHeight, minLinesNeeded);
 
@@ -1476,8 +1774,8 @@ export abstract class TuiBase extends Container implements TUI {
 						visibleWidth(overlayLines[i]) > w
 							? sliceByColumn(overlayLines[i], 0, w, true)
 							: overlayLines[i];
-					result[idx] = this.compositeLineAt(
-						result[idx],
+					result[idx] = compositeTuiLine(
+						result[idx] ?? "",
 						truncatedOverlayLine,
 						col,
 						w,
@@ -1492,23 +1790,30 @@ export abstract class TuiBase extends Container implements TUI {
 
 	protected applyLineResets(lines: string[]): string[] {
 		const reset = segmentReset;
+		const sources = this.lineResetSource;
+		const cache = this.lineResetCache;
+		if (sources.length !== lines.length) {
+			sources.length = lines.length;
+			cache.length = lines.length;
+		}
 		for (let i = 0; i < lines.length; i++) {
 			const line = lines[i];
-			if (!isImageLine(line)) {
-				lines[i] = closePadStyles(normalizeTerminalOutput(line)) + reset;
+			if (isImageLine(line)) {
+				sources[i] = line;
+				cache[i] = line;
+				continue;
 			}
+			if (sources[i] === line && cache[i] !== undefined) {
+				lines[i] = cache[i];
+				continue;
+			}
+			const normalized =
+				closePadStyles(normalizeTerminalOutput(line)) + reset;
+			sources[i] = line;
+			cache[i] = normalized;
+			lines[i] = normalized;
 		}
 		return lines;
-	}
-
-	private compositeLineAt(
-		baseLine: string,
-		overlayLine: string,
-		startCol: number,
-		overlayWidth: number,
-		totalWidth: number,
-	): string {
-		return compositeTuiLine(baseLine, overlayLine, startCol, overlayWidth, totalWidth);
 	}
 
 	protected extractCursorPosition(
@@ -1524,7 +1829,8 @@ export abstract class TuiBase extends Container implements TUI {
 				const col = visibleWidth(beforeMarker);
 
 				lines[row] =
-					line.slice(0, markerIndex) + line.slice(markerIndex + CURSOR_MARKER.length);
+					line.slice(0, markerIndex) +
+					line.slice(markerIndex + CURSOR_MARKER.length);
 
 				return { row, col };
 			}
@@ -1559,8 +1865,10 @@ export abstract class TuiBase extends Container implements TUI {
 			query.timer = setTimeout(() => {
 				const index = this.pendingTerminalColorQueries.indexOf(query);
 				if (index !== -1) this.pendingTerminalColorQueries.splice(index, 1);
-				const daIndex = this.terminalColorDeviceAttributesQueue.indexOf(query);
-				if (daIndex !== -1) this.terminalColorDeviceAttributesQueue.splice(daIndex, 1);
+				const daIndex =
+					this.terminalColorDeviceAttributesQueue.indexOf(query);
+				if (daIndex !== -1)
+					this.terminalColorDeviceAttributesQueue.splice(daIndex, 1);
 				if (onLateReply) {
 					this.lateTerminalColorQueries.push(query);
 					query.deliver = onLateReply;

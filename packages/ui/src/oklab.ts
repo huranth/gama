@@ -1,8 +1,16 @@
+// OKLAB -----------------------------------------------------------------------
+
 import type { RgbColor } from "./terminal-colors.ts";
+
+// TYPES -----------------------------------------------------------------------
 
 type Vector = [number, number, number];
 
+// matrix
+
 type Matrix = [Vector, Vector, Vector];
+
+// CONSTANTS -------------------------------------------------------------------
 
 const multiply = (m: Matrix, [x, y, z]: Vector): Vector =>
 	m.map((row) => row[0] * x + row[1] * y + row[2] * z) as Vector;
@@ -46,22 +54,29 @@ const SATURATION_FIT: [[number, number], number[]][] = [
 	],
 ];
 
+// MATH ------------------------------------------------------------------------
+
 const K1 = 0.206;
 
 const K2 = 0.03;
 
 const K3 = (1 + K1) / (1 + K2);
 
+// LIGHTNESS -------------------------------------------------------------------
+
 export const oklabToOkhslLightness = (x: number): number =>
 	0.5 * (K3 * x - K1 + Math.sqrt((K3 * x - K1) ** 2 + 4 * K2 * K3 * x));
 
-const okhslToOklabLightness = (x: number): number => (x * x + K1 * x) / (K3 * (x + K2));
+const okhslToOklabLightness = (x: number): number =>
+	(x * x + K1 * x) / (K3 * (x + K2));
 
 const linearToSrgb = (value: number): number =>
 	value > 0.0031308 ? 1.055 * value ** (1 / 2.4) - 0.055 : 12.92 * value;
 
 const srgbToLinear = (value: number): number =>
 	value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+
+// CONVERSION ------------------------------------------------------------------
 
 export function oklabToLinearSrgb(lab: Vector): Vector {
 	return multiply(
@@ -70,13 +85,24 @@ export function oklabToLinearSrgb(lab: Vector): Vector {
 	);
 }
 
+// srgb oklab
+
 function linearSrgbToOklab(rgb: Vector): Vector {
-	return multiply(LMS_TO_LAB, multiply(LINEAR_SRGB_TO_LMS, rgb).map(Math.cbrt) as Vector);
+	return multiply(
+		LMS_TO_LAB,
+		multiply(LINEAR_SRGB_TO_LMS, rgb).map(Math.cbrt) as Vector,
+	);
 }
 
+// rgb oklab
+
 export function rgbToOklab({ r, g, b }: RgbColor): Vector {
-	return linearSrgbToOklab([r / 255, g / 255, b / 255].map(srgbToLinear) as Vector);
+	return linearSrgbToOklab(
+		[r / 255, g / 255, b / 255].map(srgbToLinear) as Vector,
+	);
 }
+
+// srgb rgb
 
 export function linearSrgbToRgb(linear: Vector): RgbColor {
 	const [r, g, b] = linear.map((value) =>
@@ -85,14 +111,20 @@ export function linearSrgbToRgb(linear: Vector): RgbColor {
 	return { r, g, b };
 }
 
+// CHROMA ----------------------------------------------------------------------
+
 function lmsSlopes(a: number, b: number): Vector {
 	return [LAB_TO_LMS[0], LAB_TO_LMS[1], LAB_TO_LMS[2]].map(
 		(row) => row[1] * a + row[2] * b,
 	) as Vector;
 }
 
+// max saturation
+
 function maxSaturation(a: number, b: number): number {
-	const channel = SATURATION_FIT.findIndex(([[x, y]], index) => index === 2 || x * a + y * b > 1);
+	const channel = SATURATION_FIT.findIndex(
+		([[x, y]], index) => index === 2 || x * a + y * b > 1,
+	);
 	const [k0, k1, k2, k3, k4] = SATURATION_FIT[channel][1];
 	const weights = LMS_TO_LINEAR_SRGB[channel];
 	const saturation = k0 + k1 * a + k2 * b + k3 * a * a + k4 * a * b;
@@ -107,6 +139,8 @@ function maxSaturation(a: number, b: number): number {
 	return saturation - (f * f1) / (f1 * f1 - 0.5 * f * f2);
 }
 
+// cusp
+
 function cusp(a: number, b: number): [number, number] {
 	const saturation = maxSaturation(a, b);
 	const lightness = Math.cbrt(
@@ -114,6 +148,8 @@ function cusp(a: number, b: number): [number, number] {
 	);
 	return [lightness, lightness * saturation];
 }
+
+// max chroma
 
 function maxChroma(
 	a: number,
@@ -140,12 +176,19 @@ function maxChroma(
 	return t + Math.min(...steps);
 }
 
-function chromaStops(L: number, a: number, b: number): [number, number, number] {
+// chroma stops
+
+function chromaStops(
+	L: number,
+	a: number,
+	b: number,
+): [number, number, number] {
 	const peak = cusp(a, b);
 	const cMax = maxChroma(a, b, L, peak);
-	const k = cMax / Math.min(L * (peak[1] / peak[0]), (1 - L) * (peak[1] / (1 - peak[0])));
+	const k =
+		cMax /
+		Math.min(L * (peak[1] / peak[0]), (1 - L) * (peak[1] / (1 - peak[0])));
 
-	// Mid saturation
 	const midS =
 		0.11516993 +
 		1 /
@@ -158,7 +201,6 @@ function chromaStops(L: number, a: number, b: number): [number, number, number] 
 							(-2.13704948 -
 								10.02301043 * b +
 								a * (-4.24894561 + 5.38770819 * b + 4.69891013 * a))));
-	// Mid tone
 	const midT =
 		0.11239642 +
 		1 /
@@ -172,13 +214,23 @@ function chromaStops(L: number, a: number, b: number): [number, number, number] 
 								0.6122399 * b +
 								a * (0.00299215 - 0.45399568 * b - 0.14661872 * a))));
 	const cMid =
-		0.9 * k * Math.sqrt(Math.sqrt(1 / (1 / (L * midS) ** 4 + 1 / ((1 - L) * midT) ** 4)));
+		0.9 *
+		k *
+		Math.sqrt(
+			Math.sqrt(1 / (1 / (L * midS) ** 4 + 1 / ((1 - L) * midT) ** 4)),
+		);
 	const c0 = Math.sqrt(1 / (1 / (L * 0.4) ** 2 + 1 / ((1 - L) * 0.8) ** 2));
 
 	return [c0, cMid, cMax];
 }
 
-export function okhslToRgb(hue: number, saturation: number, lightness: number): RgbColor {
+// API -------------------------------------------------------------------------
+
+export function okhslToRgb(
+	hue: number,
+	saturation: number,
+	lightness: number,
+): RgbColor {
 	const L = okhslToOklabLightness(lightness);
 	let lab: Vector = [L, 0, 0];
 	if (L > 0 && L < 1 && saturation > 0) {
@@ -204,11 +256,14 @@ export function okhslToRgb(hue: number, saturation: number, lightness: number): 
 	return linearSrgbToRgb(oklabToLinearSrgb(lab));
 }
 
+// rgb okhsl
+
 export function rgbToOkhsl(rgb: RgbColor): { h: number; s: number; l: number } {
 	const [L, labA, labB] = rgbToOklab(rgb);
 	const chroma = Math.hypot(labA, labB);
 	const lightness = oklabToOkhslLightness(L);
-	if (chroma < 1e-9 || lightness <= 0 || lightness >= 1) return { h: 0, s: 0, l: lightness };
+	if (chroma < 1e-9 || lightness <= 0 || lightness >= 1)
+		return { h: 0, s: 0, l: lightness };
 
 	const hue = ((Math.atan2(labB, labA) * 180) / Math.PI + 360) % 360;
 	const [c0, cMid, cMax] = chromaStops(L, labA / chroma, labB / chroma);
@@ -220,7 +275,8 @@ export function rgbToOkhsl(rgb: RgbColor): { h: number; s: number; l: number } {
 	} else {
 		const k1 = (0.2 * cMid ** 2 * 1.25 ** 2) / c0;
 		const offset = chroma - cMid;
-		saturation = 0.8 + 0.2 * (offset / (k1 + (1 - k1 / (cMax - cMid)) * offset));
+		saturation =
+			0.8 + 0.2 * (offset / (k1 + (1 - k1 / (cMax - cMid)) * offset));
 	}
 	return { h: hue, s: Math.min(1, Math.max(0, saturation)), l: lightness };
 }

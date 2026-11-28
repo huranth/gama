@@ -1,13 +1,19 @@
+// TERMINAL --------------------------------------------------------------------
+
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { setKittyProtocolActive } from "./keys.ts";
+import { PASTE_END, PASTE_START, setKittyProtocolActive } from "./keys.ts";
 import { isNativeModifierPressed } from "./native-keys.ts";
 import { getNativePlatformHelper } from "./native-platform.ts";
 import { StdinBuffer } from "./stdin-buffer.ts";
 
+// CONTRACT --------------------------------------------------------------------
+
 export type KeyboardProtocolNegotiationSequence =
 	| { type: "kitty-flags"; flags: number }
 	| { type: "device-attributes" };
+
+// terminal
 
 export interface Terminal {
 	start(onInput: (data: string) => void, onResize: () => void): void;
@@ -38,6 +44,8 @@ export interface Terminal {
 
 	setProgress(active: boolean): void;
 }
+
+// CONSTANTS -------------------------------------------------------------------
 
 const TERMINAL_PROGRESS_KEEPALIVE_MS = 1000;
 
@@ -79,10 +87,6 @@ const CLEAR_FROM_CURSOR = "\x1b[J";
 
 const CLEAR_SCREEN = "\x1b[2J\x1b[H";
 
-const PASTE_START = "\x1b[200~";
-
-const PASTE_END = "\x1b[201~";
-
 const KEYBOARD_PROTOCOL_RESPONSE_FRAGMENT_TIMEOUT_MS = 150;
 
 const DESIRED_KITTY_KEYBOARD_PROTOCOL_FLAGS = 7;
@@ -92,12 +96,17 @@ const KITTY_KEYBOARD_PROTOCOL_QUERY = [
 	"\x1b[?u\x1b[c",
 ].join("");
 
+// PROBES AND HELPERS ----------------------------------------------------------
+
 export function parseKeyboardProtocolNegotiationSequence(
 	sequence: string,
 ): KeyboardProtocolNegotiationSequence | undefined {
 	const kittyFlags = sequence.match(/^\x1b\[\?(\d+)u$/);
 	if (kittyFlags) {
-		return { type: "kitty-flags", flags: Number.parseInt(kittyFlags[1]!, 10) };
+		return {
+			type: "kitty-flags",
+			flags: Number.parseInt(kittyFlags[1]!, 10),
+		};
 	}
 	if (/^\x1b\[\?[\d;]*c$/.test(sequence)) {
 		return { type: "device-attributes" };
@@ -105,20 +114,35 @@ export function parseKeyboardProtocolNegotiationSequence(
 	return undefined;
 }
 
-function isKeyboardProtocolNegotiationSequencePrefix(sequence: string): boolean {
+// sequence prefix
+
+function isKeyboardProtocolNegotiationSequencePrefix(
+	sequence: string,
+): boolean {
 	return sequence === "\x1b[" || /^\x1b\[\?[\d;]*$/.test(sequence);
 }
 
+// terminal session
+
 export function isAppleTerminalSession(): boolean {
-	return process.platform === "darwin" && process.env.TERM_PROGRAM === "Apple_Terminal";
+	return (
+		process.platform === "darwin" &&
+		process.env.TERM_PROGRAM === "Apple_Terminal"
+	);
 }
+
+// terminal dimensions
 
 export function refreshTerminalDimensions(): void {
 	if (process.platform === "win32" || process.pid <= 0) return;
 	try {
 		process.kill(process.pid, "SIGWINCH");
-	} catch {}
+	} catch {
+		// best effort
+	}
 }
+
+// enter input
 
 export function normalizeNativeShiftEnterInput(
 	data: string,
@@ -132,12 +156,18 @@ export function normalizeNativeShiftEnterInput(
 	return data;
 }
 
+// HELPERS ---------------------------------------------------------------------
+
 function resolveTerminalDimension(
 	reported: number | undefined,
 	envValue: string | undefined,
 	fallback: number,
 ): number {
-	if (typeof reported === "number" && Number.isFinite(reported) && reported > 0) {
+	if (
+		typeof reported === "number" &&
+		Number.isFinite(reported) &&
+		reported > 0
+	) {
 		return Math.floor(reported);
 	}
 	const fromEnv = Number(envValue);
@@ -145,7 +175,11 @@ function resolveTerminalDimension(
 	return fallback;
 }
 
-export function resolveEscapeTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+// timeout ms
+
+export function resolveEscapeTimeoutMs(
+	env: NodeJS.ProcessEnv = process.env,
+): number {
 	const configured = Number(env.GAMA_TUI_ESC_TIMEOUT);
 	if (Number.isFinite(configured) && configured > 0) {
 		return configured;
@@ -155,6 +189,8 @@ export function resolveEscapeTimeoutMs(env: NodeJS.ProcessEnv = process.env): nu
 	}
 	return DEFAULT_ESCAPE_TIMEOUT_MS;
 }
+
+// log path
 
 function resolveWriteLogPath(): string {
 	const target = process.env.GAMA_TUI_WRITE_LOG || "";
@@ -179,8 +215,13 @@ function resolveWriteLogPath(): string {
 	const minutes = pad(now.getMinutes());
 	const seconds = pad(now.getSeconds());
 	const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-	return path.join(target, `tui-${date}_${hours}-${minutes}-${seconds}-${process.pid}.log`);
+	return path.join(
+		target,
+		`tui-${date}_${hours}-${minutes}-${seconds}-${process.pid}.log`,
+	);
 }
+
+// BACKEND ---------------------------------------------------------------------
 
 export class ProcessTerminal implements Terminal {
 	private wasRaw = false;
@@ -204,6 +245,10 @@ export class ProcessTerminal implements Terminal {
 	get modifyOtherKeysActive(): boolean {
 		return this._modifyOtherKeysActive;
 	}
+
+	// ----------------------------------------------------------------------------
+	// TERMINAL LIFECYCLE
+	// ----------------------------------------------------------------------------
 
 	start(onInput: (data: string) => void, onResize: () => void): void {
 		if (this.stdinDataHandler) return;
@@ -230,15 +275,21 @@ export class ProcessTerminal implements Terminal {
 	}
 
 	private setupStdinBuffer(): void {
-		this.stdinBuffer = new StdinBuffer({ escapeTimeout: resolveEscapeTimeoutMs() });
+		this.stdinBuffer = new StdinBuffer({
+			escapeTimeout: resolveEscapeTimeoutMs(),
+		});
 
 		this.stdinBuffer.on("data", (sequence) => {
-			const negotiation = this.readKeyboardProtocolNegotiationSequence(sequence);
+			const negotiation =
+				this.readKeyboardProtocolNegotiationSequence(sequence);
 			if (negotiation === "pending") {
 				this.scheduleKeyboardProtocolNegotiationBufferFlush();
 				return;
 			}
-			if (negotiation && this.handleKeyboardProtocolNegotiationSequence(negotiation.parsed)) {
+			if (
+				negotiation &&
+				this.handleKeyboardProtocolNegotiationSequence(negotiation.parsed)
+			) {
 				return;
 			}
 
@@ -297,10 +348,15 @@ export class ProcessTerminal implements Terminal {
 
 	private readKeyboardProtocolNegotiationSequence(
 		sequence: string,
-	): { parsed: KeyboardProtocolNegotiationSequence; sequence: string } | "pending" | undefined {
+	):
+		| { parsed: KeyboardProtocolNegotiationSequence; sequence: string }
+		| "pending"
+		| undefined {
 		if (this.keyboardProtocolNegotiationBuffer) {
-			const bufferedSequence = this.keyboardProtocolNegotiationBuffer + sequence;
-			const negotiationSequence = parseKeyboardProtocolNegotiationSequence(bufferedSequence);
+			const bufferedSequence =
+				this.keyboardProtocolNegotiationBuffer + sequence;
+			const negotiationSequence =
+				parseKeyboardProtocolNegotiationSequence(bufferedSequence);
 			if (negotiationSequence) {
 				this.clearKeyboardProtocolNegotiationBuffer();
 				return { parsed: negotiationSequence, sequence: bufferedSequence };
@@ -312,7 +368,8 @@ export class ProcessTerminal implements Terminal {
 			this.flushKeyboardProtocolNegotiationBufferAsInput();
 		}
 
-		const negotiationSequence = parseKeyboardProtocolNegotiationSequence(sequence);
+		const negotiationSequence =
+			parseKeyboardProtocolNegotiationSequence(sequence);
 		if (negotiationSequence) {
 			return { parsed: negotiationSequence, sequence };
 		}
@@ -341,7 +398,11 @@ export class ProcessTerminal implements Terminal {
 	}
 
 	private scheduleKeyboardProtocolNegotiationBufferFlush(): void {
-		if (!this.keyboardProtocolNegotiationBuffer || this.keyboardProtocolBufferFlushTimer) return;
+		if (
+			!this.keyboardProtocolNegotiationBuffer ||
+			this.keyboardProtocolBufferFlushTimer
+		)
+			return;
 		this.keyboardProtocolBufferFlushTimer = setTimeout(() => {
 			this.keyboardProtocolBufferFlushTimer = undefined;
 			this.flushKeyboardProtocolNegotiationBufferAsInput();
@@ -358,7 +419,8 @@ export class ProcessTerminal implements Terminal {
 		if (!this.inputHandler) return;
 
 		const shouldDetectNativeShiftEnter =
-			sequence === "\r" && (isAppleTerminalSession() || process.platform === "win32");
+			sequence === "\r" &&
+			(isAppleTerminalSession() || process.platform === "win32");
 		const input = normalizeNativeShiftEnterInput(
 			sequence,
 			shouldDetectNativeShiftEnter,
@@ -368,7 +430,8 @@ export class ProcessTerminal implements Terminal {
 	}
 
 	private disableKeyboardProtocol(): void {
-		const shouldDisable = this.keyboardProtocolPushed || this._kittyProtocolActive;
+		const shouldDisable =
+			this.keyboardProtocolPushed || this._kittyProtocolActive;
 		this.clearKeyboardProtocolNegotiationBuffer();
 		if (!shouldDisable) {
 			return;
@@ -395,10 +458,17 @@ export class ProcessTerminal implements Terminal {
 		if (process.platform !== "win32") return;
 		try {
 			getNativePlatformHelper()?.enableVirtualTerminalInput?.();
-		} catch {}
+		} catch {
+			// best effort
+		}
 	}
 
-	async drainInput(maxMs = DEFAULT_DRAIN_MAX_MS, idleMs = DEFAULT_DRAIN_IDLE_MS): Promise<void> {
+	// api ------------------------------------------------------------------------
+
+	async drainInput(
+		maxMs = DEFAULT_DRAIN_MAX_MS,
+		idleMs = DEFAULT_DRAIN_IDLE_MS,
+	): Promise<void> {
 		this.disableKeyboardProtocol();
 		this.disableModifyOtherKeys();
 
@@ -419,7 +489,9 @@ export class ProcessTerminal implements Terminal {
 				const timeLeft = endTime - now;
 				if (timeLeft <= 0) break;
 				if (now - lastDataTime >= idleMs) break;
-				await new Promise((resolve) => setTimeout(resolve, Math.min(idleMs, timeLeft)));
+				await new Promise((resolve) =>
+					setTimeout(resolve, Math.min(idleMs, timeLeft)),
+				);
 			}
 		} finally {
 			process.stdin.removeListener("data", onData);
@@ -459,6 +531,8 @@ export class ProcessTerminal implements Terminal {
 		}
 	}
 
+	// writer ---------------------------------------------------------------------
+
 	writeSync(data: string): void {
 		try {
 			fs.writeSync(1, data);
@@ -471,17 +545,30 @@ export class ProcessTerminal implements Terminal {
 		process.stdout.write(data);
 		if (this.writeLogPath) {
 			try {
-				fs.appendFileSync(this.writeLogPath, data, { encoding: "utf8", mode: 0o600 });
-			} catch {}
+				fs.appendFileSync(this.writeLogPath, data, {
+					encoding: "utf8",
+					mode: 0o600,
+				});
+			} catch {
+				// best effort
+			}
 		}
 	}
 
 	get columns(): number {
-		return resolveTerminalDimension(process.stdout.columns, process.env.COLUMNS, DEFAULT_COLUMNS);
+		return resolveTerminalDimension(
+			process.stdout.columns,
+			process.env.COLUMNS,
+			DEFAULT_COLUMNS,
+		);
 	}
 
 	get rows(): number {
-		return resolveTerminalDimension(process.stdout.rows, process.env.LINES, DEFAULT_ROWS);
+		return resolveTerminalDimension(
+			process.stdout.rows,
+			process.env.LINES,
+			DEFAULT_ROWS,
+		);
 	}
 
 	moveBy(lines: number): void {
@@ -513,7 +600,7 @@ export class ProcessTerminal implements Terminal {
 	}
 
 	setTitle(title: string): void {
-		const safe = title.replace(/[\u0000-\u001f\u007f]/g, "");
+		const safe = title.replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
 		process.stdout.write(`\x1b]0;${safe}\x07`);
 	}
 

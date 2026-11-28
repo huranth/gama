@@ -1,6 +1,13 @@
+// LAYOUT ----------------------------------------------------------------------
+
+import { getGlyphSet } from "./glyphs.ts";
 import { getLayoutNode } from "./layout-node.ts";
 import { type Component, CURSOR_MARKER, compositeTuiLine } from "./screen.ts";
-import { cropKittyImageLine, getKittyImageMetadata, isImageLine } from "./terminal-image.ts";
+import {
+	cropKittyImageLine,
+	getKittyImageMetadata,
+	isImageLine,
+} from "./terminal-image.ts";
 import {
 	extractAnsiCode,
 	getActiveBackgroundAnsi,
@@ -11,12 +18,16 @@ import {
 import type { ScrollView } from "./view/scroll-view.ts";
 import { allocateStackSizes, visibleStackEntries } from "./view/stack.ts";
 
+// GEOMETRY --------------------------------------------------------------------
+
 export interface LayoutRect {
 	x: number;
 	y: number;
 	width: number;
 	height: number;
 }
+
+// layout box
 
 export interface LayoutBox {
 	component: Component;
@@ -31,6 +42,8 @@ export interface LayoutBox {
 	layer: number;
 }
 
+// layout frame
+
 export interface LayoutFrame {
 	root: LayoutBox;
 	width: number;
@@ -38,6 +51,8 @@ export interface LayoutFrame {
 	lines: string[];
 	primaryScrollView?: ScrollView;
 }
+
+// scrollbar geometry
 
 export interface ScrollbarGeometry {
 	column: number;
@@ -48,6 +63,8 @@ export interface ScrollbarGeometry {
 	maxScrollTop: number;
 }
 
+// layout context
+
 interface LayoutContext {
 	viewport: { width: number; height: number };
 	renderCache: Map<Component, Map<number, string[]>>;
@@ -55,31 +72,56 @@ interface LayoutContext {
 	primaryScrollView: ScrollView | undefined;
 }
 
+// CONSTANTS -------------------------------------------------------------------
+
 const OSC133_ZONE_PREFIX = /^(?:\x1b\]133;[ABC](?:\x07|\x1b\\))+/;
+
+// HELPERS ---------------------------------------------------------------------
 
 function intersect(a: LayoutRect, b: LayoutRect): LayoutRect {
 	const x = Math.max(a.x, b.x);
 	const y = Math.max(a.y, b.y);
 	const right = Math.min(a.x + a.width, b.x + b.width);
 	const bottom = Math.min(a.y + a.height, b.y + b.height);
-	return { x, y, width: Math.max(0, right - x), height: Math.max(0, bottom - y) };
+	return {
+		x,
+		y,
+		width: Math.max(0, right - x),
+		height: Math.max(0, bottom - y),
+	};
 }
 
-function measureHeight(context: LayoutContext, component: Component, width: number): number {
+// measure height
+
+function measureHeight(
+	context: LayoutContext,
+	component: Component,
+	width: number,
+): number {
 	return renderCached(context, component, width).length;
 }
 
-function measureWidth(context: LayoutContext, component: Component, width: number): number {
+// measure width
+
+function measureWidth(
+	context: LayoutContext,
+	component: Component,
+	width: number,
+): number {
 	return renderCached(context, component, width).reduce(
 		(max, line) => Math.max(max, visibleWidth(line)),
 		0,
 	);
 }
 
+// with parent
+
 function withParent(box: LayoutBox, parent: LayoutBox): LayoutBox {
 	box.parent = parent;
 	return box;
 }
+
+// PUBLIC HELPERS --------------------------------------------------------------
 
 export function renderLayoutFrame(
 	root: Component,
@@ -114,12 +156,16 @@ export function renderLayoutFrame(
 	};
 }
 
+// translate box
+
 function translateBox(box: LayoutBox, deltaY: number): void {
 	box.rect.y += deltaY;
 	for (const child of box.children) {
 		translateBox(child, deltaY);
 	}
 }
+
+// update clips
 
 function updateClips(box: LayoutBox, parentClip: LayoutRect): void {
 	box.clip = intersect(parentClip, box.rect);
@@ -128,11 +174,24 @@ function updateClips(box: LayoutBox, parentClip: LayoutRect): void {
 	}
 }
 
+// contains point
+
 function containsPoint(rect: LayoutRect, x: number, y: number): boolean {
-	return x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
+	return (
+		x >= rect.x &&
+		x < rect.x + rect.width &&
+		y >= rect.y &&
+		y < rect.y + rect.height
+	);
 }
 
-function renderCached(context: LayoutContext, component: Component, width: number): string[] {
+// render cached
+
+function renderCached(
+	context: LayoutContext,
+	component: Component,
+	width: number,
+): string[] {
 	const safeWidth = Math.max(1, Math.floor(width));
 	let widths = context.renderCache.get(component);
 	if (!widths) {
@@ -147,7 +206,13 @@ function renderCached(context: LayoutContext, component: Component, width: numbe
 	return lines;
 }
 
-export function getLayoutBoxesAt(frame: LayoutFrame, x: number, y: number): LayoutBox[] {
+// QUERY -----------------------------------------------------------------------
+
+export function getLayoutBoxesAt(
+	frame: LayoutFrame,
+	x: number,
+	y: number,
+): LayoutBox[] {
 	const result: Array<{ box: LayoutBox; depth: number }> = [];
 	const visit = (box: LayoutBox, depth: number): void => {
 		if (!containsPoint(box.clip, x, y)) return;
@@ -160,6 +225,8 @@ export function getLayoutBoxesAt(frame: LayoutFrame, x: number, y: number): Layo
 	result.sort((a, b) => b.box.layer - a.box.layer || b.depth - a.depth);
 	return result.map(({ box }) => box);
 }
+
+// view box
 
 export function getScrollViewBox(
 	frame: LayoutFrame,
@@ -176,7 +243,13 @@ export function getScrollViewBox(
 	return visit(frame.root);
 }
 
-export function getScrollViewsAt(frame: LayoutFrame, x: number, y: number): ScrollView[] {
+// views at
+
+export function getScrollViewsAt(
+	frame: LayoutFrame,
+	x: number,
+	y: number,
+): ScrollView[] {
 	const result: Array<{ scrollView: ScrollView; depth: number }> = [];
 	const visit = (box: LayoutBox, depth: number): void => {
 		if (!containsPoint(box.clip, x, y)) return;
@@ -191,6 +264,8 @@ export function getScrollViewsAt(frame: LayoutFrame, x: number, y: number): Scro
 	result.sort((a, b) => b.depth - a.depth);
 	return result.map((entry) => entry.scrollView);
 }
+
+// scrollbar cell
 
 function replaceScrollbarCell(
 	line: string,
@@ -219,16 +294,25 @@ function replaceScrollbarCell(
 	const beforePadding = " ".repeat(Math.max(0, start - visibleWidth(before)));
 	const cellPaddingBefore = " ".repeat(Math.max(0, column - start));
 	const cellPaddingAfter = " ".repeat(Math.max(0, end - column - 1));
-	const background = preserveTargetBackground ? getActiveBackgroundAnsi(targetPrefix) : "";
+	const background = preserveTargetBackground
+		? getActiveBackgroundAnsi(targetPrefix)
+		: "";
 	const targetStyle = `\x1b[0m\x1b]8;;\x07${background}`;
 	const middle = `${cellPaddingBefore}${replacement}${cellPaddingAfter}`;
-	// Reset first
 	return `${before}${targetStyle}${beforePadding}${middle}${after}`;
 }
 
-function paintScrollbar(box: LayoutBox, screen: string[], totalWidth: number): void {
+// paint scrollbar
+
+function paintScrollbar(
+	box: LayoutBox,
+	screen: string[],
+	totalWidth: number,
+): void {
 	const geometry = getScrollbarGeometry(box);
 	if (!geometry || !box.scrollView) return;
+
+	const glyphs = getGlyphSet();
 
 	for (let offset = 0; offset < geometry.trackHeight; offset++) {
 		const row = geometry.trackTop + offset;
@@ -240,11 +324,15 @@ function paintScrollbar(box: LayoutBox, screen: string[], totalWidth: number): v
 		) {
 			continue;
 		}
-		const isThumb = row >= geometry.thumbTop && row < geometry.thumbTop + geometry.thumbHeight;
-		const thumbGlyph = box.scrollView.isScrollbarActive ? "█" : "┃";
+		const isThumb =
+			row >= geometry.thumbTop &&
+			row < geometry.thumbTop + geometry.thumbHeight;
+		const thumbGlyph = box.scrollView.isScrollbarActive
+			? glyphs.scrollbarThumbActive
+			: glyphs.scrollbarThumb;
 		const replacement = isThumb
 			? box.scrollView.scrollbarThumbStyle(thumbGlyph)
-			: box.scrollView.scrollbarTrackStyle("│");
+			: box.scrollView.scrollbarTrackStyle(glyphs.scrollbarTrack);
 		screen[row] = replaceScrollbarCell(
 			screen[row] ?? "",
 			geometry.column,
@@ -255,30 +343,43 @@ function paintScrollbar(box: LayoutBox, screen: string[], totalWidth: number): v
 	}
 }
 
+// GEOMETRY --------------------------------------------------------------------
+
 export function getScrollbarGeometry(
 	box: LayoutBox,
 	includeHiddenAuto = false,
 ): ScrollbarGeometry | undefined {
-	if (!box.scrollView || box.rect.width <= 0 || box.rect.height <= 0) return undefined;
+	if (!box.scrollView || box.rect.width <= 0 || box.rect.height <= 0)
+		return undefined;
 
-	const contentHeight = box.children[0]?.rect.height ?? box.scrollContentLines?.length ?? 0;
+	const contentHeight =
+		box.children[0]?.rect.height ?? box.scrollContentLines?.length ?? 0;
 	const trackHeight = box.rect.height;
 	const canRevealHiddenAuto =
-		includeHiddenAuto && box.scrollView.scrollbar === "auto" && contentHeight > trackHeight;
+		includeHiddenAuto &&
+		box.scrollView.scrollbar === "auto" &&
+		contentHeight > trackHeight;
 
-	if (!box.scrollView.isScrollbarVisible && !canRevealHiddenAuto) return undefined;
+	if (!box.scrollView.isScrollbarVisible && !canRevealHiddenAuto)
+		return undefined;
 
 	const minThumbHeight = Math.min(2, trackHeight);
 	const thumbHeight = Math.max(
 		minThumbHeight,
-		Math.min(trackHeight, Math.round((trackHeight * trackHeight) / contentHeight)),
+		Math.min(
+			trackHeight,
+			Math.round((trackHeight * trackHeight) / contentHeight),
+		),
 	);
 	const maxScrollTop = Math.max(0, contentHeight - trackHeight);
 	const maxThumbTop = trackHeight - thumbHeight;
 	const thumbOffset =
-		maxScrollTop === 0 ? 0 : Math.round((box.scrollView.scrollTop / maxScrollTop) * maxThumbTop);
+		maxScrollTop === 0
+			? 0
+			: Math.round((box.scrollView.scrollTop / maxScrollTop) * maxThumbTop);
 	const column = box.rect.x + box.rect.width - 1;
-	if (column < box.clip.x || column >= box.clip.x + box.clip.width) return undefined;
+	if (column < box.clip.x || column >= box.clip.x + box.clip.width)
+		return undefined;
 
 	return {
 		column,
@@ -289,6 +390,8 @@ export function getScrollbarGeometry(
 		maxScrollTop,
 	};
 }
+
+// LAYOUT ----------------------------------------------------------------------
 
 function layoutComponent(
 	context: LayoutContext,
@@ -303,16 +406,25 @@ function layoutComponent(
 	const node = getLayoutNode(component);
 	if (!node) {
 		const lines = renderCached(context, component, safeWidth);
-		const allocatedHeight = height === undefined ? lines.length : Math.max(0, Math.floor(height));
+		const allocatedHeight =
+			height === undefined ? lines.length : Math.max(0, Math.floor(height));
 		let lineOffset = 0;
 		if (lines.length > allocatedHeight && allocatedHeight > 0) {
-			const cursorLine = lines.findIndex((line) => line.includes(CURSOR_MARKER));
-			if (cursorLine >= allocatedHeight) lineOffset = cursorLine - allocatedHeight + 1;
+			const cursorLine = lines.findIndex((line) =>
+				line.includes(CURSOR_MARKER),
+			);
+			if (cursorLine >= allocatedHeight)
+				lineOffset = cursorLine - allocatedHeight + 1;
 		}
 		return {
 			component,
 			rect: { x, y, width: safeWidth, height: allocatedHeight },
-			clip: intersect(clip, { x, y, width: safeWidth, height: allocatedHeight }),
+			clip: intersect(clip, {
+				x,
+				y,
+				width: safeWidth,
+				height: allocatedHeight,
+			}),
 			children: [],
 			lines,
 			lineOffset,
@@ -333,13 +445,22 @@ function layoutComponent(
 			clip,
 		);
 		const contentHeight = childBox.rect.height;
-		const viewportHeight = height === undefined ? contentHeight : Math.max(0, Math.floor(height));
-		node.state.updateLayout(contentHeight, viewportHeight, context.requestRender);
+		const viewportHeight =
+			height === undefined ? contentHeight : Math.max(0, Math.floor(height));
+		node.state.updateLayout(
+			contentHeight,
+			viewportHeight,
+			context.requestRender,
+		);
 
-		const slack = node.state.align === "end" ? Math.max(0, viewportHeight - contentHeight) : 0;
+		const slack =
+			node.state.align === "end"
+				? Math.max(0, viewportHeight - contentHeight)
+				: 0;
 		translateBox(childBox, previousScrollTop - node.state.scrollTop + slack);
 		const scrollView = node.state as ScrollView;
-		if (node.state.primary || !context.primaryScrollView) context.primaryScrollView = scrollView;
+		if (node.state.primary || !context.primaryScrollView)
+			context.primaryScrollView = scrollView;
 
 		const rect = { x, y, width: safeWidth, height: viewportHeight };
 		const childClip = intersect(clip, rect);
@@ -349,7 +470,11 @@ function layoutComponent(
 			clip: childClip,
 			children: [childBox],
 			scrollView,
-			scrollContentLines: renderCached(context, node.component, contentWidth),
+			scrollContentLines: renderCached(
+				context,
+				node.component,
+				contentWidth,
+			),
 			layer: 0,
 		};
 		childBox.parent = box;
@@ -365,8 +490,14 @@ function layoutComponent(
 				? entry.basis
 				: measureHeight(context, entry.component, safeWidth),
 		);
-		const sizes = allocateStackSizes(entries, intrinsicHeights, height, node.gap);
-		const naturalHeight = sizes.reduce((sum, size) => sum + size, 0) + gapTotal;
+		const sizes = allocateStackSizes(
+			entries,
+			intrinsicHeights,
+			height,
+			node.gap,
+		);
+		const naturalHeight =
+			sizes.reduce((sum, size) => sum + size, 0) + gapTotal;
 		const allocatedHeight =
 			height === undefined ? naturalHeight : Math.max(0, Math.floor(height));
 		const rect = { x, y, width: safeWidth, height: allocatedHeight };
@@ -403,13 +534,21 @@ function layoutComponent(
 			? entry.basis
 			: measureWidth(context, entry.component, safeWidth),
 	);
-	const widths = allocateStackSizes(entries, intrinsicWidths, safeWidth, node.gap);
+	const widths = allocateStackSizes(
+		entries,
+		intrinsicWidths,
+		safeWidth,
+		node.gap,
+	);
 	const intrinsicHeights = entries.map((entry, index) =>
 		measureHeight(context, entry.component, Math.max(1, widths[index]!)),
 	);
 	const allocatedHeight =
 		height === undefined
-			? intrinsicHeights.reduce((max, childHeight) => Math.max(max, childHeight), 0)
+			? intrinsicHeights.reduce(
+					(max, childHeight) => Math.max(max, childHeight),
+					0,
+				)
 			: Math.max(0, height);
 	const rect = { x, y, width: safeWidth, height: allocatedHeight };
 	const box: LayoutBox = {
@@ -423,9 +562,12 @@ function layoutComponent(
 	for (let index = 0; index < entries.length; index++) {
 		const naturalChildHeight = intrinsicHeights[index]!;
 		const childHeight =
-			node.align === "stretch" ? allocatedHeight : Math.min(allocatedHeight, naturalChildHeight);
+			node.align === "stretch"
+				? allocatedHeight
+				: Math.min(allocatedHeight, naturalChildHeight);
 		let childY = y;
-		if (node.align === "center") childY += Math.floor((allocatedHeight - childHeight) / 2);
+		if (node.align === "center")
+			childY += Math.floor((allocatedHeight - childHeight) / 2);
 		else if (node.align === "end") childY += allocatedHeight - childHeight;
 		const childWidth = widths[index]!;
 		if (childWidth === 0) {
@@ -458,6 +600,8 @@ function layoutComponent(
 	return box;
 }
 
+// SCREEN PAINTING -------------------------------------------------------------
+
 function paintBox(box: LayoutBox, screen: string[], totalWidth: number): void {
 	if (box.lines) {
 		const offset = box.lineOffset ?? 0;
@@ -473,9 +617,13 @@ function paintBox(box: LayoutBox, screen: string[], totalWidth: number): void {
 			let line = sourceLine.replace(OSC133_ZONE_PREFIX, "");
 			const imageMetadata = getKittyImageMetadata(line);
 			if (imageMetadata) {
-				const clipBottom = Math.min(screen.length, box.clip.y + box.clip.height);
+				const clipBottom = Math.min(
+					screen.length,
+					box.clip.y + box.clip.height,
+				);
 				const visibleRows = Math.min(imageMetadata.rows, clipBottom - row);
-				if (visibleRows < imageMetadata.rows) line = cropKittyImageLine(line, 0, visibleRows);
+				if (visibleRows < imageMetadata.rows)
+					line = cropKittyImageLine(line, 0, visibleRows);
 			}
 			if (
 				box.rect.x === 0 &&
@@ -504,15 +652,27 @@ function paintBox(box: LayoutBox, screen: string[], totalWidth: number): void {
 		box.scrollView.scrollTop > 0 &&
 		box.rect.height > 0
 	) {
-		for (let imageRow = box.scrollView.scrollTop - 1; imageRow >= 0; imageRow--) {
+		for (
+			let imageRow = box.scrollView.scrollTop - 1;
+			imageRow >= 0;
+			imageRow--
+		) {
 			const imageLine = box.scrollContentLines[imageRow] ?? "";
 			const metadata = getKittyImageMetadata(imageLine);
 			if (metadata) {
 				const hiddenRows = box.scrollView.scrollTop - imageRow;
 				if (hiddenRows < metadata.rows) {
-					const visibleRows = Math.min(box.rect.height, metadata.rows - hiddenRows);
-					const cropped = cropKittyImageLine(imageLine, hiddenRows, visibleRows);
-					if (box.rect.x === 0 && box.rect.width >= totalWidth) screen[box.rect.y] = cropped;
+					const visibleRows = Math.min(
+						box.rect.height,
+						metadata.rows - hiddenRows,
+					);
+					const cropped = cropKittyImageLine(
+						imageLine,
+						hiddenRows,
+						visibleRows,
+					);
+					if (box.rect.x === 0 && box.rect.width >= totalWidth)
+						screen[box.rect.y] = cropped;
 				}
 				break;
 			}

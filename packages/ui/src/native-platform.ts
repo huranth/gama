@@ -1,8 +1,14 @@
+// NATIVE PLATFORM -------------------------------------------------------------
+
 import { createRequire } from "node:module";
 import * as path from "node:path";
 import { getNativeModuleCandidates } from "./native-module-path.ts";
 
+// modifier key
+
 export type ModifierKey = "shift" | "command" | "control" | "option";
+
+// native clipboard
 
 export interface NativeClipboard {
 	getText(): Promise<string | null | undefined>;
@@ -10,6 +16,8 @@ export interface NativeClipboard {
 	getFilePaths?(): Promise<string[] | null | undefined>;
 	setText?(text: string): Promise<void>;
 }
+
+// platform helper
 
 type NativePlatformHelper = NativeClipboard & {
 	enableVirtualTerminalInput?: () => boolean;
@@ -20,10 +28,15 @@ const cjsRequire = createRequire(import.meta.url);
 
 const helpers = new Map<string, NativePlatformHelper | undefined>();
 
+// platform helper
+
 export function getNativePlatformHelper(): NativePlatformHelper | undefined {
-	if (process.platform !== "darwin" && process.platform !== "win32") return undefined;
+	if (process.platform !== "darwin" && process.platform !== "win32")
+		return undefined;
 	return loadNativePlatformHelper(process.platform);
 }
+
+// native clipboard
 
 export function getNativeClipboard(): NativeClipboard | undefined {
 	if (process.platform !== "linux") return getNativePlatformHelper();
@@ -31,7 +44,12 @@ export function getNativeClipboard(): NativeClipboard | undefined {
 	return loadNativePlatformHelper("linux", "-x11");
 }
 
-function loadNativePlatformHelper(platform: string, suffix = ""): NativePlatformHelper | undefined {
+// platform helper
+
+function loadNativePlatformHelper(
+	platform: string,
+	suffix = "",
+): NativePlatformHelper | undefined {
 	const arch = process.arch;
 	if (arch !== "x64" && arch !== "arm64") return undefined;
 	const nativePath = path.join(
@@ -45,12 +63,19 @@ function loadNativePlatformHelper(platform: string, suffix = ""): NativePlatform
 
 	for (const modulePath of getNativeModuleCandidates(nativePath)) {
 		try {
-			const helper = cjsRequire(modulePath) as Partial<NativePlatformHelper> | null;
-			if (typeof helper?.getText === "function" && typeof helper.getImage === "function") {
+			const helper = cjsRequire(
+				modulePath,
+			) as Partial<NativePlatformHelper> | null;
+			if (
+				typeof helper?.getText === "function" &&
+				typeof helper.getImage === "function"
+			) {
 				helpers.set(nativePath, helper as NativePlatformHelper);
 				return helper as NativePlatformHelper;
 			}
-		} catch {}
+		} catch {
+			// best effort
+		}
 	}
 	helpers.set(nativePath, undefined);
 	return undefined;

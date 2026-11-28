@@ -1,10 +1,18 @@
+// TERMINAL COLORS -------------------------------------------------------------
+
+// TYPES -----------------------------------------------------------------------
+
 export interface RgbColor {
 	r: number;
 	g: number;
 	b: number;
 }
 
+// color scheme
+
 export type TerminalColorScheme = "dark" | "light";
+
+// terminal colors
 
 export interface TerminalColors {
 	foreground?: RgbColor;
@@ -12,9 +20,14 @@ export interface TerminalColors {
 	palette?: RgbColor[];
 }
 
+// color target
+
 export type OscColorTarget = "foreground" | "background" | number;
 
-const OSC_COLOR_RESPONSE_PATTERN = /^\x1b\](?:(1[01])|4;(\d{1,3}));([^\x07\x1b]*)(?:\x07|\x1b\\)$/i;
+// CONSTANTS -------------------------------------------------------------------
+
+const OSC_COLOR_RESPONSE_PATTERN =
+	/^\x1b\](?:(1[01])|4;(\d{1,3}));([^\x07\x1b]*)(?:\x07|\x1b\\)$/i;
 
 const COLOR_SCHEME_REPORT_PATTERN = /^(?:\x1b\[\?997;(1|2)n)+$/;
 
@@ -34,14 +47,24 @@ const hexByteDigits = 2;
 
 const wideChannelDigits = 4;
 
+// HELPERS ---------------------------------------------------------------------
+
 function hexToRgb(hex: string): RgbColor {
 	const normalized = hex.startsWith("#") ? hex.slice(1) : hex;
 	const r = parseInt(normalized.slice(0, hexByteDigits), hexRadix);
-	const g = parseInt(normalized.slice(hexByteDigits, hexByteDigits * 2), hexRadix);
-	const b = parseInt(normalized.slice(hexByteDigits * 2, hexByteDigits * 3), hexRadix);
+	const g = parseInt(
+		normalized.slice(hexByteDigits, hexByteDigits * 2),
+		hexRadix,
+	);
+	const b = parseInt(
+		normalized.slice(hexByteDigits * 2, hexByteDigits * 3),
+		hexRadix,
+	);
 
 	return { r, g, b };
 }
+
+// color target
 
 function parseColorTarget(
 	selector: string | undefined,
@@ -52,6 +75,8 @@ function parseColorTarget(
 
 	return Number.parseInt(paletteIndex ?? "", decimalRadix);
 }
+
+// PARSE -----------------------------------------------------------------------
 
 export function parseOscColorResponse(
 	data: string,
@@ -66,7 +91,11 @@ export function parseOscColorResponse(
 	return { target, rgb: parseOscColorValue(match[3]!) };
 }
 
-export function parseTerminalColorSchemeReport(data: string): TerminalColorScheme | undefined {
+// scheme report
+
+export function parseTerminalColorSchemeReport(
+	data: string,
+): TerminalColorScheme | undefined {
 	const match = data.match(COLOR_SCHEME_REPORT_PATTERN);
 	if (!match) {
 		return undefined;
@@ -74,6 +103,8 @@ export function parseTerminalColorSchemeReport(data: string): TerminalColorSchem
 
 	return match[1] === lightReportValue ? "light" : "dark";
 }
+
+// hex channel
 
 function parseOscHexChannel(channel: string): number | undefined {
 	if (!/^[0-9a-f]+$/i.test(channel)) {
@@ -88,6 +119,8 @@ function parseOscHexChannel(channel: string): number | undefined {
 	return Math.round((parseInt(channel, hexRadix) / max) * maxChannelValue);
 }
 
+// channels rgb
+
 function channelsToRgb(
 	red: number | undefined,
 	green: number | undefined,
@@ -99,6 +132,8 @@ function channelsToRgb(
 
 	return { r: red, g: green, b: blue };
 }
+
+// color value
 
 function parseHexColorValue(value: string): RgbColor | undefined {
 	const hex = value.slice(1);
@@ -113,9 +148,13 @@ function parseHexColorValue(value: string): RgbColor | undefined {
 	return channelsToRgb(
 		parseOscHexChannel(hex.slice(0, wideChannelDigits)),
 		parseOscHexChannel(hex.slice(wideChannelDigits, wideChannelDigits * 2)),
-		parseOscHexChannel(hex.slice(wideChannelDigits * 2, wideChannelDigits * 3)),
+		parseOscHexChannel(
+			hex.slice(wideChannelDigits * 2, wideChannelDigits * 3),
+		),
 	);
 }
+
+// color value
 
 function parseOscColorValue(rawValue: string): RgbColor | undefined {
 	const value = rawValue.trim();
